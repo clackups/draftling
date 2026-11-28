@@ -53,6 +53,8 @@ CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
 # Pictures of EPUB books (components/editor/book_image.cpp): LVGL's
-# TJpgDec (baseline JPEG) and LodePNG.
-CONFIG_LV_USE_TJPGD=y
+# LodePNG. JPEG uses a copy of TJpgDec with renamed entry points
+# (components/editor/tjpgd/), since several ESP32 ROMs export an
+# incompatible jd_prepare / jd_decomp, so LVGL's own JPEG decoder
+# (CONFIG_LV_USE_TJPGD) stays off.
 CONFIG_LV_USE_LODEPNG=y

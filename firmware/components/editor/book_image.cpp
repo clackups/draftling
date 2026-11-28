@@ -19,10 +19,12 @@
 #include <cstring>
 #include <string>
 #include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <esp_heap_caps.h>
 
 #include "lvgl.h"
-#include "src/libs/tjpgd/tjpgd.h"
+#include "book_jpeg.h"      /* TJpgDec, not the ROM copy */
 /* LVGL's lodepng.h adds C++ templates inside its extern "C" block when
  * included from C++: declare the one call used here instead. In LVGL's
  * copy *out is an lv_draw_buf_t (created ARGB8888, filled with RGBA
@@ -90,6 +92,7 @@ struct jpeg_ctx {
     int            acc_y0, acc_rows;
     int            cur_top;
     uint16_t      *out;
+    TickType_t     yielded;    /* tick of the last pause */
 };
 
 static size_t jpeg_in(JDEC *jd, uint8_t *buf, size_t n)
@@ -129,8 +132,16 @@ static int jpeg_out(JDEC *jd, void *bitmap, JRECT *r)
          * complete. */
         c->cur_top = r->top;
         jpeg_flush(c, (int)((int64_t)r->top * c->out_h / c->src_h));
+        /* A large photo takes seconds on a slow chip (the ESP32-C61):
+         * let the lower-priority tasks run, or the task watchdog fires
+         * on IDLE. */
+        TickType_t now = xTaskGetTickCount();
+        if (now - c->yielded >= pdMS_TO_TICKS(50)) {
+            vTaskDelay(1);
+            c->yielded = xTaskGetTickCount();
+        }
     }
-    /* JD_FORMAT 0: 24-bit pixels, in LVGL's copy stored B, G, R. */
+    /* JD_FORMAT 0: 24-bit pixels, stored B, G, R. */
     const uint8_t *p = (const uint8_t *)bitmap;
     for (int y = r->top; y <= r->bottom; y++) {
         int oy = (int)((int64_t)y * c->out_h / c->src_h) - c->acc_y0;
@@ -139,6 +150,7 @@ static int jpeg_out(JDEC *jd, void *bitmap, JRECT *r)
         uint32_t *row = c->acc + (size_t)oy * c->out_w * 4;
         for (int x = r->left; x <= r->right; x++, p += 3) {
             int ox = (int)((int64_t)x * c->out_w / c->src_w);
+            if (ox >= c->out_w) ox = c->out_w - 1;
             uint32_t *a = row + (size_t)ox * 4;
             a[0] += p[2]; a[1] += p[1]; a[2] += p[0]; a[3]++;
         }
@@ -157,17 +169,26 @@ static uint16_t *decode_jpeg(const uint8_t *data, size_t len, int max_w, int max
     c.len = len;
     uint16_t *res = NULL;
     if (pool && jd && jd_prepare(jd, jpeg_in, pool, JPEG_POOL_SIZE, &c) == JDR_OK) {
-        c.src_w = jd->width;
-        c.src_h = jd->height;
-        fit(c.src_w, c.src_h, max_w, max_h, &c.out_w, &c.out_h);
-        int mcu_h = jd->msy * 8;
+        fit(jd->width, jd->height, max_w, max_h, &c.out_w, &c.out_h);
+        /* Let TJpgDec descale (1/2, 1/4: much less work) as far as the
+         * result stays at least the size wanted; the box filter does the
+         * rest. Not 1/8: LVGL's copy of TJpgDec (tjpgd/) lacks the
+         * output code of that scale. */
+        uint8_t scale = 0;
+        while (scale < 2 && (jd->width >> (scale + 1)) >= c.out_w &&
+               (jd->height >> (scale + 1)) >= c.out_h) scale++;
+        c.src_w = (jd->width + (1 << scale) - 1) >> scale;
+        c.src_h = (jd->height + (1 << scale) - 1) >> scale;
+        int mcu_h = (jd->msy * 8) >> scale;
+        if (mcu_h < 1) mcu_h = 1;
         c.acc_rows = (int)((int64_t)mcu_h * c.out_h / c.src_h) + 3;
         c.acc = (uint32_t *)ps_alloc((size_t)c.acc_rows * c.out_w * 4 * sizeof(uint32_t));
         c.out = (uint16_t *)ps_alloc((size_t)c.out_w * c.out_h * 2);
         c.cur_top = 0;
+        c.yielded = xTaskGetTickCount();
         if (c.acc && c.out) {
             memset(c.acc, 0, (size_t)c.acc_rows * c.out_w * 4 * sizeof(uint32_t));
-            JRESULT jr = jd_decomp(jd, jpeg_out, 0);
+            JRESULT jr = jd_decomp(jd, jpeg_out, scale);
             if (jr == JDR_OK) {
                 jpeg_flush(&c, c.out_h);
                 res = c.out;

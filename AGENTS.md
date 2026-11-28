@@ -1258,8 +1258,17 @@ The largest component. Contains:
   check). `book_image_acquire()` reads the file through
   `editor_book_read_file()` (`epub_read_file()`) and decodes it to an
   RGB565 `lv_image_dsc_t` in PSRAM that fits the pane, never enlarged:
-  JPEG with LVGL's TJpgDec (`CONFIG_LV_USE_TJPGD`; baseline only, its
-  pixels come out B, G, R), box-filtered as the MCUs arrive into a few
+  JPEG with TJpgDec R0.03 vendored from LVGL 9.6 into `tjpgd/`
+  (compiled through `book_jpeg.c`, so the Linux / web / demo wildcards
+  pick it up), with its entry points renamed (`book_jd_prepare()` ...)
+  and descaling on (`JD_USE_SCALE`; up to 1/4, since LVGL's copy lacks
+  the 1/8 output code): the ESP32-C5 / C61 ROM linker scripts assign
+  `jd_prepare` / `jd_decomp` to an older ROM TJpgDec with another
+  `JDEC` layout, which took over LVGL's functions and crashed on the
+  C61, so LVGL's own JPEG decoder (`CONFIG_LV_USE_TJPGD`) is left off
+  as well. Baseline only; pixels come out B, G, R; the decoder pauses
+  (`vTaskDelay(1)` every 50 ms) so the task watchdog does not fire on
+  IDLE on the single-core chips; box-filtered as the MCUs arrive into a few
   rows of accumulators; PNG with LVGL's LodePNG (`CONFIG_LV_USE_LODEPNG`;
   in LVGL's copy `lodepng_decode32()` returns an `lv_draw_buf_t`, freed
   with `lv_draw_buf_destroy()`, and lodepng.h cannot be included from
@@ -1267,7 +1276,7 @@ The largest component. Contains:
   free PSRAM block. Without `DRAFTLING_DISPLAY_COLOR` it is
   Floyd-Steinberg dithered to pure black and white. Results (and
   failures, shown as the alt text) are cached, LRU, up to 1.5 MB or a
-  third of the largest free PSRAM block. Both decoders are enabled in
+  third of the largest free PSRAM block. LodePNG is enabled in
   `sdkconfig.defaults` and in the `lv_conf.h` of `linux/shim/` and
   `online_demo/shim/`. Host test: `test/book_image/run.sh` (against
   the Linux build's LVGL, pictures made with ImageMagick, ASan); run it

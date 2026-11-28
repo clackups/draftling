@@ -20,6 +20,11 @@ extern "C" void *editor_book_read_file(const char *name, size_t *len)
     return p;
 }
 #include <cstdarg>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+static int s_delays;
+extern "C" void vTaskDelay(TickType_t) { s_delays++; }
+extern "C" TickType_t xTaskGetTickCount(void) { static TickType_t t; return t += 10; }
 extern "C" { int linux_log_level = 0; }   /* quiet */
 extern "C" void linux_log(int, const char *, const char *, ...) {}
 extern "C" size_t heap_caps_get_largest_free_block(uint32_t) { return 64u << 20; }
@@ -45,6 +50,17 @@ int main(void)
     assert(r5(px(d, 50, 50)) > 28 && b5(px(d, 50, 50)) < 4);     /* red */
     assert(b5(px(d, 350, 50)) > 28 && r5(px(d, 350, 50)) < 4);   /* blue */
     assert(px(d, 200, 150) > 0xE000);                             /* white bar */
+
+    /* A large one: decoded at 1/4 by TJpgDec, pausing for other tasks. */
+    book_image_t *big = book_image_acquire("book", "big.jpg", 400, 300, false);
+    d = book_image_dsc(big);
+    assert(d && d->header.w == 400 && d->header.h == 300);
+    assert(r5(px(d, 50, 50)) > 28 && b5(px(d, 50, 50)) < 4);
+    assert(b5(px(d, 350, 50)) > 28 && r5(px(d, 350, 50)) < 4);
+    assert(px(d, 200, 150) > 0xE000);
+    assert(s_delays > 0);
+    book_image_release(big);
+    d = book_image_dsc(a);
 
     /* The same request comes from the cache; a different box decodes. */
     assert(book_image_acquire("book", "base.jpg", 400, 300, false) == a);
