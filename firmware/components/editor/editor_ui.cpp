@@ -5,6 +5,7 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <sys/stat.h>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <esp_app_desc.h>
@@ -28,6 +29,7 @@
 #include "md_parser.h"
 #include "editor_format.h"
 #include "projects.h"
+#include "epub.h"
 #include "ble_keyboard.h"
 #if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
 #include "usb_kbd.h"
@@ -335,6 +337,7 @@ static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "11 px", "14 px", "16 p
 #define NVS_NS_EDITOR   "editor"
 #define NVS_KEY_FONTSZ  "fontsz"
 #define NVS_KEY_SPLIT   "split"
+#define NVS_KEY_LAST_BOOK "lastbook"   /* book being read at sleep, see editor_ui_save_session() */
 
 /* Current body font size in pixels (default 11) */
 static int s_font_size = 11;
@@ -1175,6 +1178,7 @@ enum menu_item_t {
     MENU_ITEM_CONN_MENU,
     MENU_ITEM_SYSTEM_MENU,
     MENU_ITEM_SLEEP,
+    MENU_ITEM_BOOKS,         /* "Open a book..." */
     MENU_ITEM_QUIT,          /* CONFIG_DRAFTLING_HAS_QUIT */
     MENU_ITEM_HELP,
     MENU_ITEM_CLOSE,         /* the top level's counterpart of "Back" */
@@ -1309,6 +1313,39 @@ static void rootdocs_free(void)
     s_rootdocs_n = s_rootdocs_total = 0;
 }
 
+
+
+/* ---- Books (EPUB), see editor_path_is_book() ----
+ *
+ * The book browser (F1 -> "Open a book...", B in the file browser)
+ * lists every folder of the card -- projects or not -- and the .epub
+ * files, in s_menu_list; the contents list (C while reading) lists the
+ * chapters of the book being read. */
+static bool                  s_books_open = false;
+static char                  s_books_dir[256] = "";   /* below the mount point, "" = root */
+static sd_card_file_entry_t *s_books_list = NULL;
+static int                   s_books_count = 0;
+static int                  *s_books_rows = NULL;     /* entry per row, -1 = ".." */
+static int                   s_books_nrows = 0;
+static int                   s_books_sel = 0, s_books_sel_prev = 0;
+static bool                  s_books_from_menu = false;    /* else B in a file browser */
+static bool                  s_books_from_inpane = false;  /* B in the split's selector */
+static bool                  s_toc_open = false;
+static int                   s_toc_sel = 0, s_toc_sel_prev = 0;
+#define TOC_MAX_ROWS   512    /* chapters listed */
+#define BOOKS_MAX_ROWS 512    /* entries of a folder listed */
+
+static bool open_path_in_editor(const char *path);
+
+static void books_free(void)
+{
+    sd_card_free_list(s_books_list);
+    s_books_list = NULL;
+    s_books_count = 0;
+    free(s_books_rows);
+    s_books_rows = NULL;
+    s_books_nrows = 0;
+}
 /* The pop-up says the SD card is missing. It cannot be closed: the user
  * inserts a card, then Enter (or a tap) restarts the device. */
 static bool s_msg_restart            = false;
@@ -1786,6 +1823,8 @@ static kb_layout_id_t status_ime_layout(void)
  * being composed must stay visible). */
 static bool bars_may_hide(void)
 {
+    /* The bars carry the book's title, chapter and progress. */
+    if (editor_is_read_only()) return false;
     return s_hide_bars && sprint_title_words() < 0 &&
            status_ime_layout() == KB_LAYOUT_COUNT;
 }
@@ -3011,6 +3050,16 @@ static void update_title_bar(void)
              editor_is_modified() ? " *" : "",
              line + 1, total_lines, col + 1, layout_tag, words_tag);
 #endif
+    /* A book: its title, the chapter and how far into it the top of
+     * the page is -- no line / column, layout or Caps Lock tags. */
+    if (editor_is_read_only()) {
+        if (editor_book_title()) name = editor_book_title();
+        size_t off = 0, ll = 0, len = editor_get_length();
+        editor_get_line_off(editor_get_scroll_line(), &ll, &off);
+        int pct = len ? (int)((uint64_t)off * 100 / len) : 0;
+        snprintf(tail, sizeof(tail), "  Ch %d/%d  %d%%",
+                 editor_book_chapter() + 1, editor_book_chapter_count(), pct);
+    }
 
     /* A long file name would push the counters off the line (the label
      * used to wrap it over the header rule). The title font is
@@ -3804,6 +3853,12 @@ static void line_deco_draw_cb(lv_event_t *e)
  * editor_ui_refresh() wrapper, not here. */
 static void refresh_active_pane(bool draw_cursor)
 {
+    /* A book is read, not edited: no cursor, every line shown without
+     * its Markdown markers (no "revealed" cursor line), and the view
+     * is moved by book_view_*(), never pulled to the cursor. */
+    const bool book = editor_is_read_only();
+    if (book) draw_cursor = false;
+
     /* Show logo when no file is loaded and buffer is empty */
     size_t text_len = editor_get_length();
     bool show_logo = (editor_get_file_path() == NULL && text_len == 0);
@@ -4226,7 +4281,7 @@ static void refresh_active_pane(bool draw_cursor)
          * Clamped to cur_line so the jump cannot scroll past the very
          * line it is trying to bring into view. Use cur_y + cur_h to
          * ensure the full cursor row is visible. */
-        if (s_no_autoscroll) break;
+        if (s_no_autoscroll || book) break;
         if (scroll < cur_line &&
             (!cur_rendered || cur_y + cur_h > s_rp->h)) {
             int new_scroll = scroll + scroll_jump_step();
@@ -5098,6 +5153,20 @@ static const sd_card_file_entry_t *browser_selected_entry(void)
     return &s_browser_entries[idx];
 }
 
+/* Folder the browser lists: the card root or the project shown. */
+static void browser_dir(char *out, size_t n)
+{
+    if (browser_at_root()) snprintf(out, n, "%s", sd_card_get_mount_point());
+    else project_dir(s_cur_project, out, n);
+}
+
+/* The highlighted row is a book (.epub file). */
+static const sd_card_file_entry_t *browser_selected_book(void)
+{
+    const sd_card_file_entry_t *e = browser_selected_entry();
+    return (e && !e->is_dir && editor_path_is_book(e->name)) ? e : NULL;
+}
+
 /* Project of a document's file, if it lies in one. */
 static bool doc_project(const editor_doc_t *d, char *out, size_t n)
 {
@@ -5235,11 +5304,19 @@ static void refresh_file_list(const char *select_name = NULL)
     }
     if (browser_at_root()) {
         /* The list of projects: the folders in the SD card root with a
-         * valid project name (as project_list() picks them). */
+         * valid project name (as project_list() picks them), then the
+         * books (.epub) in the root. */
         int n = 0;
         for (int i = 0; i < s_browser_count; i++) {
-            if (!s_browser_entries[i].is_dir ||
-                project_name_problem(s_browser_entries[i].name)) continue;
+            const sd_card_file_entry_t &e = s_browser_entries[i];
+            bool keep = e.is_dir ? !project_name_problem(e.name)
+                                 : editor_path_is_book(e.name);
+            if (!keep) continue;
+            if (!e.is_dir) {
+                if (n != i) s_browser_entries[n] = s_browser_entries[i];
+                n++;
+                continue;
+            }
             if (n != i) s_browser_entries[n] = s_browser_entries[i];
             s_browser_entries[n].size = 0;
             n++;
@@ -5253,9 +5330,10 @@ static void refresh_file_list(const char *select_name = NULL)
     int row = 0;
     for (int i = 0; i < s_browser_count; i++) {
         const char *name = s_browser_entries[i].name;
-        /* In a project only its documents are listed. */
+        /* In a project only its documents and books are listed. */
         bool show = browser_at_root() ? true
-                  : (!s_browser_entries[i].is_dir && editor_path_format(name, NULL));
+                  : (!s_browser_entries[i].is_dir &&
+                     (editor_path_format(name, NULL) || editor_path_is_book(name)));
         if (show) {
             char label[sizeof(s_browser_entries[0].name) + 8];
             if (s_browser_entries[i].is_dir)
@@ -5442,6 +5520,50 @@ static void check_project_setup(void)
     }
 }
 
+/* Open again, once per start, the book that was being read when the
+ * device went to sleep (editor_ui_save_session()). Not while a start-up
+ * dialog (missing card, files outside projects, first project) is up. */
+static bool s_resume_checked = false;
+
+static void resume_book_once(void)
+{
+    if (s_resume_checked) return;
+    s_resume_checked = true;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) != ESP_OK) return;
+    char path[256];
+    size_t len = sizeof(path);
+    esp_err_t err = nvs_get_str(h, NVS_KEY_LAST_BOOK, path, &len);
+    /* One-shot: the next sleep writes it again if a book is open. */
+    if (err == ESP_OK) {
+        nvs_erase_key(h, NVS_KEY_LAST_BOOK);
+        nvs_commit(h);
+    }
+    nvs_close(h);
+    if (err != ESP_OK) return;
+    if (s_msg_open || s_save_open || s_menu_open || sd_handed_off_msg() ||
+        !sd_card_is_ready() || !editor_path_is_book(path) || !sd_card_file_exists(path))
+        return;
+    ESP_LOGI(TAG, "Reopening the book being read: %s", path);
+    open_path_in_editor(path);
+}
+
+extern "C" void editor_ui_save_session(void)
+{
+    const char *book = NULL;
+    if (s_editor_screen_active && !s_inpane_browser_open &&
+        s_focus >= 0 && s_focus < s_pane_count) {
+        editor_doc_t *d = s_panes[s_focus].doc;
+        if (editor_doc_is_read_only(d)) book = editor_doc_get_path(d);
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) != ESP_OK) return;
+    if (book) nvs_set_str(h, NVS_KEY_LAST_BOOK, book);
+    else nvs_erase_key(h, NVS_KEY_LAST_BOOK);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 extern "C" void editor_ui_show_file_browser(void)
 {
     /* The row to highlight: the file the editor had open, or on the
@@ -5478,6 +5600,7 @@ extern "C" void editor_ui_show_file_browser(void)
         }
         show_inpane_browser();
         check_project_setup();
+        resume_book_once();
         return;
     }
 
@@ -5490,14 +5613,22 @@ extern "C" void editor_ui_show_file_browser(void)
      * close it now (historical behavior; the buffer is reloaded
      * from disk when a file is picked). */
     {
-        /* Back in the project of the document being closed. */
+        /* Back in the project of the document being closed; a book in
+         * the root folder is shown in the list of projects. A book in
+         * any other folder leaves the browser where it was. */
         const char *ap = editor_get_file_path();
         project_name_t dp;
+        const char *mp = sd_card_get_mount_point();
+        size_t ml = strlen(mp);
         if (ap && project_of_path(ap, dp, sizeof(dp))) {
             snprintf(s_cur_project, sizeof(s_cur_project), "%s", dp);
             snprintf(s_last_project, sizeof(s_last_project), "%s", dp);
             snprintf(select, sizeof(select), "%s", strrchr(ap, '/') + 1);
             project_set_last_file(dp, select);
+        } else if (ap && editor_path_is_book(ap) && !strncmp(ap, mp, ml) &&
+                   ap[ml] == '/' && !strchr(ap + ml + 1, '/')) {
+            s_cur_project[0] = '\0';
+            snprintf(select, sizeof(select), "%s", ap + ml + 1);
         }
     }
     editor_close_file();
@@ -5534,6 +5665,7 @@ extern "C" void editor_ui_show_file_browser(void)
 #endif
     lv_scr_load(s_scr_browser);
     check_project_setup();
+    resume_book_once();
 }
 
 extern "C" void editor_ui_show_editor(void)
@@ -5607,6 +5739,23 @@ static void update_status_visibility(void)
  * place so the auto-clear timer and the initial label setup agree. */
 static void editor_default_status(char *buf, size_t n)
 {
+    pane_bind_focus();
+    if (editor_is_read_only()) {
+        /* The chapter's name, then the reader's keys. */
+        static const char *const book_hints[] = {
+            "PgDn/PgUp:Page N/P:Chapter C:Contents Esc:Close",
+            "N/P:Chapter C:Contents Esc:Close",
+            "C:Contents Esc:Close",
+            "",
+        };
+        int ch = editor_book_chapter();
+        const char *t = editor_book_chapter_title(ch);
+        char prefix[96];
+        if (t) snprintf(prefix, sizeof(prefix), "%.60s | ", t);
+        else snprintf(prefix, sizeof(prefix), "Chapter %d | ", ch + 1);
+        fit_status_text(buf, n, prefix, book_hints, 4);
+        return;
+    }
     static const char *const hints[] = {
         "F1:Menu Ctrl+S:Save Ctrl+L:Layout Ctrl+G:Git Esc:Files",
         "F1:Menu Ctrl+S:Save Ctrl+G:Git Esc:Files",
@@ -5853,6 +6002,7 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_CONN_MENU:   return 'c';  /* "Connectivity..." */
     case MENU_ITEM_SYSTEM_MENU: return 't';  /* "System & Storage..." */
     case MENU_ITEM_HELP:        return 'h';  /* "Help (F10)" */
+    case MENU_ITEM_BOOKS:       return 'b';  /* "Open a book..." */
     case MENU_ITEM_QUIT:        return 'q';  /* "Quit Draftling" */
     case MENU_ITEM_GIT_SYNC:    return 's';  /* "Synchronize: ..." */
     case MENU_ITEM_DRAFTBOX:    return 'c';  /* "Connect a Draftbox repository..." */
@@ -6013,6 +6163,8 @@ static void refresh_menu_items(void)
         menu_add(MENU_ITEM_CONN_MENU, "Connectivity...");
 #endif
         menu_add(MENU_ITEM_SYSTEM_MENU, "System & Storage...");
+        if (sd_card_is_mounted() && !sd_handed_off_msg())
+            menu_add(MENU_ITEM_BOOKS, "Open a book...");
         menu_add(MENU_ITEM_SLEEP, "Sleep now");
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
         menu_add(MENU_ITEM_QUIT, "Quit Draftling");
@@ -6207,6 +6359,9 @@ static void show_menu(void)
     s_rootdocs_open = false;
     s_rootdocs_from_popup = false;
     rootdocs_free();
+    s_books_open = false;
+    s_toc_open = false;
+    books_free();
 #if defined(CONFIG_DRAFTLING_HAS_KERMIT)
     s_kermit_picker_open = false;
 #endif
@@ -8228,6 +8383,74 @@ static void refresh_rootdocs_picker_items(void)
     sync_battery_labels();
 }
 
+/* For the EPUB converter: can the body font chain draw cp? Every slot
+ * chains the same subsets, so one font answers for all. */
+static bool book_font_has_glyph(uint32_t cp)
+{
+    lv_font_glyph_dsc_t d;
+    return lv_font_get_glyph_dsc(FONT_14, &d, cp, 0);
+}
+
+/* ---- Book browser and contents list (see s_books_open) ---- */
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+static list_touch_ctx_t s_books_touch_ctx;
+static list_touch_ctx_t s_toc_touch_ctx;
+#endif
+static void books_activate(int idx);
+static void toc_activate(int idx);
+static void book_show_chapter(int chapter, bool at_end);
+
+/* List s_books_dir: ".." (below the root), the folders, the books. */
+static bool books_load(void)
+{
+    books_free();
+    char dir[320];
+    snprintf(dir, sizeof(dir), "%s%s%s", sd_card_get_mount_point(),
+             s_books_dir[0] ? "/" : "", s_books_dir);
+    if (sd_card_list_dir(dir, &s_books_list, &s_books_count) != ESP_OK) {
+        s_books_list = NULL;
+        s_books_count = 0;
+        return false;
+    }
+    s_books_rows = (int *)malloc((size_t)(s_books_count + 1) * sizeof(int));
+    if (!s_books_rows) { books_free(); return false; }
+    if (s_books_dir[0]) s_books_rows[s_books_nrows++] = -1;
+    /* sd_card_list_dir() puts the folders first. */
+    for (int i = 0; i < s_books_count && s_books_nrows < BOOKS_MAX_ROWS; i++) {
+        const sd_card_file_entry_t &e = s_books_list[i];
+        if (e.is_dir ? !strcasecmp(e.name, "System Volume Information")
+                     : !editor_path_is_book(e.name)) continue;
+        s_books_rows[s_books_nrows++] = i;
+    }
+    return true;
+}
+
+static void refresh_books_items(void)
+{
+    char buf[300];
+    snprintf(buf, sizeof(buf), "Open a book: /%.200s", s_books_dir);
+    lv_label_set_text(s_lbl_menu_hdr, buf);
+    lv_obj_clean(s_menu_list);
+    for (int r = 0; r < s_books_nrows; r++) {
+        int i = s_books_rows[r];
+        if (i < 0) snprintf(buf, sizeof(buf), "../  (up)");
+        else if (s_books_list[i].is_dir) snprintf(buf, sizeof(buf), "%.255s/", s_books_list[i].name);
+        else snprintf(buf, sizeof(buf), "  %.255s", s_books_list[i].name);
+        lv_list_add_btn(s_menu_list, NULL, buf);
+    }
+    if (s_books_nrows == 0) lv_list_add_btn(s_menu_list, NULL, "(no books or folders here)");
+    if (s_books_sel >= s_books_nrows) s_books_sel = s_books_nrows ? s_books_nrows - 1 : 0;
+    apply_list_selection_styles(s_menu_list, s_books_sel);
+    s_books_sel_prev = s_books_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_books_touch_ctx.p_sel      = &s_books_sel;
+    s_books_touch_ctx.p_sel_prev = &s_books_sel_prev;
+    s_books_touch_ctx.activate   = books_activate;
+    list_touch_attach(s_menu_list, &s_books_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
 static void close_rootdocs_picker(void)
 {
     s_rootdocs_open = false;
@@ -8276,6 +8499,229 @@ static void open_rootdocs_picker(bool from_popup)
     s_rootdocs_open = true;
     s_rootdocs_sel = 0;
     refresh_rootdocs_picker_items();
+}
+
+/* Into a sub-folder (name) or up (NULL); the folder left is selected
+ * on the way up. */
+static void books_enter(const char *name)
+{
+    char left[256] = "";
+    if (name) {
+        size_t n = strlen(s_books_dir);
+        if (n + 1 + strlen(name) >= sizeof(s_books_dir)) {
+            editor_ui_set_status("Folder path too long");
+            return;
+        }
+        snprintf(s_books_dir + n, sizeof(s_books_dir) - n, "%s%s", n ? "/" : "", name);
+    } else {
+        char *slash = strrchr(s_books_dir, '/');
+        snprintf(left, sizeof(left), "%s", slash ? slash + 1 : s_books_dir);
+        if (slash) *slash = '\0';
+        else s_books_dir[0] = '\0';
+    }
+    if (!books_load()) {
+        /* The folder went away: start again from the root. */
+        s_books_dir[0] = '\0';
+        if (!books_load()) {
+            editor_ui_set_status("Cannot read the " STORAGE_NAME);
+            return;
+        }
+    }
+    s_books_sel = 0;
+    for (int r = 0; left[0] && r < s_books_nrows; r++) {
+        int i = s_books_rows[r];
+        if (i >= 0 && s_books_list[i].is_dir && !strcmp(s_books_list[i].name, left)) {
+            s_books_sel = r;
+            break;
+        }
+    }
+    refresh_books_items();
+}
+
+static void open_books_picker(void)
+{
+    if (const char *busy = sd_handed_off_msg()) {
+        editor_ui_set_status(busy);
+        return;
+    }
+    /* The book replaces the focused pane's document. */
+    if (s_editor_screen_active && editor_doc_is_modified(s_panes[s_focus].doc)) {
+        if (s_menu_open) close_menu();
+        editor_ui_set_status("Save the document first (Ctrl+S)");
+        return;
+    }
+    s_books_from_menu = s_menu_open;
+    s_books_from_inpane = !s_menu_open && s_inpane_browser_open;
+    if (!s_menu_open) {
+        if (s_inpane_browser_open) close_inpane_browser();
+        show_menu();
+    }
+    if (!books_load()) {
+        s_books_dir[0] = '\0';
+        if (!books_load()) {
+            editor_ui_set_status("Cannot read the " STORAGE_NAME);
+            return;
+        }
+    }
+    s_books_open = true;
+    s_books_sel = 0;
+    refresh_books_items();
+}
+
+/* Esc: back to the F1 menu, or to the file browser B was pressed in. */
+static void close_books_picker(void)
+{
+    s_books_open = false;
+    books_free();
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    if (s_books_from_menu) {
+        refresh_menu_items();
+        return;
+    }
+    s_menu_open = false;
+    if (s_books_from_inpane) {
+        editor_ui_show_editor();
+        show_inpane_browser();
+    } else {
+        editor_ui_show_file_browser();
+    }
+}
+
+static void books_activate(int r)
+{
+    if (r < 0 || r >= s_books_nrows) return;
+    int i = s_books_rows[r];
+    if (i < 0) { books_enter(NULL); return; }
+    if (s_books_list[i].is_dir) { books_enter(s_books_list[i].name); return; }
+    char path[600];   /* mount point + folder (255) + name (255) */
+    snprintf(path, sizeof(path), "%s%s%s/%s", sd_card_get_mount_point(),
+             s_books_dir[0] ? "/" : "", s_books_dir, s_books_list[i].name);
+    s_books_open = false;
+    books_free();
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    s_menu_open = false;
+    if (s_editor_screen_active) {
+        /* The focused document is replaced: keep its position. */
+        pane_bind_focus();
+        editor_save_meta();
+    }
+    if (!open_path_in_editor(path)) {
+        /* Back where the menu was opened from, with the reason. */
+        char why[96];
+        snprintf(why, sizeof(why), "%s", editor_book_error());
+        close_menu();
+        editor_ui_set_status(why);
+    }
+}
+
+static void handle_books_key(const kb_event_t *ev)
+{
+    switch (ev->keycode) {
+    case KB_KEY_UP:
+        if (s_books_sel > 0) s_books_sel--;
+        break;
+    case KB_KEY_DOWN:
+        if (s_books_sel + 1 < s_books_nrows) s_books_sel++;
+        break;
+    case KB_KEY_ENTER:
+        books_activate(s_books_sel);
+        return;
+    case KB_KEY_BACKSPACE:
+        if (s_books_dir[0]) books_enter(NULL);
+        return;
+    case KB_KEY_ESCAPE:
+        close_books_picker();
+        return;
+    default:
+        return;
+    }
+    update_list_highlight(s_menu_list, s_books_sel, s_books_sel_prev);
+    s_books_sel_prev = s_books_sel;
+}
+
+static void refresh_toc_items(void)
+{
+    char buf[160];
+    const char *title = editor_book_title();
+    snprintf(buf, sizeof(buf), "Contents: %.100s", title ? title : "book");
+    lv_label_set_text(s_lbl_menu_hdr, buf);
+    lv_obj_clean(s_menu_list);
+    int n = editor_book_chapter_count();
+    if (n > TOC_MAX_ROWS) n = TOC_MAX_ROWS;
+    for (int i = 0; i < n; i++) {
+        const char *t = editor_book_chapter_title(i);
+        if (t) snprintf(buf, sizeof(buf), "%d. %.120s", i + 1, t);
+        else snprintf(buf, sizeof(buf), "%d. (untitled section)", i + 1);
+        lv_list_add_btn(s_menu_list, NULL, buf);
+    }
+    apply_list_selection_styles(s_menu_list, s_toc_sel);
+    s_toc_sel_prev = s_toc_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_toc_touch_ctx.p_sel      = &s_toc_sel;
+    s_toc_touch_ctx.p_sel_prev = &s_toc_sel_prev;
+    s_toc_touch_ctx.activate   = toc_activate;
+    list_touch_attach(s_menu_list, &s_toc_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
+/* C while reading: the chapters, the current one highlighted. */
+static void open_toc_picker(void)
+{
+    int n = editor_book_chapter_count();
+    if (n <= 0) return;
+    show_menu();
+    s_toc_open = true;
+    s_toc_sel = editor_book_chapter();
+    if (s_toc_sel < 0) s_toc_sel = 0;
+    if (s_toc_sel >= TOC_MAX_ROWS) s_toc_sel = TOC_MAX_ROWS - 1;
+    refresh_toc_items();
+}
+
+static void close_toc_picker(void)
+{
+    s_toc_open = false;
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    close_menu();   /* back to the book */
+}
+
+static void toc_activate(int idx)
+{
+    close_toc_picker();
+    pane_bind_focus();
+    if (idx >= 0 && idx < editor_book_chapter_count() && idx != editor_book_chapter())
+        book_show_chapter(idx, false);
+}
+
+static void handle_toc_key(const kb_event_t *ev)
+{
+    int last = editor_book_chapter_count();
+    if (last > TOC_MAX_ROWS) last = TOC_MAX_ROWS;
+    last--;
+    switch (ev->keycode) {
+    case KB_KEY_UP:
+        if (s_toc_sel > 0) s_toc_sel--;
+        break;
+    case KB_KEY_DOWN:
+        if (s_toc_sel < last) s_toc_sel++;
+        break;
+    case KB_KEY_PAGEUP:
+        s_toc_sel = s_toc_sel > 10 ? s_toc_sel - 10 : 0;
+        break;
+    case KB_KEY_PAGEDOWN:
+        s_toc_sel = s_toc_sel + 10 < last ? s_toc_sel + 10 : last;
+        break;
+    case KB_KEY_ENTER:
+        toc_activate(s_toc_sel);
+        return;
+    case KB_KEY_ESCAPE:
+        close_toc_picker();
+        return;
+    default:
+        return;
+    }
+    update_list_highlight(s_menu_list, s_toc_sel, s_toc_sel_prev);
+    s_toc_sel_prev = s_toc_sel;
 }
 
 /* ---- "Format SD card" picker (see fmt_step_t) ---- */
@@ -8725,6 +9171,9 @@ static void menu_activate_item(int row)
     case MENU_ITEM_ROOT_DOCS:
         open_rootdocs_picker(false);
         break;
+    case MENU_ITEM_BOOKS:
+        open_books_picker();
+        break;
     case MENU_ITEM_HWINFO:
         s_menu_open = false;
         show_hwinfo(s_editor_screen_active ? HELP_FROM_EDITOR : HELP_FROM_BROWSER);
@@ -8822,6 +9271,9 @@ static void handle_menu_key(const kb_event_t *ev)
         s_rootdocs_sel_prev = s_rootdocs_sel;
         return;
     }
+
+    if (s_books_open) { handle_books_key(ev); return; }
+    if (s_toc_open) { handle_toc_key(ev); return; }
 
     if (s_fmt_step != FMT_STEP_NONE) {
         int last_row = (s_fmt_step == FMT_STEP_WIFI) ? 2 : 1;
@@ -9018,13 +9470,60 @@ static void help_common_rows(std::string &out, int cols, int kc)
     help_row(out, cols, kc, "Ctrl+T", "Writing sprint: timer (15, 25, 50 min) or word goal, shown as a line on the right edge; optional word count in the top bar");
 }
 
+/* The book browser (B in the file browser, F1 -> "Open a book..."). */
+static void help_book_browser_rows(std::string &out, int cols, int kc)
+{
+    help_heading(out, "Book browser (B, F1 -> Open a book)");
+    help_row(out, cols, kc, "Up / Down", "Select a folder or a book; every folder of the card is shown, also those that are not projects");
+    help_row(out, cols, kc, "Enter", "Open the folder (\"../\" goes up) or read the book");
+    help_row(out, cols, kc, "Backspace", "Up one folder");
+    help_row(out, cols, kc, "Esc", "Close the book browser: back to the file browser, or to the menu it was opened from");
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    help_row(out, cols, kc, "Tap", "Select a row; tap it again to open it");
+#endif
+    help_row(out, cols, kc, "Note", "Not while the document in the editor has unsaved changes: the book replaces it");
+}
+
 static void build_help_text(std::string &out, help_origin_t origin, int cols)
 {
     int kc = cols / 3;
     if (kc < 11) kc = 11;
     if (kc > 16) kc = 16;
 
-    if (origin == HELP_FROM_EDITOR) {
+    pane_bind_focus();
+    if (origin == HELP_FROM_EDITOR && editor_is_read_only()) {
+        help_heading(out, "Reading a book");
+        help_row(out, cols, kc, "PgDn, Space, Right, Ctrl+Down", "Next page; on the last page of a chapter, the next chapter");
+        help_row(out, cols, kc, "PgUp, Shift+Space, Left, Ctrl+Up", "Previous page; on the first page of a chapter, the last page of the previous one");
+        help_row(out, cols, kc, "Down / Up", "Scroll one line of text");
+        help_row(out, cols, kc, "Home / End", "Start / last page of the chapter");
+        help_row(out, cols, kc, "N, Ctrl+PgDn", "Next chapter");
+        help_row(out, cols, kc, "P, Ctrl+PgUp", "Previous chapter");
+        help_row(out, cols, kc, "C", "Contents: the list of chapters (see below)");
+        help_row(out, cols, kc, "Ctrl+F", "Find in the chapter (Enter: next match, from the top again after the last; Esc: close)");
+        help_row(out, cols, kc, "Alt+I", "Book information: title, folder, size, chapters, the chapter being read");
+        help_row(out, cols, kc, "Ctrl+O", "Open another file or book");
+        help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split; each pane can show a book or a document)");
+        help_row(out, cols, kc, "Esc", "Close the book");
+        help_row(out, cols, kc, "Top bar", "The book's title, the chapter (N of M) and how far into it the page is");
+        help_row(out, cols, kc, "Bottom bar", "The chapter's name and these keys");
+        help_row(out, cols, kc, "Other keys", "Typing, Enter, Backspace, Delete, paste, replace and save do nothing: a book is read only, with no cursor");
+        help_row(out, cols, kc, "Position", "Kept when the book is closed, at every chapter change and before sleep; the book opens there next time");
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+        help_row(out, cols, kc, "Swipe up/down", "Scroll within the chapter (change chapter with N / P or the contents)");
+#endif
+
+        help_heading(out, "Contents (C)");
+        help_row(out, cols, kc, "Up / Down", "Select a chapter (the current one is selected first)");
+        help_row(out, cols, kc, "PgUp / PgDn", "Ten chapters up / down");
+        help_row(out, cols, kc, "Enter", "Go to the chapter");
+        help_row(out, cols, kc, "Esc", "Back to the book, where you were");
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+        help_row(out, cols, kc, "Tap", "Select a chapter; tap it again to go there");
+#endif
+        help_book_browser_rows(out, cols, kc);
+        help_common_rows(out, cols, kc);
+    } else if (origin == HELP_FROM_EDITOR) {
         help_heading(out, "Editor");
         help_row(out, cols, kc, "Esc", "Back to the file browser (asks to save changes)");
         help_row(out, cols, kc, "Ctrl+S", "Save / save as");
@@ -9059,6 +9558,8 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Del, Alt+D", "Delete the project (only when synchronized with Git)");
         help_row(out, cols, kc, "Alt+I", "Project information: files, size, Git status");
         help_row(out, cols, kc, "Ctrl+G", "Git sync of the selected project");
+        help_row(out, cols, kc, "Books", "Books (.epub) in the root folder are listed after the projects: Enter reads one; F2, Del, Alt+I rename, delete, describe it");
+        help_row(out, cols, kc, "B", "Book browser: books in any folder (see below)");
         if (origin == HELP_FROM_INPANE)
             help_row(out, cols, kc, "Ctrl+Tab", "Back to the editor, in the other pane");
 
@@ -9073,8 +9574,11 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Alt+C", "Copy the file to a project (also this one, under a new name)");
         help_row(out, cols, kc, "Alt+I", "File and project information: words, size, Git status");
         help_row(out, cols, kc, "Ctrl+G", "Git sync of this project");
+        help_row(out, cols, kc, "Books", "Books (.epub) are listed with the files: Enter reads one; F2 renames it, Del deletes it (no Git check), Alt+M / Alt+C move / copy it, Alt+I describes it");
+        help_row(out, cols, kc, "B", "Book browser: books in any folder (see below)");
         if (origin == HELP_FROM_INPANE)
             help_row(out, cols, kc, "Ctrl+Tab", "Switch to the other pane");
+        help_book_browser_rows(out, cols, kc);
         help_common_rows(out, cols, kc);
     }
 
@@ -9553,6 +10057,44 @@ static void build_projectinfo_text(std::string &out, int cols, const char *name)
 
 /* data/len is the content to compare with the server, or NULL to let
  * Git sync read the saved file itself. */
+/* Book information (Alt+I on a book): title, file, size, chapters and,
+ * when reading (chapter >= 0), the current chapter. */
+static void build_bookinfo_text(std::string &out, int cols, const char *path, int chapter)
+{
+    int kc = 11;
+    const char *slash = strrchr(path, '/');
+    const char *why = NULL;
+    epub_book_t *b = epub_open(path, &why);
+    help_heading(out, "Book");
+    help_row(out, cols, kc, "Title", (b && epub_title(b)) ? epub_title(b) : "(none)");
+    help_row(out, cols, kc, "File", slash ? slash + 1 : path);
+    const char *mp = sd_card_get_mount_point();
+    size_t ml = strlen(mp);
+    std::string folder = slash ? std::string(path, (size_t)(slash - path)) : std::string();
+    if (!strncmp(folder.c_str(), mp, ml)) folder.erase(0, ml);
+    help_row(out, cols, kc, "Folder", folder.empty() ? "/" : folder.c_str());
+    struct stat st;
+    char buf[64];
+    if (stat(path, &st) == 0) {
+        format_size(buf, sizeof(buf), (uint64_t)st.st_size);
+        help_row(out, cols, kc, "Size", buf);
+    }
+    if (!b) {
+        help_row(out, cols, kc, "Status", why ? why : "Cannot be read");
+        return;
+    }
+    snprintf(buf, sizeof(buf), "%d", epub_chapter_count(b));
+    help_row(out, cols, kc, "Chapters", buf);
+    if (chapter >= 0) {
+        const char *t = epub_chapter_title(b, chapter);
+        snprintf(buf, sizeof(buf), "%d of %d", chapter + 1, epub_chapter_count(b));
+        std::string cur = buf;
+        if (t) { cur += ": "; cur += t; }
+        help_row(out, cols, kc, "Reading", cur.c_str());
+    }
+    epub_close(b);
+}
+
 static void build_fileinfo_text(std::string &out, int cols, const char *name,
                                 const char *fmt_name, bool unsaved,
                                 const text_counts_t *tc,
@@ -9606,6 +10148,12 @@ static void show_editor_fileinfo(void)
     if (!s_scr_help) return;
     pane_bind_focus();
     const char *path = editor_get_file_path();
+    if (editor_is_read_only() && path) {
+        std::string text;
+        build_bookinfo_text(text, help_cols(), path, editor_book_chapter());
+        show_help_page(HELP_FROM_EDITOR, "Book information - Esc or Enter to close", text);
+        return;
+    }
     const char *name = "(untitled)";
     const char *git_name = NULL;
     project_name_t proj = "";
@@ -9637,6 +10185,15 @@ static void show_browser_fileinfo(void)
     if (!s_scr_help || !s_browser_list) return;
     help_origin_t origin = s_inpane_browser_open ? HELP_FROM_INPANE : HELP_FROM_BROWSER;
     const sd_card_file_entry_t *e = browser_selected_entry();
+    if (const sd_card_file_entry_t *bk = browser_selected_book()) {
+        char bdir[64], path[320];
+        browser_dir(bdir, sizeof(bdir));
+        snprintf(path, sizeof(path), "%s/%s", bdir, bk->name);
+        std::string text;
+        build_bookinfo_text(text, help_cols(), path, -1);
+        show_help_page(origin, "Book information - Esc or Enter to close", text);
+        return;
+    }
     if (browser_at_root()) {
         if (!e) return;
         std::string text;
@@ -9874,6 +10431,13 @@ static void show_rename_prompt(void)
     if (!s_save_panel || !s_browser_list) return;
     const sd_card_file_entry_t *e = browser_selected_entry();
     if (!e) return;
+    if (const sd_card_file_entry_t *bk = browser_selected_book()) {
+        char bdir[64];
+        browser_dir(bdir, sizeof(bdir));
+        snprintf(s_rename_src, sizeof(s_rename_src), "%s/%s", bdir, bk->name);
+        show_name_prompt(SAVE_MODE_RENAME, "Rename to (Enter/Esc):", bk->name);
+        return;
+    }
     if (browser_at_root()) {
         snprintf(s_rename_src, sizeof(s_rename_src), "%s", e->name);
         show_name_prompt(SAVE_MODE_PROJECT_RENAME, "Rename project to (Enter/Esc):", e->name);
@@ -9902,8 +10466,13 @@ static void rename_prompt_confirm(void)
         restore_default_status();
         return;
     }
-    if (!editor_path_format(s_save_buf, NULL)) {
-        /* Any other extension would hide the file from the browser. */
+    /* Any other extension would hide the file from the browser. */
+    if (editor_path_is_book(old_name)) {
+        if (!editor_path_is_book(s_save_buf)) {
+            editor_ui_set_status("Name must end in .epub");
+            return;
+        }
+    } else if (!editor_path_format(s_save_buf, NULL)) {
         editor_ui_set_status("Name must end in .md, .fountain or .txt");
         return;
     }
@@ -11273,6 +11842,18 @@ static void show_delete_prompt(void)
     if (!s_del_panel || !s_browser_list) return;
     const sd_card_file_entry_t *e = browser_selected_entry();
     if (!e) return;
+    if (const sd_card_file_entry_t *bk = browser_selected_book()) {
+        /* Books are never in Git: confirm and delete. */
+        char bdir[64];
+        browser_dir(bdir, sizeof(bdir));
+        s_del_is_project = false;
+        snprintf(s_del_path, sizeof(s_del_path), "%s/%s", bdir, bk->name);
+        remember_neighbour_row();
+        char hdr[96];
+        snprintf(hdr, sizeof(hdr), "Delete the book %.40s? (cannot be undone)", bk->name);
+        open_delete_panel(hdr);
+        return;
+    }
     if (browser_at_root()) {
         show_project_delete_prompt(e->name);
         return;
@@ -12433,6 +13014,239 @@ static bool suggest_handle_key(const kb_event_t *ev)
 
 static void handle_editor_key_main(const kb_event_t *ev);
 
+/* Show another chapter of the book in the focused pane. */
+/* ---- The book view ----
+ *
+ * A book has no cursor (refresh_active_pane() neither draws it nor
+ * scrolls to it): the keys move the view itself, by pixels, through
+ * bars_shift_view() -- one text row, or a screen less one row -- and
+ * the top is then snapped to a row of its line, so no row is cut. */
+
+/* Render the bound pane as it stands, to read its layout. */
+static void book_render(void)
+{
+    refresh_active_pane(false);
+}
+
+/* Height of one text row of the line in render slot `slot`. */
+static int book_row_pitch(int slot)
+{
+    lv_obj_t *l = s_line_labels[slot];
+    const lv_font_t *f = l ? lv_obj_get_style_text_font(l, LV_PART_MAIN) : NULL;
+    int p = f ? (int)lv_font_get_line_height(f) +
+                (int)lv_obj_get_style_text_line_space(l, LV_PART_MAIN)
+              : LINE_H;
+    return p > 0 ? p : LINE_H;
+}
+
+static void book_set_view(int scroll, int top)
+{
+    editor_set_scroll_line(scroll < 0 ? 0 : scroll);
+    s_rp->top_px      = top > 0 ? top : 0;
+    s_rp->top_px_line = editor_get_scroll_line();
+    s_rp->top_px_doc  = s_rp->doc;
+    s_rp->top_px_free = true;
+    s_rp->lead_px     = 0;
+}
+
+/* Pixels of text below the bottom of the pane (a large number when the
+ * last line is not even laid out). Needs a fresh book_render(). */
+static int book_room_below(void)
+{
+    int last = editor_get_line_count() - 1, scroll = editor_get_scroll_line();
+    for (int i = 0; i < MAX_LINE_LABELS; i++) {
+        if (!s_prev_line_visible[i]) continue;
+        if (scroll + i == last) return s_prev_line_y[i] + s_prev_line_h[i] - s_rp->h;
+    }
+    return 1 << 20;
+}
+
+/* Snap the top of the view to a row of its first line: up (hide the
+ * part-shown row) or down (show it whole). */
+static void book_snap_top(bool up)
+{
+    book_render();
+    int top = pane_top_px();
+    if (top <= 0) return;
+    int pitch = book_row_pitch(0);
+    int snapped = up ? (top + pitch - 1) / pitch * pitch : top / pitch * pitch;
+    int scroll = editor_get_scroll_line();
+    if (snapped >= s_prev_line_h[0] && scroll + 1 < editor_get_line_count()) {
+        scroll++;
+        snapped = 0;
+    }
+    book_set_view(scroll, snapped);
+}
+
+/* Move the text up by dy pixels (forward; back when negative). False
+ * when the view is already at that end of the chapter. */
+static bool book_scroll(int dy, bool snap_up)
+{
+    book_render();
+    int scroll = editor_get_scroll_line(), top = pane_top_px();
+    if (dy < 0) {
+        if (scroll == 0 && top == 0) return false;
+        if (scroll == 0 && -dy > top) dy = -top;
+    } else {
+        int room = book_room_below();
+        if (room <= 0) return false;
+        if (dy > room) dy = room;
+    }
+    int heights[MAX_LINE_LABELS];
+    for (int i = 0; i < MAX_LINE_LABELS; i++)
+        heights[i] = s_prev_line_visible[i] ? s_prev_line_h[i] : 0;
+    bars_shift_view(-dy, heights, MAX_LINE_LABELS);
+    /* At the start of the chapter: no blank band above it. */
+    book_set_view(editor_get_scroll_line(), s_rp->lead_px > 0 ? 0 : s_rp->top_px);
+    book_snap_top(snap_up);
+    return true;
+}
+
+static void book_view_start(void)
+{
+    book_set_view(0, 0);
+}
+
+/* The last page: the last line's bottom at the bottom of the pane. */
+static void book_view_end(void)
+{
+    book_set_view(editor_get_line_count() - 1, 0);
+    book_render();
+    int heights[MAX_LINE_LABELS];
+    for (int i = 0; i < MAX_LINE_LABELS; i++)
+        heights[i] = s_prev_line_visible[i] ? s_prev_line_h[i] : 0;
+    int below = s_rp->h - (s_prev_line_visible[0] ? s_prev_line_h[0] : LINE_H);
+    if (below > 0) {
+        bars_shift_view(below, heights, MAX_LINE_LABELS);
+        book_set_view(editor_get_scroll_line(), s_rp->lead_px > 0 ? 0 : s_rp->top_px);
+        book_snap_top(true);
+    } else {
+        /* The last paragraph is taller than the pane: show its end. */
+        book_set_view(editor_get_scroll_line(), -below);
+        book_snap_top(true);
+    }
+}
+
+/* Redraw after the view moved. */
+static void book_view_changed(void)
+{
+    standby_reset_timer();
+    editor_ui_refresh();
+}
+
+/* Show another chapter of the book in the focused pane, from its start
+ * or (reading backwards) its last page. */
+static void book_show_chapter(int chapter, bool at_end)
+{
+    pane_bind_focus();
+    editor_doc_t *doc = editor_get_active();
+    if (editor_book_goto(chapter, at_end) != ESP_OK) {
+        editor_ui_set_status(editor_book_error());
+        return;
+    }
+    /* Every pane on this book adopts the new text's view. */
+    for (int i = 0; i < s_pane_count; i++)
+        if (s_panes[i].doc == doc && i != s_focus) s_panes[i].has_saved_view = false;
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    if (s_pane_count > 1) epd_full_screen_repaint();
+    else display_clear(0xFF);
+#endif
+    if (at_end) book_view_end();
+    else book_view_start();
+    pane_capture_view(s_rp);
+    book_view_changed();
+    char msg[160];
+    const char *t = editor_book_chapter_title(chapter);
+    snprintf(msg, sizeof(msg), "Chapter %d of %d%s%.100s", chapter + 1,
+             editor_book_chapter_count(), t ? ": " : "", t ? t : "");
+    set_status_with_timeout(msg, 4000);
+}
+
+/* Keys of the book reader (the focused document is a book). Returns
+ * true when the key was handled here; false lets the editor's own
+ * handling run for what a book allows (find, panes, menu, F-keys,
+ * Esc, Ctrl+O, ...). */
+static bool book_editor_key(const kb_event_t *ev, bool ctrl)
+{
+    bool alt = (ev->modifier & (KB_MOD_LALT | KB_MOD_RALT)) != 0;
+    bool gui = (ev->modifier & (KB_MOD_LGUI | KB_MOD_RGUI)) != 0;
+    bool shift = (ev->modifier & (KB_MOD_LSHIFT | KB_MOD_RSHIFT)) != 0;
+    bool plain = !ctrl && !alt && !gui;
+    char ch = kb_layout_shortcut_char(ev->keycode);
+    int cur = editor_book_chapter(), n = editor_book_chapter_count();
+    pane_bind_focus();
+    const int page = s_rp->h - LINE_H > LINE_H ? s_rp->h - LINE_H : LINE_H;
+
+    /* Page forward / back; at the end of a chapter on into the next one,
+     * at its start back to the last page of the previous one. */
+    int dir = 0;
+    if (!alt && !gui) {
+        switch (ev->keycode) {
+        case KB_KEY_PAGEDOWN: if (!ctrl) dir = 1; break;
+        case KB_KEY_PAGEUP:   if (!ctrl) dir = -1; break;
+        case KB_KEY_SPACE:    if (!ctrl) dir = shift ? -1 : 1; break;
+        case KB_KEY_RIGHT:    if (!ctrl && !shift) dir = 1; break;
+        case KB_KEY_LEFT:     if (!ctrl && !shift) dir = -1; break;
+        case KB_KEY_DOWN:     if (ctrl && !shift) dir = 1; break;
+        case KB_KEY_UP:       if (ctrl && !shift) dir = -1; break;
+        default: break;
+        }
+    }
+    if (dir) {
+        if (book_scroll(dir * page, false)) book_view_changed();
+        else if (dir > 0 && cur + 1 < n) book_show_chapter(cur + 1, false);
+        else if (dir < 0 && cur > 0) book_show_chapter(cur - 1, true);
+        else editor_ui_set_status(dir > 0 ? "The end of the book" : "The start of the book");
+        return true;
+    }
+    if (plain && !shift && (ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_UP)) {
+        bool down = ev->keycode == KB_KEY_DOWN;
+        if (book_scroll(down ? LINE_H : -LINE_H, down)) book_view_changed();
+        return true;
+    }
+    if (!alt && !gui && !shift && (ev->keycode == KB_KEY_HOME || ev->keycode == KB_KEY_END)) {
+        if (ev->keycode == KB_KEY_HOME) book_view_start();
+        else book_view_end();
+        book_view_changed();
+        return true;
+    }
+
+    bool next = (plain && !shift && ch == 'n') || (ctrl && ev->keycode == KB_KEY_PAGEDOWN);
+    bool prev = (plain && !shift && ch == 'p') || (ctrl && ev->keycode == KB_KEY_PAGEUP);
+    if (next) {
+        if (cur + 1 < n) book_show_chapter(cur + 1, false);
+        else editor_ui_set_status("This is the last chapter");
+        return true;
+    }
+    if (prev) {
+        if (cur > 0) book_show_chapter(cur - 1, false);
+        else editor_ui_set_status("This is the first chapter");
+        return true;
+    }
+    if (plain && !shift && ch == 'c') {
+        open_toc_picker();
+        return true;
+    }
+
+    /* What a book allows of the editor's keys. */
+    switch (ev->keycode) {
+    case KB_KEY_ESCAPE: case KB_KEYCODE_CAPS_LOCK:
+        return false;
+    case KB_KEY_TAB:
+        if (ctrl && !shift) return false;   /* Ctrl+Tab: the other pane */
+        break;
+    default:
+        if (ev->keycode >= KB_KEY_F1 && ev->keycode <= KB_KEY_F12) return false;
+        /* Ctrl shortcuts other than editing / selecting (find, open,
+         * panes, sleep, backlight, refresh, sync, ...); the engine
+         * refuses any edit that would get through anyway. */
+        if (ctrl && !alt && !(ch && strchr("vxhsac", ch))) return false;
+        break;
+    }
+    editor_ui_set_status("Reading a book: PgDn / PgUp page, N / P chapter, C contents, Esc close");
+    return true;
+}
+
 static void handle_editor_key(const kb_event_t *ev)
 {
     s_sugg_kept = false;
@@ -12529,6 +13343,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
         editor_ui_set_status(busy);
         return;
     }
+
+    /* A book is read, not edited. */
+    if (editor_is_read_only() && book_editor_key(ev, ctrl)) return;
 
     /* Win+Space cycles the keyboard layout, mirroring Ctrl+L. HID
      * keycode 0x2C is Space; the GUI ("Win"/"Cmd") modifier is
@@ -13109,15 +13926,29 @@ static void browser_activate_item(int row)
         }
         return;
     }
-    if (browser_at_root()) return;
+    const char *name = s_browser_entries[idx].name;
+    bool book = editor_path_is_book(name);
+    /* The list of projects also lists the books in the root folder. */
+    if (browser_at_root() && !book) return;
 
     char dir[64];
-    project_dir(s_cur_project, dir, sizeof(dir));
+    if (browser_at_root()) snprintf(dir, sizeof(dir), "%s", sd_card_get_mount_point());
+    else project_dir(s_cur_project, dir, sizeof(dir));
     char path[512];
-    snprintf(path, sizeof(path), "%s/%s", dir, s_browser_entries[idx].name);
-    project_set_last_file(s_cur_project, s_browser_entries[idx].name);
-    snprintf(s_last_project, sizeof(s_last_project), "%s", s_cur_project);
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    if (!browser_at_root()) {
+        project_set_last_file(s_cur_project, name);
+        snprintf(s_last_project, sizeof(s_last_project), "%s", s_cur_project);
+    }
+    open_path_in_editor(path);
+}
 
+/* Open path (a document or a book) in the editor: single pane, or the
+ * target / focused pane of a split. False (with a status message) if
+ * it cannot be opened; the browser stays. */
+static bool open_path_in_editor(const char *path)
+{
+    bool book = editor_path_is_book(path);
     if (s_pane_count <= 1) {
         editor_init();
         esp_err_t oerr = editor_open_file(path);
@@ -13131,11 +13962,11 @@ static void browser_activate_item(int row)
                      "File too large (limit %u KB)",
                      (unsigned)(editor_get_max_doc_size() / 1024));
             editor_ui_set_status(msg);
-            return;
+            return false;
         }
         if (oerr != ESP_OK) {
-            editor_ui_set_status("Open failed");
-            return;
+            editor_ui_set_status(book ? editor_book_error() : "Open failed");
+            return false;
         }
         /* Keep pane 0's document handle current (editor_open_file may
          * have acted on the active doc). */
@@ -13149,8 +13980,8 @@ static void browser_activate_item(int row)
                      ? s_open_target_pane : s_focus;
         editor_doc_t *d = open_into_pane(tp, path);
         if (!d) {
-            editor_ui_set_status("Open failed");
-            return;
+            editor_ui_set_status(book ? editor_book_error() : "Open failed");
+            return false;
         }
         s_focus = tp;
         pane_bind_focus();
@@ -13184,6 +14015,7 @@ static void browser_activate_item(int row)
      * mode. */
     close_inpane_browser();
     editor_ui_show_editor();
+    return true;
 }
 
 static void handle_browser_key(const kb_event_t *ev)
@@ -13336,6 +14168,11 @@ static void handle_browser_key(const kb_event_t *ev)
     if ((ch == 'm' || ch == 'c') && alt && !ctrl) {
         /* Alt+M / Alt+C: move / copy the selected file to a project. */
         show_xfer_picker(ch == 'c');
+        return;
+    }
+    if (ch == 'b' && !alt && !ctrl) {
+        /* B: the book browser, every folder of the card. */
+        open_books_picker();
         return;
     }
     if (ev->keycode == KB_KEY_BACKSPACE ||
@@ -13783,7 +14620,7 @@ static void apply_pending_sleep_request(void)
     /* Only the plain menu list is closed; a picker shown inside the
      * menu counts as an open dialog. */
     bool menu_picker = s_wifi_scan_picker_open || s_fmt_step != FMT_STEP_NONE ||
-                       s_rootdocs_open;
+                       s_rootdocs_open || s_books_open || s_toc_open;
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
     menu_picker = menu_picker || s_usbmsc_picker_open;
 #endif
@@ -15621,6 +16458,9 @@ static void teardown_screens(void)
     s_rootdocs_open = false;
     s_rootdocs_from_popup = false;
     rootdocs_free();
+    s_books_open = false;
+    s_toc_open = false;
+    books_free();
     s_exit_panel = s_exit_hdr_lbl = NULL;
     s_exit_opt_lbl[0] = s_exit_opt_lbl[1] = s_exit_opt_lbl[2] = NULL;
     s_newfmt_panel = NULL;
@@ -15740,7 +16580,7 @@ extern "C" bool editor_ui_can_relayout(void)
 {
     if (!s_scr) return false;   /* before editor_ui_init() */
     if (s_restart_confirm_open || s_fmt_step != FMT_STEP_NONE || s_rootdocs_open ||
-        s_factory_reset_confirm || s_theme_picker_open ||
+        s_books_open || s_toc_open || s_factory_reset_confirm || s_theme_picker_open ||
         s_layouts_picker_open || s_save_open || s_xfer_open ||
         s_setup_busy || s_wifi_scan_picker_open ||
         s_wifi_scan_in_progress || s_wifi_pw_open || s_dbx_open ||
@@ -15795,6 +16635,8 @@ extern "C" void editor_ui_init(void)
 #else
     lowres_init();
 #endif
+    /* Books: characters the fonts cannot draw become ASCII look-alikes. */
+    epub_set_glyph_check(book_font_has_glyph);
 #ifdef DRAFTLING_HAS_IME
     ime_init(&s_ime_host, ime_builtin_ja_dict(), ime_builtin_zh_dict());
     ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));
