@@ -36,6 +36,8 @@ static void reject(const std::string &md, const char *needle)
     }
 }
 
+#define EM "\xE2\x80\x94"
+
 /* A display that draws only ASCII. */
 static bool ascii_only(uint32_t cp) { return cp < 0x80; }
 
@@ -109,16 +111,18 @@ int main(void)
     assert(md("<p><b><i>both</i></b></p>") == "***both***\n");
     /* Punctuation the fonts lack becomes the look-alike they have:
      * horizontal bar (as in The Great Gatsby) -> em dash, ... */
-    assert(md("<p>nose\xE2\x80\x95\"</p>") == "nose\xE2\x80\x94\"\n");
-    assert(md("<p>a&#x2015;b&#8210;c&#8208;d</p>") == "a\xE2\x80\x94" "b\xE2\x80\x93" "c-d\n");
-    assert(md("<p>x\xE2\xB8\xBA</p>") == "x\xE2\x80\x94\xE2\x80\x94\n");
+    assert(md("<p>nose\xE2\x80\x95\"</p>") == "nose" EM EM "\"\n");
+    assert(md("<p>a&mdash;b</p>") == "a" EM EM "b\n");          /* em dash: two cells */
+    assert(md("<p>a&#x2015;b&#8210;c&#8208;d</p>") == "a" EM EM "b\xE2\x80\x93" "c-d\n");
+    assert(md("<p>x\xE2\xB8\xBA</p>") == "x" EM EM EM EM "\n");
 
     /* Fonts without the dashes, quotes and ellipsis (as in the Indic
      * pack): ASCII look-alikes, escaped like typed text. */
     epub_set_glyph_check(ascii_only);
     assert(md("<p>nose\xE2\x80\x95\xE2\x80\x9Cyes\xE2\x80\x9D\xE2\x80\xA6</p>") == "nose--\"yes\"...\n");
     assert(md("<p>x\xE2\xB8\xBA</p>") == "x----\n");
-    assert(md("<p>\xE2\x80\x94 dialogue</p>") == "\\-- dialogue\n");
+    assert(md("<p>a&mdash;b</p>") == "a--b\n");
+    assert(md("<p>\xE2\x80\x94 dialogue</p>") == "-- dialogue\n");   /* "-- " is no list item */
     assert(md("<p>a\xC2\xA0" "b \xE2\x98\x83</p>") == "a b \xE2\x98\x83\n");   /* no look-alike: kept */
     epub_set_glyph_check(NULL);
     assert(md("<p><em> </em>x</p>") == "x\n");

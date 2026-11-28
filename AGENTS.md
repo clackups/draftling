@@ -1218,8 +1218,9 @@ The largest component. Contains:
   `rt`, `rp` skipped (an svg becomes `[image]`); entities decoded;
   whitespace collapsed; soft hyphens, zero-width spaces and BOMs
   dropped; punctuation the fonts lack mapped to a look-alike they have
-  (`punct_substitute()`: U+2015 horizontal bar -> em dash, as in The
-  Great Gatsby; figure dash -> en dash; U+2010 -> `-`; reversed quotes;
+  (`punct_substitute()`: the em dash, and U+2015 horizontal bar as in
+  The Great Gatsby, -> two em dashes, since one fills a single cell of
+  the monospace fonts and reads like a hyphen; figure dash -> en dash; U+2010 -> `-`; reversed quotes;
   two- / three-em dashes) -- extend it when a book shows a missing-glyph
   box; and a character the build's fonts cannot draw at all becomes an
   ASCII look-alike (`ascii_fallback()`: dashes, quotes, ellipsis,

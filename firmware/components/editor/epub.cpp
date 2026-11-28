@@ -716,7 +716,9 @@ struct md_writer {
 
     /* One character of text (UTF-8 sequence in s[0, n)); next is the
      * following input byte, for the escaping decisions. */
-    void text_char(const char *s, size_t n, char next)
+    /* subst: apply punct_substitute(); off for the characters of a
+     * substitution, which are final (an em dash is not doubled again). */
+    void text_char(const char *s, size_t n, char next, bool subst = true)
     {
         unsigned char c = (unsigned char)s[0];
         if (!in_pre && (c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
@@ -733,11 +735,11 @@ struct md_writer {
             uint32_t cp = utf8_cp(s, n);
             /* A look-alike the fonts have: each of its characters goes
              * through here again (it may need the fallback below). */
-            if (const char *sub = punct_substitute(cp)) {
+            if (const char *sub = subst ? punct_substitute(cp) : NULL) {
                 for (const char *q = sub; *q;) {
                     unsigned char b = (unsigned char)*q;
                     size_t k = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : 4;
-                    text_char(q, k, q[k] ? q[k] : next);
+                    text_char(q, k, q[k] ? q[k] : next, false);
                     q += k;
                 }
                 return;
@@ -807,12 +809,16 @@ const char *punct_substitute(uint32_t cp)
     switch (cp) {
     case 0x2010: return "-";                     /* hyphen */
     case 0x2012: return "\xE2\x80\x93";         /* figure dash -> en dash */
-    case 0x2015: return "\xE2\x80\x94";         /* horizontal bar -> em dash */
+    /* The em dash fills one cell of the monospace fonts and reads like
+     * a hyphen; two make one long dash. */
+    case 0x2014:
+    case 0x2015: return "\xE2\x80\x94\xE2\x80\x94";   /* horizontal bar too */
     case 0x201B: return "\xE2\x80\x98";         /* reversed single quote */
     case 0x201F: return "\xE2\x80\x9C";         /* reversed double quote */
     case 0x2043: return "-";                     /* hyphen bullet */
-    case 0x2E3A: return "\xE2\x80\x94\xE2\x80\x94";               /* two-em dash */
-    case 0x2E3B: return "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94";  /* three-em dash */
+    case 0x2E3A: return "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94";  /* two-em */
+    case 0x2E3B: return "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94"
+                        "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94";               /* three-em */
     default:     return NULL;
     }
 }
@@ -827,7 +833,7 @@ const char *ascii_fallback(uint32_t cp)
     case 0x202F:                                  return " ";
     case 0x2010: case 0x2011: case 0x2012: case 0x2013:
     case 0x2212: case 0x2043:                     return "-";
-    case 0x2014: case 0x2015:                     return "--";
+    case 0x2014: case 0x2015:                     return "-";   /* doubled already */
     case 0x2018: case 0x2019: case 0x201A: case 0x201B:
     case 0x2032: case 0x2039: case 0x203A:        return "'";
     case 0x201C: case 0x201D: case 0x201E: case 0x201F:
