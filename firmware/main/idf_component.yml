@@ -1,7 +1,10 @@
 dependencies:
   idf:
     version: '>=6.1.0'
-  lvgl/lvgl: "^9.2"
+  ## Exact, like every dependency (BUILDING.md): 9.6 or later is needed
+  ## anyway -- lv_wrap_spaces.c and lv_rtl_line_width.c in the display
+  ## component use lv_text_get_line_width(), new in 9.6.
+  lvgl/lvgl: "9.6.0~1"
 
   ## Wi-Fi / Bluetooth on the ESP32-P4 are routed through the
   ## on-board ESP32-C6 co-processor via ESP-Hosted over SDIO (see
@@ -17,6 +20,6 @@ dependencies:
   ## esp_hosted_bt_host_stack_setup()); see the 3.0.0 section of
   ## esp-hosted-mcu's docs/migration.md.
   espressif/esp_hosted:
-    version: "~3.1.0"
+    version: "3.1.0"
     rules:
       - if: "target == esp32p4"

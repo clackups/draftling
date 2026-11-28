@@ -28,6 +28,9 @@
  */
 
 #include "lvgl.h"
+#if LVGL_VERSION_MAJOR != 9 || LVGL_VERSION_MINOR < 6
+#error "Draftling needs LVGL 9.6 or later (lv_text_get_line_width()). This build has an older one: delete firmware/dependencies.lock and firmware/managed_components/, then build again."
+#endif
 #include "src/misc/lv_text_private.h"
 #include "src/misc/lv_bidi_private.h"
 

@@ -18,6 +18,15 @@ saves flash space.
 Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/)
 v6.1 or later.
 
+The libraries the firmware downloads (LVGL, epdiy, TinyUSB, the USB
+host drivers, the M5Stack Tab5 BSP and everything it uses) have exact
+versions in the `idf_component.yml` files, so every build uses the
+same ones. `dependencies.lock` and `managed_components/` are generated
+and not in git. A build directory from before the versions were pinned
+may still hold other versions: if a build fails in LVGL or another
+downloaded library, delete `firmware/dependencies.lock` and
+`firmware/managed_components/` and build again.
+
 All firmware sources and build files live under [`firmware/`](firmware),
 which ships a [`CMakePresets.json`](firmware/CMakePresets.json) with one
 configuration preset per supported board. Each preset sets the correct

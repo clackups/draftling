@@ -9,6 +9,11 @@ dependencies:
   idf:
     version: ">=6.1.0"
   espressif/usb_host_hid:
-    version: "^1.0.1"
+    version: "1.2.1"
+    rules:
+      - if: "$CONFIG{DRAFTLING_USB_HOST_DEP} == 1"
+  ## Its own dependency, pinned too.
+  espressif/usb:
+    version: "1.6.1"
     rules:
       - if: "$CONFIG{DRAFTLING_USB_HOST_DEP} == 1"

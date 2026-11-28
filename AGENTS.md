@@ -3973,6 +3973,24 @@ so there is no committed `cjk/all/`.
 Requires ESP-IDF v6.1 or later (the top-level `CMakeLists.txt` stops
 with a `FATAL_ERROR` on older versions).
 
+Every managed component has an exact version in the `idf_component.yml`
+files (no `^` / `~` ranges), including the ones only pulled in by
+another component (TinyUSB under esp_tinyusb, `espressif/usb` under
+usb_host_hid, the Tab5 BSP's dependencies, listed in
+`components/display/idf_component.yml` under the same
+`target == esp32p4` rule), and epdiy by commit. `dependencies.lock`
+stays out of git: the component manager rewrites it for each target
+and board, and with exact manifests it resolves to the same versions
+anyway. A range once let a builder keep an older LVGL than the code
+needs (`lv_text_get_line_width()` is new in 9.6; `lv_wrap_spaces.c`
+and `lv_rtl_line_width.c` now `#error` on an older LVGL). To update a
+library: change its pin (and the pins of what it pulls in), delete
+`dependencies.lock` and `managed_components/`, reconfigure one board of
+each dependency set (ESP32-S3 with and without USB host, P4, C5, C61),
+check the resolved versions in `dependencies.lock` against the pins,
+and build. Keep the Linux / web / demo LVGL pin (`linux/Makefile`, the
+Flatpak manifest) on the same release.
+
 PSRAM is required on every supported board. The editor gap buffer
 (sized dynamically at startup from the PSRAM that is free when
 `editor_init()` runs -- typically a few hundred KB up to a few MB
