@@ -645,6 +645,9 @@ const char TRUNC_NOTE[] = "\n\n[The rest of this chapter does not fit in memory.
 
 struct style_ent { const char *mark; bool emitted; };
 
+const char *punct_substitute(uint32_t cp);
+uint32_t utf8_cp(const char *s, size_t n);
+
 struct md_writer {
     char  *dst;
     size_t cap, len = 0;
@@ -717,6 +720,13 @@ struct md_writer {
             (unsigned char)s[2] == 0x8B) return;                             /* zero-width space */
         if (n == 3 && c == 0xEF && (unsigned char)s[1] == 0xBB &&
             (unsigned char)s[2] == 0xBF) return;                             /* BOM */
+        if (n > 1) {
+            if (const char *sub = punct_substitute(utf8_cp(s, n))) {
+                s = sub;
+                n = strlen(sub);
+                c = (unsigned char)s[0];
+            }
+        }
         if (in_pre) {
             if (c == '\r') return;
             raw(s, n);
@@ -764,6 +774,35 @@ struct md_writer {
         if (s.mark && s.emitted && !code) raw(s.mark);
     }
 };
+
+/* Punctuation books use that the firmware's fonts do not have, mapped
+ * to the look-alike they do have (the Latin Extended-A / Latin
+ * extension subsets carry the en and em dashes and curly quotes).
+ * Returns the replacement UTF-8 text, or NULL to keep cp. */
+const char *punct_substitute(uint32_t cp)
+{
+    switch (cp) {
+    case 0x2010: return "-";                     /* hyphen */
+    case 0x2012: return "\xE2\x80\x93";         /* figure dash -> en dash */
+    case 0x2015: return "\xE2\x80\x94";         /* horizontal bar -> em dash */
+    case 0x201B: return "\xE2\x80\x98";         /* reversed single quote */
+    case 0x201F: return "\xE2\x80\x9C";         /* reversed double quote */
+    case 0x2043: return "-";                     /* hyphen bullet */
+    case 0x2E3A: return "\xE2\x80\x94\xE2\x80\x94";               /* two-em dash */
+    case 0x2E3B: return "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94";  /* three-em dash */
+    default:     return NULL;
+    }
+}
+
+uint32_t utf8_cp(const char *s, size_t n)
+{
+    const unsigned char *u = (const unsigned char *)s;
+    if (n == 2) return (uint32_t)(u[0] & 0x1F) << 6 | (u[1] & 0x3F);
+    if (n == 3) return (uint32_t)(u[0] & 0x0F) << 12 | (uint32_t)(u[1] & 0x3F) << 6 | (u[2] & 0x3F);
+    if (n == 4) return (uint32_t)(u[0] & 0x07) << 18 | (uint32_t)(u[1] & 0x3F) << 12 |
+                       (uint32_t)(u[2] & 0x3F) << 6 | (u[3] & 0x3F);
+    return u[0];
+}
 
 bool is_block(const xtag &t)
 {

@@ -1217,7 +1217,11 @@ The largest component. Contains:
   cells joined by ` | `; `head`, `script`, `style`, `svg`, `math`,
   `rt`, `rp` skipped (an svg becomes `[image]`); entities decoded;
   whitespace collapsed; soft hyphens, zero-width spaces and BOMs
-  dropped. Emphasis is closed before a line break and reopened after
+  dropped; punctuation the fonts lack mapped to a look-alike they have
+  (`punct_substitute()`: U+2015 horizontal bar -> em dash, as in The
+  Great Gatsby; figure dash -> en dash; U+2010 -> `-`; reversed quotes;
+  two- / three-em dashes) -- extend it when a book shows a missing-glyph
+  box. Emphasis is closed before a line break and reopened after
   it, and waits for the first non-space character, so every span
   stays on one line and hugs its text. The rendered Markdown shows
   backslash escapes as typed, so only what would otherwise become

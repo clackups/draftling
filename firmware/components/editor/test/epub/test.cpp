@@ -104,6 +104,11 @@ int main(void)
     assert(md("<p><i>x<br/>y</i></p>") == "*x*\n*y*\n");
     assert(md("<p>&unknown; &#x263A; &#9731;</p>") == "&unknown; \xE2\x98\xBA \xE2\x98\x83\n");
     assert(md("<p><b><i>both</i></b></p>") == "***both***\n");
+    /* Punctuation the fonts lack becomes the look-alike they have:
+     * horizontal bar (as in The Great Gatsby) -> em dash, ... */
+    assert(md("<p>nose\xE2\x80\x95\"</p>") == "nose\xE2\x80\x94\"\n");
+    assert(md("<p>a&#x2015;b&#8210;c&#8208;d</p>") == "a\xE2\x80\x94" "b\xE2\x80\x93" "c-d\n");
+    assert(md("<p>x\xE2\xB8\xBA</p>") == "x\xE2\x80\x94\xE2\x80\x94\n");
     assert(md("<p><em> </em>x</p>") == "x\n");
     assert(md("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>") ==
            "a | b\nc\n");
