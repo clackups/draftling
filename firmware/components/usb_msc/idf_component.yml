@@ -17,6 +17,11 @@
 ## where CONFIG_DRAFTLING_HAS_USB_MSC is unset.
 dependencies:
   espressif/esp_tinyusb:
-    version: "~2.3.0"
+    version: "2.3.0"
+    rules:
+      - if: "target == esp32s3"
+  ## Its own dependency, pinned too.
+  espressif/tinyusb:
+    version: "0.21.0~6"
     rules:
       - if: "target == esp32s3"

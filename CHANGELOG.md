@@ -15,6 +15,26 @@ in the git log.
   internal flash (8 MB). Sync via browser works on the lower USB-C
   port. Only the current ("type 2") display module is supported. See
   HARDWARE.md.
+- **EPUB reader**: books in the EPUB format can be read from any folder
+  of the card. Books in the root folder are listed after the projects
+  and books in a project next to its documents; B in the file browser
+  or F1 -> "Open a book..." browses every folder. Chapters are shown
+  with headings, bold, italic, lists and quotes in the firmware's
+  fonts, without their Markdown marks and without a cursor; PgDn /
+  Space turn the pages and continue into the next chapter, N / P
+  change chapter, C lists the contents. The top bar shows the book's
+  title, the chapter and the progress through it, the bottom bar the
+  chapter's name. The reading position is kept, and a book being read
+  when the device went to sleep opens again on waking. Images are not
+  shown yet. See README.md.
+- **Keep some files outside projects**: in the "Files outside
+  projects" dialog, I (or "Choose files..." on a touchscreen) lists the
+  documents in the root folder; Enter marks one to stay there, and the
+  dialog stops asking about it. The choice is saved on the card and can
+  be changed in F1 -> System & Storage -> "Files outside projects...".
+  `My Clippings.txt`, which e-book reader firmware (Crosspoint,
+  Crossink) keeps in the root of a shared card, is always left where it
+  is. Based on a contribution by languidlost (PR #115).
 
 - **Documents in the internal flash, for boards without a MicroSD
   slot**: Draftling can now keep the documents, projects and Git

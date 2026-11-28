@@ -96,6 +96,10 @@ load the firmware quickly without having to compile it.
   its own documents and its own Git repository. See
   [Projects](#projects) below.
 
+- **EPUB reader**: `.epub` books can be read from any folder of the
+  card, the root included, with the fonts of the firmware. See
+  [Reading books](#reading-books-epub) below.
+
 - **File browser** to open, create, rename, move and copy `.md`,
   `.fountain` and `.txt` files in a project (entries sorted
   alphabetically)
@@ -287,6 +291,13 @@ editor.
   name is taken gets a `-2` (`-3`, ...) suffix. If you are not ready to move them,
   Esc powers the device off (deep sleep); it asks again the next time
   it starts. Esc in the name prompt goes back to the dialog.
+  **I** (or "Choose files..." on a touchscreen) lists the files: Enter
+  switches a file between "move" and "keep", so it stays in the root
+  and the dialog no longer asks about it. The choice is saved on the
+  card (`.projects.ignore`) and can be changed later in F1 -> System &
+  Storage -> "Files outside projects...". `My Clippings.txt`, which
+  e-book reader firmware sharing the card keeps in the root, is always
+  left alone.
 - **No SD card**: the device asks you to insert one and press Enter to
   restart. The dialog cannot be closed otherwise.
 
@@ -304,6 +315,66 @@ file browser. In split-screen mode the two panes can show files from
 different projects (in the pane's file selector, Esc goes up to the
 list of projects).
 
+
+## Reading books (EPUB)
+
+Books in the EPUB format can be read on the device. Copy the `.epub`
+files to the card in any folder, with "SD card via USB", "Sync via
+browser" or a card reader.
+
+- Books in the root folder are listed after the projects, and books
+  in a project folder next to its documents: Enter opens one.
+- **B** in the file browser, or F1 -> "Open a book...", opens the book
+  browser, which shows every folder of the card -- also folders that
+  are not projects, and folders inside folders -- with the books in
+  them. Enter opens a folder or a book, Backspace goes up a folder,
+  Esc goes back to the file browser (or the menu). It is not offered
+  while the document in the editor has unsaved changes, since the
+  book takes its place.
+
+While reading, the top bar shows the book's title, the chapter (N of
+M) and how far into it the page is; the bottom bar the chapter's name
+and the keys. There is no cursor: the keys turn pages and scroll.
+Headings, bold, italic, lists and quotes are shown formatted, without
+their Markdown marks.
+
+| Key | Action |
+|-----|--------|
+| PgDn / Space / Right / Ctrl+Down | Next page; on the last page of a chapter, the next chapter |
+| PgUp / Shift+Space / Left / Ctrl+Up | Previous page; on the first page of a chapter, the last page of the previous one |
+| Down / Up | Scroll one line of text |
+| Home / End | Start / last page of the chapter |
+| N / Ctrl+PgDn | Next chapter |
+| P / Ctrl+PgUp | Previous chapter |
+| C | Contents: the chapters, named as in the book's table of contents (Up / Down, PgUp / PgDn by ten, Enter go there, Esc back) |
+| Ctrl+F | Find in the chapter (Enter: next match) |
+| Alt+I | Book information: title, folder, size, chapters |
+| Ctrl+O | Open another file or book |
+| Esc | Close the book |
+
+On a touchscreen a swipe scrolls within the chapter; in the contents
+and the book browser a tap selects a row and a second tap opens it.
+F10 lists all of this.
+
+The book is read only: typing, pasting and saving do nothing. Closing
+it, switching chapters and going to sleep keep the reading position (the
+top line of the page)
+(in a hidden `.<name>.epub.meta` file next to the book), and the book
+opens there next time.
+
+Each chapter is shown with the formatting of the Markdown documents:
+headings, bold and italic, lists, quotes, separators and code. The
+book's own fonts, styles and layout are not used, and images are
+shown as `[image]` (with their description, if the book gives one).
+Dashes, curly quotes, the ellipsis and similar punctuation the
+firmware's fonts cannot show are replaced by plain ASCII (`--`, `"`,
+`...`); text in a script the firmware's language pack does not include
+is not shown; see [Keyboard Layouts](#keyboard-layouts). A chapter
+larger than the memory set aside for documents is cut short. Books
+protected with DRM cannot be opened. Books are never synchronized
+with Git. In the file browser, F2 renames a book, Del deletes it after
+a confirmation (no Git check: a book is not in Git), and inside a
+project Alt+M / Alt+C move and copy it to another project.
 
 ## Writing screenplays (Fountain)
 
@@ -373,6 +444,10 @@ An automatic (timeout) sleep always saves any unsaved changes first. A
 sleep you trigger yourself asks what to do when the open document has
 unsaved changes -- **Save and sleep**, **Sleep without saving** (the
 edits are dropped), or **Cancel**.
+
+After waking, Draftling starts in the file browser, in the project
+you worked in last. When a book was being read at the time it went to
+sleep, the book opens again instead, on the page it was left at.
 
 
 ## Pairing a New Keyboard

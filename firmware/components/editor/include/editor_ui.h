@@ -20,6 +20,11 @@ void editor_ui_set_status(const char *msg);
  * task; the request is handled by the UI task. */
 void editor_ui_request_sleep(void);
 
+/* Before deep sleep: remember whether a book is being read (the focused
+ * pane shows it), so that the next start opens it again where it was
+ * left, instead of stopping at the file browser. */
+void editor_ui_save_session(void);
+
 /* Display a persistent (non-auto-clearing) status message. Used for
  * fatal boot-time errors where the firmware halts and the message
  * must remain on screen until the user resets the device. */
