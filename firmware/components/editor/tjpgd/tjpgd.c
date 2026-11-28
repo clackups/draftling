@@ -890,6 +890,42 @@ JRESULT jd_mcu_output(
         }
     }
 
+    /* Descale the MCU rectangular if needed */
+    /* Draftling: restored from TJpgDec R0.03 (LVGL's copy dropped it, so
+     * a descaled picture came out as full-size MCUs cut into the scaled
+     * rectangles). */
+    if(JD_USE_SCALE && jd->scale && jd->scale != 3) {
+        unsigned int dx, dy, r, g, b, s, w, a;
+        uint8_t * op;
+
+        /* Get averaged RGB value of each square corresponds to a pixel */
+        s = jd->scale * 2;  /* Number of shifts for averaging */
+        w = 1 << jd->scale; /* Width of square */
+        a = (mx - w) * (JD_FORMAT != 2 ? 3 : 1);    /* Bytes to skip for next line in the square */
+        op = (uint8_t *)jd->workbuf;
+        for(iy = 0; iy < my; iy += w) {
+            for(ix = 0; ix < mx; ix += w) {
+                pix = (uint8_t *)jd->workbuf + (iy * mx + ix) * (JD_FORMAT != 2 ? 3 : 1);
+                r = g = b = 0;
+                for(dy = 0; dy < w; dy++) {   /* Accumulate RGB value in the square */
+                    for(dx = 0; dx < w; dx++) {
+                        r += *pix++;    /* Accumulate R or Y (monochrome output) */
+                        if(JD_FORMAT != 2) {    /* RGB output? */
+                            g += *pix++;    /* Accumulate G */
+                            b += *pix++;    /* Accumulate B */
+                        }
+                    }
+                    pix += a;
+                }   /* Put the averaged pixel value */
+                *op++ = (uint8_t)(r >> s);  /* Put R or Y (monochrome output) */
+                if(JD_FORMAT != 2) {    /* RGB output? */
+                    *op++ = (uint8_t)(g >> s);  /* Put G */
+                    *op++ = (uint8_t)(b >> s);  /* Put B */
+                }
+            }
+        }
+    }
+
     /* Squeeze up pixel table if a part of MCU is to be truncated */
     mx >>= jd->scale;
     if(rx < mx) {   /* Is the MCU spans right edge? */

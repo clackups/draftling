@@ -10,8 +10,9 @@ extern "C" {
 
 /* Draftling: TJpgDec R0.03 as in LVGL 9.6 (src/libs/tjpgd), compiled by
  * components/editor/book_jpeg.c for the pictures of EPUB books, with
- * descaling on (tjpgdcnf.h; LVGL's copy has no 1/8 output code, so up
- * to 1/4 only) and its entry points renamed: several ESP32
+ * descaling on (tjpgdcnf.h; LVGL's copy had dropped the descaling of
+ * the MCU, restored in tjpgd.c, and the 1/8 output code, so up to 1/4
+ * only) and its entry points renamed: several ESP32
  * ROMs carry an older TJpgDec whose linker scripts assign jd_prepare /
  * jd_decomp outright, and calls of those names landed in the ROM (its
  * JDEC is laid out differently; it crashed on the ESP32-C61). */
