@@ -561,6 +561,13 @@ config DRAFTLING_HAS_LATIN_EXT_A
     bool
     default y if KB_LAYOUT_ENABLE_PL || KB_LAYOUT_ENABLE_CZ || KB_LAYOUT_ENABLE_SK || KB_LAYOUT_ENABLE_HU || KB_LAYOUT_ENABLE_RO || KB_LAYOUT_ENABLE_HR || KB_LAYOUT_ENABLE_TR || KB_LAYOUT_ENABLE_CRH || KB_LAYOUT_ENABLE_CRH_B
 
+# Cyrillic font subset (components/fonts/*_cyrillic_NN.c): the Cyrillic
+# block plus the Hryvnia sign, shared by the Ukrainian and the Russian
+# layout.
+config DRAFTLING_HAS_CYRILLIC
+    bool
+    default y if KB_LAYOUT_ENABLE_UA || KB_LAYOUT_ENABLE_RU
+
 config DRAFTLING_HAS_CJK
     bool
     default y if KB_LAYOUT_ENABLE_KO || KB_LAYOUT_ENABLE_JA || KB_LAYOUT_ENABLE_ZH

@@ -84,17 +84,7 @@ else
 SET   := lowres
 SLOTS := 11 14 16 18 22 26 30 34
 endif
-# Cyrillic font subset: the Ukrainian and the Russian layout each turn
-# it on in its own block.
-CYRILLIC :=
-ifdef CONFIG_KB_LAYOUT_ENABLE_UA
-CYRILLIC := cyrillic
-endif
-ifdef CONFIG_KB_LAYOUT_ENABLE_RU
-CYRILLIC := cyrillic
-endif
-
-SUBSETS := $(CYRILLIC) \
+SUBSETS := $(if $(CONFIG_DRAFTLING_HAS_CYRILLIC),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \
 	$(if $(CONFIG_DRAFTLING_HAS_LATIN_EXT_A),latina)

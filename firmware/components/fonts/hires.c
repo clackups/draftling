@@ -22,7 +22,7 @@
  *        --> CJK runtime font (cjk_font.c)                  [Korean / Japanese / Chinese]
  *        --> Tamil runtime font (tamil_font.c)              [Tamil]
  *        --> Indic runtime font (indic_font.c)              [Devanagari / Bengali / Telugu]
- *        --> hires_cyrillic_NN                                [Ukrainian]
+ *        --> hires_cyrillic_NN                          [Ukrainian / Russian]
  *
  * Subsets that are not compiled in are skipped; the Cyrillic subset is
  * generated without a fallback, so it always ends the chain. The
@@ -58,15 +58,6 @@
 
 #if defined(CONFIG_KB_LAYOUT_ENABLE_VI) || defined(CONFIG_DRAFTLING_HAS_CJK)
 #define HAS_LATINX 1
-#endif
-
-/* Cyrillic subset: the Ukrainian and the Russian layout share it, and
- * each one turns it on in its own block. */
-#ifdef CONFIG_KB_LAYOUT_ENABLE_UA
-#define HAS_CYRILLIC 1
-#endif
-#ifdef CONFIG_KB_LAYOUT_ENABLE_RU
-#define HAS_CYRILLIC 1
 #endif
 
 /* Always-false glyph descriptor -- forces LVGL to walk to .fallback. */
@@ -149,7 +140,7 @@ ROUTER(hires_22_la_next, 41, 8);
 ROUTER(hires_26_la_next, 50, 10);
 ROUTER(hires_30_la_next, 58, 12);
 
-#ifdef HAS_CYRILLIC
+#ifdef CONFIG_DRAFTLING_HAS_CYRILLIC
 extern const lv_font_t hires_cyrillic_9;
 extern const lv_font_t hires_cyrillic_11;
 extern const lv_font_t hires_cyrillic_14;
@@ -239,7 +230,7 @@ typedef struct {
 #else
 #define LX(n) NULL
 #endif
-#ifdef HAS_CYRILLIC
+#ifdef CONFIG_DRAFTLING_HAS_CYRILLIC
 #define CY(n) &hires_cyrillic_##n
 #else
 #define CY(n) NULL

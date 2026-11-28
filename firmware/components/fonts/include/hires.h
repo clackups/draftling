@@ -54,8 +54,9 @@
  * layout is enabled in Kconfig:
  *
  *   hires_cyrillic_NN -- Cyrillic block (0x0400-0x04FF) + the Hryvnia
- *                       sign (0x20B4), gated on CONFIG_KB_LAYOUT_ENABLE_UA
- *                       or CONFIG_KB_LAYOUT_ENABLE_RU.
+ *                       sign (0x20B4), gated on
+ *                       CONFIG_DRAFTLING_HAS_CYRILLIC (the Ukrainian
+ *                       or the Russian layout).
  *   hires_hebrew_NN   -- Hebrew block (0x0590-0x05FF), rendered from the
  *                       Greybeard TTFs pixel-doubled to match the Hack
  *                       row height, gated on CONFIG_KB_LAYOUT_ENABLE_HE.
@@ -97,15 +98,9 @@ extern lv_font_t hires_26_tall;
 extern lv_font_t hires_30_tall;
 #endif
 
-/* Cyrillic subset: the Ukrainian and the Russian layout each enable it
- * in its own block. */
-#ifdef CONFIG_KB_LAYOUT_ENABLE_UA
-#define HIRES_HAS_CYRILLIC 1
-#endif
-#ifdef CONFIG_KB_LAYOUT_ENABLE_RU
-#define HIRES_HAS_CYRILLIC 1
-#endif
-#ifdef HIRES_HAS_CYRILLIC
+/* Cyrillic subset: enabled by the Ukrainian or the Russian layout
+ * (DRAFTLING_HAS_CYRILLIC). */
+#ifdef CONFIG_DRAFTLING_HAS_CYRILLIC
 extern const lv_font_t hires_cyrillic_9;
 extern const lv_font_t hires_cyrillic_11;
 extern const lv_font_t hires_cyrillic_14;
@@ -115,7 +110,6 @@ extern const lv_font_t hires_cyrillic_22;
 extern const lv_font_t hires_cyrillic_26;
 extern const lv_font_t hires_cyrillic_30;
 #endif
-#undef HIRES_HAS_CYRILLIC
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_HE
 extern const lv_font_t hires_hebrew_9;

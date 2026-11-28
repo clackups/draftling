@@ -2541,7 +2541,7 @@ for builds that do not need a given script.
 
 | File pattern | Range | Gated on |
 |--------------|-------|----------|
-| `lowres_cyrillic_NN.c` | U+0400 - U+04FF (Cyrillic) + U+20B4 (Hryvnia) | `CONFIG_KB_LAYOUT_ENABLE_UA` or `_RU` |
+| `lowres_cyrillic_NN.c` | U+0400 - U+04FF (Cyrillic) + U+20B4 (Hryvnia) | `CONFIG_DRAFTLING_HAS_CYRILLIC` (UA or RU) |
 | `lowres_hebrew_NN.c`   | U+0590 - U+05FF (Hebrew block) | `CONFIG_KB_LAYOUT_ENABLE_HE` |
 | `lowres_latinx_NN.c`   | Vietnamese letters, dong sign, curly quotes, dashes (see "Language packs") | `CONFIG_KB_LAYOUT_ENABLE_VI` or `CONFIG_DRAFTLING_HAS_CJK` |
 | `lowres_latina_NN.c`   | Latin Extended-A U+0100-U+017F, Romanian U+0218-U+021B, spacing accents U+02C7 / U+02D8-U+02DB / U+02DD, dashes U+2013-U+2014, quotes U+2019 / U+201D-U+201E | `CONFIG_DRAFTLING_HAS_LATIN_EXT_A` |
@@ -2668,7 +2668,7 @@ layout options:
 | File pattern | Range | Source | Gated on |
 |--------------|-------|--------|----------|
 | `hires_NN.c` | Latin, Latin-1, U+20AC, U+2116, U+2026 | Hack-Regular.ttf | `DRAFTLING_DISPLAY_HIDPI` |
-| `hires_cyrillic_NN.c` | U+0400-U+04FF + U+20B4 | Hack-Regular.ttf | `KB_LAYOUT_ENABLE_UA` or `_RU` |
+| `hires_cyrillic_NN.c` | U+0400-U+04FF + U+20B4 | Hack-Regular.ttf | `DRAFTLING_HAS_CYRILLIC` (UA or RU) |
 | `hires_hebrew_NN.c` | U+0590-U+05FF | Greybeard TTFs, pixel-doubled | `KB_LAYOUT_ENABLE_HE` |
 | `hires_latina_NN.c` | same as `lowres_latina_NN.c` | Hack-Regular.ttf | `DRAFTLING_HAS_LATIN_EXT_A` |
 
@@ -3590,6 +3590,8 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
 
 Derived: `DRAFTLING_HAS_LATIN_EXT_A` (PL, CZ, SK, HU, RO, HR, TR,
 CRH or CRH-B enabled) compiles the Latin Extended-A font subset;
+`DRAFTLING_HAS_CYRILLIC` (UA or RU enabled) compiles the Cyrillic
+font subset (the two layouts share it);
 `DRAFTLING_HAS_CJK` (KO, JA or ZH enabled) compiles the CJK
 fonts; `DRAFTLING_CJK_FONT_SET` (`ja` / `zh` / `ko`, the first enabled
 of JA, ZH, KO) picks the font set under `components/fonts/cjk/`;
