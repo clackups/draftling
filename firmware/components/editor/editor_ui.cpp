@@ -337,6 +337,7 @@ static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "11 px", "14 px", "16 p
 #define NVS_NS_EDITOR   "editor"
 #define NVS_KEY_FONTSZ  "fontsz"
 #define NVS_KEY_SPLIT   "split"
+#define NVS_KEY_LAST_BOOK "lastbook"   /* book being read at sleep, see editor_ui_save_session() */
 
 /* Current body font size in pixels (default 11) */
 static int s_font_size = 11;
@@ -5479,6 +5480,50 @@ static void check_project_setup(void)
     }
 }
 
+/* Open again, once per start, the book that was being read when the
+ * device went to sleep (editor_ui_save_session()). Not while a start-up
+ * dialog (missing card, files outside projects, first project) is up. */
+static bool s_resume_checked = false;
+
+static void resume_book_once(void)
+{
+    if (s_resume_checked) return;
+    s_resume_checked = true;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) != ESP_OK) return;
+    char path[256];
+    size_t len = sizeof(path);
+    esp_err_t err = nvs_get_str(h, NVS_KEY_LAST_BOOK, path, &len);
+    /* One-shot: the next sleep writes it again if a book is open. */
+    if (err == ESP_OK) {
+        nvs_erase_key(h, NVS_KEY_LAST_BOOK);
+        nvs_commit(h);
+    }
+    nvs_close(h);
+    if (err != ESP_OK) return;
+    if (s_msg_open || s_save_open || s_menu_open || sd_handed_off_msg() ||
+        !sd_card_is_ready() || !editor_path_is_book(path) || !sd_card_file_exists(path))
+        return;
+    ESP_LOGI(TAG, "Reopening the book being read: %s", path);
+    open_path_in_editor(path);
+}
+
+extern "C" void editor_ui_save_session(void)
+{
+    const char *book = NULL;
+    if (s_editor_screen_active && !s_inpane_browser_open &&
+        s_focus >= 0 && s_focus < s_pane_count) {
+        editor_doc_t *d = s_panes[s_focus].doc;
+        if (editor_doc_is_read_only(d)) book = editor_doc_get_path(d);
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) != ESP_OK) return;
+    if (book) nvs_set_str(h, NVS_KEY_LAST_BOOK, book);
+    else nvs_erase_key(h, NVS_KEY_LAST_BOOK);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 extern "C" void editor_ui_show_file_browser(void)
 {
     /* The row to highlight: the file the editor had open, or on the
@@ -5515,6 +5560,7 @@ extern "C" void editor_ui_show_file_browser(void)
         }
         show_inpane_browser();
         check_project_setup();
+        resume_book_once();
         return;
     }
 
@@ -5579,6 +5625,7 @@ extern "C" void editor_ui_show_file_browser(void)
 #endif
     lv_scr_load(s_scr_browser);
     check_project_setup();
+    resume_book_once();
 }
 
 extern "C" void editor_ui_show_editor(void)

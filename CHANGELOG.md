@@ -17,8 +17,9 @@ in the git log.
   Space turn the pages and continue into the next chapter, N / P
   change chapter, C lists the contents. The top bar shows the book's
   title, the chapter and the progress through it, the bottom bar the
-  chapter's name. The reading position is kept. Images are not shown
-  yet. See README.md.
+  chapter's name. The reading position is kept, and a book being read
+  when the device went to sleep opens again on waking. Images are not
+  shown yet. See README.md.
 
 - **Documents in the internal flash, for boards without a MicroSD
   slot**: Draftling can now keep the documents, projects and Git

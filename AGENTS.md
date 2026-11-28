@@ -593,7 +593,13 @@ run from every board's pre-sleep hook) that persists every open document
 before entering deep sleep. A user-initiated sleep that chose "Sleep
 without saving" first calls `editor_discard_all_changes()`, so by the
 time this callback runs there is nothing left to save; an automatic
-(inactivity-timeout) sleep never discards.
+(inactivity-timeout) sleep never discards. It also calls
+`editor_ui_save_session()`, which stores the path of a book the
+focused pane shows (NVS `editor` / `lastbook`, erased otherwise); the
+first `editor_ui_show_file_browser()` after a start reads and erases
+it (`resume_book_once()`, skipped while a start-up dialog is up) and
+reopens the book through `open_path_in_editor()`, at the position in
+its sidecar.
 
 When a board's `sdkconfig.defaults.<board>` sets `CONFIG_PM_ENABLE=y`
 (currently the Freenove FNK0104A/B/S/N), `app_main()` calls

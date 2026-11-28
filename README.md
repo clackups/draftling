@@ -436,6 +436,10 @@ sleep you trigger yourself asks what to do when the open document has
 unsaved changes -- **Save and sleep**, **Sleep without saving** (the
 edits are dropped), or **Cancel**.
 
+After waking, Draftling starts in the file browser, in the project
+you worked in last. When a book was being read at the time it went to
+sleep, the book opens again instead, on the page it was left at.
+
 
 ## Pairing a New Keyboard
 
