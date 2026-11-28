@@ -8,6 +8,10 @@ in the git log.
 
 ### Added
 
+- **Swap the panes**: in split screen, Ctrl+4 swaps the documents of
+  the two panes. Each keeps its place in the text, the pane sizes stay
+  as they are, and the keyboard focus moves with the document.
+
 - **EPUB reader**: books in the EPUB format can be read from any folder
   of the card. Books in the root folder are listed after the projects
   and books in a project next to its documents; B in the file browser

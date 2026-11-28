@@ -9451,6 +9451,7 @@ static void help_common_rows(std::string &out, int cols, int kc)
     help_row(out, cols, kc, "Ctrl+1", "Single pane");
     help_row(out, cols, kc, "Ctrl+2", "Split into two equal panes");
     help_row(out, cols, kc, "Ctrl+3", "Split with a wide first pane; again to make it narrow");
+    help_row(out, cols, kc, "Ctrl+4", "Swap the documents of the two panes (when split)");
     help_row(out, cols, kc, "Ctrl+G", "Git sync of the current project");
 #if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
     help_row(out, cols, kc, "Ctrl+W", "WiFi connect / disconnect");
@@ -12711,6 +12712,64 @@ static void editor_ui_cycle_wide_split(void)
     editor_ui_apply_split_mode(next);
 }
 
+/* Ctrl+4: swap the documents of the two panes of a split -- each with
+ * its own view (cursor, scroll, selection) -- keeping the layout (a
+ * 2/3 pane stays 2/3). The keyboard focus moves with the document it
+ * was on. */
+static void editor_ui_swap_panes(void)
+{
+    if (s_pane_count < 2) {
+        editor_ui_set_status("Ctrl+4 swaps the panes of a split screen (Ctrl+2 / Ctrl+3)");
+        return;
+    }
+    /* The focused pane's live view is in its document: save it first. */
+    pane_bind_focus();
+    pane_capture_view(s_rp);
+    pane_t &a = s_panes[0], &b = s_panes[1];
+    std::swap(a.doc, b.doc);
+    std::swap(a.saved_cursor, b.saved_cursor);
+    std::swap(a.saved_scroll, b.saved_scroll);
+    std::swap(a.saved_sel_anchor, b.saved_sel_anchor);
+    std::swap(a.has_saved_view, b.has_saved_view);
+    std::swap(a.top_px, b.top_px);
+    std::swap(a.top_px_line, b.top_px_line);
+    std::swap(a.top_px_doc, b.top_px_doc);
+    std::swap(a.top_px_free, b.top_px_free);
+    std::swap(a.lead_px, b.lead_px);
+    std::swap(a.lead_line, b.lead_line);
+    std::swap(a.lead_doc, b.lead_doc);
+    /* The format scan caches belong to the document they were made for. */
+    std::swap(a.scan_ck_doc, b.scan_ck_doc);
+    std::swap(a.scan_ck_fmt, b.scan_ck_fmt);
+    std::swap(a.scan_ck_line, b.scan_ck_line);
+    std::swap(a.scan_ck_off, b.scan_ck_off);
+    std::swap(a.scan_ck_in_code, b.scan_ck_in_code);
+    std::swap(a.scan_ck_ftn, b.scan_ck_ftn);
+    std::swap(a.scan_tab, b.scan_tab);
+    std::swap(a.scan_tab_n, b.scan_tab_n);
+    std::swap(a.scan_tab_cap, b.scan_tab_cap);
+    std::swap(a.scan_tab_doc, b.scan_tab_doc);
+    std::swap(a.scan_tab_fmt, b.scan_tab_fmt);
+    /* The labels still show the other document. */
+    for (int p = 0; p < s_pane_count; p++) {
+        s_rp = &s_panes[p];
+        invalidate_render_cache();
+    }
+    /* Bind the new focused pane directly: pane_bind() would capture the
+     * live view into the wrong pane. */
+    s_focus = 1 - s_focus;
+    s_rp = &s_panes[s_focus];
+    if (s_rp->doc) {
+        editor_set_active(s_rp->doc);
+        if (s_rp->has_saved_view) pane_restore_view(s_rp);
+    }
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    epd_full_screen_repaint();
+#endif
+    editor_ui_refresh();
+    editor_ui_set_status("Panes swapped");
+}
+
 /* Ctrl+Tab: move keyboard focus to the other pane (only meaningful
  * while split). */
 static void editor_ui_focus_other_pane(void)
@@ -13383,6 +13442,10 @@ static void handle_editor_key_main(const kb_event_t *ev)
         }
         if (ev->keycode == 0x20) {            /* Ctrl+3: 2/3 <-> 1/3 */
             editor_ui_cycle_wide_split();
+            return;
+        }
+        if (ev->keycode == 0x21) {            /* Ctrl+4: swap the panes */
+            editor_ui_swap_panes();
             return;
         }
         if (ev->keycode == KB_KEY_TAB) {      /* Ctrl+Tab: switch pane */
@@ -14076,6 +14139,10 @@ static void handle_browser_key(const kb_event_t *ev)
             if (s_pane_count > 1) editor_ui_show_editor();
             return;
         }
+        if (ev->keycode == 0x21) {            /* Ctrl+4: swap the panes */
+            editor_ui_swap_panes();       /* single pane here: explains */
+            return;
+        }
 
         if (ck == 'p') {
             /* Ctrl+P: deep sleep. No editor screen to prompt on here;
@@ -14287,11 +14354,12 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
      * from here -- a split editor shows this overlay, not the
      * full-screen browser, on Esc. */
     if (ctrl && (ev->keycode == 0x1E || ev->keycode == 0x1F ||
-                 ev->keycode == 0x20)) {
+                 ev->keycode == 0x20 || ev->keycode == 0x21)) {
         close_inpane_browser();
         if      (ev->keycode == 0x1E) editor_ui_apply_split_mode(SPLIT_NONE);
         else if (ev->keycode == 0x1F) editor_ui_apply_split_mode(SPLIT_HALF);
-        else                          editor_ui_cycle_wide_split();
+        else if (ev->keycode == 0x20) editor_ui_cycle_wide_split();
+        else                          editor_ui_swap_panes();
         return;
     }
 

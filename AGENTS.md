@@ -1842,9 +1842,14 @@ portrait (`display_orientation_is_portrait()`), with `s_pane_divider`
 the 1 px rule between them. Shortcuts: `Ctrl+1` single pane
 (`SPLIT_NONE`), `Ctrl+2` equal split (`SPLIT_HALF`), `Ctrl+3`
 first-pane-2/3 then toggling to 1/3 (`editor_ui_cycle_wide_split()`),
+`Ctrl+4` swap the two panes' documents (`editor_ui_swap_panes()`:
+exchanges `doc`, the saved view, `top_px` / `lead_px` and the scan caches
+between `s_panes[0]` and `[1]`, keeps the geometry, clears both render
+caches and moves `s_focus` with the document, binding it directly since
+`pane_bind()` would capture the live view into the wrong pane),
 `Ctrl+Tab` move focus between panes (`editor_ui_focus_other_pane()`). Digit HID keycodes (1 = 0x1E,
-2 = 0x1F, 3 = 0x20) and `KB_KEY_TAB` are matched before the a..z Ctrl
-switch in `handle_editor_key()`. `Ctrl+1/2/3` also work from both file
+2 = 0x1F, 3 = 0x20, 4 = 0x21) and `KB_KEY_TAB` are matched before the a..z Ctrl
+switch in `handle_editor_key()`. `Ctrl+1/2/3/4` also work from both file
 browsers: `handle_browser_key()` (full-screen) applies the mode and, if
 that enables a split, switches straight to the editor so the layout is
 visible immediately (`Ctrl+O` in a pane then picks its file);
