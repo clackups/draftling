@@ -59,6 +59,15 @@
 #define HAS_LATINX 1
 #endif
 
+/* Cyrillic subset: the Ukrainian and the Russian layout share it, and
+ * each one turns it on in its own block. */
+#ifdef CONFIG_KB_LAYOUT_ENABLE_UA
+#define HAS_CYRILLIC 1
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_RU
+#define HAS_CYRILLIC 1
+#endif
+
 /* Always-false glyph descriptor -- forces LVGL to walk to .fallback. */
 static bool router_get_glyph_dsc(const lv_font_t *font,
                                  lv_font_glyph_dsc_t *dsc,
@@ -139,7 +148,7 @@ ROUTER(lowres_26_la_next, 25, 5);
 ROUTER(lowres_30_la_next, 30, 6);
 ROUTER(lowres_34_la_next, 34, 6);
 
-#ifdef CONFIG_KB_LAYOUT_ENABLE_UA
+#ifdef HAS_CYRILLIC
 extern const lv_font_t lowres_cyrillic_11;
 extern const lv_font_t lowres_cyrillic_14;
 extern const lv_font_t lowres_cyrillic_16;
@@ -229,7 +238,7 @@ typedef struct {
 #else
 #define LX(n) NULL
 #endif
-#ifdef CONFIG_KB_LAYOUT_ENABLE_UA
+#ifdef HAS_CYRILLIC
 #define CY(n) &lowres_cyrillic_##n
 #else
 #define CY(n) NULL

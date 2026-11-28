@@ -53,7 +53,7 @@
   const PACKS = {
     default: {
       option: "Default -- European layouts",
-      tip: "Default pack: US, Ukrainian, German, French, Hebrew and 20 more European layouts. " +
+      tip: "Default pack: US, Ukrainian, Russian, German, French, Hebrew and 20 more European layouts. " +
            "Turn on the ones you want in F1 \u2192 Settings \u2192 Keyboard \u2192 Active layouts, " +
            "then switch with Ctrl+L.",
     },

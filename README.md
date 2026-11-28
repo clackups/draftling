@@ -66,7 +66,7 @@ load the firmware quickly without having to compile it.
 - **Works with any Bluetooth Low Energy (BLE) keyboard**. M5Stack Tab5
   and MicroJournal Rev 5.0 / 5.1 also support a wired USB keyboard.
 
-- **Many languages**: 25 European, Canadian and Brazilian keyboard layouts in the
+- **Many languages**: 26 European, Canadian and Brazilian keyboard layouts in the
   default firmware, and separate firmware images (language packs) for
   Vietnamese, Korean, Japanese, Chinese and the Indic scripts
   (Devanagari, Bengali, Telugu and Tamil), with their input methods and fonts. See
@@ -460,7 +460,7 @@ offers the packs available for each board; to build one yourself, see
 
 | Language pack | Keyboard layouts | Typing guide |
 |---------------|------------------|--------------|
-| Default | US-English and 24 European, Canadian and Brazilian layouts (below) | [default](docs/typing/default.md) |
+| Default | US-English and 25 European, Canadian and Brazilian layouts (below) | [default](docs/typing/default.md) |
 | Vietnamese | US, Vietnamese (Telex input) | [Vietnamese](docs/typing/vietnamese.md) |
 | Korean | US, Korean (2-set Hangul) | [Korean](docs/typing/korean.md) |
 | Japanese | US, Japanese (romaji to kana and kanji) | [Japanese](docs/typing/japanese.md) |
@@ -475,12 +475,13 @@ through the active ones, and so does the keyboard layout entry of the
 **F1 menu**. The current layout is shown in the title bar when more
 than one is active.
 
-The **default language pack** has these 24 layouts:
+The **default language pack** has these 25 layouts:
 
 | Code | Layout |
 |------|--------|
 | US | US-English (QWERTY) |
 | UA | Ukrainian (Cyrillic) |
+| RU | Russian (Cyrillic, YTsUKEN) |
 | DE | German (QWERTZ with umlauts) |
 | FR | French (AZERTY with accents) |
 | HE | Hebrew (Israeli standard) |

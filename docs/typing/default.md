@@ -1,7 +1,7 @@
 # Typing guide: default pack (European, Canadian and Brazilian layouts)
 
-The default firmware has US-English plus 24 layouts: Ukrainian (UA),
-German (DE), French (FR), Hebrew (HE), Swiss German (DE-CH), Swiss
+The default firmware has US-English plus 25 layouts: Ukrainian (UA),
+Russian (RU), German (DE), French (FR), Hebrew (HE), Swiss German (DE-CH), Swiss
 French (FR-CH), Italian (IT), Portuguese (PT), Brazilian Portuguese
 ABNT2 (BR), Spanish (ES), United
 Kingdom (GB), Swedish / Finnish (SE/FI), Norwegian (NO), Danish (DK),
@@ -19,8 +19,8 @@ layout), so use a keyboard with those keys printed on it.
    title bar shows the current one (e.g. `[DE]`) when more than one is
    active.
 3. Ctrl / Alt shortcuts follow the letters printed on your keyboard
-   (Ctrl+Z is the key marked Z on a German keyboard). On Ukrainian and
-   Hebrew they use the US key positions.
+   (Ctrl+Z is the key marked Z on a German keyboard). On Ukrainian,
+   Russian and Hebrew they use the US key positions.
 
 ## Accents (dead keys)
 
@@ -51,6 +51,14 @@ caron, `3` circumflex, `4` breve, `5` ring, `6` ogonek, `8` dot above,
   layouts.
 - **Hebrew** is written right to left; Left / Right move the cursor
   the way the arrows point. Caps Lock types Latin capitals, as on
+  Windows.
+- **Russian** (RU, the standard Windows YTsUKEN layout): the letter
+  keys type the Russian letters printed on a Russian keyboard,
+  Shift gives the capitals, and Shift + `3` is the numero sign. The
+  `\` key types `\`, Shift + `\` types `/` and AltGr + `\` types `|`
+  (the pipe is not on the standard layout, but Markdown tables need
+  it). The yo letter (e with diaeresis) is on the key left of `1`;
+  the punctuation keys at the bottom right give `.` and `,` as on
   Windows.
 - **Turkish**: the dotless i key counts as I for shortcuts.
 - **Brazilian Portuguese** (BR, ABNT2): c-cedilla right of L, the

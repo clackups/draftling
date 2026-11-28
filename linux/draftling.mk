@@ -106,7 +106,17 @@ endif
 endif
 SET   := hires
 SLOTS := 9 11 14 16 18 22 26 30
-SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
+# Cyrillic font subset: the Ukrainian and the Russian layout each turn
+# it on in its own block.
+CYRILLIC :=
+ifdef CONFIG_KB_LAYOUT_ENABLE_UA
+CYRILLIC := cyrillic
+endif
+ifdef CONFIG_KB_LAYOUT_ENABLE_RU
+CYRILLIC := cyrillic
+endif
+
+SUBSETS := $(CYRILLIC) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \
 	$(if $(CONFIG_DRAFTLING_HAS_LATIN_EXT_A),latina)

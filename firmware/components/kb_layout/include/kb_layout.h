@@ -153,6 +153,9 @@ typedef enum {
 #ifdef CONFIG_KB_LAYOUT_ENABLE_TE_AP
     KB_LAYOUT_TE_AP,
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_RU
+    KB_LAYOUT_RU,
+#endif
     KB_LAYOUT_COUNT,
 } kb_layout_id_t;
 

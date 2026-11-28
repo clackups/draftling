@@ -414,7 +414,7 @@ components/                 Reusable IDF components
                             Hangul, Japanese kana-kanji, Chinese pinyin,
                             Tamil 99 / Typewriter / Taravinyas, Bengali
                             National (Jatiya) vowel forming
-  kb_layout/                Keyboard layout translation (US/UA/DE/FR/HE/
+  kb_layout/                Keyboard layout translation (US/UA/RU/DE/FR/HE/
                             VI/KO/JA/ZH/TA/HI/MR/NE/BN) and language-pack
                             Kconfig
   kermit/                   Kermit file server on the serial console
@@ -1869,7 +1869,8 @@ Public API: `pca9557_init()`, `pca9557_is_present()`,
 
 Translates HID keycodes and modifier flags into UTF-8 character strings
 for the active keyboard layout. Supports US-English (QWERTY), Ukrainian
-(Cyrillic), German (QWERTZ), French (AZERTY), Hebrew (SI 1452, RTL
+(Cyrillic), Russian (Cyrillic, the Windows YTsUKEN layout), German
+(QWERTZ), French (AZERTY), Hebrew (SI 1452, RTL
 via LVGL's bidi engine), Swiss German / Swiss French (QWERTZ), Italian,
 Portuguese (Portugal), Portuguese (Brazil, ABNT2: `BR`, as XKB
 `br(abnt2)`; its extra key left of Right Shift is HID 0x87), Spanish
@@ -2540,7 +2541,7 @@ for builds that do not need a given script.
 
 | File pattern | Range | Gated on |
 |--------------|-------|----------|
-| `lowres_cyrillic_NN.c` | U+0400 - U+04FF (Cyrillic) + U+20B4 (Hryvnia) | `CONFIG_KB_LAYOUT_ENABLE_UA` |
+| `lowres_cyrillic_NN.c` | U+0400 - U+04FF (Cyrillic) + U+20B4 (Hryvnia) | `CONFIG_KB_LAYOUT_ENABLE_UA` or `_RU` |
 | `lowres_hebrew_NN.c`   | U+0590 - U+05FF (Hebrew block) | `CONFIG_KB_LAYOUT_ENABLE_HE` |
 | `lowres_latinx_NN.c`   | Vietnamese letters, dong sign, curly quotes, dashes (see "Language packs") | `CONFIG_KB_LAYOUT_ENABLE_VI` or `CONFIG_DRAFTLING_HAS_CJK` |
 | `lowres_latina_NN.c`   | Latin Extended-A U+0100-U+017F, Romanian U+0218-U+021B, spacing accents U+02C7 / U+02D8-U+02DB / U+02DD, dashes U+2013-U+2014, quotes U+2019 / U+201D-U+201E | `CONFIG_DRAFTLING_HAS_LATIN_EXT_A` |
@@ -2667,7 +2668,7 @@ layout options:
 | File pattern | Range | Source | Gated on |
 |--------------|-------|--------|----------|
 | `hires_NN.c` | Latin, Latin-1, U+20AC, U+2116, U+2026 | Hack-Regular.ttf | `DRAFTLING_DISPLAY_HIDPI` |
-| `hires_cyrillic_NN.c` | U+0400-U+04FF + U+20B4 | Hack-Regular.ttf | `KB_LAYOUT_ENABLE_UA` |
+| `hires_cyrillic_NN.c` | U+0400-U+04FF + U+20B4 | Hack-Regular.ttf | `KB_LAYOUT_ENABLE_UA` or `_RU` |
 | `hires_hebrew_NN.c` | U+0590-U+05FF | Greybeard TTFs, pixel-doubled | `KB_LAYOUT_ENABLE_HE` |
 | `hires_latina_NN.c` | same as `lowres_latina_NN.c` | Hack-Regular.ttf | `DRAFTLING_HAS_LATIN_EXT_A` |
 
@@ -2710,7 +2711,7 @@ since HIDPI's base font sizes top out at 20 px.
 ## Language packs
 
 A language pack is the set of layouts, input methods and font subsets
-of one firmware image: `default` (US, UA, DE, FR, HE, DE-CH, FR-CH,
+of one firmware image: `default` (US, UA, RU, DE, FR, HE, DE-CH, FR-CH,
 IT, PT, ES, GB, SE/FI, NO, DK, PL, CZ, SK, HU, RO, HR/SI, TR,
 FR-CA, CRH, CRH-B, BR),
 `vietnamese`
@@ -3542,6 +3543,7 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
 |--------|--------|---------|
 | KB_LAYOUT_ENABLE_US | US-English (QWERTY) | y (every pack) |
 | KB_LAYOUT_ENABLE_UA | Ukrainian (Cyrillic) | y in the default pack |
+| KB_LAYOUT_ENABLE_RU | Russian (Cyrillic, YTsUKEN) | y in the default pack |
 | KB_LAYOUT_ENABLE_DE | German (QWERTZ) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR | French (AZERTY) | y in the default pack |
 | KB_LAYOUT_ENABLE_HE | Hebrew (SI 1452) | y in the default pack |

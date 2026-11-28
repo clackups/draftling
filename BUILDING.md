@@ -77,7 +77,7 @@ variable:
 
 | Pack | Layouts | Image size (RLCD-4.2) |
 |------|---------|-----------------------|
-| `default` | US-English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese, Spanish, United Kingdom, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish, Canadian French, Crimean Tatar (Latin, two variants) | 2.3 MB |
+| `default` | US-English, Ukrainian, Russian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese, Spanish, United Kingdom, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish, Canadian French, Crimean Tatar (Latin, two variants) | 2.3 MB |
 | `vietnamese` | US-English, Vietnamese (Telex) | 2.3 MB |
 | `korean` | US-English, Korean (2-set Hangul) | 3.1 MB |
 | `japanese` | US-English, Japanese (romaji -> kana -> kanji) | 4.2 MB |
@@ -185,7 +185,7 @@ components/
   git_sync/          Native Git client (smart HTTP) with local
                      commit history on the SD card
   io_expander/       CH422G I2C IO-expander driver (Waveshare Touch-LCD-7)
-  kb_layout/         Keyboard layout translation (US/UA/DE/FR)
+  kb_layout/         Keyboard layout translation (US/UA/RU/DE/FR)
   sd_card/           SD card (SDMMC or SPI) file operations
   standby/           Deep-sleep / standby timer manager
   touchscreen/       I2C touch driver (AXS5106L, GT911, FT6336U) + LVGL pointer indev

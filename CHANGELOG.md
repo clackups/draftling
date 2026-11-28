@@ -8,6 +8,12 @@ in the git log.
 
 ### Added
 
+- **Russian keyboard layout**: the default firmware now includes the
+  standard Russian YTsUKEN layout (RU), with the same Cyrillic letters
+  as the Ukrainian one: the letter keys type the Russian letters
+  printed on a Russian keyboard, Shift gives the capitals, Shift + `3`
+  is the numero sign, and AltGr + `\` types `|` for Markdown tables.
+  Turn it on in F1 -> Settings -> Keyboard -> Active layouts.
 - **Linux: copy and paste with other programs**: in Draftling for
   Linux, Ctrl+C and Ctrl+X in the editor now also put the selected
   text on the desktop clipboard, and Ctrl+V pastes text copied in any

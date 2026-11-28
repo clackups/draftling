@@ -6,7 +6,7 @@ methods and fonts of its languages:
 
 | Pack | Layouts (Ctrl+L / Win+Space cycles) |
 |------|-------------------------------------|
-| Default | US, UA (Ukrainian), DE (German), FR (French), HE (Hebrew) |
+| Default | US, UA (Ukrainian), RU (Russian), DE (German), FR (French), HE (Hebrew) |
 | Vietnamese | US, VI |
 | Korean | US, KO |
 | Japanese | US, JA |

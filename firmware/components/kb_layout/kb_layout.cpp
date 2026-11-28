@@ -2,7 +2,7 @@
  * Keyboard layout translation module.
  *
  * Translates HID keycodes + modifier flags into UTF-8 strings
- * for US-English, Ukrainian, German, French, Hebrew, Swiss German,
+ * for US-English, Ukrainian, Russian, German, French, Hebrew, Swiss German,
  * Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, United Kingdom and the
  * other European layouts, and the Korean, Tamil InScript, Devanagari,
  * Bengali and Telugu layouts. Vietnamese, Japanese, Chinese and the other
@@ -472,6 +472,136 @@ static const char *const UA_SHIFT[] = {
     /* 38 */ ",",
 };
 #endif /* CONFIG_KB_LAYOUT_ENABLE_UA */
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_RU
+/* ------------------------------------------------------------------ */
+/* Russian layout                                                     */
+/* ------------------------------------------------------------------ */
+/* Russian Cyrillic layout (the standard Windows "Russian" YTsUKEN
+ * layout) mapped on a US physical keyboard. Each entry is a UTF-8
+ * encoded Russian letter.
+ *
+ * Physical key -> Russian letter mapping (unshifted):
+ * q->j  w->ts  e->u  r->k  t->e  y->n  u->g  i->sh  o->shch  p->z
+ * a->f  s->y   d->v  f->a  g->p  h->r  j->o  k->l   l->d
+ * z->ya x->ch  c->s  v->m  b->i  n->t  [->kh ]->hard sign
+ * ;->zh    '->e   `->yo  ,->b  .->yu  /->period  \->backslash
+ *
+ * Shift gives the capitals; Shift + 3 is the numero sign, as on
+ * Windows, and Shift + \ is the slash (the standard layout puts the
+ * slash there). AltGr + \ types the pipe, which the standard layout
+ * leaves out but Markdown tables need.
+ */
+
+static const char *const RU_NORMAL[] = {
+    /* 04 a */ "\xD1\x84",   /* f (Cyrillic) */
+    /* 05 b */ "\xD0\xB8",   /* i */
+    /* 06 c */ "\xD1\x81",   /* s */
+    /* 07 d */ "\xD0\xB2",   /* v */
+    /* 08 e */ "\xD1\x83",   /* u */
+    /* 09 f */ "\xD0\xB0",   /* a */
+    /* 0A g */ "\xD0\xBF",   /* p */
+    /* 0B h */ "\xD1\x80",   /* r */
+    /* 0C i */ "\xD1\x88",   /* sh */
+    /* 0D j */ "\xD0\xBE",   /* o */
+    /* 0E k */ "\xD0\xBB",   /* l */
+    /* 0F l */ "\xD0\xB4",   /* d */
+    /* 10 m */ "\xD1\x8C",   /* soft sign */
+    /* 11 n */ "\xD1\x82",   /* t */
+    /* 12 o */ "\xD1\x89",   /* shch */
+    /* 13 p */ "\xD0\xB7",   /* z */
+    /* 14 q */ "\xD0\xB9",   /* j (short i) */
+    /* 15 r */ "\xD0\xBA",   /* k */
+    /* 16 s */ "\xD1\x8B",   /* y (yeru) */
+    /* 17 t */ "\xD0\xB5",   /* e */
+    /* 18 u */ "\xD0\xB3",   /* g */
+    /* 19 v */ "\xD0\xBC",   /* m */
+    /* 1A w */ "\xD1\x86",   /* ts */
+    /* 1B x */ "\xD1\x87",   /* ch */
+    /* 1C y */ "\xD0\xBD",   /* n */
+    /* 1D z */ "\xD1\x8F",   /* ya */
+    /* 1E 1 */ "1",
+    /* 1F 2 */ "2",
+    /* 20 3 */ "3",
+    /* 21 4 */ "4",
+    /* 22 5 */ "5",
+    /* 23 6 */ "6",
+    /* 24 7 */ "7",
+    /* 25 8 */ "8",
+    /* 26 9 */ "9",
+    /* 27 0 */ "0",
+    /* 28-2C */ NULL, NULL, NULL, NULL, " ",
+    /* 2D - */ "-",
+    /* 2E = */ "=",
+    /* 2F [ */ "\xD1\x85",   /* kh */
+    /* 30 ] */ "\xD1\x8A",   /* hard sign */
+    /* 31 \ */ "\\",
+    /* 32   */ NULL,
+    /* 33 ; */ "\xD0\xB6",   /* zh */
+    /* 34 ' */ "\xD1\x8D",   /* e (Russian) */
+    /* 35 ` */ "\xD1\x91",   /* yo */
+    /* 36 , */ "\xD0\xB1",   /* b */
+    /* 37 . */ "\xD1\x8E",   /* yu */
+    /* 38 / */ ".",
+};
+
+/* Uppercase Russian */
+static const char *const RU_SHIFT[] = {
+    /* 04 A */ "\xD0\xA4",   /* F */
+    /* 05 B */ "\xD0\x98",   /* I */
+    /* 06 C */ "\xD0\xA1",   /* S */
+    /* 07 D */ "\xD0\x92",   /* V */
+    /* 08 E */ "\xD0\xA3",   /* U */
+    /* 09 F */ "\xD0\x90",   /* A */
+    /* 0A G */ "\xD0\x9F",   /* P */
+    /* 0B H */ "\xD0\xA0",   /* R */
+    /* 0C I */ "\xD0\xA8",   /* Sh */
+    /* 0D J */ "\xD0\x9E",   /* O */
+    /* 0E K */ "\xD0\x9B",   /* L */
+    /* 0F L */ "\xD0\x94",   /* D */
+    /* 10 M */ "\xD0\xAC",   /* soft sign (upper) */
+    /* 11 N */ "\xD0\xA2",   /* T */
+    /* 12 O */ "\xD0\xA9",   /* Shch */
+    /* 13 P */ "\xD0\x97",   /* Z */
+    /* 14 Q */ "\xD0\x99",   /* J */
+    /* 15 R */ "\xD0\x9A",   /* K */
+    /* 16 S */ "\xD0\xAB",   /* Y (yeru) */
+    /* 17 T */ "\xD0\x95",   /* E */
+    /* 18 U */ "\xD0\x93",   /* G */
+    /* 19 V */ "\xD0\x9C",   /* M */
+    /* 1A W */ "\xD0\xA6",   /* Ts */
+    /* 1B X */ "\xD0\xA7",   /* Ch */
+    /* 1C Y */ "\xD0\x9D",   /* N */
+    /* 1D Z */ "\xD0\xAF",   /* Ya */
+    /* 1E-27 */ "!","\"",
+                "\xE2\x84\x96",          /* Shift+3: numero sign (U+2116) */
+                ";","%",":",             /* Shift+4: ;  Shift+5: %  Shift+6: : */
+                "?","*","(",")",         /* Shift+7: ? */
+    /* 28-2C */ NULL, NULL, NULL, NULL, " ",
+    /* 2D */ "_",
+    /* 2E */ "+",
+    /* 2F */ "\xD0\xA5",     /* Kh */
+    /* 30 */ "\xD0\xAA",     /* Hard sign (upper) */
+    /* 31 */ "/",            /* slash, as on Windows */
+    /* 32 */ NULL,
+    /* 33 */ "\xD0\x96",     /* Zh */
+    /* 34 */ "\xD0\xAD",     /* E (Russian, upper) */
+    /* 35 */ "\xD0\x81",     /* Yo */
+    /* 36 */ "\xD0\x91",     /* B (upper) */
+    /* 37 */ "\xD0\xAE",     /* Yu (upper) */
+    /* 38 */ ",",
+};
+
+/* The ISO key left of Z and the pipe, which the standard layout
+ * leaves out (AltGr + \). */
+static const key_entry_t RU_EXTRA[] = {
+    { KC_ISO,  L_NORMAL, "\\" },
+    { KC_ISO,  L_SHIFT,  "/" },
+    { 0x31,    L_ALTGR,  "|" },
+    { KC_ISO,  L_ALTGR,  "|" },
+    { 0, 0, NULL },
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_RU */
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_HE
 /* ------------------------------------------------------------------ */
@@ -4162,6 +4292,9 @@ CHECK_TABLE(US_NORMAL); CHECK_TABLE(US_SHIFT);
 #ifdef CONFIG_KB_LAYOUT_ENABLE_UA
 CHECK_TABLE(UA_NORMAL); CHECK_TABLE(UA_SHIFT);
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_RU
+CHECK_TABLE(RU_NORMAL); CHECK_TABLE(RU_SHIFT);
+#endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_DE
 CHECK_TABLE(DE_NORMAL); CHECK_TABLE(DE_SHIFT);
 #endif
@@ -4401,6 +4534,9 @@ static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_TE_AP
     [KB_LAYOUT_TE_AP] = { US_NORMAL, US_SHIFT, TE_ONEKEY_EXTRA, "TE-AP", "Telugu Apple", KB_IME_TELUGU_APPLE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_RU
+    [KB_LAYOUT_RU] = { RU_NORMAL, RU_SHIFT, RU_EXTRA, "RU", "Russian", KB_IME_NONE, false },
 #endif
 };
 

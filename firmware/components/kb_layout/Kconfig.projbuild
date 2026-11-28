@@ -13,7 +13,7 @@ choice DRAFTLING_LANG_PACK
         individually.
 
     config DRAFTLING_LANG_PACK_DEFAULT
-        bool "Default (US, Ukrainian, German, French, Hebrew and 17 more European and Canadian layouts)"
+        bool "Default (US, Ukrainian, Russian, German, French, Hebrew and the other European and Canadian layouts)"
 
     config DRAFTLING_LANG_PACK_VIETNAMESE
         bool "Vietnamese (US, Vietnamese Telex)"
@@ -91,6 +91,15 @@ config KB_LAYOUT_ENABLE_UA
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Ukrainian Cyrillic keyboard layout.
+
+config KB_LAYOUT_ENABLE_RU
+    bool "Russian (Cyrillic, YTsUKEN)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Enable the Russian Cyrillic keyboard layout (the standard
+        Windows "Russian" YTsUKEN layout). Uses the same Cyrillic
+        glyph range of the Greybeard / Hack fonts as Ukrainian.
 
 config KB_LAYOUT_ENABLE_DE
     bool "German (QWERTZ)"
