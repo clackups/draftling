@@ -25,6 +25,11 @@
 
 #define LV_USE_LOG 0
 
+/* CONFIG_LV_USE_LODEPNG=y: EPUB pictures
+ * (components/editor/book_image.cpp; JPEG uses its own copy of
+ * TJpgDec, book_jpeg.c). */
+#define LV_USE_LODEPNG 1
+
 /* No demos, examples or extra libraries. */
 #define LV_BUILD_EXAMPLES 0
 #define LV_BUILD_DEMOS 0

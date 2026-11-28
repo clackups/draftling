@@ -622,6 +622,15 @@ extern "C" void epub_close(epub_book_t *b)
     heap_caps_free(b);
 }
 
+extern "C" char *epub_read_file(epub_book_t *b, const char *name, size_t *len,
+                                const char **why)
+{
+    const char *dummy;
+    if (!why) why = &dummy;
+    if (!b || !name) { *why = "No book"; return NULL; }
+    return zip_read(b, name, len, why);
+}
+
 extern "C" void epub_set_path(epub_book_t *b, const char *path)
 {
     if (b && path) b->path = path;
@@ -785,6 +794,33 @@ struct md_writer {
     }
     bool num_start = false;
 
+    /* An image: a line of its own, "![alt](path in the archive)", which
+     * the reader draws as the picture (book_image.cpp). Written raw:
+     * no list / quote prefix, no emphasis around it. */
+    pstr base_dir;
+    void image_line(const pstr &src, const pstr &alt_in)
+    {
+        pstr path = resolve(base_dir, src);
+        if (path.empty()) return;
+        pstr alt;
+        for (char ch : alt_in) {
+            if (ch == '[' || ch == ']' || ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
+            if (alt.size() < 100) alt += ch;
+        }
+        for (size_t i = styles.size(); i-- > 0;) {
+            if (styles[i].mark && styles[i].emitted) { raw(styles[i].mark); styles[i].emitted = false; }
+        }
+        while (len && dst[len - 1] == ' ') len--;
+        if (len) raw("\n\n");
+        raw("![");
+        raw(trimmed(alt).c_str());
+        raw("](");
+        raw(path.c_str());
+        raw(")");
+        brk = 2;
+        space = false;
+    }
+
     void push_style(const char *mark)
     {
         for (const style_ent &s : styles)
@@ -899,12 +935,16 @@ bool is_skipped(const xtag &t)
 
 }  /* namespace */
 
-extern "C" size_t epub_xhtml_to_markdown(const char *x, size_t xlen, char *dst, size_t cap)
+static size_t xhtml_to_markdown(const char *x, size_t xlen, char *dst, size_t cap,
+                                const pstr &base_dir)
 {
     if (cap <= RESERVE) return 0;
     md_writer w;
     w.dst = dst;
     w.cap = cap;
+    w.base_dir = base_dir;
+    bool svg_img_pending = false;   /* inside an svg, no image found yet */
+    int  svg_skip = 0;              /* skip depth of that svg */
     const char *p = x, *end = x + xlen;
     int skip = 0;                       /* depth inside skipped elements */
     /* Element stack for the inline styles (one entry per open style or
@@ -919,15 +959,31 @@ extern "C" size_t epub_xhtml_to_markdown(const char *x, size_t xlen, char *dst, 
                 continue;
             }
             if (!is) continue;
+            /* An svg wrapping an <image> (as in many covers) shows that
+             * image; any other svg is "[image]". */
+            if (svg_img_pending && !t.closing && (tag_is(t, "image") || tag_is(t, "img"))) {
+                pstr href = attr(t, "xlink:href");
+                if (href.empty()) href = attr(t, "href");
+                if (!href.empty()) {
+                    w.image_line(href, attr(t, "alt"));
+                    svg_img_pending = false;
+                }
+            }
             if (is_skipped(t)) {
                 if (t.self_closing) continue;
-                if (t.closing) { if (skip) skip--; }
-                else {
-                    if (!skip && tag_is(t, "svg")) {
+                if (t.closing) {
+                    if (skip) skip--;
+                    if (svg_img_pending && skip == svg_skip && tag_is(t, "svg")) {
+                        svg_img_pending = false;
                         w.want_break(2);
                         w.begin_text();
                         w.raw("[image]");
                         w.want_break(2);
+                    }
+                } else {
+                    if (!skip && tag_is(t, "svg")) {
+                        svg_img_pending = true;
+                        svg_skip = skip;
                     }
                     skip++;
                 }
@@ -949,6 +1005,13 @@ extern "C" size_t epub_xhtml_to_markdown(const char *x, size_t xlen, char *dst, 
             }
             if (tag_is(t, "img") || tag_is(t, "image")) {
                 pstr alt = attr(t, "alt");
+                pstr src = attr(t, "src");
+                if (src.empty()) src = attr(t, "xlink:href");
+                if (src.empty()) src = attr(t, "href");
+                if (!src.empty()) {
+                    w.image_line(src, alt);
+                    continue;
+                }
                 w.begin_text();
                 w.raw(alt.empty() ? "[image]" : "[image: ");
                 if (!alt.empty()) {
@@ -1078,6 +1141,11 @@ extern "C" size_t epub_xhtml_to_markdown(const char *x, size_t xlen, char *dst, 
     return w.len;
 }
 
+extern "C" size_t epub_xhtml_to_markdown(const char *x, size_t xlen, char *dst, size_t cap)
+{
+    return xhtml_to_markdown(x, xlen, dst, cap, pstr());
+}
+
 extern "C" long epub_chapter_markdown(epub_book_t *b, int chapter, char *dst, size_t cap,
                                       const char **why)
 {
@@ -1087,7 +1155,7 @@ extern "C" long epub_chapter_markdown(epub_book_t *b, int chapter, char *dst, si
     size_t len = 0;
     char *x = zip_read(b, b->spine[chapter].c_str(), &len, why);
     if (!x) return -1;
-    size_t n = epub_xhtml_to_markdown(x, len, dst, cap);
+    size_t n = xhtml_to_markdown(x, len, dst, cap, dir_of(b->spine[chapter]));
     heap_caps_free(x);
     return (long)n;
 }

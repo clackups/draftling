@@ -157,6 +157,10 @@ const char *editor_book_chapter_title(int chapter);   /* NULL if untitled */
 esp_err_t editor_book_goto(int chapter, bool at_end);
 /* Why the last book / chapter open failed. */
 const char *editor_book_error(void);
+/* A file of the active document's book (a picture of an image line),
+ * in a new PSRAM buffer the caller frees with heap_caps_free(), or
+ * NULL. */
+void *editor_book_read_file(const char *name, size_t *len);
 /* The file extension of a format, without the dot ("md", ...). */
 const char *editor_format_ext(editor_doc_format_t f);
 

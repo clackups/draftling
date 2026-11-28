@@ -337,6 +337,12 @@ and the keys. There is no cursor: the keys turn pages and scroll.
 Headings, bold, italic, lists and quotes are shown formatted, without
 their Markdown marks.
 
+Pictures are shown where they are in the text, scaled down to fit the
+page (never enlarged); on black-and-white screens they are dithered
+into black and white dots. JPEG and PNG pictures are supported, except
+progressive JPEGs (some covers and photos) and very large PNGs: those
+show their description, `[image: ...]`, instead.
+
 | Key | Action |
 |-----|--------|
 | PgDn / Space / Right / Ctrl+Down | Next page; on the last page of a chapter, the next chapter |
