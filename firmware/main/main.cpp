@@ -3712,9 +3712,10 @@ extern "C" void app_main(void)
      * disable it; the BT controller stays up but the host stops
      * scanning and stops dispatching key events / status text until
      * it is re-enabled. */
-    /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6): pins and
-     * keymap from the board header. Like the Tab5 keyboard it is always
-     * there, so BLE stays idle until started from the menu. */
+    /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6, Rev.8):
+     * pins and keymap from the board header. Like the Tab5 keyboard it
+     * is always there, so the file browser comes up at once (both
+     * MicroJournal boards build without Bluetooth). */
     bool matrix_kbd_present = false;
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
     {
@@ -3735,8 +3736,7 @@ extern "C" void app_main(void)
             ESP_LOGI(TAG, "USB keyboard detected; BLE will stay idle "
                           "until the USB keyboard is unplugged");
         } else if (matrix_kbd_present) {
-            ESP_LOGI(TAG, "Built-in keyboard; BLE stays idle "
-                          "(connect on demand via the menu)");
+            ESP_LOGI(TAG, "Built-in keyboard");
         } else {
             ESP_LOGI(TAG, "Tab5 keyboard detected; BLE stays idle "
                           "(connect on demand via the menu)");

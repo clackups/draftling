@@ -113,7 +113,7 @@ card).
 | Freenove FNK0104N | 3.5-inch ST77922 QSPI color LCD, 480x320, ST77922 built-in touch |
 | Freenove FNK0104S | 4.0-inch ST7796 color LCD, 480x320, FT6336U touch |
 | MicroJournal Rev 5.0 / 5.1 | ILI9341 (5.0) or ST7789 (5.1) color LCD, auto-detected, 320x240, shared-SPI MicroSD, USB host |
-| MicroJournal Rev.6 | the Rev 5 display and MicroSD wiring (ILI9341 or ST7789, auto-detected, 320x240), built-in 48-key keyboard matrix on GPIO pins |
+| MicroJournal Rev.6 | the Rev 5 display and MicroSD wiring (ILI9341 or ST7789, auto-detected, 320x240), built-in 48-key keyboard matrix on GPIO pins, no Bluetooth |
 | MicroJournal Rev.8 | 4.2-inch ST7306 reflective LCD (YDP420H001), 400x300, built-in key-matrix keyboard, documents in internal flash (16 MB), no Bluetooth |
 | Viewe UEDX24320028E-WB-A + UEED035HV-RX40-L001 | 3.5-inch ST7365 transflective color LCD (separately sold display on the board's connector), 480x320, CHSC6540-compatible touch |
 | Xteink X4 Pro | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, GT911 touch |
@@ -2742,7 +2742,8 @@ through deep sleep (`gpio_hold_en()` + `gpio_deep_sleep_hold_en()`),
 enables the rows' RTC pull-ups and returns the row mask, which the
 board's pre-sleep hook arms as an EXT1 any-low wake (any key wakes);
 `matrix_kbd_init()` undoes the holds and the RTC mux. A present matrix
-counts as a wired keyboard like the Tab5's: BLE initialised but idle,
+counts as a wired keyboard like the Tab5's: no BLE prompt (both
+MicroJournal boards build without Bluetooth, `DRAFTLING_NO_BLUETOOTH`),
 the file browser at boot, no no-keyboard sleep, and a "Built-in" row on
 the Hardware information page. The engine was tested on the host with
 stub ESP-IDF headers (key sequences through `key_changed()`).
@@ -3511,8 +3512,9 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   user's table (keep the two in step). GPIO19 / GPIO20 (native USB)
   are columns, so `DRAFTLING_NATIVE_USB_PINS_TAKEN`, no USB MSC /
   Kermit, console on UART0 only (`CONFIG_ESP_CONSOLE_SECONDARY_NONE`),
-  flashing through the DevKitC's UART port. Bluetooth stays in the
-  build (idle at boot, started from the menu). No wake GPIO: the
+  flashing through the DevKitC's UART port. No Bluetooth
+  (`DRAFTLING_NO_BLUETOOTH`, `CONFIG_BT_ENABLED=n`, no
+  `sdkconfig.defaults.bluetooth` in the preset). No wake GPIO: the
   pre-sleep hook arms an EXT1 any-low wake on the rows
   (`matrix_kbd_prepare_sleep()`). No battery monitor or backlight
   control. The stock firmware 2.x keeps documents in internal flash;

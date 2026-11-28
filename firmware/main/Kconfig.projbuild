@@ -279,8 +279,8 @@ config DRAFTLING_MODEL_MICROJOURNAL_REV6
         S3's GPIO pins (components/matrix_kbd). Two of its columns are
         the native USB pins (GPIO19 / GPIO20), so there is no "SD card
         via USB" or "Sync via browser"; the console is on the UART
-        port. Any key wakes it from deep sleep. Pins and the keymap are
-        in main/boards/microjournal_rev6.h.
+        port. No Bluetooth. Any key wakes it from deep sleep. Pins and
+        the keymap are in main/boards/microjournal_rev6.h.
         See https://github.com/unkyulee/micro-journal (rev.6/6.0).
 
 config DRAFTLING_MODEL_MICROJOURNAL_REV8
@@ -1542,7 +1542,9 @@ config DRAFTLING_NO_BLUETOOTH
     # A USB keyboard host build leaves Bluetooth out to save battery
     # (MicroJournal Rev 5 / Rev.7 and any S3 board with the option).
     default y if DRAFTLING_USB_HOST_NATIVE
-    # MicroJournal Rev.8: built-in keyboard, no Bluetooth keyboard host.
+    # MicroJournal Rev.6 / Rev.8: the keyboard is built in, no
+    # Bluetooth keyboard host.
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     # Linux, web browser: the computer's own keyboard, no BLE stack.
     default y if DRAFTLING_MODEL_LINUX

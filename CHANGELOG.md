@@ -70,7 +70,7 @@ in the git log.
   Rev.6 keycaps show them; Esc, F1, Ctrl, Alt and Tab are on the
   top-left key and the Lower layer (see HARDWARE.md, "Rev.6 keys").
   Documents are kept on the MicroSD card of the display, and any key
-  wakes the device from sleep.
+  wakes the device from sleep. No Bluetooth.
 - **LilyGO T5 4.7" E-Paper (ESP32-S3) and MicroJournal Rev.7**: new
   presets `lilygo_t5_47_s3` for the LilyGO T5 4.7" e-paper board
   (ESP32-S3 version, documents on its MicroSD card) and

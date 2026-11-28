@@ -551,8 +551,7 @@ it directly.
   like the Micro Journal firmware 2.x: copy them to a card first.
 - No touch, no backlight control, no battery level.
 - The built-in keyboard is always there, so Draftling starts without
-  asking for one. A Bluetooth keyboard can still be connected from F1
-  -> Connectivity -> Bluetooth -> Scan for keyboard.
+  asking for one. No Bluetooth: it is the only keyboard.
 - Any key wakes the device from sleep (the key is not typed).
 - Two keyboard wires use the DevKitC's native USB pins, so only its
   UART USB-C port (the upper one) works: for power, charging and
