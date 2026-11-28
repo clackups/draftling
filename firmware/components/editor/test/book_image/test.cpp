@@ -62,6 +62,26 @@ int main(void)
     book_image_release(big);
     d = book_image_dsc(a);
 
+    /* Descaled with the detail kept: the gradient's brightness follows
+     * x everywhere (TJpgDec once cut full-size MCUs into the scaled
+     * rectangles, giving short streaks). */
+    for (const char *gname : { "grad.jpg", "gray.jpg" }) {
+    book_image_t *gr = book_image_acquire("book", gname, 400, 300, false);
+    d = book_image_dsc(gr);
+    assert(d && d->header.w == 400 && d->header.h == 300);
+    for (int y = 0; y < 300; y += 7)
+        for (int x = 0; x < 400; x++) {
+            int g6 = (px(d, x, y) >> 5) & 0x3F;
+            int want = x * 63 / 399;
+            if (g6 - want > 3 || want - g6 > 3) {
+                fprintf(stderr, "%s at %d,%d: %d, want %d\n", gname, x, y, g6, want);
+                assert(0);
+            }
+        }
+    book_image_release(gr);
+    }
+    d = book_image_dsc(a);
+
     /* The same request comes from the cache; a different box decodes. */
     assert(book_image_acquire("book", "base.jpg", 400, 300, false) == a);
     book_image_t *n = book_image_acquire("book", "base.jpg", 100, 1000, false);

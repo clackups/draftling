@@ -18,6 +18,11 @@ convert -size 640x480 xc:red -fill blue -draw "rectangle 320,0 639,479" \
         -fill white -draw "rectangle 0,220 639,259" -quality 95 base.jpg
 convert base.jpg -interlace JPEG prog.jpg
 convert base.jpg -resize 3200x2400! -quality 90 big.jpg   # 1/4 descale
+# A left-to-right black-to-white gradient (detail inside every MCU),
+# 4:2:0 as most book pictures.
+convert -size 1200x1600 gradient:black-white -rotate -90 \
+        -type TrueColor -sampling-factor 2x2 -quality 95 grad.jpg
+convert grad.jpg -colorspace Gray -quality 95 gray.jpg       # one channel
 convert -size 100x50 xc:none -fill black -draw "rectangle 0,0 49,49" alpha.png
 convert -size 40x20 xc:gray50 small.png
 printf 'GIF89a' > not.gif
