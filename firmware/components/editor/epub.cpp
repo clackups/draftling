@@ -29,6 +29,14 @@
 
 static const char *TAG = "Epub";
 
+/* See epub_set_glyph_check(). */
+static bool (*s_has_glyph)(uint32_t cp) = NULL;
+
+extern "C" void epub_set_glyph_check(bool (*has_glyph)(uint32_t cp))
+{
+    s_has_glyph = has_glyph;
+}
+
 /* ---- PSRAM-backed containers ---- */
 
 static void *ps_malloc(size_t n)
@@ -646,6 +654,7 @@ const char TRUNC_NOTE[] = "\n\n[The rest of this chapter does not fit in memory.
 struct style_ent { const char *mark; bool emitted; };
 
 const char *punct_substitute(uint32_t cp);
+const char *ascii_fallback(uint32_t cp);
 uint32_t utf8_cp(const char *s, size_t n);
 
 struct md_writer {
@@ -721,10 +730,24 @@ struct md_writer {
         if (n == 3 && c == 0xEF && (unsigned char)s[1] == 0xBB &&
             (unsigned char)s[2] == 0xBF) return;                             /* BOM */
         if (n > 1) {
-            if (const char *sub = punct_substitute(utf8_cp(s, n))) {
-                s = sub;
-                n = strlen(sub);
-                c = (unsigned char)s[0];
+            uint32_t cp = utf8_cp(s, n);
+            /* A look-alike the fonts have: each of its characters goes
+             * through here again (it may need the fallback below). */
+            if (const char *sub = punct_substitute(cp)) {
+                for (const char *q = sub; *q;) {
+                    unsigned char b = (unsigned char)*q;
+                    size_t k = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : 4;
+                    text_char(q, k, q[k] ? q[k] : next);
+                    q += k;
+                }
+                return;
+            }
+            /* Not in the fonts: an ASCII look-alike, typed through the
+             * escaping below (a dash opening a line is no list item). */
+            const char *asc = (s_has_glyph && !s_has_glyph(cp)) ? ascii_fallback(cp) : NULL;
+            if (asc) {
+                for (const char *a = asc; *a; a++) text_char(a, 1, a[1] ? a[1] : next);
+                return;
             }
         }
         if (in_pre) {
@@ -791,6 +814,37 @@ const char *punct_substitute(uint32_t cp)
     case 0x2E3A: return "\xE2\x80\x94\xE2\x80\x94";               /* two-em dash */
     case 0x2E3B: return "\xE2\x80\x94\xE2\x80\x94\xE2\x80\x94";  /* three-em dash */
     default:     return NULL;
+    }
+}
+
+/* ASCII for a character the fonts cannot draw (s_has_glyph says so),
+ * or NULL when there is no reasonable one. */
+const char *ascii_fallback(uint32_t cp)
+{
+    switch (cp) {
+    case 0x00A0: case 0x2002: case 0x2003: case 0x2004: case 0x2005:
+    case 0x2006: case 0x2007: case 0x2008: case 0x2009: case 0x200A:
+    case 0x202F:                                  return " ";
+    case 0x2010: case 0x2011: case 0x2012: case 0x2013:
+    case 0x2212: case 0x2043:                     return "-";
+    case 0x2014: case 0x2015:                     return "--";
+    case 0x2018: case 0x2019: case 0x201A: case 0x201B:
+    case 0x2032: case 0x2039: case 0x203A:        return "'";
+    case 0x201C: case 0x201D: case 0x201E: case 0x201F:
+    case 0x2033: case 0x00AB: case 0x00BB:        return "\"";
+    case 0x2026:                                  return "...";
+    case 0x2022: case 0x2023: case 0x25CF: case 0x25E6: return "*";
+    case 0x00B7:                                  return ".";
+    case 0x00D7:                                  return "x";
+    case 0x2190:                                  return "<-";
+    case 0x2192:                                  return "->";
+    case 0x2122:                                  return "(TM)";
+    case 0x00A9:                                  return "(c)";
+    case 0x00AE:                                  return "(R)";
+    case 0x2020:                                  return "+";
+    case 0x20AC:                                  return "EUR";
+    case 0x00B0:                                  return "deg";
+    default:                                      return NULL;
     }
 }
 

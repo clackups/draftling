@@ -357,8 +357,10 @@ Each chapter is shown with the formatting of the Markdown documents:
 headings, bold and italic, lists, quotes, separators and code. The
 book's own fonts, styles and layout are not used, and images are
 shown as `[image]` (with their description, if the book gives one).
-Text in a script the firmware's language pack does not include is
-not shown; see [Keyboard Layouts](#keyboard-layouts). A chapter
+Dashes, curly quotes, the ellipsis and similar punctuation the
+firmware's fonts cannot show are replaced by plain ASCII (`--`, `"`,
+`...`); text in a script the firmware's language pack does not include
+is not shown; see [Keyboard Layouts](#keyboard-layouts). A chapter
 larger than the memory set aside for documents is cut short. Books
 protected with DRM cannot be opened. Books are never synchronized
 with Git. In the file browser, F2 renames a book, Del deletes it after

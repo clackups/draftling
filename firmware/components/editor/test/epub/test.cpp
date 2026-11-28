@@ -36,6 +36,9 @@ static void reject(const std::string &md, const char *needle)
     }
 }
 
+/* A display that draws only ASCII. */
+static bool ascii_only(uint32_t cp) { return cp < 0x80; }
+
 static std::string md(const char *x)
 {
     std::string out(4096, '\0');
@@ -109,6 +112,15 @@ int main(void)
     assert(md("<p>nose\xE2\x80\x95\"</p>") == "nose\xE2\x80\x94\"\n");
     assert(md("<p>a&#x2015;b&#8210;c&#8208;d</p>") == "a\xE2\x80\x94" "b\xE2\x80\x93" "c-d\n");
     assert(md("<p>x\xE2\xB8\xBA</p>") == "x\xE2\x80\x94\xE2\x80\x94\n");
+
+    /* Fonts without the dashes, quotes and ellipsis (as in the Indic
+     * pack): ASCII look-alikes, escaped like typed text. */
+    epub_set_glyph_check(ascii_only);
+    assert(md("<p>nose\xE2\x80\x95\xE2\x80\x9Cyes\xE2\x80\x9D\xE2\x80\xA6</p>") == "nose--\"yes\"...\n");
+    assert(md("<p>x\xE2\xB8\xBA</p>") == "x----\n");
+    assert(md("<p>\xE2\x80\x94 dialogue</p>") == "\\-- dialogue\n");
+    assert(md("<p>a\xC2\xA0" "b \xE2\x98\x83</p>") == "a b \xE2\x98\x83\n");   /* no look-alike: kept */
+    epub_set_glyph_check(NULL);
     assert(md("<p><em> </em>x</p>") == "x\n");
     assert(md("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>") ==
            "a | b\nc\n");

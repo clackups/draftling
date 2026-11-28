@@ -1221,7 +1221,13 @@ The largest component. Contains:
   (`punct_substitute()`: U+2015 horizontal bar -> em dash, as in The
   Great Gatsby; figure dash -> en dash; U+2010 -> `-`; reversed quotes;
   two- / three-em dashes) -- extend it when a book shows a missing-glyph
-  box. Emphasis is closed before a line break and reopened after
+  box; and a character the build's fonts cannot draw at all becomes an
+  ASCII look-alike (`ascii_fallback()`: dashes, quotes, ellipsis,
+  spaces, bullets, a few symbols), typed through the escaping. The
+  editor answers `epub_set_glyph_check()` from its font chain
+  (`book_font_has_glyph()`: `lv_font_get_glyph_dsc()` on `FONT_14`),
+  so e.g. the Indic pack, without the dash and quote subsets, shows
+  `--` and `"`. Emphasis is closed before a line break and reopened after
   it, and waits for the first non-space character, so every span
   stays on one line and hugs its text. The rendered Markdown shows
   backslash escapes as typed, so only what would otherwise become

@@ -39,6 +39,12 @@ const char  *epub_chapter_title(const epub_book_t *book, int chapter);
 long         epub_chapter_markdown(epub_book_t *book, int chapter,
                                    char *dst, size_t cap, const char **why);
 
+/* Tell the converter which characters the display can draw (the
+ * editor asks its font chain). A character it cannot is written as an
+ * ASCII look-alike (dashes, quotes, ellipsis, spaces, ...), or kept
+ * when there is none. NULL (the default): every character is kept. */
+void         epub_set_glyph_check(bool (*has_glyph)(uint32_t cp));
+
 /* XHTML (len bytes) to Markdown, as epub_chapter_markdown() does it;
  * exposed for the host test. */
 size_t       epub_xhtml_to_markdown(const char *xhtml, size_t len,

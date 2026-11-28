@@ -8200,6 +8200,14 @@ static void kermit_picker_activate(int idx)
 }
 #endif /* CONFIG_DRAFTLING_HAS_KERMIT */
 
+/* For the EPUB converter: can the body font chain draw cp? Every slot
+ * chains the same subsets, so one font answers for all. */
+static bool book_font_has_glyph(uint32_t cp)
+{
+    lv_font_glyph_dsc_t d;
+    return lv_font_get_glyph_dsc(FONT_14, &d, cp, 0);
+}
+
 /* ---- Book browser and contents list (see s_books_open) ---- */
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
 static list_touch_ctx_t s_books_touch_ctx;
@@ -16342,6 +16350,8 @@ extern "C" void editor_ui_init(void)
 #else
     lowres_init();
 #endif
+    /* Books: characters the fonts cannot draw become ASCII look-alikes. */
+    epub_set_glyph_check(book_font_has_glyph);
 #ifdef DRAFTLING_HAS_IME
     ime_init(&s_ime_host, ime_builtin_ja_dict(), ime_builtin_zh_dict());
     ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));
