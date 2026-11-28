@@ -52,3 +52,7 @@ CONFIG_LV_USE_CUSTOM_MALLOC=y
 # Compiler
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
+# Pictures of EPUB books (components/editor/book_image.cpp): LVGL's
+# TJpgDec (baseline JPEG) and LodePNG.
+CONFIG_LV_USE_TJPGD=y
+CONFIG_LV_USE_LODEPNG=y
