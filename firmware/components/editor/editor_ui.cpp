@@ -1801,6 +1801,8 @@ static kb_layout_id_t status_ime_layout(void)
  * being composed must stay visible). */
 static bool bars_may_hide(void)
 {
+    /* The bars carry the book's title, chapter and progress. */
+    if (editor_is_read_only()) return false;
     return s_hide_bars && sprint_title_words() < 0 &&
            status_ime_layout() == KB_LAYOUT_COUNT;
 }
@@ -2988,13 +2990,6 @@ static void update_title_bar(void)
         const char *slash = strrchr(path, '/');
         name = slash ? slash + 1 : path;
     }
-    /* A book: its title and the chapter. */
-    char chapter_tag[24] = "";
-    if (editor_is_read_only()) {
-        if (editor_book_title()) name = editor_book_title();
-        snprintf(chapter_tag, sizeof(chapter_tag), "  Ch %d/%d",
-                 editor_book_chapter() + 1, editor_book_chapter_count());
-    }
     char buf[384];
     int line, col;
     editor_get_cursor_pos(&line, &col);
@@ -3024,15 +3019,25 @@ static void update_title_bar(void)
      * cursor moves to a different line, so the s_prev_title cache
      * below collapses no-op redraws back to a single update. */
     char tail[96];
-    snprintf(tail, sizeof(tail), "%s%s  L %d/%d%s%s",
-             editor_is_modified() ? " *" : "", chapter_tag,
+    snprintf(tail, sizeof(tail), "%s  L %d/%d%s%s",
+             editor_is_modified() ? " *" : "",
              line + 1, total_lines, layout_tag, words_tag);
 #else
     char tail[96];
-    snprintf(tail, sizeof(tail), "%s%s  L %d/%d C:%d%s%s",
-             editor_is_modified() ? " *" : "", chapter_tag,
+    snprintf(tail, sizeof(tail), "%s  L %d/%d C:%d%s%s",
+             editor_is_modified() ? " *" : "",
              line + 1, total_lines, col + 1, layout_tag, words_tag);
 #endif
+    /* A book: its title, the chapter and how far into it the top of
+     * the page is -- no line / column, layout or Caps Lock tags. */
+    if (editor_is_read_only()) {
+        if (editor_book_title()) name = editor_book_title();
+        size_t off = 0, ll = 0, len = editor_get_length();
+        editor_get_line_off(editor_get_scroll_line(), &ll, &off);
+        int pct = len ? (int)((uint64_t)off * 100 / len) : 0;
+        snprintf(tail, sizeof(tail), "  Ch %d/%d  %d%%",
+                 editor_book_chapter() + 1, editor_book_chapter_count(), pct);
+    }
 
     /* A long file name would push the counters off the line (the label
      * used to wrap it over the header rule). The title font is
@@ -3826,6 +3831,12 @@ static void line_deco_draw_cb(lv_event_t *e)
  * editor_ui_refresh() wrapper, not here. */
 static void refresh_active_pane(bool draw_cursor)
 {
+    /* A book is read, not edited: no cursor, every line shown without
+     * its Markdown markers (no "revealed" cursor line), and the view
+     * is moved by book_view_*(), never pulled to the cursor. */
+    const bool book = editor_is_read_only();
+    if (book) draw_cursor = false;
+
     /* Show logo when no file is loaded and buffer is empty */
     size_t text_len = editor_get_length();
     bool show_logo = (editor_get_file_path() == NULL && text_len == 0);
@@ -4248,7 +4259,7 @@ static void refresh_active_pane(bool draw_cursor)
          * Clamped to cur_line so the jump cannot scroll past the very
          * line it is trying to bring into view. Use cur_y + cur_h to
          * ensure the full cursor row is visible. */
-        if (s_no_autoscroll) break;
+        if (s_no_autoscroll || book) break;
         if (scroll < cur_line &&
             (!cur_rendered || cur_y + cur_h > s_rp->h)) {
             int new_scroll = scroll + scroll_jump_step();
@@ -5641,6 +5652,23 @@ static void update_status_visibility(void)
  * place so the auto-clear timer and the initial label setup agree. */
 static void editor_default_status(char *buf, size_t n)
 {
+    pane_bind_focus();
+    if (editor_is_read_only()) {
+        /* The chapter's name, then the reader's keys. */
+        static const char *const book_hints[] = {
+            "PgDn/PgUp:Page N/P:Chapter C:Contents Esc:Close",
+            "N/P:Chapter C:Contents Esc:Close",
+            "C:Contents Esc:Close",
+            "",
+        };
+        int ch = editor_book_chapter();
+        const char *t = editor_book_chapter_title(ch);
+        char prefix[96];
+        if (t) snprintf(prefix, sizeof(prefix), "%.60s | ", t);
+        else snprintf(prefix, sizeof(prefix), "Chapter %d | ", ch + 1);
+        fit_status_text(buf, n, prefix, book_hints, 4);
+        return;
+    }
     static const char *const hints[] = {
         "F1:Menu Ctrl+S:Save Ctrl+L:Layout Ctrl+G:Git Esc:Files",
         "F1:Menu Ctrl+S:Save Ctrl+G:Git Esc:Files",
@@ -9199,29 +9227,23 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
     pane_bind_focus();
     if (origin == HELP_FROM_EDITOR && editor_is_read_only()) {
         help_heading(out, "Reading a book");
-        help_row(out, cols, kc, "PgDn, Space, Ctrl+Down", "Next page; at the end of a chapter, the start of the next one");
-        help_row(out, cols, kc, "PgUp, Shift+Space, Ctrl+Up", "Previous page; at the start of a chapter, the end of the previous one");
-        help_row(out, cols, kc, "Up / Down", "Previous / next line");
-        help_row(out, cols, kc, "Left / Right", "Previous / next character");
-        help_row(out, cols, kc, "Ctrl+Left/Right", "Previous / next word");
-        help_row(out, cols, kc, "Home / End", "Start / end of the line");
-        help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of the chapter");
+        help_row(out, cols, kc, "PgDn, Space, Right, Ctrl+Down", "Next page; on the last page of a chapter, the next chapter");
+        help_row(out, cols, kc, "PgUp, Shift+Space, Left, Ctrl+Up", "Previous page; on the first page of a chapter, the last page of the previous one");
+        help_row(out, cols, kc, "Down / Up", "Scroll one line of text");
+        help_row(out, cols, kc, "Home / End", "Start / last page of the chapter");
         help_row(out, cols, kc, "N, Ctrl+PgDn", "Next chapter");
         help_row(out, cols, kc, "P, Ctrl+PgUp", "Previous chapter");
         help_row(out, cols, kc, "C", "Contents: the list of chapters (see below)");
         help_row(out, cols, kc, "Ctrl+F", "Find in the chapter (Enter: next match, from the top again after the last; Esc: close)");
-        help_row(out, cols, kc, "Shift+arrows", "Select text");
-        help_row(out, cols, kc, "Ctrl+A", "Select the whole chapter");
-        help_row(out, cols, kc, "Ctrl+C", "Copy the selection, to paste into a document");
         help_row(out, cols, kc, "Alt+I", "Book information: title, folder, size, chapters, the chapter being read");
         help_row(out, cols, kc, "Ctrl+O", "Open another file or book");
         help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split; each pane can show a book or a document)");
         help_row(out, cols, kc, "Esc", "Close the book");
-        help_row(out, cols, kc, "Other keys", "Typing, Enter, Backspace, Delete, paste, replace and save do nothing: a book is read only");
+        help_row(out, cols, kc, "Top bar", "The book's title, the chapter (N of M) and how far into it the page is");
+        help_row(out, cols, kc, "Bottom bar", "The chapter's name and these keys");
+        help_row(out, cols, kc, "Other keys", "Typing, Enter, Backspace, Delete, paste, replace and save do nothing: a book is read only, with no cursor");
         help_row(out, cols, kc, "Position", "Kept when the book is closed, at every chapter change and before sleep; the book opens there next time");
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
-        help_row(out, cols, kc, "Tap", "Move the cursor");
-        help_row(out, cols, kc, "Double-tap", "Select a word");
         help_row(out, cols, kc, "Swipe up/down", "Scroll within the chapter (change chapter with N / P or the contents)");
 #endif
 
@@ -12727,6 +12749,127 @@ static bool suggest_handle_key(const kb_event_t *ev)
 static void handle_editor_key_main(const kb_event_t *ev);
 
 /* Show another chapter of the book in the focused pane. */
+/* ---- The book view ----
+ *
+ * A book has no cursor (refresh_active_pane() neither draws it nor
+ * scrolls to it): the keys move the view itself, by pixels, through
+ * bars_shift_view() -- one text row, or a screen less one row -- and
+ * the top is then snapped to a row of its line, so no row is cut. */
+
+/* Render the bound pane as it stands, to read its layout. */
+static void book_render(void)
+{
+    refresh_active_pane(false);
+}
+
+/* Height of one text row of the line in render slot `slot`. */
+static int book_row_pitch(int slot)
+{
+    lv_obj_t *l = s_line_labels[slot];
+    const lv_font_t *f = l ? lv_obj_get_style_text_font(l, LV_PART_MAIN) : NULL;
+    int p = f ? (int)lv_font_get_line_height(f) +
+                (int)lv_obj_get_style_text_line_space(l, LV_PART_MAIN)
+              : LINE_H;
+    return p > 0 ? p : LINE_H;
+}
+
+static void book_set_view(int scroll, int top)
+{
+    editor_set_scroll_line(scroll < 0 ? 0 : scroll);
+    s_rp->top_px      = top > 0 ? top : 0;
+    s_rp->top_px_line = editor_get_scroll_line();
+    s_rp->top_px_doc  = s_rp->doc;
+    s_rp->top_px_free = true;
+    s_rp->lead_px     = 0;
+}
+
+/* Pixels of text below the bottom of the pane (a large number when the
+ * last line is not even laid out). Needs a fresh book_render(). */
+static int book_room_below(void)
+{
+    int last = editor_get_line_count() - 1, scroll = editor_get_scroll_line();
+    for (int i = 0; i < MAX_LINE_LABELS; i++) {
+        if (!s_prev_line_visible[i]) continue;
+        if (scroll + i == last) return s_prev_line_y[i] + s_prev_line_h[i] - s_rp->h;
+    }
+    return 1 << 20;
+}
+
+/* Snap the top of the view to a row of its first line: up (hide the
+ * part-shown row) or down (show it whole). */
+static void book_snap_top(bool up)
+{
+    book_render();
+    int top = pane_top_px();
+    if (top <= 0) return;
+    int pitch = book_row_pitch(0);
+    int snapped = up ? (top + pitch - 1) / pitch * pitch : top / pitch * pitch;
+    int scroll = editor_get_scroll_line();
+    if (snapped >= s_prev_line_h[0] && scroll + 1 < editor_get_line_count()) {
+        scroll++;
+        snapped = 0;
+    }
+    book_set_view(scroll, snapped);
+}
+
+/* Move the text up by dy pixels (forward; back when negative). False
+ * when the view is already at that end of the chapter. */
+static bool book_scroll(int dy, bool snap_up)
+{
+    book_render();
+    int scroll = editor_get_scroll_line(), top = pane_top_px();
+    if (dy < 0) {
+        if (scroll == 0 && top == 0) return false;
+        if (scroll == 0 && -dy > top) dy = -top;
+    } else {
+        int room = book_room_below();
+        if (room <= 0) return false;
+        if (dy > room) dy = room;
+    }
+    int heights[MAX_LINE_LABELS];
+    for (int i = 0; i < MAX_LINE_LABELS; i++)
+        heights[i] = s_prev_line_visible[i] ? s_prev_line_h[i] : 0;
+    bars_shift_view(-dy, heights, MAX_LINE_LABELS);
+    /* At the start of the chapter: no blank band above it. */
+    book_set_view(editor_get_scroll_line(), s_rp->lead_px > 0 ? 0 : s_rp->top_px);
+    book_snap_top(snap_up);
+    return true;
+}
+
+static void book_view_start(void)
+{
+    book_set_view(0, 0);
+}
+
+/* The last page: the last line's bottom at the bottom of the pane. */
+static void book_view_end(void)
+{
+    book_set_view(editor_get_line_count() - 1, 0);
+    book_render();
+    int heights[MAX_LINE_LABELS];
+    for (int i = 0; i < MAX_LINE_LABELS; i++)
+        heights[i] = s_prev_line_visible[i] ? s_prev_line_h[i] : 0;
+    int below = s_rp->h - (s_prev_line_visible[0] ? s_prev_line_h[0] : LINE_H);
+    if (below > 0) {
+        bars_shift_view(below, heights, MAX_LINE_LABELS);
+        book_set_view(editor_get_scroll_line(), s_rp->lead_px > 0 ? 0 : s_rp->top_px);
+        book_snap_top(true);
+    } else {
+        /* The last paragraph is taller than the pane: show its end. */
+        book_set_view(editor_get_scroll_line(), -below);
+        book_snap_top(true);
+    }
+}
+
+/* Redraw after the view moved. */
+static void book_view_changed(void)
+{
+    standby_reset_timer();
+    editor_ui_refresh();
+}
+
+/* Show another chapter of the book in the focused pane, from its start
+ * or (reading backwards) its last page. */
 static void book_show_chapter(int chapter, bool at_end)
 {
     pane_bind_focus();
@@ -12738,13 +12881,14 @@ static void book_show_chapter(int chapter, bool at_end)
     /* Every pane on this book adopts the new text's view. */
     for (int i = 0; i < s_pane_count; i++)
         if (s_panes[i].doc == doc && i != s_focus) s_panes[i].has_saved_view = false;
-    pane_capture_view(s_rp);
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
     if (s_pane_count > 1) epd_full_screen_repaint();
     else display_clear(0xFF);
 #endif
-    ensure_cursor_visible();
-    editor_ui_refresh();
+    if (at_end) book_view_end();
+    else book_view_start();
+    pane_capture_view(s_rp);
+    book_view_changed();
     char msg[160];
     const char *t = editor_book_chapter_title(chapter);
     snprintf(msg, sizeof(msg), "Chapter %d of %d%s%.100s", chapter + 1,
@@ -12754,9 +12898,9 @@ static void book_show_chapter(int chapter, bool at_end)
 
 /* Keys of the book reader (the focused document is a book). Returns
  * true when the key was handled here; false lets the editor's own
- * handling run (cursor movement, find, copy, panes, ...), with *ev
- * possibly rewritten (Space = Page Down). */
-static bool book_editor_key(const kb_event_t *&ev, kb_event_t *tmp, bool ctrl)
+ * handling run for what a book allows (find, panes, menu, F-keys,
+ * Esc, Ctrl+O, ...). */
+static bool book_editor_key(const kb_event_t *ev, bool ctrl)
 {
     bool alt = (ev->modifier & (KB_MOD_LALT | KB_MOD_RALT)) != 0;
     bool gui = (ev->modifier & (KB_MOD_LGUI | KB_MOD_RGUI)) != 0;
@@ -12764,29 +12908,45 @@ static bool book_editor_key(const kb_event_t *&ev, kb_event_t *tmp, bool ctrl)
     bool plain = !ctrl && !alt && !gui;
     char ch = kb_layout_shortcut_char(ev->keycode);
     int cur = editor_book_chapter(), n = editor_book_chapter_count();
+    pane_bind_focus();
+    const int page = s_rp->h - LINE_H > LINE_H ? s_rp->h - LINE_H : LINE_H;
 
-    if (plain && ev->keycode == KB_KEY_SPACE) {
-        *tmp = *ev;
-        tmp->keycode = shift ? KB_KEY_PAGEUP : KB_KEY_PAGEDOWN;
-        tmp->modifier = 0;
-        tmp->character = 0;
-        ev = tmp;
+    /* Page forward / back; at the end of a chapter on into the next one,
+     * at its start back to the last page of the previous one. */
+    int dir = 0;
+    if (!alt && !gui) {
+        switch (ev->keycode) {
+        case KB_KEY_PAGEDOWN: if (!ctrl) dir = 1; break;
+        case KB_KEY_PAGEUP:   if (!ctrl) dir = -1; break;
+        case KB_KEY_SPACE:    if (!ctrl) dir = shift ? -1 : 1; break;
+        case KB_KEY_RIGHT:    if (!ctrl && !shift) dir = 1; break;
+        case KB_KEY_LEFT:     if (!ctrl && !shift) dir = -1; break;
+        case KB_KEY_DOWN:     if (ctrl && !shift) dir = 1; break;
+        case KB_KEY_UP:       if (ctrl && !shift) dir = -1; break;
+        default: break;
+        }
     }
-    bool next = (plain && !shift && ch == 'n') || (ctrl && ev->keycode == KB_KEY_PAGEDOWN);
-    bool prev = (plain && !shift && ch == 'p') || (ctrl && ev->keycode == KB_KEY_PAGEUP);
-    /* Page Down (or Ctrl+Down, the editor's other page key) at the end
-     * of a chapter goes on to the next one, Page Up / Ctrl+Up at its
-     * start back to the end of the previous one. */
-    bool only_ctrl = ctrl && !alt && !gui && !shift;
-    bool page_down = (ev->keycode == KB_KEY_PAGEDOWN && !ev->modifier) ||
-                     (ev->keycode == KB_KEY_DOWN && only_ctrl);
-    bool page_up   = (ev->keycode == KB_KEY_PAGEUP && !ev->modifier) ||
-                     (ev->keycode == KB_KEY_UP && only_ctrl);
-    if (page_down && editor_get_cursor() >= editor_get_length() && cur + 1 < n) next = true;
-    if (page_up && editor_get_cursor() == 0 && cur > 0) {
-        book_show_chapter(cur - 1, true);
+    if (dir) {
+        if (book_scroll(dir * page, false)) book_view_changed();
+        else if (dir > 0 && cur + 1 < n) book_show_chapter(cur + 1, false);
+        else if (dir < 0 && cur > 0) book_show_chapter(cur - 1, true);
+        else editor_ui_set_status(dir > 0 ? "The end of the book" : "The start of the book");
         return true;
     }
+    if (plain && !shift && (ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_UP)) {
+        bool down = ev->keycode == KB_KEY_DOWN;
+        if (book_scroll(down ? LINE_H : -LINE_H, down)) book_view_changed();
+        return true;
+    }
+    if (!alt && !gui && !shift && (ev->keycode == KB_KEY_HOME || ev->keycode == KB_KEY_END)) {
+        if (ev->keycode == KB_KEY_HOME) book_view_start();
+        else book_view_end();
+        book_view_changed();
+        return true;
+    }
+
+    bool next = (plain && !shift && ch == 'n') || (ctrl && ev->keycode == KB_KEY_PAGEDOWN);
+    bool prev = (plain && !shift && ch == 'p') || (ctrl && ev->keycode == KB_KEY_PAGEUP);
     if (next) {
         if (cur + 1 < n) book_show_chapter(cur + 1, false);
         else editor_ui_set_status("This is the last chapter");
@@ -12802,23 +12962,22 @@ static bool book_editor_key(const kb_event_t *&ev, kb_event_t *tmp, bool ctrl)
         return true;
     }
 
-    /* Everything that would change the text. */
-    static const char *const ro = "Reading a book: N / P chapter, C contents, Esc close";
+    /* What a book allows of the editor's keys. */
     switch (ev->keycode) {
-    case KB_KEY_UP: case KB_KEY_DOWN: case KB_KEY_LEFT: case KB_KEY_RIGHT:
-    case KB_KEY_HOME: case KB_KEY_END: case KB_KEY_PAGEUP: case KB_KEY_PAGEDOWN:
     case KB_KEY_ESCAPE: case KB_KEYCODE_CAPS_LOCK:
         return false;
     case KB_KEY_TAB:
-        if (ctrl) return false;   /* Ctrl+Tab: the other pane */
+        if (ctrl && !shift) return false;   /* Ctrl+Tab: the other pane */
         break;
     default:
         if (ev->keycode >= KB_KEY_F1 && ev->keycode <= KB_KEY_F12) return false;
-        if (ctrl && ev->keycode != KB_KEY_BACKSPACE && ev->keycode != KB_KEY_DELETE &&
-            ev->keycode != KB_KEY_ENTER && !strchr("vxhs", ch ? ch : '!')) return false;
+        /* Ctrl shortcuts other than editing / selecting (find, open,
+         * panes, sleep, backlight, refresh, sync, ...); the engine
+         * refuses any edit that would get through anyway. */
+        if (ctrl && !alt && !(ch && strchr("vxhsac", ch))) return false;
         break;
     }
-    editor_ui_set_status(ro);
+    editor_ui_set_status("Reading a book: PgDn / PgUp page, N / P chapter, C contents, Esc close");
     return true;
 }
 
@@ -12920,12 +13079,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
     }
 
     /* A book is read, not edited. */
-    kb_event_t book_ev;
-    if (editor_is_read_only()) {
-        if (book_editor_key(ev, &book_ev, ctrl)) return;
-        ctrl  = (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) != 0;
-        shift = (ev->modifier & (KB_MOD_LSHIFT | KB_MOD_RSHIFT)) != 0;
-    }
+    if (editor_is_read_only() && book_editor_key(ev, ctrl)) return;
 
     /* Win+Space cycles the keyboard layout, mirroring Ctrl+L. HID
      * keycode 0x2C is Space; the GUI ("Win"/"Cmd") modifier is

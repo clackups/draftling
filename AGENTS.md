@@ -1260,15 +1260,30 @@ The largest component. Contains:
   while the focused document has unsaved changes, since the book
   replaces it, and Esc returns to where it was opened
   (`s_books_from_menu`, `s_books_from_inpane`). While a book is focused, `handle_editor_key_main()`
-  first asks `book_editor_key()`: Space / Shift+Space = PgDn / PgUp,
-  PgDn / Ctrl+Down at the end / PgUp / Ctrl+Up at the start of a
-  chapter, N / P and
-  Ctrl+PgDn / PgUp change chapter (`book_show_chapter()`: every pane
-  on the book adopts the new view, e-paper full refresh), C opens the
-  contents picker (`s_toc_open`, `TOC_MAX_ROWS`); keys that would edit
-  only post a status hint, the rest (movement, find, copy, panes,
-  F-keys) fall through. The title bar shows the book title and
-  `Ch N/M`. F10 in a book replaces the editor's key list with the
+  first asks `book_editor_key()`. A book has no cursor:
+  `refresh_active_pane()` neither draws it nor reveals the cursor
+  line's Markdown markers (every line, headings included, shows its
+  content only) nor scrolls to it. The keys move the view instead
+  (`book_scroll()`: `bars_shift_view()` by pixels, then
+  `book_snap_top()` onto a row of the top line, `book_room_below()`
+  for the end): Down / Up one row, PgDn / PgUp / Space / Shift+Space /
+  Right / Left / Ctrl+Down / Ctrl+Up a page (the pane less a row; past
+  the last / first page the next chapter's start / the previous one's
+  last page), Home / End the chapter's start / last page
+  (`book_view_start()` / `book_view_end()`); N / P and Ctrl+PgDn /
+  PgUp change chapter (`book_show_chapter()`: every pane on the book
+  adopts the new view, e-paper full refresh), C opens the contents
+  picker (`s_toc_open`, `TOC_MAX_ROWS`). Editing and selecting keys
+  (typing, Enter, Backspace, Delete, Tab, Ctrl+V / X / H / S / A / C)
+  only post a status hint; Esc, Caps Lock, F-keys and the other Ctrl
+  shortcuts (find, open, panes, ...) fall through. The reading
+  position saved in the sidecar is the top line of the view
+  (`editor_save_meta()`). The title bar shows the book title,
+  `Ch N/M` and the percentage of the chapter above the top line (no
+  line / column, layout, Caps Lock or word-count tags), the status
+  bar the chapter's name and the reader keys
+  (`editor_default_status()`), and the bars never hide while reading
+  (`bars_may_hide()`). F10 in a book replaces the editor's key list with the
   reader's (every key that works, touch, the contents list and the
   book browser, `help_book_browser_rows()`, which the file browser's
   help shows too); the pickers themselves have no F10, so keep these

@@ -13,9 +13,12 @@ in the git log.
   and books in a project next to its documents; B in the file browser
   or F1 -> "Open a book..." browses every folder. Chapters are shown
   with headings, bold, italic, lists and quotes in the firmware's
-  fonts; PgDn / Space turn the pages and continue into the next
-  chapter, N / P change chapter, C lists the contents. The reading
-  position is kept. Images are not shown yet. See README.md.
+  fonts, without their Markdown marks and without a cursor; PgDn /
+  Space turn the pages and continue into the next chapter, N / P
+  change chapter, C lists the contents. The top bar shows the book's
+  title, the chapter and the progress through it, the bottom bar the
+  chapter's name. The reading position is kept. Images are not shown
+  yet. See README.md.
 
 - **Documents in the internal flash, for boards without a MicroSD
   slot**: Draftling can now keep the documents, projects and Git

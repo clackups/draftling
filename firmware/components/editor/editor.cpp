@@ -515,9 +515,12 @@ extern "C" void editor_save_meta(void)
     if (meta[0] == '\0') return;
 
     char body[96];
+    /* A book has no cursor: its position is the top line of the view. */
+    size_t top_off = 0, top_len = 0;
+    if (s_active->book) editor_get_line_off(s_scroll_line, &top_len, &top_off);
     int n = s_active->book
         ? snprintf(body, sizeof(body), "chapter=%d\ncursor=%zu\nscroll=%d\n",
-                   s_active->chapter, s_gap_start, s_scroll_line)
+                   s_active->chapter, top_off, s_scroll_line)
         : snprintf(body, sizeof(body), "cursor=%zu\nscroll=%d\n",
                    s_gap_start, s_scroll_line);
     if (n <= 0) return;

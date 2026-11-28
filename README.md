@@ -323,30 +323,33 @@ browser" or a card reader.
   while the document in the editor has unsaved changes, since the
   book takes its place.
 
-While reading, the book's title and chapter are shown in the top bar:
+While reading, the top bar shows the book's title, the chapter (N of
+M) and how far into it the page is; the bottom bar the chapter's name
+and the keys. There is no cursor: the keys turn pages and scroll.
+Headings, bold, italic, lists and quotes are shown formatted, without
+their Markdown marks.
 
 | Key | Action |
 |-----|--------|
-| PgDn / Space / Ctrl+Down | Next page; at the end of a chapter, the next chapter |
-| PgUp / Shift+Space / Ctrl+Up | Previous page; at the start of a chapter, the end of the previous one |
-| Arrows, Ctrl+Left / Right | Line, character, word |
-| Home / End, Ctrl+Home / End | Start / end of the line, of the chapter |
+| PgDn / Space / Right / Ctrl+Down | Next page; on the last page of a chapter, the next chapter |
+| PgUp / Shift+Space / Left / Ctrl+Up | Previous page; on the first page of a chapter, the last page of the previous one |
+| Down / Up | Scroll one line of text |
+| Home / End | Start / last page of the chapter |
 | N / Ctrl+PgDn | Next chapter |
 | P / Ctrl+PgUp | Previous chapter |
 | C | Contents: the chapters, named as in the book's table of contents (Up / Down, PgUp / PgDn by ten, Enter go there, Esc back) |
 | Ctrl+F | Find in the chapter (Enter: next match) |
-| Shift+arrows, Ctrl+A, Ctrl+C | Select text, select the chapter, copy |
 | Alt+I | Book information: title, folder, size, chapters |
 | Ctrl+O | Open another file or book |
 | Esc | Close the book |
 
-On a touchscreen a tap moves the cursor, a double-tap selects a word
-and a swipe scrolls within the chapter; in the contents and the book
-browser a tap selects a row and a second tap opens it. F10 lists all
-of this.
+On a touchscreen a swipe scrolls within the chapter; in the contents
+and the book browser a tap selects a row and a second tap opens it.
+F10 lists all of this.
 
 The book is read only: typing, pasting and saving do nothing. Closing
-it, switching chapters and going to sleep keep the reading position
+it, switching chapters and going to sleep keep the reading position (the
+top line of the page)
 (in a hidden `.<name>.epub.meta` file next to the book), and the book
 opens there next time.
 
