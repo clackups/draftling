@@ -207,7 +207,7 @@ load the firmware quickly without having to compile it.
 | F10 | Help: the shortcuts of the current screen and, in the editor, the formatting syntax of the document (Markdown or Fountain). Up/Down, PgUp/PgDn (or Ctrl+Up/Down), Home/End scroll; Esc or Enter closes it |
 | Arrow keys | Move cursor |
 | Shift + any movement key | Extend the selection (Shift+Arrows, Shift+Home/End, Shift+PgUp/PgDn, Ctrl+Shift+Left/Right, ...) |
-| Home / End | Start / end of line |
+| Home / End | Start / end of the line on screen (a wrapped paragraph has several) |
 | PgUp / PgDn | Scroll by page |
 | Ctrl+Up/Down | Scroll by page (same as PgUp/PgDn) |
 | Ctrl+S | Save file |
@@ -229,7 +229,7 @@ load the firmware quickly without having to compile it.
 | Ctrl+A | Select all |
 | Ctrl+R | Force full e-paper refresh (clears ghosting; e-paper boards only) |
 | Ctrl+B | Cycle backlight / front-light brightness (boards with a controllable backlight) |
-| Ctrl+Home/End | Start / end of document |
+| Ctrl+Home/End | Start / end of the paragraph |
 | Ctrl+Left/Right | Word movement |
 | Ctrl+1 | Single-pane mode (full editor) |
 | Ctrl+2 | Split into two equal panes (left/right in landscape, top/bottom in portrait) |

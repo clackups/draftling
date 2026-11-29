@@ -184,6 +184,15 @@ in the git log.
 
 ### Changed
 
+- **Home / End on the line you see; Ctrl+Home / Ctrl+End on the
+  paragraph**: in a paragraph that wraps over several lines, Home and
+  End now go to the start or end of the line on screen, and Ctrl+Home
+  and Ctrl+End to the start or end of the whole paragraph (before, Home
+  and End did that, and Ctrl+Home / Ctrl+End jumped to the start or end
+  of the document). With Shift they select, as before. To reach the
+  top or bottom of the document, use PgUp / PgDn (or Ctrl+Up /
+  Ctrl+Down) repeatedly.
+
 - **Active layouts sorted by language**: F1 -> Settings -> Keyboard ->
   Active layouts lists US-English first and then every other layout
   in alphabetical order of its name, so the layouts of one language

@@ -4680,6 +4680,74 @@ static bool ui_point_to_offset(int x, int y, size_t *out_off)
  * any non-vertical key. */
 static int s_visual_goal_x = -1;
 
+/* Home / End: the start or end of the visual row the cursor is on (a
+ * soft-wrapped paragraph has several). The row is found in the
+ * cursor line's rendered label: rows hold contiguous runs of display
+ * characters (bidi reorders within a row only), so the y of
+ * lv_label_get_letter_pos() never decreases with the index and the
+ * row's first character and the next row's first one are found by
+ * binary search. End stops before the next row's first character
+ * (on the space the row wraps at), since an offset at the very start
+ * of the next row is drawn there; on the paragraph's last row it goes
+ * to the end of the paragraph. Without a rendered cursor line it
+ * falls back to the paragraph start / end. */
+static void editor_ui_move_row_edge(bool to_end)
+{
+    int cur_line, cur_col;
+    editor_get_cursor_pos(&cur_line, &cur_col);
+    (void)cur_col;
+    int slot = cur_line - editor_get_scroll_line();
+    lv_obj_t *lbl = (s_cursor && s_cursor_on_screen && slot >= 0 &&
+                     slot < MAX_LINE_LABELS && s_prev_line_visible[slot])
+                    ? s_line_labels[slot] : NULL;
+    size_t ll = 0, line_off = 0;
+    if (!lbl || !editor_get_line_off(cur_line, &ll, &line_off)) {
+        if (to_end) editor_move_end(); else editor_move_home();
+        return;
+    }
+    const line_view_t *v = &s_rp->view[slot];
+    const char *txt = lv_label_get_text(lbl);
+    int n = 0;                       /* characters (UTF-8) */
+    for (const char *q = txt; q && *q; q++)
+        if (((unsigned char)*q & 0xC0) != 0x80) n++;
+    size_t raw = editor_get_cursor() - line_off;
+    if (raw > ll) raw = ll;
+    int d = view_raw_to_disp(v, raw);
+    if (d < 0) d = 0;
+    if (d > n) d = n;
+
+    lv_point_t p;
+    lv_label_get_letter_pos(lbl, (uint32_t)d, &p);
+    int row_y = p.y;
+    int target;
+    if (!to_end) {
+        int lo = 0, hi = d;          /* first index on this row */
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            lv_label_get_letter_pos(lbl, (uint32_t)mid, &p);
+            if (p.y < row_y) lo = mid + 1; else hi = mid;
+        }
+        target = lo;
+    } else {
+        int lo = d, hi = n;          /* first index on a later row */
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            lv_label_get_letter_pos(lbl, (uint32_t)mid, &p);
+            if (p.y > row_y) hi = mid; else lo = mid + 1;
+        }
+        lv_label_get_letter_pos(lbl, (uint32_t)lo, &p);
+        target = (lo >= n && p.y <= row_y) ? n : lo - 1;
+        if (target < d) target = d;
+    }
+    size_t traw = (target >= n) ? ll : view_disp_to_raw(v, target);
+    if (traw > ll) traw = ll;
+    editor_set_cursor(line_off + traw);
+    /* Never inside a cluster (Tamil, Indic). */
+    for (int k = 0; k < 4 && cursor_mid_cluster(); k++) {
+        if (to_end) editor_move_left(); else editor_move_right();
+    }
+}
+
 static void editor_ui_move_visual(int direction)
 {
     /* direction: -1 = up, +1 = down */
@@ -10118,8 +10186,8 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Ctrl+Y", "Redo (also Ctrl+Shift+Z)");
         help_row(out, cols, kc, "Ctrl+Left/Right", "Previous / next word");
         help_row(out, cols, kc, "Ctrl+Backspace", "Delete the word before the cursor");
-        help_row(out, cols, kc, "Home / End", "Start / end of line");
-        help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of document");
+        help_row(out, cols, kc, "Home / End", "Start / end of the line on screen");
+        help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of paragraph");
         help_row(out, cols, kc, "PgUp / PgDn", "Page up / down");
         help_row(out, cols, kc, "Ctrl+Up/Down", "Page up / down, same as PgUp / PgDn");
         help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split)");
@@ -14252,7 +14320,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #endif
         default: break;
         }
-        /* Ctrl+arrow / Ctrl+Home / Ctrl+End for word/doc movement.
+        /* Ctrl+arrow / Ctrl+Home / Ctrl+End for word / paragraph movement.
          * On RTL paragraphs the Left / Right arrows are swapped so
          * that the visual right arrow walks the cursor to the visual
          * right (which is the logical previous word in an RTL line). */
@@ -14271,15 +14339,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
             else editor_clear_selection();
             editor_move_word_right();
         }
+        /* Ctrl+Home / Ctrl+End: start / end of the paragraph (the
+         * logical line); plain Home / End work on the visual row. */
         if (ev->keycode == KB_KEY_HOME) {
             if (shift) editor_set_selection_anchor();
             else editor_clear_selection();
-            editor_move_doc_start();
+            editor_move_home();
         }
         if (ev->keycode == KB_KEY_END) {
             if (shift) editor_set_selection_anchor();
             else editor_clear_selection();
-            editor_move_doc_end();
+            editor_move_end();
         }
         ensure_cursor_visible();
         /* Ctrl word / document moves are pure navigation: repaint only
@@ -14328,9 +14398,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
      * right arrow always advances the cursor to the visual right.
      * In an RTL line that means moving logically backward, and vice
      * versa. The other cases (Up / Down / Home / End / etc.) are
-     * unaffected because Home / End already map to logical line
-     * boundaries which coincide with the correct visual edges in
-     * either direction. */
+     * unaffected: Home / End go to the first / last character of the
+     * row in logical order (editor_ui_move_row_edge()), the row's
+     * reading start / end in either direction. */
     int nav_kc = ev->keycode;
     if ((nav_kc == KB_KEY_LEFT || nav_kc == KB_KEY_RIGHT) &&
         cursor_line_is_rtl()) {
@@ -14366,12 +14436,12 @@ static void handle_editor_key_main(const kb_event_t *ev)
     case KB_KEY_HOME:
         if (shift) editor_set_selection_anchor();
         else editor_clear_selection();
-        editor_move_home();
+        editor_ui_move_row_edge(false);
         break;
     case KB_KEY_END:
         if (shift) editor_set_selection_anchor();
         else editor_clear_selection();
-        editor_move_end();
+        editor_ui_move_row_edge(true);
         break;
     case KB_KEY_PAGEUP:
         if (shift) editor_set_selection_anchor();
