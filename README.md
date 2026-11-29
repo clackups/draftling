@@ -321,6 +321,12 @@ Books in the EPUB format can be read on the device. Copy the `.epub`
 files to the card in any folder, with "SD card via USB", "Sync via
 browser" or a card reader.
 
+Draftling is not meant to replace dedicated e-reader firmware such
+as Crosspoint, since it is built around a keyboard. You can, for
+example, open an EPUB book in one pane of a split screen and write
+your notes in the other. The book viewer uses the editor's monospace
+fonts, so formatting and layout are somewhat limited.
+
 - Books in the root folder are listed after the projects, and books
   in a project folder next to its documents: Enter opens one.
 - **B** in the file browser, or F1 -> "Open a book...", opens the book
