@@ -30,6 +30,13 @@ void editor_ui_save_session(void);
  * must remain on screen until the user resets the device. */
 void editor_ui_show_fatal(const char *msg);
 
+/* Tell the user, the next time the file browser shows, how the
+ * firmware update before this boot went (main.cpp, from
+ * fw_update_boot_done()): ver is the version replaced, or with
+ * rolled_back the one that did not start. CONFIG_DRAFTLING_HAS_FW_UPDATE
+ * builds only. */
+void editor_ui_firmware_update_notice(bool rolled_back, const char *ver);
+
 /* Replace the text on the boot "BLE prompt" screen. Used by main.cpp
  * to delay the "Searching for BLE keyboard..." prompt until after
  * the USB host probe window, so a wired keyboard never sees that

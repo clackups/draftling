@@ -142,6 +142,10 @@ load the firmware quickly without having to compile it.
   and private repositories on GitHub and other standard Git HTTP hosts
   are supported. See [docs/git-sync.md](docs/git-sync.md).
 
+- **Firmware update from the SD card or over WiFi** on the
+  MicroJournal Rev.7: copy the board's image to the card, or let the
+  device download the newest release, from F1 -> System & Storage. See [docs/firmware-update.md](docs/firmware-update.md).
+
 - **Per-file metadata saved**: when a `.md` file is closed (or
   before the device enters deep sleep), the editor records the current
   cursor position and scroll line in a hidden sidecar file named

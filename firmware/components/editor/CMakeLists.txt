@@ -32,3 +32,7 @@ endif()
 if(CONFIG_DRAFTLING_HAS_KERMIT)
     idf_component_optional_requires(PRIVATE kermit)
 endif()
+
+if(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    idf_component_optional_requires(PRIVATE fw_update)
+endif()
