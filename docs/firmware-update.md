@@ -1,15 +1,18 @@
-# Updating the firmware from the SD card
+# Updating the firmware from the SD card or over WiFi
 
 On boards whose firmware has two app slots, Draftling can install a
-new firmware image from the SD card, without a USB cable:
+new firmware image without a USB cable: from the SD card, or
+downloaded from the web flasher over WiFi. These boards have two app
+slots:
 
 - MicroJournal Rev.7
 - Seeed reTerminal Sticky
 - Xteink X4 Pro
 - Xteink X4 Classic (X4 v2)
 
-The menu item is shown only on these boards: F1 -> System & Storage ->
-"Update firmware from SD card...".
+The menu items are shown only on these boards: F1 -> System & Storage
+-> "Update firmware from SD card..." and "Update firmware over
+WiFi...".
 
 ## Before the first update
 
@@ -19,7 +22,27 @@ https://flasher.draftling.art/. Every update after that can come from
 the SD card. The other three boards have always had two app slots: any
 release with this menu item can update itself.
 
-## Steps
+## Over WiFi
+
+1. Charge the battery or connect the device to power (as below, the
+   update refuses to start below 20 % unless the device is charging).
+2. F1 -> System & Storage -> "Update firmware over WiFi...". WiFi is
+   connected first if it is off (the network from `wifi.cfg` or the
+   one chosen in F1 -> Connectivity -> WiFi).
+3. The device asks https://flasher.draftling.art/ for the newest
+   release of your board in your language pack and shows its version
+   next to the one running now (or that it is installed already). Esc
+   gives up while it asks.
+4. Choose "Install and restart". Every open document is saved, the
+   image is downloaded straight into the spare app slot while a
+   progress message is shown, and the device restarts.
+
+The image is checked as from the SD card (below) before anything is
+written, and the download is checked again as a whole before the
+device switches to it. A broken-off download leaves the current
+firmware in place.
+
+## From the SD card
 
 1. Download the image of your device, `draftling-<board>.bin`, from
    the web flasher's `firmware/` folder (for example

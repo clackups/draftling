@@ -1605,6 +1605,16 @@ config DRAFTLING_HAS_FW_UPDATE
     default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB
     default n
 
+config DRAFTLING_FW_UPDATE_MANIFEST_URL
+    string "Firmware update server: the web flasher's manifest"
+    depends on DRAFTLING_HAS_FW_UPDATE
+    default "https://flasher.draftling.art/manifest.json"
+    help
+        F1 -> System & Storage -> "Update firmware over WiFi" downloads
+        this manifest and installs the app image of the newest release
+        listed for this board and language pack. Image paths in it are
+        relative to the manifest's folder.
+
 config DRAFTLING_USB_MSC_IDLE_TIMEOUT_SEC
     int
     depends on DRAFTLING_HAS_USB_MSC

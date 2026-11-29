@@ -580,8 +580,9 @@ components/                 Reusable IDF components
   kermit/                   Kermit file server on the serial console
                             ("Sync via browser")
   fw_update/                Firmware update from an image file on the
-                            SD card (OTA slots) + the Draftling app
-                            description in every image
+                            SD card or from the web flasher over WiFi
+                            (OTA slots) + the Draftling app description
+                            in every image
   power/                    TCA9554-latched battery rail + PWR-button driver
   sd_card/                  SD card (SDMMC 1-bit) file operations
   standby/                  Deep-sleep / standby inactivity timer
@@ -1639,8 +1640,9 @@ Connectivity...           WiFi... (Status, Connect to <SSID> | Disconnect,
 System & Storage...       Hardware information / SD card via USB /
                           Format SD card... / Files outside projects...
                           (only while documents lie in the root) /
-                          Update firmware from SD card... (only with a
-                          spare OTA slot, letter `W`)
+                          Update firmware from SD card... / Update
+                          firmware over WiFi... (only with a spare OTA
+                          slot, letters `W` / `V`)
 Open a book...            (the book browser, while a card is mounted)
 Sleep now
 Quit Draftling            (only with CONFIG_DRAFTLING_HAS_QUIT)
@@ -2530,7 +2532,10 @@ Public API: `ime_init()`, `ime_builtin_ja_dict()`,
 ### components/fw_update/
 
 Firmware update from a file on the SD card, F1 -> System & Storage ->
-"Update firmware from SD card..." (`MENU_ITEM_FW_UPDATE`, letter `W`).
+"Update firmware from SD card..." (`MENU_ITEM_FW_UPDATE`, letter `W`),
+or downloaded from the web flasher, "Update firmware over WiFi..."
+(`MENU_ITEM_FW_UPDATE_NET`, letter `V`; not with
+`DRAFTLING_NETWORK_HOST_MANAGED`).
 User docs: `docs/firmware-update.md`. Built with the derived
 `CONFIG_DRAFTLING_HAS_FW_UPDATE` (every device build; off for Linux and
 the web client, which have no `IDF_TARGET`; the online demo has a
@@ -2560,17 +2565,38 @@ its source is left out without the flag.
   `esp_app_desc_t` magic and project name, Draftling description and
   board, fits the slot) is offered; otherwise the reason of the best
   candidate.
-- `fw_update_install()`: `esp_ota_begin()` (sequential erase), 4 KB
-  chunks from an internal-RAM buffer, `esp_ota_end()` (checksum and
-  SHA-256), `esp_ota_set_boot_partition()`, NVS `fwupdate` / `prev` and
-  `new` (the versions before and after), then the file is renamed to
-  `<name>.done`. The editor runs it on `fwu_task` (6 KB stack from
-  internal RAM: flash writes switch the PSRAM off) behind the busy
-  message pop-up, with the progress every 10 %, and restarts.
-  `fwu_start()` refuses while the card is handed off, a Git sync runs,
-  an untitled document has unsaved changes or the battery is below 20 %
-  and not charging, saves every open document and holds
-  `standby_set_inhibit()`.
+- `fw_update_install()` / `fw_update_net_install()` share
+  `install_from()` over a reader (a FILE, or an `esp_http_client`):
+  the first chunk is checked again (`check_header()`, the same version
+  as offered) before `esp_ota_begin()` (sequential erase) erases
+  anything; 4 KB chunks from an internal-RAM buffer; `esp_ota_end()`
+  (checksum and SHA-256), `esp_ota_set_boot_partition()`, NVS
+  `fwupdate` / `prev` and `new` (the versions before and after). A file
+  is then renamed to `<name>.done`. The editor runs it on `fwu_task`
+  (internal-RAM stack, 6 KB, 12 KB over WiFi for TLS: flash writes
+  switch the PSRAM off) behind the busy message pop-up, with the
+  progress every 10 %, and restarts. `fwu_start()` refuses while the
+  card is handed off, a Git sync runs, an untitled document has unsaved
+  changes or the battery is below 20 % and not charging (the card is
+  required only for the SD card source), saves every open document and
+  holds `standby_set_inhibit()`.
+- Over WiFi: `fw_update_net_find()` downloads
+  `CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL` (prompted, default
+  `https://flasher.draftling.art/manifest.json`) into PSRAM and walks it
+  with a minimal JSON reader (`js_*`: `boards[]` -> the entry whose `id`
+  is the board id -> `releases[0]` -> `parts[]`, or for a non-default
+  pack `languagePacks[]` with that `id` -> `parts[]`; the app image is
+  the `.bin` part that is not `-bootloader` / `-partition-table` /
+  `-otadata`), resolves its path against the manifest's folder and
+  fetches the image's first 344 bytes with a `Range` request (the size
+  from `Content-Range`) for `check_header()`. So the newest release in
+  the flasher's manifest is what devices install: a one-off entry put
+  first in a board's `releases` reaches them too. HTTPS uses the
+  certificate bundle; no IPv6 preference. The editor connects WiFi
+  first (`open_fwu_net()`, `fwu_wifi_done()` from the same places as
+  `sync_wifi_done()`), and while it waits for the WiFi or the server
+  (`s_fwu_checking`, on a 10 KB internal-stack task `fwu_check_task`)
+  the menu header says so and Esc drops the result.
 - Rollback: the four OTA boards set `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
   (a bootloader setting, so it takes effect after a USB flash). A new
   image boots in `ESP_OTA_IMG_PENDING_VERIFY`; `main.cpp` calls
@@ -2583,6 +2609,7 @@ its source is left out without the flag.
 
 Public API: `fw_update_supported()`, `fw_update_board_id()`,
 `fw_update_lang_pack()`, `fw_update_find()`, `fw_update_install()`,
+`fw_update_net_find()`, `fw_update_net_install()`,
 `fw_update_boot_done()`.
 
 ### components/kermit/
@@ -4063,7 +4090,7 @@ in C / C++ code:
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
 | DRAFTLING_BATTERY_AXP2101         | Selects the AXP2101 PMIC backend (`battery_init_axp2101(shared_i2c_bus)`); real integrated charger, so charging state is reported directly. Same chip's ALDO3 output also powers the e-paper panel -- see `battery_axp2101_enable_display_rail()`, called from the display backend's `display_set_shared_i2c_bus()` before `display_init()` | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_BATTERY_M5PM1           | Selects the M5PM1 backend (`battery_init_m5pm1(shared_i2c_bus)`, called early in boot since the chip gates the board's rails); voltage-only, "charging" = on USB. Its PWM0 drives the front-light (`battery_m5pm1_set_frontlight()`) | M5Stack PaperMono |
-| DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." shows only with a spare OTA slot | every device build (not Linux / web) |
+| DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." / "over WiFi..." show only with a spare OTA slot; `DRAFTLING_FW_UPDATE_MANIFEST_URL` names the manifest the WiFi update reads | every device build (not Linux / web) |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |
 | DRAFTLING_USB_HOST_NATIVE         | Prompted, every ESP32-S3 board except those with `DRAFTLING_NATIVE_USB_PINS_TAKEN`: the native USB port (GPIO19 / GPIO20) is a USB keyboard host instead of a device -- sets DRAFTLING_HAS_USB_HOST, turns off DRAFTLING_HAS_USB_MSC (and so Kermit), selects ESP-IDF's `USB_HOST_HUBS_SUPPORTED` (the `usb` component, only in the build while usb_host_hid is), sets DRAFTLING_NO_BLUETOOTH to save battery: `ble_keyboard.cpp` compiles to its no-op stubs and main.cpp never calls `ble_keyboard_init()`, even with `CONFIG_BT_ENABLED` still on in the board's sdkconfig (the controller is never started; `CONFIG_BT_ENABLED=n`, as in the microjournal presets, only saves flash) | default y on MicroJournal Rev 5; set by the `microjournal_rev7` preset |
 | DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001 |
@@ -4474,7 +4501,9 @@ tree referenced in steps 1-4.
      and the app at `0x20000` (`partitions_microjournal_rev7.csv`);
      take the offsets from `flasher_args.json`. The `draftling-<board>.bin`
      files also serve as the images for "Update firmware from SD card"
-     (`docs/firmware-update.md`), so keep their names.
+     and the WiFi update reads the first release of each board
+     (`docs/firmware-update.md`), so keep their names and put the newest
+     release first.
    - Delete every file under `firmware/` that neither a `manifest.json`
      entry nor `linux.html` references any more (check every board, not
      just the ones just updated; e.g. keep the `.deb` files `linux.html`

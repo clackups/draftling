@@ -1240,6 +1240,7 @@ enum menu_item_t {
     MENU_ITEM_FORMAT_SD,
     MENU_ITEM_ROOT_DOCS,     /* only when documents lie in the root */
     MENU_ITEM_FW_UPDATE,     /* CONFIG_DRAFTLING_HAS_FW_UPDATE, spare OTA slot */
+    MENU_ITEM_FW_UPDATE_NET, /* the same, over WiFi */
     /* Every level below the top one ends with it */
     MENU_ITEM_BACK,
 };
@@ -1274,6 +1275,11 @@ static fmt_step_t s_fmt_step     = FMT_STEP_NONE;
  * s_menu_list like the Format picker (see open_fwu_picker()). */
 static bool s_fwu_open = false;
 static void open_fwu_picker(void);
+/* Over WiFi: waiting for the connection, then for the update server
+ * (the menu shows it; Esc gives up). */
+static bool s_fwu_after_wifi = false;
+static bool s_fwu_checking = false;
+static void open_fwu_net(void);
 /* Shown once, the next time the file browser shows (see
  * check_project_setup()): the outcome of an update before this boot. */
 static char s_fwu_notice[160];
@@ -6174,6 +6180,7 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_FORMAT_SD:   return 'f';  /* "Format SD card..." */
     case MENU_ITEM_ROOT_DOCS:   return 'o';  /* "Files outside projects..." */
     case MENU_ITEM_FW_UPDATE:   return 'w';  /* "Update firmware from SD card..." */
+    case MENU_ITEM_FW_UPDATE_NET: return 'v'; /* "Update firmware over WiFi..." */
     default:                    return 0;
     }
 }
@@ -6438,8 +6445,12 @@ static void refresh_menu_items(void)
                 menu_add(MENU_ITEM_ROOT_DOCS, "Files outside projects...");
         }
 #if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
-        if (fw_update_supported())
+        if (fw_update_supported()) {
             menu_add(MENU_ITEM_FW_UPDATE, "Update firmware from " STORAGE_NAME "...");
+#if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+            menu_add(MENU_ITEM_FW_UPDATE_NET, "Update firmware over WiFi...");
+#endif
+        }
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
@@ -6517,6 +6528,8 @@ static void show_menu(void)
     s_fmt_step = FMT_STEP_NONE;
 #if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
     s_fwu_open = false;
+    s_fwu_checking = false;
+    s_fwu_after_wifi = false;
 #endif
     s_xfer_open = false;
     s_xfer_migrate = false;
@@ -9151,6 +9164,7 @@ static void open_fmt_picker(void)
  * on a task with an internal-RAM stack, showing the progress in the
  * busy message pop-up, then restarts. */
 static fw_update_image_t s_fwu_img;
+static bool s_fwu_net = false;   /* s_fwu_img is a URL (over WiFi) */
 static int s_fwu_sel = 0, s_fwu_sel_prev = -1;
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
 static list_touch_ctx_t s_fwu_touch_ctx;
@@ -9161,8 +9175,13 @@ static void refresh_fwu_picker_items(void)
 {
     char hdr[160];
     lv_obj_clean(s_menu_list);
-    snprintf(hdr, sizeof(hdr), "Install Draftling %s (%s)? Now: %s",
-             s_fwu_img.version, s_fwu_img.pack, esp_app_get_description()->version);
+    const char *own = esp_app_get_description()->version;
+    if (strcmp(s_fwu_img.version, own) == 0)
+        snprintf(hdr, sizeof(hdr), "Draftling %s (%s) is installed already. Install it again?",
+                 s_fwu_img.version, s_fwu_img.pack);
+    else
+        snprintf(hdr, sizeof(hdr), "Install Draftling %s (%s)? Now: %s",
+                 s_fwu_img.version, s_fwu_img.pack, own);
     lv_label_set_text(s_lbl_menu_hdr, hdr);
     lv_list_add_btn(s_menu_list, NULL, "Cancel");
     lv_list_add_btn(s_menu_list, NULL, "Install and restart");
@@ -9184,12 +9203,13 @@ static void close_fwu_picker(void)
     refresh_menu_items();
 }
 
-/* Why the firmware cannot be updated right now, or NULL. */
-static const char *fwu_blocked_reason(void)
+/* Why the firmware cannot be updated right now, or NULL. need_card:
+ * the image is on the card (not needed over WiFi). */
+static const char *fwu_blocked_reason(bool need_card)
 {
     const char *busy = sd_handed_off_msg();
     if (busy) return busy;
-    if (!sd_card_is_mounted()) return "Update firmware: no " STORAGE_NAME;
+    if (need_card && !sd_card_is_mounted()) return "Update firmware: no " STORAGE_NAME;
     if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
         return "Update firmware: wait for Git sync to finish";
     int pct = battery_read_percent();
@@ -9220,9 +9240,11 @@ static void fwu_progress_cb(int percent, void *ctx)
     if (!draftling_lvgl_port_lock(200)) return;
     char text[200];
     snprintf(text, sizeof(text),
-             "Installing Draftling %s: %d%%\n"
-             "Do not remove the " STORAGE_NAME " or switch the device off.",
-             s_fwu_img.version, percent);
+             "%s Draftling %s: %d%%\n%s",
+             s_fwu_net ? "Downloading and installing" : "Installing",
+             s_fwu_img.version, percent,
+             s_fwu_net ? "Do not switch the device off."
+                       : "Do not remove the " STORAGE_NAME " or switch the device off.");
     lv_label_set_text(s_msg_text_lbl, text);
     draftling_lvgl_port_unlock();
 }
@@ -9232,7 +9254,9 @@ static void fwu_task(void *arg)
     (void)arg;
     int last = -10;
     const char *why = NULL;
-    esp_err_t err = fw_update_install(&s_fwu_img, fwu_progress_cb, &last, &why);
+    esp_err_t err = s_fwu_net
+        ? fw_update_net_install(&s_fwu_img, fwu_progress_cb, &last, &why)
+        : fw_update_install(&s_fwu_img, fwu_progress_cb, &last, &why);
     char text[200];
     if (err == ESP_OK) {
         snprintf(text, sizeof(text),
@@ -9256,7 +9280,7 @@ static void fwu_task(void *arg)
 
 static void fwu_start(void)
 {
-    const char *why = fwu_blocked_reason();
+    const char *why = fwu_blocked_reason(!s_fwu_net);
     if (!why) {
         bool untitled = false;
         editor_doc_foreach(fwu_untitled_cb, &untitled);
@@ -9274,13 +9298,15 @@ static void fwu_start(void)
     }
     standby_set_inhibit(true);
     char text[200];
-    snprintf(text, sizeof(text),
-             "Installing Draftling %s...\n"
-             "Do not remove the " STORAGE_NAME " or switch the device off.",
-             s_fwu_img.version);
+    snprintf(text, sizeof(text), "%s Draftling %s...\n%s",
+             s_fwu_net ? "Downloading and installing" : "Installing",
+             s_fwu_img.version,
+             s_fwu_net ? "Do not switch the device off."
+                       : "Do not remove the " STORAGE_NAME " or switch the device off.");
     show_msg_popup("Update firmware", text, true);
-    /* Default stack caps: internal RAM, as flash writes need. */
-    if (xTaskCreatePinnedToCore(fwu_task, "fw_update", 6 * 1024, NULL, 3,
+    /* Default stack caps: internal RAM, as flash writes need; TLS needs
+     * the larger stack over WiFi. */
+    if (xTaskCreatePinnedToCore(fwu_task, "fw_update", (s_fwu_net ? 12 : 6) * 1024, NULL, 3,
                                 NULL, 0) != pdPASS) {
         standby_set_inhibit(false);
         show_msg_popup("Update firmware",
@@ -9321,7 +9347,8 @@ static void handle_fwu_picker_key(const kb_event_t *ev)
 /* Entry point from the F1 menu row. */
 static void open_fwu_picker(void)
 {
-    const char *why = fwu_blocked_reason();
+    s_fwu_net = false;
+    const char *why = fwu_blocked_reason(true);
     if (why) {
         editor_ui_set_status(why);
         return;
@@ -9342,6 +9369,113 @@ static void open_fwu_picker(void)
     s_fwu_open = true;
     s_fwu_sel = 0;   /* Cancel */
     refresh_fwu_picker_items();
+}
+
+/* Host name of the update server, for the messages. */
+static const char *fwu_server_name(void)
+{
+    static char host[64];
+    const char *u = CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL;
+    const char *p = strstr(u, "://");
+    p = p ? p + 3 : u;
+    size_t n = strcspn(p, "/:");
+    snprintf(host, sizeof(host), "%.*s", (int)n, p);
+    return host;
+}
+
+typedef struct {
+    esp_err_t         err;
+    const char       *why;
+    fw_update_image_t img;
+} fwu_check_result_t;
+
+/* LVGL task: the update server's answer. */
+static void fwu_check_done(void *arg)
+{
+    fwu_check_result_t *r = (fwu_check_result_t *)arg;
+    if (s_fwu_checking && s_menu_open) {
+        s_fwu_checking = false;
+        if (r->err == ESP_OK) {
+            s_fwu_img = r->img;
+            s_fwu_net = true;
+            s_fwu_open = true;
+            s_fwu_sel = 0;   /* Cancel */
+            refresh_fwu_picker_items();
+        } else {
+            char text[240];
+            const char *why = r->why ? r->why : esp_err_to_name(r->err);
+            snprintf(text, sizeof(text), "%c%s.\n(%s, board %s)",
+                     toupper((unsigned char)why[0]), why + 1,
+                     fwu_server_name(), fw_update_board_id());
+            close_menu();
+            show_msg_popup("Update firmware", text, false);
+        }
+    }
+    free(r);
+}
+
+static void fwu_check_task(void *arg)
+{
+    (void)arg;
+    fwu_check_result_t *r = (fwu_check_result_t *)calloc(1, sizeof(*r));
+    if (r) {
+        r->err = fw_update_net_find(&r->img, &r->why);
+        draftling_lvgl_port_lock(-1);
+        lv_async_call(fwu_check_done, r);
+        draftling_lvgl_port_unlock();
+    }
+    vTaskDelete(NULL);
+}
+
+static void fwu_start_check(void)
+{
+    char hdr[128];
+    snprintf(hdr, sizeof(hdr), "Update firmware: asking %s... (Esc: cancel)",
+             fwu_server_name());
+    lv_label_set_text(s_lbl_menu_hdr, hdr);
+    s_fwu_checking = true;
+    /* Internal-RAM stack for TLS (the default caps). */
+    if (xTaskCreatePinnedToCore(fwu_check_task, "fw_check", 10 * 1024, NULL, 3,
+                                NULL, 0) != pdPASS) {
+        s_fwu_checking = false;
+        lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+        editor_ui_set_status("Update firmware: could not start the task");
+    }
+}
+
+/* Entry point from the F1 menu row "Update firmware over WiFi...". */
+static void open_fwu_net(void)
+{
+    const char *why = fwu_blocked_reason(false);
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    if (!wifi_manager_network_up()) {
+        s_fwu_after_wifi = true;
+        s_fwu_checking = true;   /* the menu waits, Esc gives up */
+        lv_label_set_text(s_lbl_menu_hdr,
+                          "Update firmware: connecting WiFi... (Esc: cancel)");
+        if (wifi_manager_get_state() != WIFI_STATE_CONNECTING) wifi_connect_async();
+        return;
+    }
+    fwu_start_check();
+}
+
+/* Outcome of the WiFi connection the update waits for (LVGL lock
+ * held); reason explains a failure. */
+static void fwu_wifi_done(bool connected, const char *reason)
+{
+    if (!s_fwu_after_wifi) return;
+    s_fwu_after_wifi = false;
+    if (!s_fwu_checking || !s_menu_open) return;
+    if (connected) {
+        fwu_start_check();
+        return;
+    }
+    s_fwu_checking = false;
+    close_menu();
+    show_msg_popup("Update firmware", reason ? reason : "WiFi did not connect.", false);
 }
 
 extern "C" void editor_ui_firmware_update_notice(bool rolled_back, const char *ver)
@@ -9586,6 +9720,9 @@ static void menu_activate_item(int row)
     case MENU_ITEM_FW_UPDATE:
         open_fwu_picker();
         break;
+    case MENU_ITEM_FW_UPDATE_NET:
+        open_fwu_net();
+        break;
 #endif
     case MENU_ITEM_BOOKS:
         open_books_picker();
@@ -9692,6 +9829,16 @@ static void handle_menu_key(const kb_event_t *ev)
     if (s_toc_open) { handle_toc_key(ev); return; }
 
 #if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_checking) {
+        if (ev->keycode == KB_KEY_ESCAPE) {
+            /* The check runs on; its result is dropped. */
+            s_fwu_checking = false;
+            s_fwu_after_wifi = false;
+            lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+            refresh_menu_items();
+        }
+        return;
+    }
     if (s_fwu_open) { handle_fwu_picker_key(ev); return; }
 #endif
     if (s_fmt_step != FMT_STEP_NONE) {
@@ -15158,7 +15305,7 @@ static void apply_pending_sleep_request(void)
     bool menu_picker = s_wifi_scan_picker_open || s_fmt_step != FMT_STEP_NONE ||
                        s_rootdocs_open || s_books_open || s_toc_open;
 #if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
-    menu_picker = menu_picker || s_fwu_open;
+    menu_picker = menu_picker || s_fwu_open || s_fwu_checking;
 #endif
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
     menu_picker = menu_picker || s_usbmsc_picker_open;
@@ -15442,6 +15589,12 @@ static void wifi_connect_fail_apply(void *arg)
           "Connectivity -> WiFi -> \"Choose network...\" first."
         : "WiFi is busy, try again.");
     sync_wifi_done(false);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    fwu_wifi_done(false, not_found
+        ? "No WiFi network is configured. Use F1 -> "
+          "Connectivity -> WiFi -> \"Choose network...\" first."
+        : "WiFi is busy, try again.");
+#endif
 }
 
 static void wifi_connect_task(void *arg)
@@ -15469,6 +15622,9 @@ static void wifi_connect_async(void)
         editor_ui_set_status("WiFi: failed to start task");
         dbx_wifi_done(false, "Failed to start the WiFi task.");
         sync_wifi_done(false);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(false, "Failed to start the WiFi task.");
+#endif
     }
 }
 
@@ -15801,6 +15957,9 @@ static void wifi_state_apply(wifi_state_t state)
     if (state == WIFI_STATE_CONNECTED) {
         dbx_wifi_done(true, NULL);
         sync_wifi_done(true);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(true, NULL);
+#endif
     } else if (state == WIFI_STATE_ERROR) {
         sync_wifi_done(false);
         char reason[96];
@@ -15811,6 +15970,9 @@ static void wifi_state_apply(wifi_state_t state)
                  (ssid && ssid[0]) ? " for " : "",
                  (ssid && ssid[0]) ? ssid : "");
         dbx_wifi_done(false, reason);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(false, reason);
+#endif
     }
 
     update_wifi_icons();
@@ -17123,7 +17285,7 @@ extern "C" bool editor_ui_can_relayout(void)
 {
     if (!s_scr) return false;   /* before editor_ui_init() */
 #if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
-    if (s_fwu_open) return false;
+    if (s_fwu_open || s_fwu_checking) return false;
 #endif
     if (s_restart_confirm_open || s_fmt_step != FMT_STEP_NONE || s_rootdocs_open ||
         s_books_open || s_toc_open || s_factory_reset_confirm || s_theme_picker_open ||

@@ -1,5 +1,6 @@
 /*
- * Firmware update from a file on the SD card.
+ * Firmware update from a file on the SD card, or downloaded from the
+ * web flasher over the network.
  *
  * Needs a partition table with two OTA app slots (otadata + ota_0 /
  * ota_1): the new image is written into the slot that is not running,
@@ -22,10 +23,10 @@
 extern "C" {
 #endif
 
-#define FW_UPDATE_PATH_MAX 300
+#define FW_UPDATE_PATH_MAX 300   /* a file path or a URL */
 
 typedef struct {
-    char   path[FW_UPDATE_PATH_MAX];   /* the image file */
+    char   path[FW_UPDATE_PATH_MAX];   /* the image file, or its URL */
     size_t size;                       /* its size in bytes */
     char   version[32];                /* the image's PROJECT_VER */
     char   pack[16];                   /* its language pack */
@@ -44,6 +45,13 @@ const char *fw_update_lang_pack(void);
  * what is wrong (no file, or the best candidate's problem). */
 esp_err_t fw_update_find(const char *dir, fw_update_image_t *img, const char **why);
 
+/* Look for the newest image of this board and language pack on the
+ * update server: the first release of this board in the web flasher's
+ * manifest (CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL). Only the start of
+ * the image is downloaded, to check it as fw_update_find() does. On
+ * ESP_OK img->path is the image's URL. Needs the network up; blocks. */
+esp_err_t fw_update_net_find(fw_update_image_t *img, const char **why);
+
 /* Progress of fw_update_install(), 0..100. */
 typedef void (*fw_update_progress_cb_t)(int percent, void *ctx);
 
@@ -55,6 +63,12 @@ typedef void (*fw_update_progress_cb_t)(int percent, void *ctx);
 esp_err_t fw_update_install(const fw_update_image_t *img,
                             fw_update_progress_cb_t cb, void *ctx,
                             const char **why);
+
+/* fw_update_install() for an image found by fw_update_net_find():
+ * downloads it straight into the spare slot. Same task requirements. */
+esp_err_t fw_update_net_install(const fw_update_image_t *img,
+                                fw_update_progress_cb_t cb, void *ctx,
+                                const char **why);
 
 typedef enum {
     FW_UPDATE_BOOT_NORMAL = 0,     /* no update since the last boot */

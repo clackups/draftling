@@ -1,4 +1,5 @@
-# Firmware update from a file on the SD card (see fw_update.h).
+# Firmware update from a file on the SD card or from the web flasher
+# over the network (see fw_update.h).
 #
 # Every device image carries a Draftling app description next to
 # ESP-IDF's (draftling_custom_desc, section .rodata_custom_desc): the
@@ -18,6 +19,7 @@ idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "include"
     PRIV_REQUIRES app_update esp_app_format esp_partition nvs_flash bootloader_support
+                  esp_http_client mbedtls
 )
 
 if(CONFIG_DRAFTLING_HAS_FW_UPDATE)
