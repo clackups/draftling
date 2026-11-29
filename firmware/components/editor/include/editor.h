@@ -276,6 +276,16 @@ void editor_delete_forward(void);
 
 void editor_set_cursor(size_t pos);
 
+/* Where editor_open_file() puts the cursor of a document it opens (a
+ * reload of the file already shown keeps the cursor): where it was
+ * left, where it was when the file was last saved, or at the end. */
+typedef enum {
+    EDITOR_OPEN_POS_LAST = 0,
+    EDITOR_OPEN_POS_SAVED,
+    EDITOR_OPEN_POS_END,
+} editor_open_pos_t;
+void editor_set_open_position(editor_open_pos_t pos);
+
 /* Find / Replace */
 int editor_find(const char *needle, size_t from_pos);
 esp_err_t editor_replace_range(size_t start, size_t end, const char *replacement);

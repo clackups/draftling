@@ -109,6 +109,11 @@ struct editor_doc_s {
     epub_book_t *book;
     int    chapter;
 
+    /* Cursor and scroll line when the file was last saved (the
+     * sidecar's saved_cursor= / saved_scroll=), -1 = not known. */
+    long   saved_cursor;
+    long   saved_scroll;
+
     /* Undo history: undo[0 .. undo_pos) applied, oldest first, and
      * undo[undo_pos .. undo_n) undone (redoable). undo_open: the last
      * applied action may take more operations; undo_expect: where the
@@ -537,6 +542,7 @@ static void doc_reset_empty(editor_doc_t *d)
     d->format      = EDITOR_DOC_MARKDOWN;
     d->scroll_line = 0;
     d->sel_anchor  = -1;
+    d->saved_cursor = d->saved_scroll = -1;
     doc_invalidate_caches(d);
 }
 
@@ -732,11 +738,13 @@ static void meta_path_for(const char *file_path, char *out, size_t out_sz)
     }
 }
 
-/* The sidecar's cursor, scroll line and (books) chapter; -1 = not
- * there. False when there is no sidecar. */
-static bool meta_read(const char *path, long *cursor, long *scroll, long *chapter)
+/* The sidecar's cursor, scroll line, (books) chapter and the cursor /
+ * scroll line of the last save; -1 = not there. False when there is no
+ * sidecar. */
+static bool meta_read(const char *path, long *cursor, long *scroll, long *chapter,
+                      long *saved_cursor, long *saved_scroll)
 {
-    *cursor = *scroll = *chapter = -1;
+    *cursor = *scroll = *chapter = *saved_cursor = *saved_scroll = -1;
     if (!path || path[0] == '\0') return false;
     char meta[320];
     meta_path_for(path, meta, sizeof(meta));
@@ -772,6 +780,10 @@ static bool meta_read(const char *path, long *cursor, long *scroll, long *chapte
             *scroll = strtol(vbuf, NULL, 10);
         } else if (key_len == 7 && memcmp(data + line_start, "chapter", 7) == 0) {
             *chapter = strtol(vbuf, NULL, 10);
+        } else if (key_len == 12 && memcmp(data + line_start, "saved_cursor", 12) == 0) {
+            *saved_cursor = strtol(vbuf, NULL, 10);
+        } else if (key_len == 12 && memcmp(data + line_start, "saved_scroll", 12) == 0) {
+            *saved_scroll = strtol(vbuf, NULL, 10);
         }
     }
     free(data);
@@ -798,10 +810,33 @@ static void apply_position(long cursor, long scroll)
     }
 }
 
+static editor_open_pos_t s_open_pos = EDITOR_OPEN_POS_LAST;
+
+extern "C" void editor_set_open_position(editor_open_pos_t pos) { s_open_pos = pos; }
+
+/* Read the sidecar of a document just opened and put the cursor where
+ * editor_set_open_position() says: where it was left (the sidecar's
+ * cursor=), where it was when the file was last saved (saved_cursor=;
+ * a sidecar from before that key, or none, falls back to cursor=), or
+ * at the end of the text. */
 static void editor_load_meta(void)
 {
-    long cursor, scroll, chapter;
-    if (meta_read(s_path, &cursor, &scroll, &chapter)) apply_position(cursor, scroll);
+    long cursor, scroll, chapter, sc, ss;
+    bool have = meta_read(s_path, &cursor, &scroll, &chapter, &sc, &ss);
+    s_active->saved_cursor = sc;
+    s_active->saved_scroll = ss;
+    switch (s_open_pos) {
+    case EDITOR_OPEN_POS_END:
+        /* Scroll line 0: the UI scrolls the last lines into view. */
+        editor_set_cursor(content_len());
+        break;
+    case EDITOR_OPEN_POS_SAVED:
+        if (sc >= 0) { apply_position(sc, ss); break; }
+        /* fall through */
+    default:
+        if (have) apply_position(cursor, scroll);
+        break;
+    }
 }
 
 extern "C" void editor_save_meta(void)
@@ -811,15 +846,16 @@ extern "C" void editor_save_meta(void)
     meta_path_for(s_path, meta, sizeof(meta));
     if (meta[0] == '\0') return;
 
-    char body[96];
+    char body[128];
     /* A book has no cursor: its position is the top line of the view. */
     size_t top_off = 0, top_len = 0;
     if (s_active->book) editor_get_line_off(s_scroll_line, &top_len, &top_off);
     int n = s_active->book
         ? snprintf(body, sizeof(body), "chapter=%d\ncursor=%zu\nscroll=%d\n",
                    s_active->chapter, top_off, s_scroll_line)
-        : snprintf(body, sizeof(body), "cursor=%zu\nscroll=%d\n",
-                   s_gap_start, s_scroll_line);
+        : snprintf(body, sizeof(body), "cursor=%zu\nscroll=%d\nsaved_cursor=%ld\nsaved_scroll=%ld\n",
+                   s_gap_start, s_scroll_line,
+                   s_active->saved_cursor, s_active->saved_scroll);
     if (n <= 0) return;
     if ((size_t)n >= sizeof(body)) n = (int)sizeof(body) - 1;
     sd_card_write_file(meta, body, (size_t)n);
@@ -962,8 +998,8 @@ static esp_err_t open_book(const char *path)
     s_active->book = book;
     strncpy(s_path, path, sizeof(s_path) - 1);
     s_path[sizeof(s_path) - 1] = '\0';
-    long cursor, scroll, chapter;
-    meta_read(path, &cursor, &scroll, &chapter);
+    long cursor, scroll, chapter, sc, ss;
+    meta_read(path, &cursor, &scroll, &chapter, &sc, &ss);
     if (chapter < 0 || chapter >= epub_chapter_count(book)) {
         chapter = 0;
         cursor = scroll = -1;
@@ -1021,6 +1057,13 @@ extern "C" esp_err_t editor_open_file(const char *path)
         return ESP_ERR_INVALID_SIZE;
     }
     if (editor_path_is_book(path)) return open_book(path);
+    /* The document already shows this file (a reload after a Git sync,
+     * discarded changes, an upload): keep the cursor and scroll line
+     * rather than jumping to the open position. */
+    bool reload = !s_active->book && strcmp(s_path, path) == 0;
+    size_t keep_cursor = s_gap_start;
+    int keep_scroll = s_scroll_line;
+    long keep_sc = s_active->saved_cursor, keep_ss = s_active->saved_scroll;
     book_keep_position();   /* before the buffer is overwritten */
     FILE *f = fopen(path, "rb");
     if (!f) { ESP_LOGE(TAG, "Open failed: %s", path); return ESP_ERR_NOT_FOUND; }
@@ -1101,7 +1144,13 @@ extern "C" esp_err_t editor_open_file(const char *path)
 
     /* Restore cursor position and scroll line from the metadata
      * sidecar (no-op if the file was never opened before). */
-    editor_load_meta();
+    if (reload) {
+        s_active->saved_cursor = keep_sc;
+        s_active->saved_scroll = keep_ss;
+        apply_position((long)keep_cursor, keep_scroll);
+    } else {
+        editor_load_meta();
+    }
 
     ESP_LOGI(TAG, "Opened: %s (%ld bytes on disk, %zu stored)",
              path, fsize, s_gap_start);
@@ -1119,6 +1168,10 @@ extern "C" esp_err_t editor_save_file(void)
         /* This state is the file's; later typing starts a new action. */
         s_active->undo_saved = undo_state(s_active);
         s_active->undo_open = false;
+        /* Where a document opens with EDITOR_OPEN_POS_SAVED. */
+        s_active->saved_cursor = (long)s_gap_start;
+        s_active->saved_scroll = s_scroll_line;
+        editor_save_meta();
         ESP_LOGI(TAG, "Saved: %s", s_path);
     }
     else ESP_LOGE(TAG, "Save failed: %s (%s)", s_path, esp_err_to_name(ret));
@@ -1292,6 +1345,7 @@ extern "C" void editor_new_file(void)
     s_format    = EDITOR_DOC_MARKDOWN;
     s_scroll_line = 0;
     s_sel_anchor = -1;
+    s_active->saved_cursor = s_active->saved_scroll = -1;
     invalidate_caches();
 }
 
@@ -1307,6 +1361,7 @@ extern "C" void editor_close_file(void)
     s_modified  = false;
     s_scroll_line = 0;
     s_sel_anchor = -1;
+    s_active->saved_cursor = s_active->saved_scroll = -1;
     invalidate_caches();
 }
 

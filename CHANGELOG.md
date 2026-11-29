@@ -8,6 +8,13 @@ in the git log.
 
 ### Added
 
+- **Cursor position on opening a document**: a new setting, F1 ->
+  Settings -> Editor -> "Cursor on opening", chooses where the cursor
+  is when you open a document: where you left it (as before), where it
+  was when you last saved the file, or at the end of the document.
+  Reloading the open document after a Git sync now keeps the cursor
+  where it is.
+
 - **Ctrl+Backspace deletes a word**: in the editor, Ctrl+Backspace
   deletes the word to the left of the cursor, together with the spaces
   between it and the cursor (at the start of a line it joins the line

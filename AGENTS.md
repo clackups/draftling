@@ -1675,7 +1675,11 @@ header `s_lbl_settings_hdr`):
 
 ```
 Editor...     Base font size, Append-only editing, Suggest character
-              names, Hide status bars while typing, Show status bars
+              names, Cursor on opening (where left / where last saved /
+              end of document, NVS `openpos`, `editor_set_open_position()`:
+              the sidecar's `cursor=` / `saved_cursor=`, written on every
+              save; a reload of the file a document shows keeps its
+              cursor), Hide status bars while typing, Show status bars
               after idle (15 / 30 / 60 / 120 s, only while hiding)
 Display...    Backlight, Color theme, Orientation, Rotate 180
               (with DRAFTLING_DISPLAY_HOST_ROTATE: as the screen /

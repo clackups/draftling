@@ -887,6 +887,39 @@ static void save_name_suggest_to_nvs(void)
     }
 }
 
+/* ---- Cursor position on opening a document ----
+ * F1 -> Settings -> Editor, persisted in NVS: where the last session
+ * left it (the default), where it was at the last save, or the end of
+ * the document. Applied by the engine (editor_set_open_position()). */
+#define NVS_KEY_OPEN_POS "openpos"
+static editor_open_pos_t s_open_pos = EDITOR_OPEN_POS_LAST;
+static const char *const OPEN_POS_LABELS[] = {
+    "where I left it", "where I last saved", "end of document",
+};
+#define OPEN_POS_COUNT 3
+
+static void load_open_pos_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_OPEN_POS, &v) == ESP_OK && v < OPEN_POS_COUNT)
+            s_open_pos = (editor_open_pos_t)v;
+        nvs_close(h);
+    }
+    editor_set_open_position(s_open_pos);
+}
+
+static void save_open_pos_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_OPEN_POS, (uint8_t)s_open_pos);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 /* ---- Active language layouts ----
  * Toggled from the F1 -> Settings menu and persisted in NVS. Selects
  * which of the compiled-in keyboard layouts (see kb_layout.h) Ctrl+L /
@@ -6597,6 +6630,7 @@ enum settings_item_t {
     SET_ITEM_FONTSZ,
     SET_ITEM_APPEND_ONLY,
     SET_ITEM_NAME_SUGGEST,
+    SET_ITEM_OPEN_POS,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
     /* Display */
@@ -6700,6 +6734,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Suggest character names: %s",
                  s_name_suggest ? "on" : "off");
         settings_add(SET_ITEM_NAME_SUGGEST, buf);
+        /* Where the cursor is when a document is opened */
+        snprintf(buf, sizeof(buf), "Cursor on opening: %s",
+                 OPEN_POS_LABELS[s_open_pos]);
+        settings_add(SET_ITEM_OPEN_POS, buf);
         /* Hide the title / status bars while typing */
         if (s_hide_bars && status_ime_layout() != KB_LAYOUT_COUNT) {
             /* On, but kept off by a layout that types in the status bar. */
@@ -7210,6 +7248,13 @@ static bool settings_cycle_item(int row, int dir)
         /* Only two states, so either direction toggles it. */
         s_name_suggest = !s_name_suggest;
         save_name_suggest_to_nvs();
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_OPEN_POS) {
+        int oi = ((int)s_open_pos + dir + OPEN_POS_COUNT) % OPEN_POS_COUNT;
+        s_open_pos = (editor_open_pos_t)oi;
+        save_open_pos_to_nvs();
+        editor_set_open_position(s_open_pos);
         refresh_settings_items();
         return true;
     } else if (idx == SET_ITEM_HIDE_BARS) {
@@ -16901,6 +16946,7 @@ extern "C" void editor_ui_init(void)
 #endif
     load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
+    load_open_pos_from_nvs();
     load_hide_bars_from_nvs();
     load_active_layouts_from_nvs();
     load_current_layout_from_nvs();

@@ -146,9 +146,12 @@ load the firmware quickly without having to compile it.
   before the device enters deep sleep), the editor records the current
   cursor position and scroll line in a hidden sidecar file named
   `.<basename>.meta` next to the document (for example `notes.md` ->
-  `.notes.md.meta`). The next time the file is opened, the cursor is
-  restored to its previous position and the view scrolls so the cursor
-  is visible. The `.meta` files are hidden from the file browser (they
+  `.notes.md.meta`), along with the position at the last save. The
+  next time the file is opened, the cursor is restored to its previous
+  position and the view scrolls so the cursor is visible. F1 ->
+  Settings -> Editor -> "Cursor on opening" picks where it goes
+  instead: where you left it (the default), where it was when you last
+  saved the file, or the end of the document. The `.meta` files are hidden from the file browser (they
   start with a dot) and are ignored by Git sync (which only commits
   `*.md`, `*.fountain` and `*.txt` files).
 
