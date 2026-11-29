@@ -1,6 +1,6 @@
 # Typing guide: default pack (European, Canadian and Brazilian layouts)
 
-The default firmware has US-English plus 27 layouts: Ukrainian (UA),
+The default firmware has US-English plus 28 layouts: Ukrainian (UA),
 German (DE), French (FR), Hebrew (HE), Swiss German (DE-CH), Swiss
 French (FR-CH), Italian (IT), Portuguese (PT), Brazilian Portuguese
 ABNT2 (BR), Spanish (ES), United
@@ -8,10 +8,11 @@ Kingdom (GB), Swedish / Finnish (SE/FI), Norwegian (NO), Danish (DK),
 Polish (PL), Czech (CZ), Slovak (SK), Hungarian (HU), Romanian (RO),
 Croatian / Slovenian (HR/SI), Turkish Q (TR), Canadian French
 (FR-CA), Crimean Tatar Latin (CRH, CRH-B), US Dvorak (DV), French
-BEPO (BEPO) and the French standard AZERTY of 2019 (FR-AF). Each one
-matches the standard Windows layout of its country (Crimean Tatar:
-Ave Team's layout; Dvorak, BEPO and AZERTY AFNOR: their standard
-layouts), so use a keyboard with those keys printed on it.
+BEPO (BEPO), the French standard AZERTY of 2019 (FR-AF) and the
+French AZERTY as on Linux (FR-LX). Each one matches the standard
+Windows layout of its country (Crimean Tatar: Ave Team's layout;
+Dvorak, BEPO and AZERTY AFNOR: their standard layouts; FR-LX: the
+Linux one), so use a keyboard with those keys printed on it.
 
 ## Getting started
 
@@ -119,3 +120,18 @@ caron, `3` circumflex, `4` breve, `5` ring, `6` ogonek, `8` dot above,
   9, 0 and `'` the low and English quotes (with Shift the single
   guillemets). The dead inverted breve, double grave and macron below
   of the standard type nothing: their letters are not in the fonts.
+- **AZERTY as on Linux** (FR-LX): the default French layout of Debian,
+  Ubuntu and other Linux systems (`fr`), for those used to it. The
+  keys are those of the classic AZERTY (FR), Shift + the key left of 1 gives `~`,
+  and Caps Lock types the capitals of `e-acute e-grave c-cedilla
+  a-grave u-grave`. AltGr and AltGr + Shift give what Linux gives:
+  `~ # { [ |`, the backtick, `\ ^ @ ] }` on the number row (AltGr + 9 is `^`, not
+  C-cedilla as on FR), ae (A), `<< >>` (Z, X), euro and cent (E),
+  o-stroke (O), thorn (P), sharp s (S), eth (D), l-stroke (L and W),
+  the low and curly quotes (V, B, N), bullet and middle dot (`;`,
+  `:`), `|` on the `<` key, and the dead keys: diaeresis and ring
+  (`^` key), macron (`$`), circumflex and caron (`u-grave`), grave and
+  breve (`*`), acute and double acute (`,`), dot below and above
+  (`!`), hook and horn (J), ogonek (Shift `=`). The arrows (AltGr + Y,
+  U, I) and the eighths (AltGr + Shift + 2, 5, 6, 7) are not in the
+  fonts: those keys type as without AltGr.

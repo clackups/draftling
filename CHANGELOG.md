@@ -8,6 +8,14 @@ in the git log.
 
 ### Added
 
+- **French AZERTY as on Linux**: the default firmware now includes
+  FR-LX, the French layout of Debian, Ubuntu and other Linux systems,
+  next to the classic (Windows) AZERTY. Turn it on in F1 -> Settings
+  -> Keyboard -> Active layouts. It types what Linux types: AltGr + 9
+  is `^`, AltGr gives ae, `<< >>`, the curly and low quotes, the
+  stroke letters and many dead keys, and Caps Lock types the capital
+  accented letters. See docs/typing/default.md.
+
 - **Rounded screen corners on every device**: F1 -> Settings ->
   Display -> "Rounded screen corners", until now only in the web
   client, is on every board and in the Linux program. For a screen

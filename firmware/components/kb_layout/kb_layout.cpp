@@ -4489,6 +4489,170 @@ static const key_entry_t FR_AFNOR_EXTRA[] = {
 };
 #endif /* CONFIG_KB_LAYOUT_ENABLE_FR_AFNOR */
 
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_LINUX
+/* ------------------------------------------------------------------ */
+/* French (AZERTY), as on Linux                                       */
+/* ------------------------------------------------------------------ */
+/* The default French layout of Debian, Ubuntu and other Linux systems
+ * (XKB "fr", variant "basic", which builds on "latin"; xkb-data 2.46).
+ * The letters and the unshifted / Shift layers are those of the
+ * classic AZERTY (FR), plus Shift + the key left of 1 = ~. Unlike FR
+ * (the Windows layout) it has XKB's full AltGr and AltGr + Shift
+ * layers: AltGr + 9 is ^ (not C-cedilla), AltGr + C the cent sign,
+ * and every other key a character or a dead key. Caps Lock types the
+ * capitals of the accented letters on the number row and of u-grave,
+ * as libxkbcommon does (L_CAPS). XKB's arrows (AltGr + Y, U, I and
+ * Shift + U) and the eighths (AltGr + Shift + 2, 5, 6, 7) are left
+ * out: the fonts do not have them, so those keys type as without
+ * AltGr. Pulls in the Latin Extended-A (Greek omega, capital sharp s,
+ * the quotes, trade mark, the stroke letters) and Latin extension
+ * (bullet) font subsets. */
+static const char *const FR_LX_NORMAL[] = {
+    "q","b","c","d","e","f","g","h","i","j","k","l",  /* 04-0F */
+    ",","n","o","p","a","r","s","t","u","v","z","x",  /* 10-1B */
+    "y","w",                                          /* 1C-1D */
+    "&", CH_e_ACU, "\"", "'", "(", "-", CH_e_GRV, "_", CH_c_CED, CH_a_GRV,  /* 1E-27 */
+    NULL,NULL,NULL,NULL," ",                          /* 28-2C */
+    ")",                                              /* 2D */
+    "=",                                              /* 2E */
+    DK_CIRC,                                          /* 2F */
+    "$",                                              /* 30 */
+    "*",                                              /* 31 */
+    "*",                                              /* 32: ISO key left of Enter */
+    "m",                                              /* 33 */
+    CH_u_GRV,                                         /* 34 */
+    "\xC2\xB2",                                       /* 35: superscript 2 */
+    ";",":",                                          /* 36-37 */
+    "!",                                              /* 38 */
+};
+
+static const char *const FR_LX_SHIFT[] = {
+    "Q","B","C","D","E","F","G","H","I","J","K","L",
+    "?","N","O","P","A","R","S","T","U","V","Z","X",
+    "Y","W",
+    "1","2","3","4","5","6","7","8","9","0",          /* 1E-27 */
+    NULL,NULL,NULL,NULL," ",
+    CH_DEG,                                           /* 2D */
+    "+",                                              /* 2E */
+    DK_DIAER,                                         /* 2F */
+    CH_POUND,                                         /* 30 */
+    CH_MICRO,                                         /* 31 */
+    CH_MICRO,                                         /* 32 */
+    "M",                                              /* 33 */
+    "%",                                              /* 34 */
+    "~",                                              /* 35 */
+    ".","/",                                          /* 36-37 */
+    CH_SECT,                                          /* 38 */
+};
+
+static const key_entry_t FR_LX_EXTRA[] = {
+    /* Caps Lock on the accented letters (libxkbcommon capitalises
+     * the unshifted letter). */
+    { 0x1F,   L_CAPS,        CH_E_ACU },
+    { 0x24,   L_CAPS,        "\xC3\x88" },      /* U+00C8 E-grave */
+    { 0x26,   L_CAPS,        CH_C_CED },
+    { 0x27,   L_CAPS,        "\xC3\x80" },      /* U+00C0 A-grave */
+    { 0x34,   L_CAPS,        "\xC3\x99" },      /* U+00D9 U-grave */
+    /* Number row */
+    { 0x35,   L_ALTGR,       CH_NOT },
+    { 0x35,   L_ALTGR_SHIFT, CH_NOT },
+    { 0x1E,   L_ALTGR,       "\xC2\xB9" },      /* U+00B9 superscript 1 */
+    { 0x1E,   L_ALTGR_SHIFT, CH_IEXCL },
+    { 0x1F,   L_ALTGR,       "~" },
+    { 0x20,   L_ALTGR,       "#" },
+    { 0x20,   L_ALTGR_SHIFT, CH_POUND },
+    { 0x21,   L_ALTGR,       "{" },
+    { 0x21,   L_ALTGR_SHIFT, "$" },
+    { 0x22,   L_ALTGR,       "[" },
+    { 0x23,   L_ALTGR,       "|" },
+    { 0x24,   L_ALTGR,       "`" },
+    { 0x25,   L_ALTGR,       "\\" },
+    { 0x25,   L_ALTGR_SHIFT, "\xE2\x84\xA2" },  /* U+2122 trade mark */
+    { 0x26,   L_ALTGR,       "^" },
+    { 0x26,   L_ALTGR_SHIFT, "\xC2\xB1" },      /* U+00B1 plus-minus */
+    { 0x27,   L_ALTGR,       "@" },
+    { 0x27,   L_ALTGR_SHIFT, CH_DEG },
+    { 0x2D,   L_ALTGR,       "]" },
+    { 0x2D,   L_ALTGR_SHIFT, CH_IQUES },
+    { 0x2E,   L_ALTGR,       "}" },
+    { 0x2E,   L_ALTGR_SHIFT, DK_OGONEK },
+    /* Top row: a z e r t y u i o p ^ $ */
+    { 0x14,   L_ALTGR,       "\xC3\xA6" },      /* U+00E6 ae */
+    { 0x14,   L_ALTGR_SHIFT, "\xC3\x86" },      /* U+00C6 AE */
+    { 0x1A,   L_ALTGR,       CH_LAQUO },
+    { 0x1A,   L_ALTGR_SHIFT, "<" },
+    { 0x08,   L_ALTGR,       CH_EURO },
+    { 0x08,   L_ALTGR_SHIFT, CH_CENT },
+    { 0x15,   L_ALTGR,       "\xC2\xB6" },      /* U+00B6 pilcrow */
+    { 0x15,   L_ALTGR_SHIFT, "\xC2\xAE" },      /* U+00AE registered */
+    { 0x17,   L_ALTGR,       "\xC5\xA7" },      /* U+0167 t-stroke */
+    { 0x17,   L_ALTGR_SHIFT, "\xC5\xA6" },      /* U+0166 T-stroke */
+    { 0x1C,   L_ALTGR_SHIFT, "\xC2\xA5" },      /* U+00A5 yen */
+    { 0x0C,   L_ALTGR_SHIFT, "\xC4\xB1" },      /* U+0131 dotless i */
+    { 0x12,   L_ALTGR,       "\xC3\xB8" },      /* U+00F8 o-stroke */
+    { 0x12,   L_ALTGR_SHIFT, "\xC3\x98" },      /* U+00D8 O-stroke */
+    { 0x13,   L_ALTGR,       "\xC3\xBE" },      /* U+00FE thorn */
+    { 0x13,   L_ALTGR_SHIFT, "\xC3\x9E" },      /* U+00DE THORN */
+    { 0x2F,   L_ALTGR,       DK_DIAER },
+    { 0x2F,   L_ALTGR_SHIFT, DK_RING },
+    { 0x30,   L_ALTGR,       "\xC2\xA4" },      /* U+00A4 currency sign */
+    { 0x30,   L_ALTGR_SHIFT, DK_MACRON },
+    /* Middle row: q s d f g h j k l m u-grave * */
+    { 0x04,   L_ALTGR,       "@" },
+    { 0x04,   L_ALTGR_SHIFT, "\xCE\xA9" },      /* U+03A9 Greek capital omega */
+    { 0x16,   L_ALTGR,       "\xC3\x9F" },      /* U+00DF sharp s */
+    { 0x16,   L_ALTGR_SHIFT, "\xE1\xBA\x9E" },  /* U+1E9E capital sharp s */
+    { 0x07,   L_ALTGR,       "\xC3\xB0" },      /* U+00F0 eth */
+    { 0x07,   L_ALTGR_SHIFT, "\xC3\x90" },      /* U+00D0 ETH */
+    { 0x09,   L_ALTGR,       "\xC4\x91" },      /* U+0111 d-stroke */
+    { 0x09,   L_ALTGR_SHIFT, CH_ORDF },
+    { 0x0A,   L_ALTGR,       "\xC5\x8B" },      /* U+014B eng */
+    { 0x0A,   L_ALTGR_SHIFT, "\xC5\x8A" },      /* U+014A ENG */
+    { 0x0B,   L_ALTGR,       "\xC4\xA7" },      /* U+0127 h-stroke */
+    { 0x0B,   L_ALTGR_SHIFT, "\xC4\xA6" },      /* U+0126 H-stroke */
+    { 0x0D,   L_ALTGR,       DK_HOOK },
+    { 0x0D,   L_ALTGR_SHIFT, DK_HORN },
+    { 0x0E,   L_ALTGR,       "\xC4\xB8" },      /* U+0138 kra */
+    { 0x0E,   L_ALTGR_SHIFT, "&" },
+    { 0x0F,   L_ALTGR,       "\xC5\x82" },      /* U+0142 l-stroke */
+    { 0x0F,   L_ALTGR_SHIFT, "\xC5\x81" },      /* U+0141 L-stroke */
+    { 0x33,   L_ALTGR,       CH_MICRO },
+    { 0x33,   L_ALTGR_SHIFT, CH_ORDM },
+    { 0x34,   L_ALTGR,       DK_CIRC },
+    { 0x34,   L_ALTGR_SHIFT, DK_CARON },
+    { 0x31,   L_ALTGR,       DK_GRAVE },
+    { 0x31,   L_ALTGR_SHIFT, DK_BREVE },
+    { 0x32,   L_ALTGR,       DK_GRAVE },
+    { 0x32,   L_ALTGR_SHIFT, DK_BREVE },
+    /* Bottom row: < w x c v b n , ; : ! */
+    { KC_ISO, L_NORMAL,      "<" },
+    { KC_ISO, L_SHIFT,       ">" },
+    { KC_ISO, L_ALTGR,       "|" },
+    { KC_ISO, L_ALTGR_SHIFT, CH_BROKEN },
+    { 0x1D,   L_ALTGR,       "\xC5\x82" },      /* U+0142 l-stroke */
+    { 0x1D,   L_ALTGR_SHIFT, "\xC5\x81" },      /* U+0141 L-stroke */
+    { 0x1B,   L_ALTGR,       CH_RAQUO },
+    { 0x1B,   L_ALTGR_SHIFT, ">" },
+    { 0x06,   L_ALTGR,       CH_CENT },
+    { 0x06,   L_ALTGR_SHIFT, "\xC2\xA9" },      /* U+00A9 copyright */
+    { 0x19,   L_ALTGR,       "\xE2\x80\x9E" },  /* U+201E double low quote */
+    { 0x19,   L_ALTGR_SHIFT, "\xE2\x80\x9A" },  /* U+201A single low quote */
+    { 0x05,   L_ALTGR,       "\xE2\x80\x9C" },  /* U+201C left double quote */
+    { 0x05,   L_ALTGR_SHIFT, "\xE2\x80\x98" },  /* U+2018 left single quote */
+    { 0x11,   L_ALTGR,       "\xE2\x80\x9D" },  /* U+201D right double quote */
+    { 0x11,   L_ALTGR_SHIFT, "\xE2\x80\x99" },  /* U+2019 right single quote */
+    { 0x10,   L_ALTGR,       DK_ACUTE },
+    { 0x10,   L_ALTGR_SHIFT, DK_DACUTE },
+    { 0x36,   L_ALTGR,       "\xE2\x80\xA2" },  /* U+2022 bullet */
+    { 0x36,   L_ALTGR_SHIFT, "\xC3\x97" },      /* U+00D7 multiplication */
+    { 0x37,   L_ALTGR,       CH_MIDDOT },
+    { 0x37,   L_ALTGR_SHIFT, "\xC3\xB7" },      /* U+00F7 division */
+    { 0x38,   L_ALTGR,       DK_DOTBEL },
+    { 0x38,   L_ALTGR_SHIFT, DK_DOT },
+    { 0, 0, NULL },
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_FR_LINUX */
+
 #if defined(CONFIG_KB_LAYOUT_ENABLE_CRH) || defined(CONFIG_KB_LAYOUT_ENABLE_CRH_B)
 /* ------------------------------------------------------------------ */
 /* Crimean Tatar, Latin (Ave Team)                                    */
@@ -4729,6 +4893,9 @@ CHECK_TABLE(BEPO_NORMAL); CHECK_TABLE(BEPO_SHIFT);
 #ifdef CONFIG_KB_LAYOUT_ENABLE_FR_AFNOR
 CHECK_TABLE(FR_AFNOR_NORMAL); CHECK_TABLE(FR_AFNOR_SHIFT);
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_LINUX
+CHECK_TABLE(FR_LX_NORMAL); CHECK_TABLE(FR_LX_SHIFT);
+#endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_KO
 CHECK_TABLE(KO_NORMAL); CHECK_TABLE(KO_SHIFT);
 #endif
@@ -4911,6 +5078,9 @@ static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_FR_AFNOR
     [KB_LAYOUT_FR_AFNOR] = { FR_AFNOR_NORMAL, FR_AFNOR_SHIFT, FR_AFNOR_EXTRA, "FR-AF", "French (AZERTY, AFNOR)", KB_IME_NONE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_LINUX
+    [KB_LAYOUT_FR_LINUX] = { FR_LX_NORMAL, FR_LX_SHIFT, FR_LX_EXTRA, "FR-LX", "French (AZERTY, Linux)", KB_IME_NONE, true },
 #endif
 };
 
