@@ -145,6 +145,9 @@ Pi Pico running QMK, connected to the T5's USB-C port). The
 `microjournal_rev7` preset is the T5 firmware with the USB-C port as a
 USB keyboard host.
 
+All Micro Journal revisions, for users:
+[docs/microjournal.md](docs/microjournal.md).
+
 - The keyboard works as on any computer: the Fn key with the number
   row gives F1 - F12 (F1 opens the menu, F10 the help).
 - The knobs send Page Up / Page Down. Their clicks (F5 and Pause in the
@@ -526,6 +529,9 @@ stock panel is not supported).
 [Micro Journal](https://github.com/unkyulee/micro-journal) revisions
 5.0 and 5.1, an ESP32-S3 writerdeck. One firmware for both.
 
+All Micro Journal revisions, for users:
+[docs/microjournal.md](docs/microjournal.md).
+
 - 2.8" 320x240 color LCD: ILI9341 on Rev 5.0, ST7789 on Rev 5.1,
   detected at boot (F1 -> System & Storage -> Hardware information
   shows which).
@@ -543,6 +549,9 @@ stock panel is not supported).
 an ESP32-S3 writerdeck with a built-in 48-key mechanical keyboard. The
 keyboard is wired straight to the ESP32-S3's pins, and Draftling reads
 it directly.
+
+All Micro Journal revisions, for users:
+[docs/microjournal.md](docs/microjournal.md).
 
 - ESP32-S3 DevKitC N16R8 (the N8R2 module is not supported).
 - 2.8" 320x240 color LCD (ILI9341 or ST7789, detected at boot, as on
@@ -594,6 +603,9 @@ Page Up / Down.
 [Micro Journal Rev.8](https://github.com/unkyulee/micro-journal/tree/main/rev.8/8.0)
 ("Melodica"), a writerdeck with a 4.2" reflective LCD and a built-in
 mechanical keyboard, built around an ESP32-S3-DevKitC-1 N16R8.
+
+All Micro Journal revisions, for users:
+[docs/microjournal.md](docs/microjournal.md).
 
 - 4.2" 400x300 reflective LCD (Osptek YDP420H001-V3, ST7306): no
   backlight, readable in daylight. This is the panel the upstream
