@@ -77,7 +77,7 @@ int main(void)
     expect(c1, "1\\. Starts with a number");
     expect(c1, "```\n  code   kept\n  as is\n```");
     expect(c1, "`x*y`");
-    expect(c1, "[image: A map]");
+    expect(c1, "Text with `x*y` and\n\n![A map](OEBPS/text/a.png)\n\nimage.");
     expect(c1, "softhyphen");
     expect(c1, "[image]");   /* the svg */
 
@@ -126,6 +126,12 @@ int main(void)
     assert(md("<p>a\xC2\xA0" "b \xE2\x98\x83</p>") == "a b \xE2\x98\x83\n");   /* no look-alike: kept */
     epub_set_glyph_check(NULL);
     assert(md("<p><em> </em>x</p>") == "x\n");
+    /* Images: a line of their own, the path resolved; an svg shows the
+     * <image> it wraps, other svgs and src-less images are "[image]". */
+    assert(md("<p>a<img src='../img/p%20q.jpg' alt='A [b]'/>b</p>") == "a\n\n![A  b](img/p q.jpg)\n\nb\n");
+    assert(md("<svg><image width='10' xlink:href='cover.jpg'/></svg><p>t</p>") == "![](cover.jpg)\n\nt\n");
+    assert(md("<svg><rect/></svg>") == "[image]\n");
+    assert(md("<p><img alt='x'/></p>") == "[image: x]\n");
     assert(md("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>") ==
            "a | b\nc\n");
     printf("epub host test: OK\n");

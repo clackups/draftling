@@ -228,11 +228,12 @@ load the firmware quickly without having to compile it.
 | Ctrl+1 | Single-pane mode (full editor) |
 | Ctrl+2 | Split into two equal panes (left/right in landscape, top/bottom in portrait) |
 | Ctrl+3 | Split with the first pane at 2/3; press again to toggle the first pane to 1/3 |
+| Ctrl+4 | Swap the documents of the two panes (when split); the layout stays |
 | Ctrl+Tab | Move keyboard focus to the other pane (when split) |
 | Alt+I | File information for the document: words, paragraphs, lines, characters, size in bytes and Git sync status (with the number of lines added and deleted since the last sync), followed by the project information. Counts include unsaved changes. Esc or Enter closes it |
 | Escape | Switch to file browser. With unsaved changes, a dialog offers Save and exit / Exit without saving / Cancel (Up/Down + Enter to choose) |
 
-`Ctrl+P` and `Ctrl+1` / `Ctrl+2` / `Ctrl+3` also work in the file
+`Ctrl+P` and `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` also work in the file
 browser (the split layout applies the next time you open a file).
 
 In the file browser, in the list of projects:
@@ -323,6 +324,12 @@ Books in the EPUB format can be read on the device. Copy the `.epub`
 files to the card in any folder, with "SD card via USB", "Sync via
 browser" or a card reader.
 
+Draftling is not meant to replace dedicated e-reader firmware such
+as Crosspoint, since it is built around a keyboard. You can, for
+example, open an EPUB book in one pane of a split screen and write
+your notes in the other. The book viewer uses the editor's monospace
+fonts, so formatting and layout are somewhat limited.
+
 - Books in the root folder are listed after the projects, and books
   in a project folder next to its documents: Enter opens one.
 - **B** in the file browser, or F1 -> "Open a book...", opens the book
@@ -338,6 +345,12 @@ M) and how far into it the page is; the bottom bar the chapter's name
 and the keys. There is no cursor: the keys turn pages and scroll.
 Headings, bold, italic, lists and quotes are shown formatted, without
 their Markdown marks.
+
+Pictures are shown where they are in the text, scaled down to fit the
+page (never enlarged); on black-and-white screens they are dithered
+into black and white dots. JPEG and PNG pictures are supported, except
+progressive JPEGs (some covers and photos) and very large PNGs: those
+show their description, `[image: ...]`, instead.
 
 | Key | Action |
 |-----|--------|
@@ -478,8 +491,10 @@ immediately; connect your new keyboard and it will pair automatically.
 
 The editor can show two documents at once. **Ctrl+2** divides the
 screen into two equal panes; **Ctrl+3** makes the first pane bigger
-(2/3) and a second **Ctrl+3** flips it to 1/3. **Ctrl+1** returns to a
-single pane.
+(2/3) and a second **Ctrl+3** flips it to 1/3. **Ctrl+4** swaps the
+two panes' documents, each keeping its place in the text; the sizes
+stay as they are, and the focus moves with the document. **Ctrl+1**
+returns to a single pane.
 
 The split always divides the display's **long side**: in landscape you
 get left / right panes, in portrait (F1 -> Settings -> Display ->

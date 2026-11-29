@@ -1228,9 +1228,12 @@ The largest component. Contains:
   `p`/`div`/... -> blank lines, `br` -> newline, `em`/`i` -> `*`,
   `strong`/`b` -> `**`, `s`/`del` -> `~~`, `code` -> backticks, `pre`
   -> a fence, `blockquote` -> `> `, `ul`/`ol`/`li` -> `- ` / `N. `
-  indented by depth, `hr` -> `---`, `img` -> `[image: alt]`, table
+  indented by depth, `hr` -> `---`, `img` (`src`) -> a line of its own
+  `![alt](path)`, the path resolved against the chapter's folder
+  (`md_writer::image_line()`; without a `src`: `[image: alt]`), table
   cells joined by ` | `; `head`, `script`, `style`, `svg`, `math`,
-  `rt`, `rp` skipped (an svg becomes `[image]`); entities decoded;
+  `rt`, `rp` skipped (an svg becomes the image line of the `<image
+  xlink:href>` it wraps, as in covers, else `[image]`); entities decoded;
   whitespace collapsed; soft hyphens, zero-width spaces and BOMs
   dropped; punctuation the fonts lack mapped to a look-alike they have
   (`punct_substitute()`: the em dash, and U+2015 horizontal bar as in
@@ -1254,6 +1257,39 @@ The largest component. Contains:
   containers). Host test: `test/epub/run.sh` (books written by
   `make_book.py`, miniz 1.14 as in the ROM, AddressSanitizer); run it after
   changing epub.cpp.
+- **Book pictures** (`book_image.cpp`, `private_include/book_image.h`):
+  `refresh_active_pane()` turns a book's image line
+  (`book_image_line()` / `book_image_view()`) into as many empty label
+  rows as the picture is tall and `line_deco_draw_cb()` draws the
+  picture over them (`line_view_t::img`, one reference per line view,
+  given back by `view_drop_image()` when the slot is hidden or shows
+  another line and in `teardown_screens()`; part of the render-cache
+  check). `book_image_acquire()` reads the file through
+  `editor_book_read_file()` (`epub_read_file()`) and decodes it to an
+  RGB565 `lv_image_dsc_t` in PSRAM that fits the pane, never enlarged:
+  JPEG with TJpgDec R0.03 vendored from LVGL 9.6 into `tjpgd/`
+  (compiled through `book_jpeg.c`, so the Linux / web / demo wildcards
+  pick it up), with its entry points renamed (`book_jd_prepare()` ...)
+  and descaling on (`JD_USE_SCALE`; up to 1/4, since LVGL's copy lacks
+  the 1/8 output code): the ESP32-C5 / C61 ROM linker scripts assign
+  `jd_prepare` / `jd_decomp` to an older ROM TJpgDec with another
+  `JDEC` layout, which took over LVGL's functions and crashed on the
+  C61, so LVGL's own JPEG decoder (`CONFIG_LV_USE_TJPGD`) is left off
+  as well. Baseline only; pixels come out B, G, R; the decoder pauses
+  (`vTaskDelay(1)` every 50 ms) so the task watchdog does not fire on
+  IDLE on the single-core chips; box-filtered as the MCUs arrive into a few
+  rows of accumulators; PNG with LVGL's LodePNG (`CONFIG_LV_USE_LODEPNG`;
+  in LVGL's copy `lodepng_decode32()` returns an `lv_draw_buf_t`, freed
+  with `lv_draw_buf_destroy()`, and lodepng.h cannot be included from
+  C++), the whole RGBA picture in memory, so it must fit the largest
+  free PSRAM block. Without `DRAFTLING_DISPLAY_COLOR` it is
+  Floyd-Steinberg dithered to pure black and white. Results (and
+  failures, shown as the alt text) are cached, LRU, up to 1.5 MB or a
+  third of the largest free PSRAM block. LodePNG is enabled in
+  `sdkconfig.defaults` and in the `lv_conf.h` of `linux/shim/` and
+  `online_demo/shim/`. Host test: `test/book_image/run.sh` (against
+  the Linux build's LVGL, pictures made with ImageMagick, ASan); run it
+  after changing book_image.cpp.
 - **Books in the engine** (`editor.cpp`): `editor_open_file()` on a
   `.epub` (`editor_path_is_book()`) opens it as a book
   (`editor_doc_t::book`, `chapter`): the text is one chapter's
@@ -1851,9 +1887,14 @@ portrait (`display_orientation_is_portrait()`), with `s_pane_divider`
 the 1 px rule between them. Shortcuts: `Ctrl+1` single pane
 (`SPLIT_NONE`), `Ctrl+2` equal split (`SPLIT_HALF`), `Ctrl+3`
 first-pane-2/3 then toggling to 1/3 (`editor_ui_cycle_wide_split()`),
+`Ctrl+4` swap the two panes' documents (`editor_ui_swap_panes()`:
+exchanges `doc`, the saved view, `top_px` / `lead_px` and the scan caches
+between `s_panes[0]` and `[1]`, keeps the geometry, clears both render
+caches and moves `s_focus` with the document, binding it directly since
+`pane_bind()` would capture the live view into the wrong pane),
 `Ctrl+Tab` move focus between panes (`editor_ui_focus_other_pane()`). Digit HID keycodes (1 = 0x1E,
-2 = 0x1F, 3 = 0x20) and `KB_KEY_TAB` are matched before the a..z Ctrl
-switch in `handle_editor_key()`. `Ctrl+1/2/3` also work from both file
+2 = 0x1F, 3 = 0x20, 4 = 0x21) and `KB_KEY_TAB` are matched before the a..z Ctrl
+switch in `handle_editor_key()`. `Ctrl+1/2/3/4` also work from both file
 browsers: `handle_browser_key()` (full-screen) applies the mode and, if
 that enables a split, switches straight to the editor so the layout is
 visible immediately (`Ctrl+O` in a pane then picks its file);

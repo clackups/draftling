@@ -30,6 +30,7 @@
 #include "editor_format.h"
 #include "projects.h"
 #include "epub.h"
+#include "book_image.h"
 #include "ble_keyboard.h"
 #if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
 #include "usb_kbd.h"
@@ -2308,6 +2309,9 @@ typedef struct {
     size_t  raw_len;                /* raw line length in bytes */
     uint8_t bullet_level;           /* list nesting, picks the bullet shape */
     bool    hr;                     /* draw a horizontal rule */
+    /* A book's picture drawn over the (empty) rows of the label; the
+     * line view holds a reference (book_image_acquire()). */
+    book_image_t *img = NULL;
 } line_view_t;
 
 #define EDITOR_MAX_PANES 2
@@ -3697,12 +3701,25 @@ static void line_deco_ext_size_cb(lv_event_t *e)
 static void line_deco_draw_cb(lv_event_t *e)
 {
     const line_view_t *v = (const line_view_t *)lv_event_get_user_data(e);
-    if (!v || (!v->hr && v->segs.empty())) return;
+    if (!v || (!v->hr && v->segs.empty() && !v->img)) return;
     lv_obj_t *label = lv_event_get_target_obj(e);
     lv_layer_t *layer = lv_event_get_layer(e);
 
     lv_area_t ca;
     lv_obj_get_content_coords(label, &ca);
+
+    /* A book's picture, centred over the label's empty rows. */
+    if (const lv_image_dsc_t *d = book_image_dsc(v->img)) {
+        lv_draw_image_dsc_t id;
+        lv_draw_image_dsc_init(&id);
+        id.src = d;
+        int32_t w = (int32_t)d->header.w, h = (int32_t)d->header.h;
+        int32_t x = ca.x1 + (lv_area_get_width(&ca) - w) / 2;
+        if (x < ca.x1) x = ca.x1;
+        lv_area_t a = { x, ca.y1, x + w - 1, ca.y1 + h - 1 };
+        lv_draw_image(layer, &id, &a);
+        return;
+    }
     const lv_font_t *font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
     int32_t lh  = lv_font_get_line_height(font);
     int32_t asc = lh - font->base_line;
@@ -3854,6 +3871,60 @@ static void line_deco_draw_cb(lv_event_t *e)
  * the cursor (draw_cursor is true only for the focused pane). The
  * shared title / battery widgets are refreshed once by the
  * editor_ui_refresh() wrapper, not here. */
+/* A book line "![alt](path)" (written by the EPUB converter): true with
+ * the path in the archive and the alt text. */
+static bool book_image_line(const char *lt, size_t ll, std::string &path, std::string &alt)
+{
+    if (ll < 5 || lt[0] != '!' || lt[1] != '[' || lt[ll - 1] != ')') return false;
+    for (size_t i = 2; i + 1 < ll; i++) {
+        if (lt[i] == ']' && lt[i + 1] == '(') {
+            alt.assign(lt + 2, i - 2);
+            path.assign(lt + i + 2, ll - i - 3);
+            return !path.empty();
+        }
+    }
+    return false;
+}
+
+/* The display of a book's image line: as many empty rows as the
+ * picture is tall (it is drawn over them, line_deco_draw_cb()), or,
+ * when it cannot be shown, its alt text. */
+static void book_image_view(const char *lt, size_t ll, std::string &text, line_view_t *v)
+{
+    std::string path, alt;
+    if (!book_image_line(lt, ll, path, alt)) return;
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+    const bool mono = false;
+#else
+    const bool mono = true;
+#endif
+    book_image_t *img = book_image_acquire(editor_get_file_path(), path.c_str(),
+                                           s_rp->w - 4, s_rp->h, mono);
+    const lv_image_dsc_t *d = book_image_dsc(img);
+    if (d) {
+        int lh = lv_font_get_line_height(body_font());
+        int rows = ((int)d->header.h + lh - 1) / lh;
+        if (rows < 1) rows = 1;
+        text.assign((size_t)(rows - 1), '\n');
+    } else {
+        text = alt.empty() ? "[image]" : "[image: " + alt + "]";
+    }
+    v->img = img;
+    v->hr = false;
+    v->bullet_level = 0;
+    v->flags.assign(text.size(), 0);
+    v->d2r.assign(text.size() + 1, 0);
+    v->d2r.back() = (uint32_t)ll;
+    v->raw_len = ll;
+}
+
+/* Give back a line view's picture (slot hidden or reused). */
+static void view_drop_image(line_view_t *v)
+{
+    book_image_release(v->img);
+    v->img = NULL;
+}
+
 static void refresh_active_pane(bool draw_cursor)
 {
     /* A book is read, not edited: no cursor, every line shown without
@@ -4028,6 +4099,7 @@ static void refresh_active_pane(bool draw_cursor)
                  * the full re-render path with a clean baseline. */
                 s_prev_line_visible[i]      = false;
                 s_prev_line_was_selected[i] = false;
+                view_drop_image(&s_rp->view[i]);
                 continue;
             }
 
@@ -4046,6 +4118,8 @@ static void refresh_active_pane(bool draw_cursor)
             bool reveal = draw_cursor && line_idx == cur_line;
             long cur_b = reveal ? (long)utf8_byte_of_char(lt, ll, cur_col) : -1;
             build_line_view(fmt, lt, ll, &mi, reveal, cur_b, tmp, &view_tmp);
+            view_tmp.img = NULL;
+            if (book) book_image_view(lt, ll, tmp, &view_tmp);
             line_view_t *view = &s_rp->view[i];
 
             /* Determine whether this line intersects the active
@@ -4081,7 +4155,16 @@ static void refresh_active_pane(bool draw_cursor)
                             s_prev_line_text[i] == tmp &&
                             view->flags == view_tmp.flags &&
                             view->hr == view_tmp.hr &&
-                            view->bullet_level == view_tmp.bullet_level;
+                            view->bullet_level == view_tmp.bullet_level &&
+                            view->img == view_tmp.img;
+            /* The view keeps one reference to its picture. */
+            if (view->img != view_tmp.img) {
+                view_drop_image(view);
+                view->img = view_tmp.img;
+            } else if (view_tmp.img) {
+                book_image_release(view_tmp.img);
+            }
+            view_tmp.img = NULL;
 
             int line_h;
             int rendered_h;
@@ -9454,6 +9537,7 @@ static void help_common_rows(std::string &out, int cols, int kc)
     help_row(out, cols, kc, "Ctrl+1", "Single pane");
     help_row(out, cols, kc, "Ctrl+2", "Split into two equal panes");
     help_row(out, cols, kc, "Ctrl+3", "Split with a wide first pane; again to make it narrow");
+    help_row(out, cols, kc, "Ctrl+4", "Swap the documents of the two panes (when split)");
     help_row(out, cols, kc, "Ctrl+G", "Git sync of the current project");
 #if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
     help_row(out, cols, kc, "Ctrl+W", "WiFi connect / disconnect");
@@ -12720,6 +12804,64 @@ static void editor_ui_cycle_wide_split(void)
     editor_ui_apply_split_mode(next);
 }
 
+/* Ctrl+4: swap the documents of the two panes of a split -- each with
+ * its own view (cursor, scroll, selection) -- keeping the layout (a
+ * 2/3 pane stays 2/3). The keyboard focus moves with the document it
+ * was on. */
+static void editor_ui_swap_panes(void)
+{
+    if (s_pane_count < 2) {
+        editor_ui_set_status("Ctrl+4 swaps the panes of a split screen (Ctrl+2 / Ctrl+3)");
+        return;
+    }
+    /* The focused pane's live view is in its document: save it first. */
+    pane_bind_focus();
+    pane_capture_view(s_rp);
+    pane_t &a = s_panes[0], &b = s_panes[1];
+    std::swap(a.doc, b.doc);
+    std::swap(a.saved_cursor, b.saved_cursor);
+    std::swap(a.saved_scroll, b.saved_scroll);
+    std::swap(a.saved_sel_anchor, b.saved_sel_anchor);
+    std::swap(a.has_saved_view, b.has_saved_view);
+    std::swap(a.top_px, b.top_px);
+    std::swap(a.top_px_line, b.top_px_line);
+    std::swap(a.top_px_doc, b.top_px_doc);
+    std::swap(a.top_px_free, b.top_px_free);
+    std::swap(a.lead_px, b.lead_px);
+    std::swap(a.lead_line, b.lead_line);
+    std::swap(a.lead_doc, b.lead_doc);
+    /* The format scan caches belong to the document they were made for. */
+    std::swap(a.scan_ck_doc, b.scan_ck_doc);
+    std::swap(a.scan_ck_fmt, b.scan_ck_fmt);
+    std::swap(a.scan_ck_line, b.scan_ck_line);
+    std::swap(a.scan_ck_off, b.scan_ck_off);
+    std::swap(a.scan_ck_in_code, b.scan_ck_in_code);
+    std::swap(a.scan_ck_ftn, b.scan_ck_ftn);
+    std::swap(a.scan_tab, b.scan_tab);
+    std::swap(a.scan_tab_n, b.scan_tab_n);
+    std::swap(a.scan_tab_cap, b.scan_tab_cap);
+    std::swap(a.scan_tab_doc, b.scan_tab_doc);
+    std::swap(a.scan_tab_fmt, b.scan_tab_fmt);
+    /* The labels still show the other document. */
+    for (int p = 0; p < s_pane_count; p++) {
+        s_rp = &s_panes[p];
+        invalidate_render_cache();
+    }
+    /* Bind the new focused pane directly: pane_bind() would capture the
+     * live view into the wrong pane. */
+    s_focus = 1 - s_focus;
+    s_rp = &s_panes[s_focus];
+    if (s_rp->doc) {
+        editor_set_active(s_rp->doc);
+        if (s_rp->has_saved_view) pane_restore_view(s_rp);
+    }
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    epd_full_screen_repaint();
+#endif
+    editor_ui_refresh();
+    editor_ui_set_status("Panes swapped");
+}
+
 /* Ctrl+Tab: move keyboard focus to the other pane (only meaningful
  * while split). */
 static void editor_ui_focus_other_pane(void)
@@ -13392,6 +13534,10 @@ static void handle_editor_key_main(const kb_event_t *ev)
         }
         if (ev->keycode == 0x20) {            /* Ctrl+3: 2/3 <-> 1/3 */
             editor_ui_cycle_wide_split();
+            return;
+        }
+        if (ev->keycode == 0x21) {            /* Ctrl+4: swap the panes */
+            editor_ui_swap_panes();
             return;
         }
         if (ev->keycode == KB_KEY_TAB) {      /* Ctrl+Tab: switch pane */
@@ -14085,6 +14231,10 @@ static void handle_browser_key(const kb_event_t *ev)
             if (s_pane_count > 1) editor_ui_show_editor();
             return;
         }
+        if (ev->keycode == 0x21) {            /* Ctrl+4: swap the panes */
+            editor_ui_swap_panes();       /* single pane here: explains */
+            return;
+        }
 
         if (ck == 'p') {
             /* Ctrl+P: deep sleep. No editor screen to prompt on here;
@@ -14296,11 +14446,12 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
      * from here -- a split editor shows this overlay, not the
      * full-screen browser, on Esc. */
     if (ctrl && (ev->keycode == 0x1E || ev->keycode == 0x1F ||
-                 ev->keycode == 0x20)) {
+                 ev->keycode == 0x20 || ev->keycode == 0x21)) {
         close_inpane_browser();
         if      (ev->keycode == 0x1E) editor_ui_apply_split_mode(SPLIT_NONE);
         else if (ev->keycode == 0x1F) editor_ui_apply_split_mode(SPLIT_HALF);
-        else                          editor_ui_cycle_wide_split();
+        else if (ev->keycode == 0x20) editor_ui_cycle_wide_split();
+        else                          editor_ui_swap_panes();
         return;
     }
 
@@ -16405,6 +16556,10 @@ static void build_screens(void)
 #if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 static void teardown_screens(void)
 {
+    /* The line views' pictures go back to the cache. */
+    for (int p = 0; p < EDITOR_MAX_PANES; p++)
+        for (int i = 0; i < MAX_LINE_LABELS; i++) view_drop_image(&s_panes[p].view[i]);
+
     /* Stop and forget the screen-bound timers first. */
 #if !defined(CONFIG_DRAFTLING_DISPLAY_EPD)
     if (s_blink_timer)     { lv_timer_delete(s_blink_timer);     s_blink_timer     = NULL; }

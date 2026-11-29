@@ -22,6 +22,11 @@ typedef struct epub_book epub_book_t;
  * reason for the user. */
 epub_book_t *epub_open(const char *path, const char **why);
 void         epub_close(epub_book_t *book);
+/* A file of the book (e.g. an image, by the path an image line names),
+ * inflated into a new PSRAM buffer (free with heap_caps_free()), or
+ * NULL (*why set). */
+char        *epub_read_file(epub_book_t *book, const char *name, size_t *len,
+                            const char **why);
 /* The file was renamed: read it from its new path. */
 void         epub_set_path(epub_book_t *book, const char *path);
 
@@ -34,7 +39,8 @@ int          epub_chapter_count(const epub_book_t *book);
 const char  *epub_chapter_title(const epub_book_t *book, int chapter);
 
 /* Convert a chapter to Markdown into dst (at most cap bytes, no
- * terminator). A chapter that does not fit is cut short with a note.
+ * terminator). An image becomes a line of its own,
+ * "![alt](path in the archive)", which the reader draws. A chapter that does not fit is cut short with a note.
  * Returns the length written, or -1 on failure (*why set). */
 long         epub_chapter_markdown(epub_book_t *book, int chapter,
                                    char *dst, size_t cap, const char **why);

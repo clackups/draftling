@@ -1059,6 +1059,12 @@ extern "C" const char *editor_book_chapter_title(int chapter)
     return READ_ONLY() ? epub_chapter_title(s_active->book, chapter) : NULL;
 }
 
+extern "C" void *editor_book_read_file(const char *name, size_t *len)
+{
+    if (!READ_ONLY()) return NULL;
+    return epub_read_file(s_active->book, name, len, NULL);
+}
+
 extern "C" const char *editor_book_error(void)
 {
     return s_book_error ? s_book_error : "Cannot open the book";

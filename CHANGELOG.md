@@ -15,6 +15,10 @@ in the git log.
   internal flash (8 MB). Sync via browser works on the lower USB-C
   port. Only the current ("type 2") display module is supported. See
   HARDWARE.md.
+- **Swap the panes**: in split screen, Ctrl+4 swaps the documents of
+  the two panes. Each keeps its place in the text, the pane sizes stay
+  as they are, and the keyboard focus moves with the document.
+
 - **EPUB reader**: books in the EPUB format can be read from any folder
   of the card. Books in the root folder are listed after the projects
   and books in a project next to its documents; B in the file browser
@@ -25,8 +29,9 @@ in the git log.
   change chapter, C lists the contents. The top bar shows the book's
   title, the chapter and the progress through it, the bottom bar the
   chapter's name. The reading position is kept, and a book being read
-  when the device went to sleep opens again on waking. Images are not
-  shown yet. See README.md.
+  when the device went to sleep opens again on waking. Pictures (JPEG
+  and PNG) are shown in the text, scaled to fit the screen, and in
+  black and white with dithering on monochrome screens. See README.md.
 - **Keep some files outside projects**: in the "Files outside
   projects" dialog, I (or "Choose files..." on a touchscreen) lists the
   documents in the root folder; Enter marks one to stay there, and the
