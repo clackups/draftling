@@ -23,6 +23,46 @@ static const char *TAG = "Editor";
  * The clipboard is intentionally NOT part of this struct: it is a single
  * system clipboard shared across every document (see s_clipboard below).
  */
+/* ---- Undo history ----
+ * Every edit of the text is recorded as primitive operations: an
+ * insertion (the inserted bytes, for redo) or a deletion (the deleted
+ * bytes, for undo), at a logical byte offset. Operations are grouped
+ * into actions -- what one Ctrl+Z takes back: a run of typing, a run of
+ * Backspace or Delete, a paste, a cut, a replacement. Each document
+ * keeps its last UNDO_MAX_ACTIONS actions (applied ones followed by
+ * redoable ones) within UNDO_MAX_BYTES of saved text; an action that
+ * does not fit clears the history instead. Replacing the whole text
+ * (open, new, close, discard, reload) clears it too. */
+#define UNDO_MAX_ACTIONS 10
+#define UNDO_MAX_BYTES   (512u * 1024u)
+
+typedef struct {
+    bool   ins;           /* true: insertion, false: deletion */
+    size_t pos;           /* logical byte offset */
+    size_t len;
+    char  *data;          /* the inserted / deleted bytes (PSRAM) */
+    size_t cap;
+} undo_op_t;
+
+/* What an action was, for merging the next operation into it. */
+typedef enum {
+    UNDO_K_TYPE,          /* typing (insertions, input-method rewrites) */
+    UNDO_K_BACK,          /* Backspace run */
+    UNDO_K_FWD,           /* Delete run */
+    UNDO_K_SEL,           /* a selection deleted (typing may follow) */
+    UNDO_K_OTHER,         /* paste, cut, replace: never merged */
+} undo_kind_t;
+
+typedef struct {
+    undo_op_t *ops;
+    int    nops, cap_ops;
+    undo_kind_t kind;
+    size_t cur_before;    /* cursor and selection anchor before the action */
+    int    anchor_before;
+    size_t cur_after;     /* cursor after it */
+    uint32_t state;       /* state id of the text after the action */
+} undo_action_t;
+
 struct editor_doc_s {
     bool   in_use;        /* slot is allocated */
     int    refcount;      /* number of panes referencing this doc */
@@ -68,6 +108,28 @@ struct editor_doc_s {
      * nothing is saved but the reading position. NULL otherwise. */
     epub_book_t *book;
     int    chapter;
+
+    /* Cursor and scroll line when the file was last saved (the
+     * sidecar's saved_cursor= / saved_scroll=), -1 = not known. */
+    long   saved_cursor;
+    long   saved_scroll;
+
+    /* Undo history: undo[0 .. undo_pos) applied, oldest first, and
+     * undo[undo_pos .. undo_n) undone (redoable). undo_open: the last
+     * applied action may take more operations; undo_expect: where the
+     * cursor was left by its last operation (a move ends the action).
+     * The text's state is undo[undo_pos - 1].state, or undo_base when
+     * nothing is applied; it matches the saved file when it equals
+     * undo_saved (0 = never: ids start at 1). */
+    undo_action_t undo[UNDO_MAX_ACTIONS];
+    int    undo_n, undo_pos;
+    bool   undo_open;
+    size_t undo_expect;
+    int    undo_group;    /* editor_undo_group_begin() depth */
+    bool   undo_skip;     /* the group's action did not fit: record nothing */
+    bool   undo_rec;      /* the edit in progress is being recorded */
+    size_t undo_bytes;
+    uint32_t undo_base, undo_saved;
 };
 
 /* Maximum number of simultaneously open documents. Two is enough for the
@@ -154,8 +216,11 @@ static int count_nl(const char *p, size_t n)
  * every cache and recount the newlines. */
 static uint32_t s_epoch_counter = 0;
 
+static void undo_clear(editor_doc_t *d);
+
 static void doc_invalidate_caches(editor_doc_t *d)
 {
+    undo_clear(d);
     d->epoch = ++s_epoch_counter;
     d->gen++;
     d->line_cache_num    = -1;
@@ -217,6 +282,243 @@ static void insert_at_gap(const char *text, size_t len)
     s_gap_start += len;
 }
 
+/* ---- Undo history (see undo_op_t) ---- */
+
+static void copy_range(size_t from, size_t to, char *dst);
+static uint32_t s_undo_ids = 0;      /* state ids, shared by all documents */
+static bool s_undo_applying = false; /* undo / redo is editing: do not record */
+
+static void undo_free_action(editor_doc_t *d, undo_action_t *a)
+{
+    for (int i = 0; i < a->nops; i++) {
+        d->undo_bytes -= a->ops[i].cap;
+        free(a->ops[i].data);
+    }
+    free(a->ops);
+    memset(a, 0, sizeof(*a));
+}
+
+static uint32_t undo_state(const editor_doc_t *d)
+{
+    return d->undo_pos > 0 ? d->undo[d->undo_pos - 1].state : d->undo_base;
+}
+
+/* Forget the history. The current text becomes the base state; it is
+ * the saved one if the document is unmodified. */
+static void undo_clear(editor_doc_t *d)
+{
+    for (int i = 0; i < d->undo_n; i++) undo_free_action(d, &d->undo[i]);
+    d->undo_n = d->undo_pos = 0;
+    d->undo_open = false;
+    d->undo_rec = false;
+    d->undo_bytes = 0;
+    d->undo_base = ++s_undo_ids;
+    d->undo_saved = d->modified ? 0 : d->undo_base;
+}
+
+/* Drop the oldest action; its state becomes the base. */
+static void undo_drop_oldest(editor_doc_t *d)
+{
+    d->undo_base = d->undo[0].state;
+    undo_free_action(d, &d->undo[0]);
+    memmove(&d->undo[0], &d->undo[1], (size_t)(d->undo_n - 1) * sizeof(d->undo[0]));
+    memset(&d->undo[d->undo_n - 1], 0, sizeof(d->undo[0]));
+    d->undo_n--;
+    d->undo_pos--;
+}
+
+static bool undo_recording(void)
+{
+    return s_active && !s_undo_applying && !s_active->book && !s_active->undo_skip;
+}
+
+/* The action the edit in progress is recorded into, or NULL. Looked up
+ * each time: dropping the oldest action moves the others. */
+static undo_action_t *undo_cur(void)
+{
+    editor_doc_t *d = s_active;
+    return (d && d->undo_rec && d->undo_pos > 0) ? &d->undo[d->undo_pos - 1] : NULL;
+}
+
+/* Called before an edit of the given kind at the cursor: merge it into
+ * the open action or start a new one; undo_rec_*() then record into it
+ * and undo_end() finishes. starts_line: the edit inserts a line break
+ * first (a line break ends a typing run). */
+static void undo_begin(undo_kind_t kind, bool starts_line)
+{
+    if (!undo_recording()) return;
+    editor_doc_t *d = s_active;
+    if (d->undo_open && d->undo_pos > 0) {
+        undo_action_t *a = &d->undo[d->undo_pos - 1];
+        bool merge;
+        if (d->undo_group > 0) {
+            merge = true;
+        } else {
+            bool compat = (kind == UNDO_K_TYPE && (a->kind == UNDO_K_TYPE || a->kind == UNDO_K_SEL)) ||
+                          (kind == UNDO_K_BACK && a->kind == UNDO_K_BACK) ||
+                          (kind == UNDO_K_FWD  && a->kind == UNDO_K_FWD);
+            merge = compat && s_gap_start == d->undo_expect &&
+                    !(starts_line && a->kind == UNDO_K_TYPE);
+        }
+        if (merge) {
+            if (kind == UNDO_K_TYPE && a->kind == UNDO_K_SEL) a->kind = UNDO_K_TYPE;
+            d->undo_rec = true;
+            return;
+        }
+    }
+    /* A new action: the undone ones can no longer be redone. */
+    while (d->undo_n > d->undo_pos) undo_free_action(d, &d->undo[--d->undo_n]);
+    if (d->undo_n == UNDO_MAX_ACTIONS) undo_drop_oldest(d);
+    undo_action_t *a = &d->undo[d->undo_n++];
+    d->undo_pos = d->undo_n;
+    memset(a, 0, sizeof(*a));
+    a->kind = kind;
+    a->cur_before = s_gap_start;
+    a->anchor_before = s_sel_anchor;
+    a->state = ++s_undo_ids;
+    d->undo_open = true;
+    d->undo_rec = true;
+}
+
+/* The action could not be recorded (no memory, too large): forget the
+ * whole history, since what is left could no longer be replayed. In a
+ * group the rest of it is not recorded either. */
+static void undo_fail(void)
+{
+    editor_doc_t *d = s_active;
+    ESP_LOGW(TAG, "Edit too large for the undo history; history cleared");
+    bool mod = d->modified;
+    d->modified = true;       /* the text differs from any state kept */
+    undo_clear(d);
+    d->modified = mod;
+    d->undo_rec = false;
+    if (d->undo_group > 0) d->undo_skip = true;
+}
+
+/* Room for more bytes in the history: drop older actions first. */
+static bool undo_reserve(editor_doc_t *d, size_t more)
+{
+    if (more > UNDO_MAX_BYTES) return false;
+    while (d->undo_bytes + more > UNDO_MAX_BYTES && d->undo_pos > 1) undo_drop_oldest(d);
+    return d->undo_bytes + more <= UNDO_MAX_BYTES;
+}
+
+/* Grow an operation's buffer to hold need bytes. */
+static bool undo_op_grow(editor_doc_t *d, undo_op_t *op, size_t need)
+{
+    if (need <= op->cap) return true;
+    /* Doubling for typing runs; a large block (a paste, a deleted
+     * selection) gets exactly its size. */
+    size_t cap = op->cap ? op->cap : 16;
+    while (cap < need) cap *= 2;
+    if (need > 64 * 1024) cap = need;
+    if (!undo_reserve(d, cap - op->cap)) {
+        cap = need;
+        if (!undo_reserve(d, cap - op->cap)) return false;
+    }
+    char *p = (char *)heap_caps_realloc(op->data, cap, MALLOC_CAP_SPIRAM);
+    if (!p) return false;
+    d->undo_bytes += cap - op->cap;
+    op->data = p;
+    op->cap = cap;
+    return true;
+}
+
+static undo_op_t *undo_new_op(undo_action_t *a, bool ins, size_t pos)
+{
+    if (a->nops == a->cap_ops) {
+        int cap = a->cap_ops ? a->cap_ops * 2 : 2;
+        undo_op_t *p = (undo_op_t *)heap_caps_realloc(a->ops, (size_t)cap * sizeof(undo_op_t),
+                                                      MALLOC_CAP_SPIRAM);
+        if (!p) return NULL;
+        a->ops = p;
+        a->cap_ops = cap;
+    }
+    undo_op_t *op = &a->ops[a->nops++];
+    memset(op, 0, sizeof(*op));
+    op->ins = ins;
+    op->pos = pos;
+    return op;
+}
+
+/* Record len bytes at logical offset pos, about to be deleted (they
+ * are still in the buffer). */
+static void undo_rec_del(size_t pos, size_t len)
+{
+    undo_action_t *a = undo_cur();
+    if (!a || len == 0) return;
+    editor_doc_t *d = s_active;
+    undo_op_t *last = a->nops ? &a->ops[a->nops - 1] : NULL;
+    /* Deleting the end of what this action just inserted (an input
+     * method rewriting its syllable): shorten the insertion. */
+    if (last && last->ins && pos >= last->pos && pos + len == last->pos + last->len) {
+        last->len -= len;
+        if (last->len == 0) {
+            d->undo_bytes -= last->cap;
+            free(last->data);
+            a->nops--;
+        }
+        return;
+    }
+    if (last && !last->ins && pos + len == last->pos) {
+        /* Backspace: the new bytes go in front. */
+        if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
+        memmove(last->data + len, last->data, last->len);
+        copy_range(pos, pos + len, last->data);
+        last->len += len;
+        last->pos = pos;
+        return;
+    }
+    if (last && !last->ins && pos == last->pos) {
+        /* Delete: the new bytes go after. */
+        if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
+        copy_range(pos, pos + len, last->data + last->len);
+        last->len += len;
+        return;
+    }
+    undo_op_t *op = undo_new_op(a, false, pos);
+    if (!op || !undo_op_grow(d, op, len)) { undo_fail(); return; }
+    copy_range(pos, pos + len, op->data);
+    op->len = len;
+}
+
+/* Record len bytes inserted at logical offset pos (already in the
+ * buffer, before the gap). */
+static void undo_rec_ins(size_t pos, size_t len)
+{
+    undo_action_t *a = undo_cur();
+    if (!a || len == 0) return;
+    editor_doc_t *d = s_active;
+    undo_op_t *last = a->nops ? &a->ops[a->nops - 1] : NULL;
+    if (!(last && last->ins && last->pos + last->len == pos)) {
+        last = undo_new_op(a, true, pos);
+        if (!last) { undo_fail(); return; }
+    }
+    if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
+    memcpy(last->data + last->len, s_buf + pos, len);   /* pos + len <= gap start */
+    last->len += len;
+}
+
+/* After an edit: where the cursor is now. */
+static void undo_end(void)
+{
+    undo_action_t *a = undo_cur();
+    if (!a) return;
+    s_active->undo_rec = false;
+    if (a->nops == 0) {
+        /* Nothing left to take back (an input method removed what it
+         * had typed): drop the action. */
+        undo_free_action(s_active, a);
+        s_active->undo_n--;
+        s_active->undo_pos--;
+        s_active->undo_open = false;
+        return;
+    }
+    a->cur_after = s_gap_start;
+    s_active->undo_expect = s_gap_start;
+    if (a->kind == UNDO_K_OTHER && s_active->undo_group == 0) s_active->undo_open = false;
+}
+
 /* ---- Document pool management ---- */
 
 /* Reset a document slot to an empty, untitled buffer. The slot's
@@ -240,6 +542,7 @@ static void doc_reset_empty(editor_doc_t *d)
     d->format      = EDITOR_DOC_MARKDOWN;
     d->scroll_line = 0;
     d->sel_anchor  = -1;
+    d->saved_cursor = d->saved_scroll = -1;
     doc_invalidate_caches(d);
 }
 
@@ -435,11 +738,13 @@ static void meta_path_for(const char *file_path, char *out, size_t out_sz)
     }
 }
 
-/* The sidecar's cursor, scroll line and (books) chapter; -1 = not
- * there. False when there is no sidecar. */
-static bool meta_read(const char *path, long *cursor, long *scroll, long *chapter)
+/* The sidecar's cursor, scroll line, (books) chapter and the cursor /
+ * scroll line of the last save; -1 = not there. False when there is no
+ * sidecar. */
+static bool meta_read(const char *path, long *cursor, long *scroll, long *chapter,
+                      long *saved_cursor, long *saved_scroll)
 {
-    *cursor = *scroll = *chapter = -1;
+    *cursor = *scroll = *chapter = *saved_cursor = *saved_scroll = -1;
     if (!path || path[0] == '\0') return false;
     char meta[320];
     meta_path_for(path, meta, sizeof(meta));
@@ -475,6 +780,10 @@ static bool meta_read(const char *path, long *cursor, long *scroll, long *chapte
             *scroll = strtol(vbuf, NULL, 10);
         } else if (key_len == 7 && memcmp(data + line_start, "chapter", 7) == 0) {
             *chapter = strtol(vbuf, NULL, 10);
+        } else if (key_len == 12 && memcmp(data + line_start, "saved_cursor", 12) == 0) {
+            *saved_cursor = strtol(vbuf, NULL, 10);
+        } else if (key_len == 12 && memcmp(data + line_start, "saved_scroll", 12) == 0) {
+            *saved_scroll = strtol(vbuf, NULL, 10);
         }
     }
     free(data);
@@ -501,10 +810,33 @@ static void apply_position(long cursor, long scroll)
     }
 }
 
+static editor_open_pos_t s_open_pos = EDITOR_OPEN_POS_LAST;
+
+extern "C" void editor_set_open_position(editor_open_pos_t pos) { s_open_pos = pos; }
+
+/* Read the sidecar of a document just opened and put the cursor where
+ * editor_set_open_position() says: where it was left (the sidecar's
+ * cursor=), where it was when the file was last saved (saved_cursor=;
+ * a sidecar from before that key, or none, falls back to cursor=), or
+ * at the end of the text. */
 static void editor_load_meta(void)
 {
-    long cursor, scroll, chapter;
-    if (meta_read(s_path, &cursor, &scroll, &chapter)) apply_position(cursor, scroll);
+    long cursor, scroll, chapter, sc, ss;
+    bool have = meta_read(s_path, &cursor, &scroll, &chapter, &sc, &ss);
+    s_active->saved_cursor = sc;
+    s_active->saved_scroll = ss;
+    switch (s_open_pos) {
+    case EDITOR_OPEN_POS_END:
+        /* Scroll line 0: the UI scrolls the last lines into view. */
+        editor_set_cursor(content_len());
+        break;
+    case EDITOR_OPEN_POS_SAVED:
+        if (sc >= 0) { apply_position(sc, ss); break; }
+        /* fall through */
+    default:
+        if (have) apply_position(cursor, scroll);
+        break;
+    }
 }
 
 extern "C" void editor_save_meta(void)
@@ -514,15 +846,16 @@ extern "C" void editor_save_meta(void)
     meta_path_for(s_path, meta, sizeof(meta));
     if (meta[0] == '\0') return;
 
-    char body[96];
+    char body[128];
     /* A book has no cursor: its position is the top line of the view. */
     size_t top_off = 0, top_len = 0;
     if (s_active->book) editor_get_line_off(s_scroll_line, &top_len, &top_off);
     int n = s_active->book
         ? snprintf(body, sizeof(body), "chapter=%d\ncursor=%zu\nscroll=%d\n",
                    s_active->chapter, top_off, s_scroll_line)
-        : snprintf(body, sizeof(body), "cursor=%zu\nscroll=%d\n",
-                   s_gap_start, s_scroll_line);
+        : snprintf(body, sizeof(body), "cursor=%zu\nscroll=%d\nsaved_cursor=%ld\nsaved_scroll=%ld\n",
+                   s_gap_start, s_scroll_line,
+                   s_active->saved_cursor, s_active->saved_scroll);
     if (n <= 0) return;
     if ((size_t)n >= sizeof(body)) n = (int)sizeof(body) - 1;
     sd_card_write_file(meta, body, (size_t)n);
@@ -665,8 +998,8 @@ static esp_err_t open_book(const char *path)
     s_active->book = book;
     strncpy(s_path, path, sizeof(s_path) - 1);
     s_path[sizeof(s_path) - 1] = '\0';
-    long cursor, scroll, chapter;
-    meta_read(path, &cursor, &scroll, &chapter);
+    long cursor, scroll, chapter, sc, ss;
+    meta_read(path, &cursor, &scroll, &chapter, &sc, &ss);
     if (chapter < 0 || chapter >= epub_chapter_count(book)) {
         chapter = 0;
         cursor = scroll = -1;
@@ -724,6 +1057,13 @@ extern "C" esp_err_t editor_open_file(const char *path)
         return ESP_ERR_INVALID_SIZE;
     }
     if (editor_path_is_book(path)) return open_book(path);
+    /* The document already shows this file (a reload after a Git sync,
+     * discarded changes, an upload): keep the cursor and scroll line
+     * rather than jumping to the open position. */
+    bool reload = !s_active->book && strcmp(s_path, path) == 0;
+    size_t keep_cursor = s_gap_start;
+    int keep_scroll = s_scroll_line;
+    long keep_sc = s_active->saved_cursor, keep_ss = s_active->saved_scroll;
     book_keep_position();   /* before the buffer is overwritten */
     FILE *f = fopen(path, "rb");
     if (!f) { ESP_LOGE(TAG, "Open failed: %s", path); return ESP_ERR_NOT_FOUND; }
@@ -804,7 +1144,13 @@ extern "C" esp_err_t editor_open_file(const char *path)
 
     /* Restore cursor position and scroll line from the metadata
      * sidecar (no-op if the file was never opened before). */
-    editor_load_meta();
+    if (reload) {
+        s_active->saved_cursor = keep_sc;
+        s_active->saved_scroll = keep_ss;
+        apply_position((long)keep_cursor, keep_scroll);
+    } else {
+        editor_load_meta();
+    }
 
     ESP_LOGI(TAG, "Opened: %s (%ld bytes on disk, %zu stored)",
              path, fsize, s_gap_start);
@@ -817,7 +1163,17 @@ extern "C" esp_err_t editor_save_file(void)
     if (s_path[0] == '\0') return ESP_ERR_INVALID_STATE;
     esp_err_t ret = sd_card_write_file_parts(s_path, s_buf, s_gap_start,
                                              s_buf + s_gap_end, s_buf_size - s_gap_end);
-    if (ret == ESP_OK) { s_modified = false; ESP_LOGI(TAG, "Saved: %s", s_path); }
+    if (ret == ESP_OK) {
+        s_modified = false;
+        /* This state is the file's; later typing starts a new action. */
+        s_active->undo_saved = undo_state(s_active);
+        s_active->undo_open = false;
+        /* Where a document opens with EDITOR_OPEN_POS_SAVED. */
+        s_active->saved_cursor = (long)s_gap_start;
+        s_active->saved_scroll = s_scroll_line;
+        editor_save_meta();
+        ESP_LOGI(TAG, "Saved: %s", s_path);
+    }
     else ESP_LOGE(TAG, "Save failed: %s (%s)", s_path, esp_err_to_name(ret));
     return ret;
 }
@@ -989,6 +1345,7 @@ extern "C" void editor_new_file(void)
     s_format    = EDITOR_DOC_MARKDOWN;
     s_scroll_line = 0;
     s_sel_anchor = -1;
+    s_active->saved_cursor = s_active->saved_scroll = -1;
     invalidate_caches();
 }
 
@@ -1004,6 +1361,7 @@ extern "C" void editor_close_file(void)
     s_modified  = false;
     s_scroll_line = 0;
     s_sel_anchor = -1;
+    s_active->saved_cursor = s_active->saved_scroll = -1;
     invalidate_caches();
 }
 
@@ -1136,6 +1494,10 @@ extern "C" void editor_doc_release(editor_doc_t *doc)
      * acquire so we do not thrash large PSRAM allocations. */
     editor_doc_save_meta(doc);
     doc_drop_book(doc);
+    doc->modified = false;
+    undo_clear(doc);
+    doc->undo_group = 0;
+    doc->undo_skip  = false;
     doc->in_use   = false;
     doc->path[0]  = '\0';
     doc->modified = false;
@@ -1636,9 +1998,12 @@ extern "C" bool editor_insert_char(char c)
         return false;
     }
     if (s_gap_start >= s_gap_end) return false;
+    undo_begin(UNDO_K_TYPE, c == '\n');
     size_t pos = s_gap_start;
     insert_at_gap(&c, 1);
+    undo_rec_ins(pos, 1);
     content_changed(pos);
+    undo_end();
     return true;
 }
 
@@ -1651,9 +2016,12 @@ extern "C" bool editor_insert_text(const char *text, size_t len)
                  (unsigned)(doc_capacity() / 1024), len);
         return false;
     }
+    undo_begin(UNDO_K_TYPE, text[0] == '\n');
     size_t pos = s_gap_start;
     insert_at_gap(text, len);
+    undo_rec_ins(pos, len);
     content_changed(pos);
+    undo_end();
     return true;
 }
 
@@ -1676,11 +2044,16 @@ extern "C" bool editor_replace_before(size_t del, const char *text)
                  (unsigned)(doc_capacity() / 1024), len);
         return false;
     }
+    if (del == 0 && len == 0) return true;
+    undo_begin(UNDO_K_TYPE, false);
+    undo_rec_del(s_gap_start - del, del);
     remove_before_gap(s_gap_start - del);
     s_sel_anchor = -1;
     size_t pos = s_gap_start;
     if (len > 0) insert_at_gap(text, len);
+    undo_rec_ins(pos, len);
     content_changed(pos);
+    undo_end();
     return true;
 }
 
@@ -1699,8 +2072,36 @@ extern "C" void editor_delete_back(void)
     do {
         ns--;
     } while (ns > 0 && (s_buf[ns] & 0xC0) == 0x80);
+    undo_begin(UNDO_K_BACK, false);
+    undo_rec_del(ns, s_gap_start - ns);
     remove_before_gap(ns);
     content_changed(ns);
+    undo_end();
+}
+
+/* Ctrl+Backspace: delete the spaces before the cursor and the word
+ * before them (up to a space, a tab or the start of the line), or only
+ * the line break when the cursor is at the start of a line. Recorded
+ * like Backspace, so a run of both is undone as one action. */
+extern "C" void editor_delete_word_back(void)
+{
+    if (READ_ONLY()) return;
+    if (s_gap_start == 0) return;
+    size_t ns = s_gap_start;
+    if (s_buf[ns - 1] == '\n') {
+        ns--;                     /* at the start of a line: the break only */
+    } else {
+        while (ns > 0 && (s_buf[ns - 1] == ' ' || s_buf[ns - 1] == '\t'))
+            ns--;
+        while (ns > 0 && s_buf[ns - 1] != ' ' &&
+               s_buf[ns - 1] != '\t' && s_buf[ns - 1] != '\n')
+            ns--;
+    }
+    undo_begin(UNDO_K_BACK, false);
+    undo_rec_del(ns, s_gap_start - ns);
+    remove_before_gap(ns);
+    content_changed(ns);
+    undo_end();
 }
 
 extern "C" void editor_delete_forward(void)
@@ -1711,8 +2112,11 @@ extern "C" void editor_delete_forward(void)
     size_t ne = s_gap_end + 1;
     while (ne < s_buf_size && (s_buf[ne] & 0xC0) == 0x80)
         ne++;
+    undo_begin(UNDO_K_FWD, false);
+    undo_rec_del(s_gap_start, ne - s_gap_end);
     remove_after_gap(ne);
     content_changed(s_gap_start);
+    undo_end();
 }
 
 extern "C" void editor_set_cursor(size_t pos)
@@ -1772,13 +2176,18 @@ extern "C" esp_err_t editor_replace_range(size_t start, size_t end,
     /* Delete the old range, then insert the replacement at the same
      * position. Going through the existing helpers preserves all
      * gap/cache invariants. */
+    if (old_span == 0 && rlen == 0) return ESP_OK;
+    undo_begin(UNDO_K_OTHER, false);
+    undo_rec_del(start, old_span);
     move_gap_to(end);
     remove_before_gap(start);
     s_sel_anchor = -1;
     if (rlen > 0) {
         insert_at_gap(replacement, rlen);
     }
+    undo_rec_ins(start, rlen);
     content_changed(start);
+    undo_end();
     return ESP_OK;
 }
 
@@ -1818,10 +2227,13 @@ extern "C" bool editor_delete_selection(void)
     if (!editor_selection_active()) return false;
     size_t sel_s, sel_e;
     editor_get_selection_range(&sel_s, &sel_e);
+    undo_begin(UNDO_K_SEL, false);
+    undo_rec_del(sel_s, sel_e - sel_s);
     move_gap_to(sel_e);
     remove_before_gap(sel_s);
     s_sel_anchor = -1;
     content_changed(sel_s);
+    undo_end();
     return true;
 }
 
@@ -1870,6 +2282,7 @@ extern "C" bool editor_cut(void)
     if (READ_ONLY()) return false;
     if (!editor_copy()) return false;
     editor_delete_selection();
+    editor_undo_seal();
     return true;
 }
 
@@ -1903,8 +2316,11 @@ extern "C" bool editor_paste_text(const char *text, size_t len)
     if (READ_ONLY()) return false;
     if (len == 0) return true;
     if (!paste_fits(len)) return false;
+    editor_undo_group_begin();
     editor_delete_selection();
-    return editor_insert_text(text, len);
+    bool ok = editor_insert_text(text, len);
+    editor_undo_group_end();
+    return ok;
 }
 
 extern "C" bool editor_paste(void)
@@ -1923,16 +2339,117 @@ extern "C" bool editor_paste(void)
         fclose(f);
         return false;
     }
+    editor_undo_group_begin();
     editor_delete_selection();
     size_t pos = s_gap_start;
     size_t got = fread(s_buf + s_gap_start, 1, s_clip_len, f);
     fclose(f);
-    if (got == 0) return false;
+    if (got == 0) { editor_undo_group_end(); return false; }
+    undo_begin(UNDO_K_TYPE, false);
     int n = count_nl(s_buf + s_gap_start, got);
     s_nl_before += n;
     s_nl_total  += n;
     s_gap_start += got;
+    undo_rec_ins(pos, got);
     content_changed(pos);
+    undo_end();
+    editor_undo_group_end();
     return got == s_clip_len;
 }
 
+
+/* ---- Undo / redo (see undo_op_t) ---- */
+
+extern "C" void editor_undo_seal(void)
+{
+    if (s_active && s_active->undo_group == 0) s_active->undo_open = false;
+}
+
+extern "C" void editor_undo_group_begin(void)
+{
+    if (!s_active) return;
+    if (s_active->undo_group++ == 0) s_active->undo_open = false;
+}
+
+extern "C" void editor_undo_group_end(void)
+{
+    if (!s_active || s_active->undo_group == 0) return;
+    if (--s_active->undo_group == 0) {
+        s_active->undo_open = false;
+        s_active->undo_skip = false;
+    }
+}
+
+extern "C" bool editor_can_undo(void)
+{
+    return s_active && !READ_ONLY() && s_active->undo_pos > 0;
+}
+
+extern "C" bool editor_can_redo(void)
+{
+    return s_active && !READ_ONLY() && s_active->undo_pos < s_active->undo_n;
+}
+
+/* Net growth of the text when the action's operations are replayed
+ * (forward = redo) or reverted (undo). */
+static long undo_growth(const undo_action_t *a, bool forward)
+{
+    long g = 0;
+    for (int i = 0; i < a->nops; i++) {
+        long l = (long)a->ops[i].len;
+        g += (a->ops[i].ins == forward) ? l : -l;
+    }
+    return g;
+}
+
+/* Undo or redo one operation. */
+static void undo_apply_op(const undo_op_t *op, bool insert)
+{
+    if (insert) {
+        move_gap_to(op->pos);
+        insert_at_gap(op->data, op->len);
+    } else {
+        move_gap_to(op->pos + op->len);
+        remove_before_gap(op->pos);
+    }
+    content_changed(op->pos);
+}
+
+static void undo_finish(editor_doc_t *d, size_t cursor, int anchor)
+{
+    size_t len = content_len();
+    move_gap_to(cursor > len ? len : cursor);
+    s_sel_anchor = (anchor >= 0 && (size_t)anchor <= len) ? anchor : -1;
+    d->undo_open = false;
+    d->modified = undo_state(d) != d->undo_saved;
+}
+
+extern "C" bool editor_undo(void)
+{
+    if (!editor_can_undo()) return false;
+    editor_doc_t *d = s_active;
+    undo_action_t *a = &d->undo[d->undo_pos - 1];
+    long g = undo_growth(a, false);
+    if (g > 0 && content_len() + (size_t)g > doc_capacity()) return false;
+    s_undo_applying = true;
+    for (int i = a->nops - 1; i >= 0; i--) undo_apply_op(&a->ops[i], !a->ops[i].ins);
+    s_undo_applying = false;
+    d->undo_pos--;
+    undo_finish(d, a->cur_before, a->anchor_before);
+    return true;
+}
+
+extern "C" bool editor_redo(void)
+{
+    if (!editor_can_redo()) return false;
+    editor_doc_t *d = s_active;
+    undo_action_t *a = &d->undo[d->undo_pos];
+    long g = undo_growth(a, true);
+    if (g > 0 && content_len() + (size_t)g > doc_capacity()) return false;
+    s_undo_applying = true;
+    for (int i = 0; i < a->nops; i++) undo_apply_op(&a->ops[i], a->ops[i].ins);
+    s_undo_applying = false;
+    d->undo_pos++;
+    undo_finish(d, a->cur_after, -1);
+    return true;
+}

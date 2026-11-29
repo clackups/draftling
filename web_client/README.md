@@ -32,13 +32,15 @@ help; see the user documentation in `docs/`), with these differences:
   empties the storage. Clearing the site's data in the browser
   deletes the documents: synchronize with Git or download them.
 - **Files panel (F9, or "Files" at the top right).** Lists the
-  projects and their documents; downloads a document, a project or
-  everything as a ZIP file (documents only, not the Git history or
-  `git.cfg`, which holds the access token); uploads .md, .fountain and
-  .txt files into a project (the "Upload..." button, or drop the files
-  on the project), asking before replacing one; creates a project.
-  Opening the panel saves the open documents first. A document open
-  in Draftling is reloaded after an upload replaces it.
+  projects and their documents and EPUB books; downloads a document
+  or book, a project or everything as a ZIP file (documents and books
+  only, not the Git history or `git.cfg`, which holds the access
+  token); uploads .md, .fountain, .txt and .epub files into a project
+  (the "Upload..." button, or drop the files on the project), asking
+  before replacing one; creates a project. Opening the panel saves
+  the open documents first. A document open in Draftling is reloaded
+  after an upload replaces it; a book open in Draftling cannot be
+  replaced until it is closed.
 - **Network.** Git sync and Draftbox go through the browser, so the
   Git server must allow the site with CORS headers (Draftbox does, for
   its Git and API paths). There is no WiFi menu or Ctrl+W: the

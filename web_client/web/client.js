@@ -1492,6 +1492,7 @@
   }
 
   function mimeOf(name) {
+    if (/\.epub$/i.test(name)) return "application/epub+zip";
     return /\.md$/i.test(name) ? "text/markdown" : "text/plain";
   }
 
@@ -1550,7 +1551,7 @@
       const zip = button("Download ZIP", "Every document of " + p.name, () => downloadZip(p.name));
       zip.disabled = !p.files.length;
       head.appendChild(zip);
-      head.appendChild(button("Upload...", "Upload documents into " + p.name, () => {
+      head.appendChild(button("Upload...", "Upload documents and EPUB books into " + p.name, () => {
         uploadProject = p.name;
         uploadInput.value = "";
         uploadInput.click();
@@ -1611,16 +1612,18 @@
     let done = 0;
     const errors = [];
     for (const f of files) {
-      if (!/\.(md|fountain|txt)$/i.test(f.name)) {
-        errors.push(f.name + ": only .md, .fountain and .txt files");
+      if (!/\.(md|fountain|txt|epub)$/i.test(f.name)) {
+        errors.push(f.name + ": only .md, .fountain, .txt and .epub files");
         continue;
       }
-      if (f.size > max) {
+      const book = /\.epub$/i.test(f.name);
+      if (!book && f.size > max) {
         errors.push(f.name + ": larger than Draftling can open");
         continue;
       }
       if (existing.has(f.name) &&
-          !confirm(project + " has a document " + f.name + " already. Replace it?")) continue;
+          !confirm(project + " has " + (book ? "a book " : "a document ") + f.name +
+                   " already. Replace it?")) continue;
       status("Uploading " + f.name + "...");
       try {
         const data = new Uint8Array(await f.arrayBuffer());

@@ -36,3 +36,7 @@ endif()
 if(CONFIG_DRAFTLING_HAS_USB_MSC)
     idf_component_optional_requires(PRIVATE usb_msc)
 endif()
+
+if(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    idf_component_optional_requires(PRIVATE fw_update)
+endif()

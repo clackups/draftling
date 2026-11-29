@@ -479,9 +479,10 @@ screen. `src/http_client_web.c` is
 (the sync task is a worker), so Git servers must allow the page with
 CORS headers (Draftbox does). The page's Files panel (F9) runs its
 requests on the LVGL loop (`src/files_web.c`, `WEB_EV_FILES`): list,
-download a document or a ZIP (documents only, never `git.cfg`),
-upload into a project (refused while the document is open with
-unsaved changes; reloaded through `editor_ui_files_changed()` /
+download a document or a ZIP (documents and `.epub` books only, never
+`git.cfg`), upload into a project (refused while the document is open with
+unsaved changes, or while a book is open at all; reloaded through
+`editor_ui_files_changed()` /
 `editor_reload_path()` otherwise), create a project. F11 is full
 screen with `navigator.keyboard.lock()` where available. The help page
 (F10) lists these in a "Web browser" section (`build_help_text()`,
@@ -515,6 +516,11 @@ partitions_xteink_x4_classic.csv  Same dual-OTA layout for the Xteink
                             X4 Classic (X4 v2)
 partitions_seeed_reterminal_sticky.csv  Same dual-OTA layout for the
                             Seeed reTerminal Sticky (32 MB flash)
+partitions_microjournal_rev7.csv  Dual-OTA layout for the MicroJournal
+                            Rev.7 (nvs kept at 0x9000 / 0x6000 as in
+                            partitions.csv, otadata at 0xf000, ota_0 at
+                            0x20000), for firmware updates from the SD
+                            card
 partitions_storage_{4,8,16}mb.csv  factory app + "storage" data/fat
                             partition for CONFIG_DRAFTLING_STORAGE_FLASH
                             (documents in internal flash, see
@@ -575,6 +581,10 @@ components/                 Reusable IDF components
                             Kconfig
   kermit/                   Kermit file server on the serial console
                             ("Sync via browser")
+  fw_update/                Firmware update from an image file on the
+                            SD card or from the web flasher over WiFi
+                            (OTA slots) + the Draftling app description
+                            in every image
   power/                    TCA9554-latched battery rail + PWR-button driver
   sd_card/                  SD card (SDMMC 1-bit) file operations
   standby/                  Deep-sleep / standby inactivity timer
@@ -1185,6 +1195,31 @@ The largest component. Contains:
   (`fmt_scan_t`) carries the index of the line being parsed; a format
   that needs the next line (Markdown hard breaks, Fountain elements)
   fetches it with `editor_get_line(sc->line + 1)`.
+- **Undo** (`editor.cpp`, `editor_undo()` / `editor_redo()`): every
+  edit function records its primitive operations (`undo_op_t`: an
+  insertion with the inserted bytes, a deletion with the deleted ones,
+  at a logical offset) into the document's history of
+  `UNDO_MAX_ACTIONS` (10) actions within `UNDO_MAX_BYTES` (512 KB,
+  PSRAM). `undo_begin()` merges an edit into the open action -- typing
+  (`UNDO_K_TYPE`, also an input method's `editor_replace_before()`,
+  which shortens the insertion it rewrites) after typing or after a
+  deleted selection, Backspace after Backspace, Delete after Delete --
+  when the cursor is where the last edit left it and the edit is not
+  a line break after typing; anything else starts a new action, which
+  drops the redoable ones. Paste, cut and `editor_replace_range()` are
+  actions of their own; `editor_undo_group_begin()` / `_end()` make
+  several calls one action (paste replacing a selection), and
+  `editor_undo_seal()` ends the open one (the UI calls it after
+  `UNDO_PAUSE_MS` without a key, and every save does). An edit too
+  large for the budget clears the history (`undo_fail()`); replacing
+  the whole text clears it too (`doc_invalidate_caches()`). Each
+  action carries a state id; `undo_saved` is the saved file's, so the
+  modified flag follows undo and redo. Undo restores the cursor and
+  selection from before the action. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in
+  `handle_editor_key_main()` (`editor_undo_redo()`, refused while
+  append-only editing is on). Host test: `test/undo/run.sh` (against
+  `linux/shim/include`, ASan); run it after changing the editing
+  functions or the history.
 - **editor_ui.cpp** -- LVGL-based user interface: title bar with battery
   and layout indicators, scrollable text area with Markdown rendering,
   status bar, file browser dialog, and settings menu (F1).
@@ -1613,7 +1648,10 @@ Connectivity...           WiFi... (Status, Connect to <SSID> | Disconnect,
                           with CONFIG_DRAFTLING_NO_BLUETOOTH)
 System & Storage...       Hardware information / SD card via USB /
                           Format SD card... / Files outside projects...
-                          (only while documents lie in the root)
+                          (only while documents lie in the root) /
+                          Update firmware from SD card... / Update
+                          firmware over WiFi... (only with a spare OTA
+                          slot, letters `W` / `V`)
 Open a book...            (the book browser, while a card is mounted)
 Sleep now
 Quit Draftling            (only with CONFIG_DRAFTLING_HAS_QUIT)
@@ -1658,13 +1696,18 @@ header `s_lbl_settings_hdr`):
 
 ```
 Editor...     Base font size, Append-only editing, Suggest character
-              names, Hide status bars while typing, Show status bars
+              names, Cursor on opening (where left / where last saved /
+              end of document, NVS `openpos`, `editor_set_open_position()`:
+              the sidecar's `cursor=` / `saved_cursor=`, written on every
+              save; a reload of the file a document shows keeps its
+              cursor), Hide status bars while typing, Show status bars
               after idle (15 / 30 / 60 / 120 s, only while hiding)
 Display...    Backlight, Color theme, Orientation, Rotate 180
               (with DRAFTLING_DISPLAY_HOST_ROTATE: as the screen /
               landscape / portrait and Rotate 180, applied at once by
               the host), Invert display, 2x scale, Rounded screen
-              corners (only with DRAFTLING_DISPLAY_ROUND_CORNERS),
+              corners (at once on color builds, else restart to
+              apply),
               Screen margins... (Left, Right, Top, Bottom)
 Keyboard...   Active layouts
 System...     Standby timeout, Factory reset
@@ -2258,7 +2301,13 @@ layout; both after `TE-AP`), French AZERTY AFNOR (`FR-AF`, XKB
 of the number row, and AltGr + H is the level-5 latch `LV5_LATCH`,
 which makes the next key type its `L_LVL5` / `L_LVL6` entry, or its
 usual output when it has none; XKB's dead inverted breve, double
-grave and macron below are left out) and
+grave and macron below are left out), French AZERTY as on Linux
+(`FR-LX`, XKB `fr(oss)` + `nbsp(level3n)`, after `FR-AF`: FR's
+unmodified and Shift layers plus Shift + the key left of 1 =
+superscript 3, every AltGr / AltGr + Shift character and dead key of
+XKB, and L_CAPS for the accented letters as libxkbcommon capitalises
+them; the arrows, dot operator and division slash are left out, not in
+the fonts) and
 the US-based Vietnamese, Japanese, Chinese, Tamil 99 / Tamil
 Typewriter / Taravinyas (`TA99`, `TA-TW`, `TA-TV`) and Telugu RTS /
 Pothana / Apple (`TE-RT`, `TE-PO`, `TE-AP`; the last two with an
@@ -2488,6 +2537,95 @@ Public API: `ime_init()`, `ime_builtin_ja_dict()`,
 `ime_builtin_zh_dict()`, `ime_handle_key()`, `ime_commit()`,
 `ime_composing()`, `ime_status()`, `ime_set_status_cells()`,
 `ime_text_cells()`.
+
+### components/fw_update/
+
+Firmware update from a file on the SD card, F1 -> System & Storage ->
+"Update firmware from SD card..." (`MENU_ITEM_FW_UPDATE`, letter `W`),
+or downloaded from the web flasher, "Update firmware over WiFi..."
+(`MENU_ITEM_FW_UPDATE_NET`, letter `V`; not with
+`DRAFTLING_NETWORK_HOST_MANAGED`).
+User docs: `docs/firmware-update.md`. Built with the derived
+`CONFIG_DRAFTLING_HAS_FW_UPDATE` (every device build; off for Linux and
+the web client, which have no `IDF_TARGET`; the online demo has a
+stand-in, `online_demo/src/fw_update_demo.c`, whose
+`fw_update_supported()` is false). The component's requirements are
+unconditional (CONFIG_* is empty in the early requirements pass); only
+its source is left out without the flag.
+
+- **Draftling app description**: `fw_update.c` puts
+  `draftling_custom_desc` (`draftling_desc_t`: magic "DRFT", `format`,
+  `board`, `pack`) into `.rodata_custom_desc`, which ESP-IDF's linker
+  script places right after `esp_app_desc_t`, so it is at a fixed file
+  offset in every image (image header + first segment header +
+  `esp_app_desc_t` = 288 bytes); `-u draftling_custom_desc` keeps it
+  from being garbage collected. `board` is `DRAFTLING_BOARD_ID`, the
+  name of the build directory (`build/<board>`, `build/<pack>/<board>`:
+  the preset name), so presets that share a hardware model
+  (`lilygo_t5_47_s3` / `microjournal_rev7`) still differ. Only add
+  fields at the end; raise `format` when an older updater must refuse a
+  newer image.
+- `fw_update_supported()`: `esp_ota_get_next_update_partition()` finds
+  a spare slot, i.e. the partition table has otadata + ota_0 / ota_1
+  (Rev.7, reTerminal Sticky, X4 Pro, X4 Classic). The menu rows need it
+  and the prompted `CONFIG_DRAFTLING_FW_UPDATE_OFFER` (default n, set by
+  `sdkconfig.defaults.microjournal_rev7` only): the Sticky and the X4
+  boards keep their second slot for Crosspoint (dual boot), which an
+  update would overwrite, so they get neither the rows nor rollback.
+- `fw_update_find(dir)`: the `draftling*.bin` files in the card's root;
+  the first one that passes `check_file()` (image magic, chip id,
+  `esp_app_desc_t` magic and project name, Draftling description and
+  board, fits the slot) is offered; otherwise the reason of the best
+  candidate.
+- `fw_update_install()` / `fw_update_net_install()` share
+  `install_from()` over a reader (a FILE, or an `esp_http_client`):
+  the first chunk is checked again (`check_header()`, the same version
+  as offered) before `esp_ota_begin()` (sequential erase) erases
+  anything; 4 KB chunks from an internal-RAM buffer; `esp_ota_end()`
+  (checksum and SHA-256), `esp_ota_set_boot_partition()`, NVS
+  `fwupdate` / `prev` and `new` (the versions before and after). A file
+  is then renamed to `<name>.done`. The editor runs it on `fwu_task`
+  (internal-RAM stack, 6 KB, 12 KB over WiFi for TLS: flash writes
+  switch the PSRAM off) behind the busy message pop-up, with the
+  progress every 10 %, and restarts. `fwu_start()` refuses while the
+  card is handed off, a Git sync runs, an untitled document has unsaved
+  changes or the battery is below 20 % and not charging (the card is
+  required only for the SD card source), saves every open document and
+  holds `standby_set_inhibit()`.
+- Over WiFi: `fw_update_net_find()` downloads
+  `CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL` (prompted, default
+  `https://flasher.draftling.art/manifest.json`) into PSRAM and walks it
+  with a minimal JSON reader (`js_*`: `boards[]` -> the entry whose `id`
+  is the board id -> `releases[0]` -> `parts[]`, or for a non-default
+  pack `languagePacks[]` with that `id` -> `parts[]`; the app image is
+  the `.bin` part that is not `-bootloader` / `-partition-table` /
+  `-otadata`), resolves its path against the manifest's folder and
+  fetches the image's first 344 bytes with a `Range` request (the size
+  from `Content-Range`) for `check_header()`. So the newest release in
+  the flasher's manifest is what devices install: a one-off entry put
+  first in a board's `releases` reaches them too. HTTPS uses the
+  certificate bundle; no IPv6 preference. The editor connects WiFi
+  first (`open_fwu_net()`, `fwu_wifi_done()` from the same places as
+  `sync_wifi_done()`), and while it waits for the WiFi or the server
+  (`s_fwu_checking`, on a 10 KB internal-stack task `fwu_check_task`)
+  the menu header says so and Esc drops the result.
+- Rollback: the Rev.7 sets `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
+  (a bootloader setting, so it takes effect after a USB flash). Not on
+  the dual-boot boards: an image installed by another firmware's
+  updater (Crosspoint) would boot on probation, never be confirmed, and
+  the bootloader would go back to Draftling at the next reset. A new
+  image boots in `ESP_OTA_IMG_PENDING_VERIFY`; `main.cpp` calls
+  `fw_update_boot_done()` at the end of `app_main()`, which marks it
+  valid and reports `FW_UPDATE_BOOT_UPDATED` (running the `new`
+  version) or `FW_UPDATE_BOOT_ROLLED_BACK` (running another one: the
+  bootloader went back). `editor_ui_firmware_update_notice()` keeps the
+  text, and `check_project_setup()` shows it in the message pop-up the
+  next time the file browser shows.
+
+Public API: `fw_update_supported()`, `fw_update_board_id()`,
+`fw_update_lang_pack()`, `fw_update_find()`, `fw_update_install()`,
+`fw_update_net_find()`, `fw_update_net_install()`,
+`fw_update_boot_done()`.
 
 ### components/kermit/
 
@@ -3186,7 +3324,7 @@ since HIDPI's base font sizes top out at 20 px.
 A language pack is the set of layouts, input methods and font subsets
 of one firmware image: `default` (US, UA, DE, FR, HE, DE-CH, FR-CH,
 IT, PT, ES, GB, SE/FI, NO, DK, PL, CZ, SK, HU, RO, HR/SI, TR,
-FR-CA, CRH, CRH-B, BR, DV, BEPO, FR-AF),
+FR-CA, CRH, CRH-B, BR, DV, BEPO, FR-AF, FR-LX),
 `vietnamese`
 (US, VI), `korean` (US, KO), `japanese` (US, JA), `chinese` (US,
 ZH) and `indic` (US, HI-IN, MR-IN, NE-TR, NE-RO, BN-IN, BN-PR, BN-NJ,
@@ -3237,7 +3375,7 @@ skipped (`slot_chain_t` table).
 
 **Latin Extended-A** (`lowres_latina_NN.c`, `hires_latina_NN.c`,
 compiled with `DRAFTLING_HAS_LATIN_EXT_A`, i.e. any of the PL, CZ, SK,
-HU, RO, HR/SI, TR, CRH, CRH-B, BEPO, FR-AF layouts): the whole Latin Extended-A
+HU, RO, HR/SI, TR, CRH, CRH-B, BEPO, FR-AF, FR-LX layouts): the whole Latin Extended-A
 block, the Romanian s / t with comma below, the spacing accents the
 dead keys type alone, the low / high double quotes and the en / em
 dashes and right single quote of the Crimean Tatar AltGr layer, and
@@ -3256,8 +3394,8 @@ snapping as the Latin extension below).
 
 **Latin extension** (`lowres_latinx_NN.c`, `hires_latinx_NN.c`,
 compiled with the derived `DRAFTLING_HAS_LATIN_EXT_X`: VI, a CJK
-layout or BEPO, whose dead hook / horn / dot below type the Vietnamese
-letters): the
+layout or BEPO, whose dead hook / horn / dot below type the
+Vietnamese letters): the
 Vietnamese letters (U+0102/0103, U+0110/0111, U+0128/0129,
 U+0168/0169, U+01A0/01A1, U+01AF/01B0, U+1EA0..U+1EF9), the dong sign
 and curly quotes, dashes, bullet, per mille. Generated by
@@ -4043,7 +4181,8 @@ in C / C++ code:
 | DRAFTLING_HAS_QUIT                | Adds F1 -> "Quit Draftling", which calls `standby_quit()` (after the unsaved-changes prompt); the web client saves and the page closes its window (`Module.webQuit`, `window.close()`, else a "Draftling has quit" message) | Linux, web client |
 | DRAFTLING_LINUX_FLATPAK           | Prompted (Linux only, set by `linux/sdkconfig.defaults.flatpak`): the Flatpak build; turns off HAS_BACKLIGHT and HAS_BATTERY, sets NETWORK_HOST_MANAGED, Wayland app id `art.draftling.Draftling` | Linux Flatpak |
 | DRAFTLING_NETWORK_HOST_MANAGED    | The host owns the network: no WiFi menu / Ctrl+W / Format-SD WiFi step, `wifi_manager_network_up()` always true (`linux/src/wifi_host.c`) | Linux Flatpak, web client |
-| DRAFTLING_DISPLAY_ROUND_CORNERS   | Settings -> Display -> "Rounded screen corners" (radius 0 / 16..64 in host units, NVS `corners`): the host reports which canvas corners are rounded screen corners (`editor_ui_set_screen_corners()`), `corners_compute()` grows `HEADER_H` / `STATUS_H` over them (text area rows lose at most `CORNER_SLACK` px) and insets the bar text (`HDR_IN_*` / `STA_IN_*`); hidden bars leave the bands (`TOP_CLEAR` / `BOT_CLEAR`). Needs RESIZABLE | web client |
+| DRAFTLING_DISPLAY_ROUND_CORNERS   | Settings -> Display -> "Rounded screen corners" (radius 0 / 4..64, NVS `corners`): `corners_compute()` grows `HEADER_H` / `STATUS_H` over the rounded corners (text area rows lose at most `CORNER_SLACK` px) and insets the bar text (`HDR_IN_*` / `STA_IN_*`); hidden bars leave the bands (`TOP_CLEAR` / `BOT_CLEAR`). All four corners, radius in panel pixels (divided by the 2x scale), unless HOST_CORNERS. Color builds apply a change at once (`corners_apply()` -> `rebuild_screens_for_theme()`, after `editor_ui_can_relayout()` when RESIZABLE); the others save `s_corner_pending` and offer the restart (`s_restart_needed`) | every build |
+| DRAFTLING_DISPLAY_HOST_CORNERS    | The host reports which canvas corners are rounded and the canvas pixels per unit of the setting (`editor_ui_set_screen_corners()`; the web client: only in full screen, CSS pixels). Needs RESIZABLE | web client |
 | DRAFTLING_DISPLAY_HOST_ROTATE     | Settings -> Display -> "Orientation" (as the screen / landscape / portrait, NVS `horient`) and "Rotate 180" (`hrot180`), applied at once: `editor_host_rotation_changed()` (weak) tells the host, which turns the screen and reports the new size. Needs RESIZABLE | web client |
 | DRAFTLING_WEB_PAGE                | The editor runs in a web page: the help page (F10) gets a "Web browser" section listing the page's own keys (F9 Files panel, F11 full screen), the system clipboard, Command as Ctrl and the shortcuts the browser keeps | web client |
 | DRAFTLING_DISPLAY_TRANSFLECTIVE   | Selects the separate transflective-panel copy of `COLOR_THEMES` in `editor_ui.cpp` (these panels render colors differently) | Viewe UEDX24320028E-WB-A + UEED035HV |
@@ -4056,6 +4195,8 @@ in C / C++ code:
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
 | DRAFTLING_BATTERY_AXP2101         | Selects the AXP2101 PMIC backend (`battery_init_axp2101(shared_i2c_bus)`); real integrated charger, so charging state is reported directly. Same chip's ALDO3 output also powers the e-paper panel -- see `battery_axp2101_enable_display_rail()`, called from the display backend's `display_set_shared_i2c_bus()` before `display_init()` | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_BATTERY_M5PM1           | Selects the M5PM1 backend (`battery_init_m5pm1(shared_i2c_bus)`, called early in boot since the chip gates the board's rails); voltage-only, "charging" = on USB. Its PWM0 drives the front-light (`battery_m5pm1_set_frontlight()`) | M5Stack PaperMono |
+| DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." / "over WiFi..." show only with a spare OTA slot; `DRAFTLING_FW_UPDATE_MANIFEST_URL` names the manifest the WiFi update reads | every device build (not Linux / web) |
+| DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`) |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |
 | DRAFTLING_USB_HOST_NATIVE         | Prompted, every ESP32-S3 board except those with `DRAFTLING_NATIVE_USB_PINS_TAKEN`: the native USB port (GPIO19 / GPIO20) is a USB keyboard host instead of a device -- sets DRAFTLING_HAS_USB_HOST, turns off DRAFTLING_HAS_USB_MSC (and so Kermit), selects ESP-IDF's `USB_HOST_HUBS_SUPPORTED` (the `usb` component, only in the build while usb_host_hid is), sets DRAFTLING_NO_BLUETOOTH to save battery: `ble_keyboard.cpp` compiles to its no-op stubs and main.cpp never calls `ble_keyboard_init()`, even with `CONFIG_BT_ENABLED` still on in the board's sdkconfig (the controller is never started; `CONFIG_BT_ENABLED=n`, as in the microjournal presets, only saves flash) | default y on MicroJournal Rev 5; set by the `microjournal_rev7` preset |
 | DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C, Rev.6 keyboard columns), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001, MicroJournal Rev.6 |
@@ -4176,9 +4317,10 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
 | KB_LAYOUT_ENABLE_DVORAK | English (Dvorak) | y in the default pack |
 | KB_LAYOUT_ENABLE_BEPO | French (BEPO) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR_AFNOR | French (AZERTY, AFNOR) | y in the default pack |
+| KB_LAYOUT_ENABLE_FR_LINUX | French (AZERTY, Linux) | y in the default pack |
 
 Derived: `DRAFTLING_HAS_LATIN_EXT_A` (PL, CZ, SK, HU, RO, HR, TR,
-CRH, CRH-B, BEPO or FR-AF enabled) compiles the Latin Extended-A font subset;
+CRH, CRH-B, BEPO, FR-AF or FR-LX enabled) compiles the Latin Extended-A font subset;
 `DRAFTLING_HAS_LATIN_EXT_X` (VI, KO, JA, ZH or BEPO enabled) the Latin
 extension subset;
 `DRAFTLING_HAS_CJK` (KO, JA or ZH enabled) compiles the CJK
@@ -4421,13 +4563,16 @@ tree referenced in steps 1-4.
    `firmware/build/<board>/bootloader/bootloader.bin`,
    `firmware/build/<board>/partition_table/partition-table.bin`, and
    `firmware/build/<board>/draftling.bin`).
-   `xteink_x4_pro`, `xteink_x4_classic` and `seeed_reterminal_sticky`
-   each also need a fourth image, `draftling-<board>-otadata.bin`
+   `xteink_x4_pro`, `xteink_x4_classic`, `seeed_reterminal_sticky`
+   and `microjournal_rev7` each also need a fourth image,
+   `draftling-<board>-otadata.bin`
    (from `firmware/build/<board>/ota_data_initial.bin`): their
    partition tables are dual-OTA (`partitions_xteink_x4_pro.csv` /
    `partitions_xteink_x4_classic.csv` /
-   `partitions_seeed_reterminal_sticky.csv`), so a clean flash must
-   also (re)initialise the `otadata` partition at `0xd000` -- an 8 KB
+   `partitions_seeed_reterminal_sticky.csv` /
+   `partitions_microjournal_rev7.csv`), so a clean flash must
+   also (re)initialise the `otadata` partition (`0xd000`; `0xf000` on
+   the Rev.7) -- an 8 KB
    all-`0xFF` blob that makes the bootloader pick `ota_0`. Otherwise a
    stale `otadata` left by the stock firmware could point the
    bootloader at the empty `ota_1`. `waveshare_epaper_397` uses the
@@ -4442,8 +4587,9 @@ tree referenced in steps 1-4.
    - Add `firmware/vX.Y.Z/` (in `draftling-flasher`) with those images, named
      as above, for each board included in this release (including
      `draftling-xteink_x4_pro-otadata.bin`,
-     `draftling-xteink_x4_classic-otadata.bin` and
-     `draftling-seeed_reterminal_sticky-otadata.bin` for those three
+     `draftling-xteink_x4_classic-otadata.bin`,
+     `draftling-seeed_reterminal_sticky-otadata.bin` and
+     `draftling-microjournal_rev7-otadata.bin` for those four
      boards).
    - In `manifest.json`, each board has its own `releases` array
      (newest first). By default the flasher keeps only the latest
@@ -4455,11 +4601,17 @@ tree referenced in steps 1-4.
      untouched -- they keep pointing at whatever tag they last shipped
      under -- and likewise the Tab5's
      `c6-upgrade-<V>` release (see above). `xteink_x4_pro`,
-     `xteink_x4_classic` and `seeed_reterminal_sticky` each have a
-     fourth `parts` entry:
+     `xteink_x4_classic`, `seeed_reterminal_sticky` and
+     `microjournal_rev7` each have a fourth `parts` entry:
      `{ "path": "firmware/vX.Y.Z/draftling-<board>-otadata.bin",
      "offset": "0xd000" }` (their `draftling-<board>.bin` app part
-     still sits at `0x10000`).
+     still sits at `0x10000`). The Rev.7 differs: otadata at `0xf000`
+     and the app at `0x20000` (`partitions_microjournal_rev7.csv`);
+     take the offsets from `flasher_args.json`. The `draftling-<board>.bin`
+     files also serve as the images for "Update firmware from SD card"
+     and the WiFi update reads the first release of each board
+     (`docs/firmware-update.md`), so keep their names and put the newest
+     release first.
    - Delete every file under `firmware/` that neither a `manifest.json`
      entry nor `linux.html` references any more (check every board, not
      just the ones just updated; e.g. keep the `.deb` files `linux.html`

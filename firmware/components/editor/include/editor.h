@@ -270,9 +270,21 @@ size_t editor_peek_before(char *out, size_t max);
 /* Replace the del bytes before the cursor with text (input methods). */
 bool editor_replace_before(size_t del, const char *text);
 void editor_delete_back(void);
+/* Delete the word (and the spaces after it) before the cursor. */
+void editor_delete_word_back(void);
 void editor_delete_forward(void);
 
 void editor_set_cursor(size_t pos);
+
+/* Where editor_open_file() puts the cursor of a document it opens (a
+ * reload of the file already shown keeps the cursor): where it was
+ * left, where it was when the file was last saved, or at the end. */
+typedef enum {
+    EDITOR_OPEN_POS_LAST = 0,
+    EDITOR_OPEN_POS_SAVED,
+    EDITOR_OPEN_POS_END,
+} editor_open_pos_t;
+void editor_set_open_position(editor_open_pos_t pos);
 
 /* Find / Replace */
 int editor_find(const char *needle, size_t from_pos);
@@ -297,6 +309,29 @@ bool editor_paste_text(const char *text, size_t len);
  * hidden file on the SD card (a copy too large for memory). Valid
  * until the next copy or cut. */
 const char *editor_clipboard_data(size_t *len);
+
+/* Undo / redo. Every edit made through the functions above is kept in
+ * the active document's history, grouped into actions -- what one
+ * editor_undo() takes back: a run of typing (ended by a line break, a
+ * cursor move or editor_undo_seal()), a run of Backspace or Delete, a
+ * paste, a cut, a replacement. The last 10 actions are kept, within a
+ * memory budget; an edit too large for it clears the history.
+ * Replacing the whole text (open, new, close, discard, reload) clears
+ * it too. Undo restores the cursor and selection from before the
+ * action, redo puts the cursor where the action left it; the modified
+ * flag follows (undoing back to the saved text clears it). Both return
+ * false when there is nothing to undo / redo, the document is read
+ * only, or the text would no longer fit the buffer. */
+bool editor_undo(void);
+bool editor_redo(void);
+bool editor_can_undo(void);
+bool editor_can_redo(void);
+/* End the current action: the next edit starts a new one (the UI calls
+ * it after a pause in typing). */
+void editor_undo_seal(void);
+/* Make every edit until the matching _end() one action (nestable). */
+void editor_undo_group_begin(void);
+void editor_undo_group_end(void);
 
 #ifdef __cplusplus
 }

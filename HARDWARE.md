@@ -161,6 +161,12 @@ All Micro Journal revisions, for users:
 - USB keyboard only: Bluetooth is left out to save battery.
 - No SD card via USB or Sync via browser: the USB port belongs to the
   keyboard.
+- Firmware updates from the SD card or over WiFi (F1 -> System &
+  Storage, see
+  [docs/firmware-update.md](docs/firmware-update.md)), since the USB-C
+  port is hard to reach: the partition table has two app slots. Flash
+  a release with this feature over USB once; after that the SD card is
+  enough.
 
 
 ## M5Stack PaperS3

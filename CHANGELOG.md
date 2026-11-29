@@ -15,6 +15,65 @@ in the git log.
   internal flash (8 MB). Sync via browser works on the lower USB-C
   port. Only the current ("type 2") display module is supported. See
   HARDWARE.md.
+
+- **Firmware update from the SD card or over WiFi**: on the
+  MicroJournal Rev.7, F1 -> System & Storage -> "Update firmware from
+  SD card..." installs a firmware image copied to the top folder of the
+  card, and "Update firmware over WiFi..." downloads the newest release
+  for the device from the web flasher, with no USB cable. Only an image made for the same board is accepted, and if the
+  new firmware does not start, the device goes back to the previous
+  one by itself. The MicroJournal Rev.7 needs one more flash over USB
+  first (its partition table changes to make room for a second
+  firmware slot; settings and documents are kept). See
+  docs/firmware-update.md.
+
+- **Cursor position on opening a document**: a new setting, F1 ->
+  Settings -> Editor -> "Cursor on opening", chooses where the cursor
+  is when you open a document: where you left it (as before), where it
+  was when you last saved the file, or at the end of the document.
+  Reloading the open document after a Git sync now keeps the cursor
+  where it is.
+
+- **Ctrl+Backspace deletes a word**: in the editor, Ctrl+Backspace
+  deletes the word to the left of the cursor, together with the spaces
+  between it and the cursor (at the start of a line it joins the line
+  with the one above). With a selection it deletes the selection. Undo
+  brings the word back.
+
+- **Undo and redo**: Ctrl+Z takes back the last change in the editor,
+  up to the last 10, and Ctrl+Y (or Ctrl+Shift+Z) puts it back. A
+  change is a run of typing (up to a line break, a cursor move or a
+  two-second pause), a run of Backspace or Delete, a paste, a cut or
+  a replacement. Undo puts the cursor and the selection back where
+  they were, and undoing back to the saved text clears the "modified"
+  mark. Opening another file, a restart or sleep clears the history,
+  and so does a change too large to keep (hundreds of kilobytes).
+
+- **French AZERTY as on Linux**: the default firmware now includes
+  FR-LX, the French layout of Ubuntu and other Linux systems ("French
+  (alt.)"), next to the classic (Windows) AZERTY. Turn it on in F1 ->
+  Settings -> Keyboard -> Active layouts. It types what Linux types:
+  AltGr + O is oe, AltGr + 9 is `^`, AltGr gives ae, the circumflex and
+  diaeresis letters, `<< >>`, the curly quotes, dashes, no-break spaces
+  and dead keys, and Caps Lock types the capital accented letters. See
+  docs/typing/default.md.
+
+- **Rounded screen corners on every device**: F1 -> Settings ->
+  Display -> "Rounded screen corners", until now only in the web
+  client, is on every board and in the Linux program. For a screen
+  whose corners are rounded or hidden behind a rounded bezel, pick the
+  corner radius in pixels (4 to 64, off by default): the title and
+  status bars grow over the corners and their text moves in from
+  them, so no letter is cut off, while the text area keeps the full
+  width. On color screens it takes effect at once; on e-paper and the
+  reflective LCD after a restart.
+
+- **EPUB books in the web client's Files panel**: the Files panel (F9)
+  now lists the EPUB books of each project, downloads them on their
+  own or in the ZIP files, and uploads .epub files into a project. A
+  book that is open in Draftling has to be closed before it can be
+  replaced.
+
 - **Swap the panes**: in split screen, Ctrl+4 swaps the documents of
   the two panes. Each keeps its place in the text, the pane sizes stay
   as they are, and the keyboard focus moves with the document.

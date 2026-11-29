@@ -12,13 +12,17 @@
  * - LIST: first saves every open document with changes (as before
  *   sleep), so what is downloaded is what is on the screen; then the
  *   projects and their documents as JSON.
- * - READ: one document's bytes.
- * - ZIP: the documents of one project, or of all of them, as a ZIP
- *   archive (miniz). Only documents: not the Git history and not
- *   git.cfg, which holds the access token.
- * - WRITE: store an uploaded document in a project (replacing a file
- *   of that name), then reload it where the editor has it open; refused
- *   while it is open with unsaved changes.
+ * - READ: one document's (or book's) bytes.
+ * - ZIP: the documents and books of one project, or of all of them, as
+ *   a ZIP archive (miniz). Only documents and books: not the Git
+ *   history and not git.cfg, which holds the access token.
+ * - WRITE: store an uploaded document or EPUB book in a project
+ *   (replacing a file of that name), then reload it where the editor
+ *   has it open; refused while it is open with unsaved changes, and
+ *   for a book while it is open at all (the book reader keeps the
+ *   ZIP directory of the file it opened).
+ *
+ * "Documents" below include the EPUB books the file browser lists.
  * - MKPROJECT: create a project for uploads.
  */
 
@@ -139,7 +143,7 @@ static void sb_json(sbuf_t *b, const char *p)
 static bool is_doc(const char *name)
 {
     editor_doc_format_t f;
-    return name[0] != '.' && editor_path_format(name, &f);
+    return name[0] != '.' && (editor_path_format(name, &f) || editor_path_is_book(name));
 }
 
 /* An uploaded file's name: a document name the editor lists, without
@@ -155,7 +159,7 @@ static const char *file_name_problem(const char *name)
         if (*p < 0x20 || strchr("/\\:*?\"<>|", *p))
             return "The file name has a character a memory card does not allow.";
     }
-    if (!is_doc(name)) return "Only .md, .fountain and .txt files can be uploaded.";
+    if (!is_doc(name)) return "Only .md, .fountain, .txt and .epub files can be uploaded.";
     return NULL;
 }
 
@@ -308,7 +312,9 @@ static bool zip_project(mz_zip_archive *z, const char *project, int *files)
         size_t len = 0;
         uint8_t *data = read_all(path, &len);
         if (!data) continue;
-        ok = mz_zip_writer_add_mem_ex(z, arc, data, len, NULL, 0, 6, 0, 0);
+        /* A book is a ZIP already: store it. */
+        int level = editor_path_is_book(e[k].name) ? 0 : 6;
+        ok = mz_zip_writer_add_mem_ex(z, arc, data, len, NULL, 0, level, 0, 0);
         free(data);
         (*files)++;
     }
@@ -359,11 +365,16 @@ static void op_write(int id, const char *project, const char *name, const uint8_
 {
     char path[600];
     if (!doc_path(id, project, name, path, sizeof(path))) return;
-    if ((size_t)len > editor_get_max_doc_size()) {
+    bool book = editor_path_is_book(name);
+    if (!book && (size_t)len > editor_get_max_doc_size()) {
         reply_error(id, "The file is larger than Draftling can open.");
         return;
     }
     doc_probe_t p = probe(path);
+    if (book && p.open) {
+        reply_error(id, "The book is open in Draftling. Close it first.");
+        return;
+    }
     if (p.modified) {
         reply_error(id, "The file is open in Draftling with unsaved changes.");
         return;

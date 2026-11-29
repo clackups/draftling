@@ -686,11 +686,21 @@ config DRAFTLING_WEB_PAGE
     default y if DRAFTLING_MODEL_WEB
     default n
 
-# The screen may have rounded corners (a phone, the web client in full
-# screen): Settings -> Display -> "Rounded screen corners" grows the
-# title and status bars over the corners the host reports
-# (editor_ui_set_screen_corners()). Needs DRAFTLING_DISPLAY_RESIZABLE.
+# The screen may have rounded corners (a phone, a window, a panel
+# behind a bezel with rounded cut-outs): Settings -> Display ->
+# "Rounded screen corners" grows the title and status bars over them.
+# Every build: applied at once on color builds (the screens are
+# rebuilt like for a theme change), after a restart elsewhere.
 config DRAFTLING_DISPLAY_ROUND_CORNERS
+    bool
+    default y
+
+# The host says which corners of the canvas are rounded and how many
+# canvas pixels a unit of the setting is (editor_ui_set_screen_corners();
+# the web client: only in full screen, CSS pixels). Without it all four
+# corners of the screen are rounded and the unit is a panel pixel.
+# Needs DRAFTLING_DISPLAY_RESIZABLE.
+config DRAFTLING_DISPLAY_HOST_CORNERS
     bool
     default y if DRAFTLING_MODEL_WEB
     default n
@@ -1649,6 +1659,38 @@ config DRAFTLING_HAS_KERMIT
     bool
     default y if DRAFTLING_HAS_USB_MSC
     default n
+
+# Firmware update from a file on the SD card or over WiFi
+# (components/fw_update): built into every device image, offered in
+# F1 -> System & Storage only with DRAFTLING_FW_UPDATE_OFFER and a spare
+# OTA slot (fw_update_supported()).
+config DRAFTLING_HAS_FW_UPDATE
+    bool
+    default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB
+    default n
+
+config DRAFTLING_FW_UPDATE_OFFER
+    bool "Offer firmware updates from the SD card and over WiFi"
+    depends on DRAFTLING_HAS_FW_UPDATE
+    default n
+    help
+        Shows F1 -> System & Storage -> "Update firmware from SD
+        card..." and "Update firmware over WiFi..." when the partition
+        table has a spare OTA slot. Set by the board presets that want
+        it (MicroJournal Rev.7). Off for the boards whose second slot is
+        kept for another firmware (the reTerminal Sticky and the Xteink
+        X4 boards dual-boot Crosspoint): an update would overwrite it.
+        The Draftling app description is in every image either way.
+
+config DRAFTLING_FW_UPDATE_MANIFEST_URL
+    string "Firmware update server: the web flasher's manifest"
+    depends on DRAFTLING_HAS_FW_UPDATE
+    default "https://flasher.draftling.art/manifest.json"
+    help
+        F1 -> System & Storage -> "Update firmware over WiFi" downloads
+        this manifest and installs the app image of the newest release
+        listed for this board and language pack. Image paths in it are
+        relative to the manifest's folder.
 
 config DRAFTLING_USB_MSC_IDLE_TIMEOUT_SEC
     int

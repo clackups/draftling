@@ -43,6 +43,9 @@
 #include "ble_keyboard.h"
 #include "editor.h"
 #include "editor_ui.h"
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+#include "fw_update.h"
+#endif
 #include "wifi_manager.h"
 #include "git_sync.h"
 #include "standby.h"
@@ -3999,6 +4002,19 @@ extern "C" void app_main(void)
      * inactivity timeout, so the behaviour is identical regardless
      * of which path triggers the shutdown. */
     power_set_long_press_cb(standby_enter_sleep);
+#endif
+
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    /* Everything is up: accept a firmware image installed from the SD
+     * card that boots on probation (otherwise the bootloader would go
+     * back to the old one at the next reset), and tell the user how
+     * an update before this boot went. */
+    {
+        char ver[32];
+        fw_update_boot_t r = fw_update_boot_done(ver, sizeof(ver));
+        if (r != FW_UPDATE_BOOT_NORMAL)
+            editor_ui_firmware_update_notice(r == FW_UPDATE_BOOT_ROLLED_BACK, ver);
+    }
 #endif
 
 #if defined(CONFIG_DRAFTLING_NO_BLUETOOTH)

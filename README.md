@@ -145,13 +145,20 @@ load the firmware quickly without having to compile it.
   and private repositories on GitHub and other standard Git HTTP hosts
   are supported. See [docs/git-sync.md](docs/git-sync.md).
 
+- **Firmware update from the SD card or over WiFi** on the
+  MicroJournal Rev.7: copy the board's image to the card, or let the
+  device download the newest release, from F1 -> System & Storage. See [docs/firmware-update.md](docs/firmware-update.md).
+
 - **Per-file metadata saved**: when a `.md` file is closed (or
   before the device enters deep sleep), the editor records the current
   cursor position and scroll line in a hidden sidecar file named
   `.<basename>.meta` next to the document (for example `notes.md` ->
-  `.notes.md.meta`). The next time the file is opened, the cursor is
-  restored to its previous position and the view scrolls so the cursor
-  is visible. The `.meta` files are hidden from the file browser (they
+  `.notes.md.meta`), along with the position at the last save. The
+  next time the file is opened, the cursor is restored to its previous
+  position and the view scrolls so the cursor is visible. F1 ->
+  Settings -> Editor -> "Cursor on opening" picks where it goes
+  instead: where you left it (the default), where it was when you last
+  saved the file, or the end of the document. The `.meta` files are hidden from the file browser (they
   start with a dot) and are ignored by Git sync (which only commits
   `*.md`, `*.fountain` and `*.txt` files).
 
@@ -218,6 +225,8 @@ load the firmware quickly without having to compile it.
 | Ctrl+F | Find |
 | Ctrl+H | Find + Replace (Tab switches field, Enter = next match, Ctrl+Enter = replace + next) |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste the current selection |
+| Ctrl+Z | Undo, up to the last 10 actions (a run of typing up to a line break or a pause, a run of Backspace or Delete, a paste, a cut, a replacement). Not while append-only editing is on |
+| Ctrl+Y / Ctrl+Shift+Z | Redo what Ctrl+Z took back |
 | Ctrl+Q | Same as Escape, for keyboards without an Esc key (works on every screen) |
 | Ctrl+T | Writing timer (15, 25 or 50 minutes) or word goal (type the number of words; 1000 the first time), shown as a line growing down the right edge of the screen; blinks when the time is up or the goal is reached. No idle sleep while it runs. "Show word count" puts the words written since the start in the top bar (which then stays visible while typing). Again while running: restart, switch or stop |
 | Ctrl+A | Select all |
@@ -579,7 +588,7 @@ through the active ones, and so does the keyboard layout entry of the
 **F1 menu**. The current layout is shown in the title bar when more
 than one is active.
 
-The **default language pack** has these 27 layouts:
+The **default language pack** has these 28 layouts:
 
 | Code | Layout |
 |------|--------|
@@ -611,6 +620,7 @@ The **default language pack** has these 27 layouts:
 | DV | English (Dvorak) |
 | BEPO | French (BEPO) |
 | FR-AF | French (AZERTY, AFNOR standard of 2019) |
+| FR-LX | French (AZERTY, as on Linux) |
 
 The accent keys of the European layouts are dead keys, as on a
 computer: press the accent, then the letter (acute + e gives e-acute).

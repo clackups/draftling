@@ -9,6 +9,7 @@
 #include <esp_log.h>
 #include <esp_system.h>
 #include <esp_app_desc.h>
+#include <ctype.h>
 #include <esp_mac.h>
 #include <esp_chip_info.h>
 #include <esp_flash.h>
@@ -86,6 +87,9 @@
 #include "standby.h"
 #include "lowres.h"
 #include "battery.h"
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+#include "fw_update.h"
+#endif
 #include "wifi_icon.h"
 #include "freertos/task.h"
 
@@ -277,9 +281,9 @@ static int s_ptimer_strip = 0;
 #define BASE_STATUS_H 16
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
-/* Rounded screen corners (the web client in full screen on a phone;
- * Settings -> Display -> "Rounded screen corners"): the bars grow to
- * cover the corners the host reports (editor_ui_set_screen_corners()),
+/* Rounded screen corners (Settings -> Display -> "Rounded screen
+ * corners"): the bars grow to cover the rounded corners (all four, or
+ * the ones the web client reports, editor_ui_set_screen_corners()),
  * so the text area below / above them keeps the full width, and their
  * text moves in from the corners. Set by corners_compute() before
  * build_screens(). */
@@ -890,6 +894,39 @@ static void save_name_suggest_to_nvs(void)
     }
 }
 
+/* ---- Cursor position on opening a document ----
+ * F1 -> Settings -> Editor, persisted in NVS: where the last session
+ * left it (the default), where it was at the last save, or the end of
+ * the document. Applied by the engine (editor_set_open_position()). */
+#define NVS_KEY_OPEN_POS "openpos"
+static editor_open_pos_t s_open_pos = EDITOR_OPEN_POS_LAST;
+static const char *const OPEN_POS_LABELS[] = {
+    "where I left it", "where I last saved", "end of document",
+};
+#define OPEN_POS_COUNT 3
+
+static void load_open_pos_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_OPEN_POS, &v) == ESP_OK && v < OPEN_POS_COUNT)
+            s_open_pos = (editor_open_pos_t)v;
+        nvs_close(h);
+    }
+    editor_set_open_position(s_open_pos);
+}
+
+static void save_open_pos_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_OPEN_POS, (uint8_t)s_open_pos);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 /* ---- Active language layouts ----
  * Toggled from the F1 -> Settings menu and persisted in NVS. Selects
  * which of the compiled-in keyboard layouts (see kb_layout.h) Ctrl+L /
@@ -1205,6 +1242,8 @@ enum menu_item_t {
     MENU_ITEM_USB_MSC,       /* CONFIG_DRAFTLING_HAS_USB_MSC */
     MENU_ITEM_FORMAT_SD,
     MENU_ITEM_ROOT_DOCS,     /* only when documents lie in the root */
+    MENU_ITEM_FW_UPDATE,     /* CONFIG_DRAFTLING_HAS_FW_UPDATE, spare OTA slot */
+    MENU_ITEM_FW_UPDATE_NET, /* the same, over WiFi */
     /* Every level below the top one ends with it */
     MENU_ITEM_BACK,
 };
@@ -1234,6 +1273,20 @@ typedef enum {
     FMT_STEP_CONFIRM2,   /* second confirmation */
 } fmt_step_t;
 static fmt_step_t s_fmt_step     = FMT_STEP_NONE;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+/* "Update firmware from SD card" confirmation, rendered into
+ * s_menu_list like the Format picker (see open_fwu_picker()). */
+static bool s_fwu_open = false;
+static void open_fwu_picker(void);
+/* Over WiFi: waiting for the connection, then for the update server
+ * (the menu shows it; Esc gives up). */
+static bool s_fwu_after_wifi = false;
+static bool s_fwu_checking = false;
+static void open_fwu_net(void);
+/* Shown once, the next time the file browser shows (see
+ * check_project_setup()): the outcome of an update before this boot. */
+static char s_fwu_notice[160];
+#endif
 static int        s_fmt_sel      = 0;
 static int        s_fmt_sel_prev = -1;
 static bool       s_fmt_keep_wifi = false;
@@ -2033,26 +2086,36 @@ extern "C" __attribute__((weak)) void editor_host_rotation_changed(int orient, b
 #endif  /* CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE */
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
-#if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
-#error "DRAFTLING_DISPLAY_ROUND_CORNERS needs DRAFTLING_DISPLAY_RESIZABLE (editor_ui_can_relayout())"
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS) && !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+#error "DRAFTLING_DISPLAY_HOST_CORNERS needs DRAFTLING_DISPLAY_RESIZABLE (editor_ui_can_relayout())"
 #endif
 /* ---- Rounded screen corners ----
- * A phone's screen has rounded corners, which cut into the title and
- * status bars when the web client runs in full screen. The user picks
- * the corner radius (Settings -> Display -> "Rounded screen corners",
- * in the host's units: CSS pixels in a browser); the host says which
- * corners of the canvas are corners of the screen and how many canvas
- * pixels a unit is (editor_ui_set_screen_corners()). The bars then
- * grow to cover those corners, so every row of the text area keeps the
- * full width, and the bar text moves in from the corners. */
+ * A screen with rounded corners (a phone, a window, a panel behind a
+ * bezel with rounded cut-outs) cuts into the title and status bars.
+ * The user picks the corner radius (Settings -> Display -> "Rounded
+ * screen corners"). With DRAFTLING_DISPLAY_HOST_CORNERS (the web
+ * client) the host says which corners of the canvas are corners of
+ * the screen and how many canvas pixels a unit is (CSS pixels in a
+ * browser, editor_ui_set_screen_corners()); otherwise all four corners
+ * are rounded and the unit is a panel pixel. The bars then grow to
+ * cover those corners, so every row of the text area keeps the full
+ * width, and the bar text moves in from the corners. Color builds
+ * apply a change at once by rebuilding the screens (as for a theme);
+ * the others after a restart (s_corner_pending). */
 #define NVS_KEY_CORNERS "corners"
-static const uint8_t CORNER_OPTIONS[] = { 0, 16, 24, 32, 40, 48, 56, 64 };
+static const uint8_t CORNER_OPTIONS[] = { 0, 4, 8, 12, 16, 24, 32, 40, 48, 56, 64 };
 #define CORNER_OPTION_COUNT ((int)(sizeof(CORNER_OPTIONS) / sizeof(CORNER_OPTIONS[0])))
 /* A text row may lose this many pixels at its ends to a corner: the
  * text area starts where the corner takes no more. */
 #define CORNER_SLACK 2
-static uint8_t  s_corner_size;            /* the setting, 0 = off */
+static uint8_t  s_corner_size;            /* the setting in use, 0 = off */
+static uint8_t  s_corner_pending;         /* the saved setting (after a restart) */
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
 static unsigned s_corner_mask;            /* EDITOR_CORNER_* from the host */
+#else
+static unsigned s_corner_mask = EDITOR_CORNER_TOP_LEFT | EDITOR_CORNER_TOP_RIGHT |
+                                EDITOR_CORNER_BOTTOM_LEFT | EDITOR_CORNER_BOTTOM_RIGHT;
+#endif
 static int      s_corner_milli = 1000;    /* canvas pixels per unit x 1000 */
 
 static int find_corner_option(int v)
@@ -2072,13 +2135,14 @@ static void load_corners_from_nvs(void)
             s_corner_size = CORNER_OPTIONS[find_corner_option(v)];
         nvs_close(h);
     }
+    s_corner_pending = s_corner_size;
 }
 
 static void save_corners_to_nvs(void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, NVS_KEY_CORNERS, s_corner_size);
+        nvs_set_u8(h, NVS_KEY_CORNERS, s_corner_pending);
         nvs_commit(h);
         nvs_close(h);
     }
@@ -2129,6 +2193,7 @@ static void corners_compute(void)
     s_sta_in_r = corner_clip(r_br, sta_text_bottom);
 }
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 /* Lay the screens out again when the corner geometry changed. False
  * while a dialog is open (nothing changed then; ask again later). */
 static bool corners_apply(void)
@@ -2139,6 +2204,7 @@ static bool corners_apply(void)
     const int now[] = { s_hdr_h, s_sta_h, s_hdr_in_l, s_hdr_in_r,
                         s_sta_in_l, s_sta_in_r, s_top_clear, s_bot_clear };
     if (memcmp(old, now, sizeof(old)) == 0 || !s_scr) return true;
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
     if (!editor_ui_can_relayout()) {
         s_hdr_h = old[0]; s_sta_h = old[1];
         s_hdr_in_l = old[2]; s_hdr_in_r = old[3];
@@ -2146,12 +2212,16 @@ static bool corners_apply(void)
         s_top_clear = old[6]; s_bot_clear = old[7];
         return false;
     }
+#endif
+    /* Without DRAFTLING_DISPLAY_RESIZABLE only Settings changes the
+     * geometry, where a rebuild is as safe as for a theme change. */
     rebuild_screens_for_theme();
 #ifdef DRAFTLING_HAS_IME
     ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));
 #endif
     return true;
 }
+#endif /* CONFIG_DRAFTLING_DISPLAY_COLOR */
 
 /* A header label that has no width of its own: keep it clear of the
  * right-hand corner. */
@@ -2168,12 +2238,14 @@ extern "C" __attribute__((weak)) void editor_host_corners_changed(int size)
     (void)size;
 }
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
 extern "C" bool editor_ui_set_screen_corners(unsigned mask, int px_per_unit_milli)
 {
     s_corner_mask = mask;
     s_corner_milli = px_per_unit_milli > 0 ? px_per_unit_milli : 1000;
     return corners_apply();
 }
+#endif
 #else
 #define corner_fit_header(lbl) ((void)(lbl))
 #endif /* CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS */
@@ -5527,6 +5599,13 @@ static void browser_go_up(void)
 static void check_project_setup(void)
 {
     if (s_save_open || s_msg_open || s_menu_open || s_setup_busy) return;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_notice[0]) {
+        show_msg_popup("Update firmware", s_fwu_notice, false);
+        s_fwu_notice[0] = '\0';
+        return;
+    }
+#endif
     if (sd_handed_off_msg()) return;
     if (!sd_card_is_ready()) {
         if (s_setup_dismissed) return;
@@ -6103,6 +6182,8 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_USB_MSC:     return 'u';  /* "SD card via USB: ..." */
     case MENU_ITEM_FORMAT_SD:   return 'f';  /* "Format SD card..." */
     case MENU_ITEM_ROOT_DOCS:   return 'o';  /* "Files outside projects..." */
+    case MENU_ITEM_FW_UPDATE:   return 'w';  /* "Update firmware from SD card..." */
+    case MENU_ITEM_FW_UPDATE_NET: return 'v'; /* "Update firmware over WiFi..." */
     default:                    return 0;
     }
 }
@@ -6366,6 +6447,14 @@ static void refresh_menu_items(void)
             if (project_root_docs(NULL, 0, &total, NULL) >= 0 && total > 0)
                 menu_add(MENU_ITEM_ROOT_DOCS, "Files outside projects...");
         }
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_OFFER)
+        if (fw_update_supported()) {
+            menu_add(MENU_ITEM_FW_UPDATE, "Update firmware from " STORAGE_NAME "...");
+#if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+            menu_add(MENU_ITEM_FW_UPDATE_NET, "Update firmware over WiFi...");
+#endif
+        }
+#endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
     }
@@ -6440,6 +6529,11 @@ static void show_menu(void)
     s_dbx_open = false;
     if (s_dbx_panel) lv_obj_add_flag(s_dbx_panel, LV_OBJ_FLAG_HIDDEN);
     s_fmt_step = FMT_STEP_NONE;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    s_fwu_open = false;
+    s_fwu_checking = false;
+    s_fwu_after_wifi = false;
+#endif
     s_xfer_open = false;
     s_xfer_migrate = false;
     s_rootdocs_open = false;
@@ -6581,6 +6675,7 @@ enum settings_item_t {
     SET_ITEM_FONTSZ,
     SET_ITEM_APPEND_ONLY,
     SET_ITEM_NAME_SUGGEST,
+    SET_ITEM_OPEN_POS,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
     /* Display */
@@ -6684,6 +6779,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Suggest character names: %s",
                  s_name_suggest ? "on" : "off");
         settings_add(SET_ITEM_NAME_SUGGEST, buf);
+        /* Where the cursor is when a document is opened */
+        snprintf(buf, sizeof(buf), "Cursor on opening: %s",
+                 OPEN_POS_LABELS[s_open_pos]);
+        settings_add(SET_ITEM_OPEN_POS, buf);
         /* Hide the title / status bars while typing */
         if (s_hide_bars && status_ime_layout() != KB_LAYOUT_COUNT) {
             /* On, but kept off by a layout that types in the status bar. */
@@ -6756,14 +6855,23 @@ static void refresh_settings_items(void)
                  s_pending_scale2x ? "on" : "off");
         settings_add(SET_ITEM_SCALE2X, buf);
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
-        /* Rounded screen corners (full screen on a phone): applied at
-         * once, the bars cover the corners. */
-        if (s_corner_size)
-            snprintf(buf, sizeof(buf), "Rounded screen corners: %u (full screen)",
-                     (unsigned)s_corner_size);
-        else
-            snprintf(buf, sizeof(buf), "Rounded screen corners: off");
-        settings_add(SET_ITEM_CORNERS, buf);
+        /* Rounded screen corners: the bars cover the corners. Applied
+         * at once on color builds, after a restart elsewhere. */
+        {
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
+            const char *note = " (full screen)";
+#elif defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+            const char *note = "";
+#else
+            const char *note = " (restart to apply)";
+#endif
+            if (s_corner_pending)
+                snprintf(buf, sizeof(buf), "Rounded screen corners: %u%s",
+                         (unsigned)s_corner_pending, note);
+            else
+                snprintf(buf, sizeof(buf), "Rounded screen corners: off%s", note);
+            settings_add(SET_ITEM_CORNERS, buf);
+        }
 #endif
 #if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
         settings_add(SET_ITEM_MARGINS_MENU, "Screen margins...");
@@ -7187,6 +7295,13 @@ static bool settings_cycle_item(int row, int dir)
         save_name_suggest_to_nvs();
         refresh_settings_items();
         return true;
+    } else if (idx == SET_ITEM_OPEN_POS) {
+        int oi = ((int)s_open_pos + dir + OPEN_POS_COUNT) % OPEN_POS_COUNT;
+        s_open_pos = (editor_open_pos_t)oi;
+        save_open_pos_to_nvs();
+        editor_set_open_position(s_open_pos);
+        refresh_settings_items();
+        return true;
     } else if (idx == SET_ITEM_HIDE_BARS) {
         /* Only two states, so either direction toggles it. Switching
          * it off brings hidden bars back at once. */
@@ -7241,15 +7356,22 @@ static bool settings_cycle_item(int row, int dir)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
     } else if (idx == SET_ITEM_CORNERS) {
-        /* Off, then growing radii; applied at once (the screens are
-         * rebuilt, Settings stays where it is). */
-        int oi = find_corner_option(s_corner_size);
+        /* Off, then growing radii. Color builds apply it at once (the
+         * screens are rebuilt, Settings stays where it is); the others
+         * keep the bars laid out for the session and restart. */
+        int oi = find_corner_option(s_corner_pending);
         oi = (oi + dir + CORNER_OPTION_COUNT) % CORNER_OPTION_COUNT;
-        s_corner_size = CORNER_OPTIONS[oi];
+        s_corner_pending = CORNER_OPTIONS[oi];
         save_corners_to_nvs();
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+        s_corner_size = s_corner_pending;
         editor_host_corners_changed(s_corner_size);
         refresh_settings_items();
         corners_apply();
+#else
+        if (s_corner_pending != s_corner_size) s_restart_needed = true;
+        refresh_settings_items();
+#endif
         return true;
 #endif
     } else if (idx == SET_ITEM_SCALE2X) {
@@ -9035,6 +9157,359 @@ static void open_fmt_picker(void)
     fmt_set_step(have_wifi ? FMT_STEP_WIFI : FMT_STEP_CONFIRM1);
 }
 
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+/* ---- "Update firmware from SD card" (components/fw_update) ----
+ *
+ * The row is offered when the partition table has a spare OTA slot.
+ * It looks for an image of this board at the root of the card
+ * (fw_update_find()), asks Install / Cancel with the two versions in
+ * the header, saves every open document and runs fw_update_install()
+ * on a task with an internal-RAM stack, showing the progress in the
+ * busy message pop-up, then restarts. */
+static fw_update_image_t s_fwu_img;
+static bool s_fwu_net = false;   /* s_fwu_img is a URL (over WiFi) */
+static int s_fwu_sel = 0, s_fwu_sel_prev = -1;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+static list_touch_ctx_t s_fwu_touch_ctx;
+#endif
+static void fwu_picker_activate(int idx);
+
+static void refresh_fwu_picker_items(void)
+{
+    char hdr[160];
+    lv_obj_clean(s_menu_list);
+    const char *own = esp_app_get_description()->version;
+    if (strcmp(s_fwu_img.version, own) == 0)
+        snprintf(hdr, sizeof(hdr), "Draftling %s (%s) is installed already. Install it again?",
+                 s_fwu_img.version, s_fwu_img.pack);
+    else
+        snprintf(hdr, sizeof(hdr), "Install Draftling %s (%s)? Now: %s",
+                 s_fwu_img.version, s_fwu_img.pack, own);
+    lv_label_set_text(s_lbl_menu_hdr, hdr);
+    lv_list_add_btn(s_menu_list, NULL, "Cancel");
+    lv_list_add_btn(s_menu_list, NULL, "Install and restart");
+    apply_list_selection_styles(s_menu_list, s_fwu_sel);
+    s_fwu_sel_prev = s_fwu_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_fwu_touch_ctx.p_sel      = &s_fwu_sel;
+    s_fwu_touch_ctx.p_sel_prev = &s_fwu_sel_prev;
+    s_fwu_touch_ctx.activate   = fwu_picker_activate;
+    list_touch_attach(s_menu_list, &s_fwu_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
+static void close_fwu_picker(void)
+{
+    s_fwu_open = false;
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    refresh_menu_items();
+}
+
+/* Why the firmware cannot be updated right now, or NULL. need_card:
+ * the image is on the card (not needed over WiFi). */
+static const char *fwu_blocked_reason(bool need_card)
+{
+    const char *busy = sd_handed_off_msg();
+    if (busy) return busy;
+    if (need_card && !sd_card_is_mounted()) return "Update firmware: no " STORAGE_NAME;
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
+        return "Update firmware: wait for Git sync to finish";
+    int pct = battery_read_percent();
+    if (pct >= 0 && pct < 20 && battery_read_charging() != 1)
+        return "Update firmware: battery low, charge the device first";
+    return NULL;
+}
+
+static void fwu_untitled_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && !editor_doc_get_path(doc))
+        *(bool *)ctx = true;
+}
+
+static void fwu_save_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc) &&
+        editor_doc_save(doc) != ESP_OK)
+        *(bool *)ctx = true;
+}
+
+static void fwu_progress_cb(int percent, void *ctx)
+{
+    int *last = (int *)ctx;
+    /* Every 10 %: an e-paper refresh per step is slow enough. */
+    if (percent / 10 == *last / 10 && percent != 100) return;
+    *last = percent;
+    if (!draftling_lvgl_port_lock(200)) return;
+    char text[200];
+    snprintf(text, sizeof(text),
+             "%s Draftling %s: %d%%\n%s",
+             s_fwu_net ? "Downloading and installing" : "Installing",
+             s_fwu_img.version, percent,
+             s_fwu_net ? "Do not switch the device off."
+                       : "Do not remove the " STORAGE_NAME " or switch the device off.");
+    lv_label_set_text(s_msg_text_lbl, text);
+    draftling_lvgl_port_unlock();
+}
+
+static void fwu_task(void *arg)
+{
+    (void)arg;
+    int last = -10;
+    const char *why = NULL;
+    esp_err_t err = s_fwu_net
+        ? fw_update_net_install(&s_fwu_img, fwu_progress_cb, &last, &why)
+        : fw_update_install(&s_fwu_img, fwu_progress_cb, &last, &why);
+    char text[200];
+    if (err == ESP_OK) {
+        snprintf(text, sizeof(text),
+                 "Draftling %s is installed.\nThe device restarts now.",
+                 s_fwu_img.version);
+    } else {
+        snprintf(text, sizeof(text),
+                 "The update failed: %s.\nThe current firmware stays.",
+                 why ? why : esp_err_to_name(err));
+    }
+    draftling_lvgl_port_lock(-1);
+    show_msg_popup("Update firmware", text, err == ESP_OK);
+    if (err != ESP_OK) standby_set_inhibit(false);
+    draftling_lvgl_port_unlock();
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        esp_restart();
+    }
+    vTaskDelete(NULL);
+}
+
+static void fwu_start(void)
+{
+    const char *why = fwu_blocked_reason(!s_fwu_net);
+    if (!why) {
+        bool untitled = false;
+        editor_doc_foreach(fwu_untitled_cb, &untitled);
+        if (untitled) why = "Update firmware: save or discard the new document first";
+    }
+    if (!why) {
+        bool failed = false;
+        editor_doc_foreach(fwu_save_cb, &failed);
+        if (failed) why = "Update firmware: could not save an open document";
+    }
+    close_fwu_picker();
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    standby_set_inhibit(true);
+    char text[200];
+    snprintf(text, sizeof(text), "%s Draftling %s...\n%s",
+             s_fwu_net ? "Downloading and installing" : "Installing",
+             s_fwu_img.version,
+             s_fwu_net ? "Do not switch the device off."
+                       : "Do not remove the " STORAGE_NAME " or switch the device off.");
+    show_msg_popup("Update firmware", text, true);
+    /* Default stack caps: internal RAM, as flash writes need; TLS needs
+     * the larger stack over WiFi. */
+    if (xTaskCreatePinnedToCore(fwu_task, "fw_update", (s_fwu_net ? 12 : 6) * 1024, NULL, 3,
+                                NULL, 0) != pdPASS) {
+        standby_set_inhibit(false);
+        show_msg_popup("Update firmware",
+                       "The update failed: could not start the task.", false);
+    }
+}
+
+static void fwu_picker_activate(int idx)
+{
+    if (idx == 1) fwu_start();
+    else          close_fwu_picker();
+}
+
+static void handle_fwu_picker_key(const kb_event_t *ev)
+{
+    switch (ev->keycode) {
+    case KB_KEY_UP:
+        if (s_fwu_sel > 0) s_fwu_sel--;
+        update_list_highlight(s_menu_list, s_fwu_sel, s_fwu_sel_prev);
+        s_fwu_sel_prev = s_fwu_sel;
+        break;
+    case KB_KEY_DOWN:
+        if (s_fwu_sel < 1) s_fwu_sel++;
+        update_list_highlight(s_menu_list, s_fwu_sel, s_fwu_sel_prev);
+        s_fwu_sel_prev = s_fwu_sel;
+        break;
+    case KB_KEY_ENTER:
+        fwu_picker_activate(s_fwu_sel);
+        break;
+    case KB_KEY_ESCAPE:
+        close_fwu_picker();
+        break;
+    default:
+        break;
+    }
+}
+
+/* Entry point from the F1 menu row. */
+static void open_fwu_picker(void)
+{
+    s_fwu_net = false;
+    const char *why = fwu_blocked_reason(true);
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    const char *missing = NULL;
+    if (fw_update_find(sd_card_get_mount_point(), &s_fwu_img, &missing) != ESP_OK) {
+        char text[300];
+        snprintf(text, sizeof(text),
+                 "%c%s.\nCopy the firmware image of this device "
+                 "(draftling-%s.bin, from flasher.draftling.art) to the "
+                 "top folder of the " STORAGE_NAME ".",
+                 toupper((unsigned char)missing[0]), missing + 1,
+                 fw_update_board_id());
+        close_menu();
+        show_msg_popup("Update firmware", text, false);
+        return;
+    }
+    s_fwu_open = true;
+    s_fwu_sel = 0;   /* Cancel */
+    refresh_fwu_picker_items();
+}
+
+/* Host name of the update server, for the messages. */
+static const char *fwu_server_name(void)
+{
+    static char host[64];
+    const char *u = CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL;
+    const char *p = strstr(u, "://");
+    p = p ? p + 3 : u;
+    size_t n = strcspn(p, "/:");
+    snprintf(host, sizeof(host), "%.*s", (int)n, p);
+    return host;
+}
+
+typedef struct {
+    esp_err_t         err;
+    const char       *why;
+    fw_update_image_t img;
+} fwu_check_result_t;
+
+/* LVGL task: the update server's answer. */
+static void fwu_check_done(void *arg)
+{
+    fwu_check_result_t *r = (fwu_check_result_t *)arg;
+    if (s_fwu_checking && s_menu_open) {
+        s_fwu_checking = false;
+        if (r->err == ESP_OK) {
+            s_fwu_img = r->img;
+            s_fwu_net = true;
+            s_fwu_open = true;
+            s_fwu_sel = 0;   /* Cancel */
+            refresh_fwu_picker_items();
+        } else {
+            char text[240];
+            const char *why = r->why ? r->why : esp_err_to_name(r->err);
+            snprintf(text, sizeof(text), "%c%s.\n(%s, board %s)",
+                     toupper((unsigned char)why[0]), why + 1,
+                     fwu_server_name(), fw_update_board_id());
+            close_menu();
+            show_msg_popup("Update firmware", text, false);
+        }
+    }
+    free(r);
+}
+
+static void fwu_check_task(void *arg)
+{
+    (void)arg;
+    fwu_check_result_t *r = (fwu_check_result_t *)calloc(1, sizeof(*r));
+    if (r) {
+        r->err = fw_update_net_find(&r->img, &r->why);
+        draftling_lvgl_port_lock(-1);
+        lv_async_call(fwu_check_done, r);
+        draftling_lvgl_port_unlock();
+    }
+    vTaskDelete(NULL);
+}
+
+static void fwu_start_check(void)
+{
+    char hdr[128];
+    snprintf(hdr, sizeof(hdr), "Update firmware: asking %s... (Esc: cancel)",
+             fwu_server_name());
+    lv_label_set_text(s_lbl_menu_hdr, hdr);
+    s_fwu_checking = true;
+    /* Internal-RAM stack for TLS (the default caps). */
+    if (xTaskCreatePinnedToCore(fwu_check_task, "fw_check", 10 * 1024, NULL, 3,
+                                NULL, 0) != pdPASS) {
+        s_fwu_checking = false;
+        lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+        editor_ui_set_status("Update firmware: could not start the task");
+    }
+}
+
+/* Entry point from the F1 menu row "Update firmware over WiFi...". */
+static void open_fwu_net(void)
+{
+    const char *why = fwu_blocked_reason(false);
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    if (!wifi_manager_network_up()) {
+        s_fwu_after_wifi = true;
+        s_fwu_checking = true;   /* the menu waits, Esc gives up */
+        /* The network Ctrl+W would join; an attempt already running
+         * names its own. */
+        char ssid[33] = "";
+        bool connecting = (wifi_manager_get_state() == WIFI_STATE_CONNECTING);
+        const char *cur = wifi_manager_get_ssid();
+        if (connecting && cur && cur[0])
+            snprintf(ssid, sizeof(ssid), "%s", cur);
+        else
+            wifi_manager_get_configured_ssid(ssid, sizeof(ssid));
+        char hdr[128];
+        if (ssid[0])
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", ssid);
+        else
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi... (Esc: cancel)");
+        lv_label_set_text(s_lbl_menu_hdr, hdr);
+        if (!connecting) wifi_connect_async();
+        return;
+    }
+    fwu_start_check();
+}
+
+/* Outcome of the WiFi connection the update waits for (LVGL lock
+ * held); reason explains a failure. */
+static void fwu_wifi_done(bool connected, const char *reason)
+{
+    if (!s_fwu_after_wifi) return;
+    s_fwu_after_wifi = false;
+    if (!s_fwu_checking || !s_menu_open) return;
+    if (connected) {
+        fwu_start_check();
+        return;
+    }
+    s_fwu_checking = false;
+    close_menu();
+    show_msg_popup("Update firmware", reason ? reason : "WiFi did not connect.", false);
+}
+
+extern "C" void editor_ui_firmware_update_notice(bool rolled_back, const char *ver)
+{
+    const char *own = esp_app_get_description()->version;
+    if (rolled_back)
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling %s did not start, so the previous firmware "
+                 "(%s) was restored.", ver ? ver : "?", own);
+    else if (ver && ver[0] && strcmp(ver, own) != 0)
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling was updated from %s to %s.", ver, own);
+    else
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling %s was installed.", own);
+}
+#endif
+
 static void save_modified_doc_cb(editor_doc_t *doc, void *ctx);
 
 /* Ctrl+G and F1 -> Git Sync: sync the project the user works in (see
@@ -9257,6 +9732,14 @@ static void menu_activate_item(int row)
     case MENU_ITEM_ROOT_DOCS:
         open_rootdocs_picker(false);
         break;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    case MENU_ITEM_FW_UPDATE:
+        open_fwu_picker();
+        break;
+    case MENU_ITEM_FW_UPDATE_NET:
+        open_fwu_net();
+        break;
+#endif
     case MENU_ITEM_BOOKS:
         open_books_picker();
         break;
@@ -9361,6 +9844,19 @@ static void handle_menu_key(const kb_event_t *ev)
     if (s_books_open) { handle_books_key(ev); return; }
     if (s_toc_open) { handle_toc_key(ev); return; }
 
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_checking) {
+        if (ev->keycode == KB_KEY_ESCAPE) {
+            /* The check runs on; its result is dropped. */
+            s_fwu_checking = false;
+            s_fwu_after_wifi = false;
+            lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+            refresh_menu_items();
+        }
+        return;
+    }
+    if (s_fwu_open) { handle_fwu_picker_key(ev); return; }
+#endif
     if (s_fmt_step != FMT_STEP_NONE) {
         int last_row = (s_fmt_step == FMT_STEP_WIFI) ? 2 : 1;
         switch (ev->keycode) {
@@ -9621,7 +10117,10 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Shift+arrows", "Select text");
         help_row(out, cols, kc, "Ctrl+A", "Select all");
         help_row(out, cols, kc, "Ctrl+C / X / V", "Copy / cut / paste");
+        help_row(out, cols, kc, "Ctrl+Z", "Undo (the last 10 actions)");
+        help_row(out, cols, kc, "Ctrl+Y", "Redo (also Ctrl+Shift+Z)");
         help_row(out, cols, kc, "Ctrl+Left/Right", "Previous / next word");
+        help_row(out, cols, kc, "Ctrl+Backspace", "Delete the word before the cursor");
         help_row(out, cols, kc, "Home / End", "Start / end of line");
         help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of document");
         help_row(out, cols, kc, "PgUp / PgDn", "Page up / down");
@@ -9672,7 +10171,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
 #if defined(CONFIG_DRAFTLING_WEB_PAGE)
     /* Keys the web client's page handles itself (web_client/web/client.js). */
     help_heading(out, "Web browser");
-    help_row(out, cols, kc, "F9", "Files: download a document, a project or everything (ZIP); upload documents into a project. Saves the open documents first");
+    help_row(out, cols, kc, "F9", "Files: download a document or book, a project or everything (ZIP); upload documents and EPUB books into a project. Saves the open documents first");
     help_row(out, cols, kc, "F11", "Full screen; in Chrome and Edge, hold Esc to leave it");
     help_row(out, cols, kc, "Ctrl+C / X / V", "Copy / cut / paste with the system clipboard");
     if (s_mac_key_names) {
@@ -13416,6 +13915,29 @@ static void handle_editor_key(const kb_event_t *ev)
 #endif
 }
 
+/* A pause this long in typing ends the undo action (Ctrl+Z then takes
+ * back what was typed since). */
+#define UNDO_PAUSE_MS 2000
+
+/* Ctrl+Z / Ctrl+Y: undo or redo the focused document's last action. */
+static void editor_undo_redo(bool redo)
+{
+    if (s_append_only) {
+        editor_ui_set_status("Append-only: undo disabled");
+        return;
+    }
+    bool ok = redo ? editor_redo() : editor_undo();
+    if (ok) {
+        editor_ui_set_status(redo ? "Redo" : "Undo");
+    } else if (redo ? editor_can_redo() : editor_can_undo()) {
+        editor_ui_set_status("Buffer full -- cannot undo");
+    } else {
+        editor_ui_set_status(redo ? "Nothing to redo" : "Nothing to undo");
+    }
+    ensure_cursor_visible();
+    editor_ui_refresh();
+}
+
 static void handle_editor_key_main(const kb_event_t *ev)
 {
     bool ctrl  = (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) != 0;
@@ -13424,6 +13946,11 @@ static void handle_editor_key_main(const kb_event_t *ev)
     /* All editing acts on the focused pane's document; make sure the
      * engine's active doc and the widget aliases point at it. */
     pane_bind_focus();
+
+    /* After a pause the next edit starts a new undo action. */
+    static uint32_t s_last_key_tick;
+    if (lv_tick_elaps(s_last_key_tick) > UNDO_PAUSE_MS) editor_undo_seal();
+    s_last_key_tick = lv_tick_get();
 
     /* Set by the content-modifying key cases below. Pure cursor
      * navigation leaves this false so the post-key refresh repaints
@@ -13544,6 +14071,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
             editor_ui_focus_other_pane();
             return;
         }
+        if (ev->keycode == KB_KEY_BACKSPACE) { /* Ctrl+Backspace: delete word */
+            if (s_append_only) {
+                editor_ui_set_status("Append-only: deletion disabled");
+                return;
+            }
+            if (!editor_delete_selection()) editor_delete_word_back();
+            s_visual_goal_x = -1;
+            ensure_cursor_visible();
+            editor_ui_refresh();
+            return;
+        }
         if (ev->keycode == KB_KEY_DOWN) {     /* Ctrl+Down: same as PgDn */
             /* Keycode matches plain Down, which the goal_x reset above
              * skips -- clear it here so a following bare Up/Down starts
@@ -13569,6 +14107,13 @@ static void handle_editor_key_main(const kb_event_t *ev)
         }
 
         switch (ch) {
+        case 'z':
+            /* Ctrl+Z undo, Ctrl+Shift+Z redo. */
+            editor_undo_redo(shift);
+            return;
+        case 'y':
+            editor_undo_redo(true);
+            return;
         case 's':
             show_save_prompt();
             break;
@@ -14781,6 +15326,9 @@ static void apply_pending_sleep_request(void)
      * menu counts as an open dialog. */
     bool menu_picker = s_wifi_scan_picker_open || s_fmt_step != FMT_STEP_NONE ||
                        s_rootdocs_open || s_books_open || s_toc_open;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    menu_picker = menu_picker || s_fwu_open || s_fwu_checking;
+#endif
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
     menu_picker = menu_picker || s_usbmsc_picker_open;
 #endif
@@ -15066,6 +15614,12 @@ static void wifi_connect_fail_apply(void *arg)
           "Connectivity -> WiFi -> \"Choose network...\" first."
         : "WiFi is busy, try again.");
     sync_wifi_done(false);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    fwu_wifi_done(false, not_found
+        ? "No WiFi network is configured. Use F1 -> "
+          "Connectivity -> WiFi -> \"Choose network...\" first."
+        : "WiFi is busy, try again.");
+#endif
 }
 
 static void wifi_connect_task(void *arg)
@@ -15093,6 +15647,9 @@ static void wifi_connect_async(void)
         editor_ui_set_status("WiFi: failed to start task");
         dbx_wifi_done(false, "Failed to start the WiFi task.");
         sync_wifi_done(false);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(false, "Failed to start the WiFi task.");
+#endif
     }
 }
 
@@ -15425,6 +15982,9 @@ static void wifi_state_apply(wifi_state_t state)
     if (state == WIFI_STATE_CONNECTED) {
         dbx_wifi_done(true, NULL);
         sync_wifi_done(true);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(true, NULL);
+#endif
     } else if (state == WIFI_STATE_ERROR) {
         sync_wifi_done(false);
         char reason[96];
@@ -15435,6 +15995,9 @@ static void wifi_state_apply(wifi_state_t state)
                  (ssid && ssid[0]) ? " for " : "",
                  (ssid && ssid[0]) ? ssid : "");
         dbx_wifi_done(false, reason);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(false, reason);
+#endif
     }
 
     update_wifi_icons();
@@ -16751,6 +17314,9 @@ static void rebuild_screens_for_theme(void)
 extern "C" bool editor_ui_can_relayout(void)
 {
     if (!s_scr) return false;   /* before editor_ui_init() */
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_open || s_fwu_checking) return false;
+#endif
     if (s_restart_confirm_open || s_fmt_step != FMT_STEP_NONE || s_rootdocs_open ||
         s_books_open || s_toc_open || s_factory_reset_confirm || s_theme_picker_open ||
         s_layouts_picker_open || s_save_open || s_xfer_open ||
@@ -16834,6 +17400,7 @@ extern "C" void editor_ui_init(void)
 #endif
     load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
+    load_open_pos_from_nvs();
     load_hide_bars_from_nvs();
     load_active_layouts_from_nvs();
     load_current_layout_from_nvs();
