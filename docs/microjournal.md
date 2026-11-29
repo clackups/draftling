@@ -230,8 +230,9 @@ QMK, plugged into the T5's USB-C port).
 
 These steps follow
 [a Reddit post by u/Far-Sentence-8889](https://www.reddit.com/r/writerDeck/comments/1y71fdo/long_post_to_install_draftling_on_micro_journal/),
-who opened a Rev.7 to install Draftling. They are not from the Rev.7's
-designer: work carefully, at your own risk.
+who opened a Rev.7 to install Draftling. Thanks to u/Far-Sentence-8889
+on Reddit for working this out and writing it up. The steps are not
+from the Rev.7's designer: work carefully, at your own risk.
 
 The USB-C port you see when you remove the lid under the display is
 **not** the T5's: it belongs to the keyboard controller, at the other

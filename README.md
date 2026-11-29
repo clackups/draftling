@@ -784,6 +784,10 @@ Draftling is built on the work of many others:
 - The Xteink X4 and reTerminal Sticky support builds on the
   reverse-engineering of the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk)
   (MIT).
+- Thanks to u/Far-Sentence-8889 on Reddit, whose
+  [post](https://www.reddit.com/r/writerDeck/comments/1y71fdo/long_post_to_install_draftling_on_micro_journal/)
+  showed how to open the MicroJournal Rev.7 and reach its USB port
+  ([docs/microjournal.md](docs/microjournal.md#reaching-the-t5s-usb-port)).
 
 The license files of the fonts and dictionaries are next to them in
 `firmware/components/fonts/` and `firmware/components/ime/dict/`.
