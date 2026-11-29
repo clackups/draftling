@@ -1656,7 +1656,8 @@ Display...    Backlight, Color theme, Orientation, Rotate 180
               (with DRAFTLING_DISPLAY_HOST_ROTATE: as the screen /
               landscape / portrait and Rotate 180, applied at once by
               the host), Invert display, 2x scale, Rounded screen
-              corners (only with DRAFTLING_DISPLAY_ROUND_CORNERS),
+              corners (at once on color builds, else restart to
+              apply),
               Screen margins... (Left, Right, Top, Bottom)
 Keyboard...   Active layouts
 System...     Standby timeout, Factory reset
@@ -3945,7 +3946,8 @@ in C / C++ code:
 | DRAFTLING_HAS_QUIT                | Adds F1 -> "Quit Draftling", which calls `standby_quit()` (after the unsaved-changes prompt); the web client saves and the page closes its window (`Module.webQuit`, `window.close()`, else a "Draftling has quit" message) | Linux, web client |
 | DRAFTLING_LINUX_FLATPAK           | Prompted (Linux only, set by `linux/sdkconfig.defaults.flatpak`): the Flatpak build; turns off HAS_BACKLIGHT and HAS_BATTERY, sets NETWORK_HOST_MANAGED, Wayland app id `art.draftling.Draftling` | Linux Flatpak |
 | DRAFTLING_NETWORK_HOST_MANAGED    | The host owns the network: no WiFi menu / Ctrl+W / Format-SD WiFi step, `wifi_manager_network_up()` always true (`linux/src/wifi_host.c`) | Linux Flatpak, web client |
-| DRAFTLING_DISPLAY_ROUND_CORNERS   | Settings -> Display -> "Rounded screen corners" (radius 0 / 16..64 in host units, NVS `corners`): the host reports which canvas corners are rounded screen corners (`editor_ui_set_screen_corners()`), `corners_compute()` grows `HEADER_H` / `STATUS_H` over them (text area rows lose at most `CORNER_SLACK` px) and insets the bar text (`HDR_IN_*` / `STA_IN_*`); hidden bars leave the bands (`TOP_CLEAR` / `BOT_CLEAR`). Needs RESIZABLE | web client |
+| DRAFTLING_DISPLAY_ROUND_CORNERS   | Settings -> Display -> "Rounded screen corners" (radius 0 / 4..64, NVS `corners`): `corners_compute()` grows `HEADER_H` / `STATUS_H` over the rounded corners (text area rows lose at most `CORNER_SLACK` px) and insets the bar text (`HDR_IN_*` / `STA_IN_*`); hidden bars leave the bands (`TOP_CLEAR` / `BOT_CLEAR`). All four corners, radius in panel pixels (divided by the 2x scale), unless HOST_CORNERS. Color builds apply a change at once (`corners_apply()` -> `rebuild_screens_for_theme()`, after `editor_ui_can_relayout()` when RESIZABLE); the others save `s_corner_pending` and offer the restart (`s_restart_needed`) | every build |
+| DRAFTLING_DISPLAY_HOST_CORNERS    | The host reports which canvas corners are rounded and the canvas pixels per unit of the setting (`editor_ui_set_screen_corners()`; the web client: only in full screen, CSS pixels). Needs RESIZABLE | web client |
 | DRAFTLING_DISPLAY_HOST_ROTATE     | Settings -> Display -> "Orientation" (as the screen / landscape / portrait, NVS `horient`) and "Rotate 180" (`hrot180`), applied at once: `editor_host_rotation_changed()` (weak) tells the host, which turns the screen and reports the new size. Needs RESIZABLE | web client |
 | DRAFTLING_WEB_PAGE                | The editor runs in a web page: the help page (F10) gets a "Web browser" section listing the page's own keys (F9 Files panel, F11 full screen), the system clipboard, Command as Ctrl and the shortcuts the browser keeps | web client |
 | DRAFTLING_DISPLAY_TRANSFLECTIVE   | Selects the separate transflective-panel copy of `COLOR_THEMES` in `editor_ui.cpp` (these panels render colors differently) | Viewe UEDX24320028E-WB-A + UEED035HV |

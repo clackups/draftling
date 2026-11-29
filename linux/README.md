@@ -53,7 +53,9 @@ user documentation in `docs/`), with these differences:
   open, after it closes. The window splits panes (Ctrl+2 / Ctrl+3)
   top / bottom when it is taller than wide. F1 -> Settings -> Display
   has no orientation, rotate 180 or margin rows; "2x scale" (restart to
-  apply) doubles every pixel, for high-density screens.
+  apply) doubles every pixel, for high-density screens. "Rounded
+  screen corners" (in pixels) grows the title and status bars over the
+  window's four corners, for windows with rounded corners.
 - **Backlight.** Ctrl+B and F1 -> Settings -> Display -> Backlight
   set the screen's backlight (`/sys/class/backlight`; with several,
   a `firmware` one before `platform` before `raw`) when Draftling may:

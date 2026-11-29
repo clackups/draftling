@@ -655,11 +655,21 @@ config DRAFTLING_WEB_PAGE
     default y if DRAFTLING_MODEL_WEB
     default n
 
-# The screen may have rounded corners (a phone, the web client in full
-# screen): Settings -> Display -> "Rounded screen corners" grows the
-# title and status bars over the corners the host reports
-# (editor_ui_set_screen_corners()). Needs DRAFTLING_DISPLAY_RESIZABLE.
+# The screen may have rounded corners (a phone, a window, a panel
+# behind a bezel with rounded cut-outs): Settings -> Display ->
+# "Rounded screen corners" grows the title and status bars over them.
+# Every build: applied at once on color builds (the screens are
+# rebuilt like for a theme change), after a restart elsewhere.
 config DRAFTLING_DISPLAY_ROUND_CORNERS
+    bool
+    default y
+
+# The host says which corners of the canvas are rounded and how many
+# canvas pixels a unit of the setting is (editor_ui_set_screen_corners();
+# the web client: only in full screen, CSS pixels). Without it all four
+# corners of the screen are rounded and the unit is a panel pixel.
+# Needs DRAFTLING_DISPLAY_RESIZABLE.
+config DRAFTLING_DISPLAY_HOST_CORNERS
     bool
     default y if DRAFTLING_MODEL_WEB
     default n

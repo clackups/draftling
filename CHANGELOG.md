@@ -8,6 +8,16 @@ in the git log.
 
 ### Added
 
+- **Rounded screen corners on every device**: F1 -> Settings ->
+  Display -> "Rounded screen corners", until now only in the web
+  client, is on every board and in the Linux program. For a screen
+  whose corners are rounded or hidden behind a rounded bezel, pick the
+  corner radius in pixels (4 to 64, off by default): the title and
+  status bars grow over the corners and their text moves in from
+  them, so no letter is cut off, while the text area keeps the full
+  width. On color screens it takes effect at once; on e-paper and the
+  reflective LCD after a restart.
+
 - **EPUB books in the web client's Files panel**: the Files panel (F9)
   now lists the EPUB books of each project, downloads them on their
   own or in the ZIP files, and uploads .epub files into a project. A

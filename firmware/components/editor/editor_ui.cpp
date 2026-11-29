@@ -274,9 +274,9 @@ static int s_ptimer_strip = 0;
 #define BASE_STATUS_H 16
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
-/* Rounded screen corners (the web client in full screen on a phone;
- * Settings -> Display -> "Rounded screen corners"): the bars grow to
- * cover the corners the host reports (editor_ui_set_screen_corners()),
+/* Rounded screen corners (Settings -> Display -> "Rounded screen
+ * corners"): the bars grow to cover the rounded corners (all four, or
+ * the ones the web client reports, editor_ui_set_screen_corners()),
  * so the text area below / above them keeps the full width, and their
  * text moves in from the corners. Set by corners_compute() before
  * build_screens(). */
@@ -2030,26 +2030,36 @@ extern "C" __attribute__((weak)) void editor_host_rotation_changed(int orient, b
 #endif  /* CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE */
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
-#if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
-#error "DRAFTLING_DISPLAY_ROUND_CORNERS needs DRAFTLING_DISPLAY_RESIZABLE (editor_ui_can_relayout())"
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS) && !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+#error "DRAFTLING_DISPLAY_HOST_CORNERS needs DRAFTLING_DISPLAY_RESIZABLE (editor_ui_can_relayout())"
 #endif
 /* ---- Rounded screen corners ----
- * A phone's screen has rounded corners, which cut into the title and
- * status bars when the web client runs in full screen. The user picks
- * the corner radius (Settings -> Display -> "Rounded screen corners",
- * in the host's units: CSS pixels in a browser); the host says which
- * corners of the canvas are corners of the screen and how many canvas
- * pixels a unit is (editor_ui_set_screen_corners()). The bars then
- * grow to cover those corners, so every row of the text area keeps the
- * full width, and the bar text moves in from the corners. */
+ * A screen with rounded corners (a phone, a window, a panel behind a
+ * bezel with rounded cut-outs) cuts into the title and status bars.
+ * The user picks the corner radius (Settings -> Display -> "Rounded
+ * screen corners"). With DRAFTLING_DISPLAY_HOST_CORNERS (the web
+ * client) the host says which corners of the canvas are corners of
+ * the screen and how many canvas pixels a unit is (CSS pixels in a
+ * browser, editor_ui_set_screen_corners()); otherwise all four corners
+ * are rounded and the unit is a panel pixel. The bars then grow to
+ * cover those corners, so every row of the text area keeps the full
+ * width, and the bar text moves in from the corners. Color builds
+ * apply a change at once by rebuilding the screens (as for a theme);
+ * the others after a restart (s_corner_pending). */
 #define NVS_KEY_CORNERS "corners"
-static const uint8_t CORNER_OPTIONS[] = { 0, 16, 24, 32, 40, 48, 56, 64 };
+static const uint8_t CORNER_OPTIONS[] = { 0, 4, 8, 12, 16, 24, 32, 40, 48, 56, 64 };
 #define CORNER_OPTION_COUNT ((int)(sizeof(CORNER_OPTIONS) / sizeof(CORNER_OPTIONS[0])))
 /* A text row may lose this many pixels at its ends to a corner: the
  * text area starts where the corner takes no more. */
 #define CORNER_SLACK 2
-static uint8_t  s_corner_size;            /* the setting, 0 = off */
+static uint8_t  s_corner_size;            /* the setting in use, 0 = off */
+static uint8_t  s_corner_pending;         /* the saved setting (after a restart) */
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
 static unsigned s_corner_mask;            /* EDITOR_CORNER_* from the host */
+#else
+static unsigned s_corner_mask = EDITOR_CORNER_TOP_LEFT | EDITOR_CORNER_TOP_RIGHT |
+                                EDITOR_CORNER_BOTTOM_LEFT | EDITOR_CORNER_BOTTOM_RIGHT;
+#endif
 static int      s_corner_milli = 1000;    /* canvas pixels per unit x 1000 */
 
 static int find_corner_option(int v)
@@ -2069,13 +2079,14 @@ static void load_corners_from_nvs(void)
             s_corner_size = CORNER_OPTIONS[find_corner_option(v)];
         nvs_close(h);
     }
+    s_corner_pending = s_corner_size;
 }
 
 static void save_corners_to_nvs(void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, NVS_KEY_CORNERS, s_corner_size);
+        nvs_set_u8(h, NVS_KEY_CORNERS, s_corner_pending);
         nvs_commit(h);
         nvs_close(h);
     }
@@ -2126,6 +2137,7 @@ static void corners_compute(void)
     s_sta_in_r = corner_clip(r_br, sta_text_bottom);
 }
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 /* Lay the screens out again when the corner geometry changed. False
  * while a dialog is open (nothing changed then; ask again later). */
 static bool corners_apply(void)
@@ -2136,6 +2148,7 @@ static bool corners_apply(void)
     const int now[] = { s_hdr_h, s_sta_h, s_hdr_in_l, s_hdr_in_r,
                         s_sta_in_l, s_sta_in_r, s_top_clear, s_bot_clear };
     if (memcmp(old, now, sizeof(old)) == 0 || !s_scr) return true;
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
     if (!editor_ui_can_relayout()) {
         s_hdr_h = old[0]; s_sta_h = old[1];
         s_hdr_in_l = old[2]; s_hdr_in_r = old[3];
@@ -2143,12 +2156,16 @@ static bool corners_apply(void)
         s_top_clear = old[6]; s_bot_clear = old[7];
         return false;
     }
+#endif
+    /* Without DRAFTLING_DISPLAY_RESIZABLE only Settings changes the
+     * geometry, where a rebuild is as safe as for a theme change. */
     rebuild_screens_for_theme();
 #ifdef DRAFTLING_HAS_IME
     ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));
 #endif
     return true;
 }
+#endif /* CONFIG_DRAFTLING_DISPLAY_COLOR */
 
 /* A header label that has no width of its own: keep it clear of the
  * right-hand corner. */
@@ -2165,12 +2182,14 @@ extern "C" __attribute__((weak)) void editor_host_corners_changed(int size)
     (void)size;
 }
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
 extern "C" bool editor_ui_set_screen_corners(unsigned mask, int px_per_unit_milli)
 {
     s_corner_mask = mask;
     s_corner_milli = px_per_unit_milli > 0 ? px_per_unit_milli : 1000;
     return corners_apply();
 }
+#endif
 #else
 #define corner_fit_header(lbl) ((void)(lbl))
 #endif /* CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS */
@@ -6753,14 +6772,23 @@ static void refresh_settings_items(void)
                  s_pending_scale2x ? "on" : "off");
         settings_add(SET_ITEM_SCALE2X, buf);
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
-        /* Rounded screen corners (full screen on a phone): applied at
-         * once, the bars cover the corners. */
-        if (s_corner_size)
-            snprintf(buf, sizeof(buf), "Rounded screen corners: %u (full screen)",
-                     (unsigned)s_corner_size);
-        else
-            snprintf(buf, sizeof(buf), "Rounded screen corners: off");
-        settings_add(SET_ITEM_CORNERS, buf);
+        /* Rounded screen corners: the bars cover the corners. Applied
+         * at once on color builds, after a restart elsewhere. */
+        {
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
+            const char *note = " (full screen)";
+#elif defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+            const char *note = "";
+#else
+            const char *note = " (restart to apply)";
+#endif
+            if (s_corner_pending)
+                snprintf(buf, sizeof(buf), "Rounded screen corners: %u%s",
+                         (unsigned)s_corner_pending, note);
+            else
+                snprintf(buf, sizeof(buf), "Rounded screen corners: off%s", note);
+            settings_add(SET_ITEM_CORNERS, buf);
+        }
 #endif
 #if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
         settings_add(SET_ITEM_MARGINS_MENU, "Screen margins...");
@@ -7238,15 +7266,22 @@ static bool settings_cycle_item(int row, int dir)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
     } else if (idx == SET_ITEM_CORNERS) {
-        /* Off, then growing radii; applied at once (the screens are
-         * rebuilt, Settings stays where it is). */
-        int oi = find_corner_option(s_corner_size);
+        /* Off, then growing radii. Color builds apply it at once (the
+         * screens are rebuilt, Settings stays where it is); the others
+         * keep the bars laid out for the session and restart. */
+        int oi = find_corner_option(s_corner_pending);
         oi = (oi + dir + CORNER_OPTION_COUNT) % CORNER_OPTION_COUNT;
-        s_corner_size = CORNER_OPTIONS[oi];
+        s_corner_pending = CORNER_OPTIONS[oi];
         save_corners_to_nvs();
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+        s_corner_size = s_corner_pending;
         editor_host_corners_changed(s_corner_size);
         refresh_settings_items();
         corners_apply();
+#else
+        if (s_corner_pending != s_corner_size) s_restart_needed = true;
+        refresh_settings_items();
+#endif
         return true;
 #endif
     } else if (idx == SET_ITEM_SCALE2X) {
