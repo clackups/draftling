@@ -9454,9 +9454,22 @@ static void open_fwu_net(void)
     if (!wifi_manager_network_up()) {
         s_fwu_after_wifi = true;
         s_fwu_checking = true;   /* the menu waits, Esc gives up */
-        lv_label_set_text(s_lbl_menu_hdr,
-                          "Update firmware: connecting WiFi... (Esc: cancel)");
-        if (wifi_manager_get_state() != WIFI_STATE_CONNECTING) wifi_connect_async();
+        /* The network Ctrl+W would join; an attempt already running
+         * names its own. */
+        char ssid[33] = "";
+        bool connecting = (wifi_manager_get_state() == WIFI_STATE_CONNECTING);
+        const char *cur = wifi_manager_get_ssid();
+        if (connecting && cur && cur[0])
+            snprintf(ssid, sizeof(ssid), "%s", cur);
+        else
+            wifi_manager_get_configured_ssid(ssid, sizeof(ssid));
+        char hdr[128];
+        if (ssid[0])
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", ssid);
+        else
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi... (Esc: cancel)");
+        lv_label_set_text(s_lbl_menu_hdr, hdr);
+        if (!connecting) wifi_connect_async();
         return;
     }
     fwu_start_check();
