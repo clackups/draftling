@@ -564,11 +564,12 @@ config KB_LAYOUT_ENABLE_FR_LINUX
     default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
-        Enable the default French layout of Linux systems (XKB "fr"):
-        the classic AZERTY with XKB's full AltGr and AltGr + Shift
-        layers (ae, French quotes, stroke letters, dead keys) and the
-        capital accented letters on Caps Lock. Pulls in the Latin
-        Extended-A and Latin extension font subsets.
+        Enable the French layout of Ubuntu and other Linux systems
+        (XKB "fr(oss)", "French (alt.)"): the classic AZERTY with XKB's
+        full AltGr and AltGr + Shift layers (oe, ae, circumflex and
+        diaeresis letters, French quotes, dashes, no-break spaces,
+        dead keys) and the capital accented letters on Caps Lock.
+        Pulls in the Latin Extended-A font subset.
 
 config DRAFTLING_HAS_TELUGU
     bool
@@ -601,7 +602,7 @@ config DRAFTLING_HAS_LATIN_EXT_A
 # below.
 config DRAFTLING_HAS_LATIN_EXT_X
     bool
-    default y if KB_LAYOUT_ENABLE_VI || DRAFTLING_HAS_CJK || KB_LAYOUT_ENABLE_BEPO || KB_LAYOUT_ENABLE_FR_LINUX
+    default y if KB_LAYOUT_ENABLE_VI || DRAFTLING_HAS_CJK || KB_LAYOUT_ENABLE_BEPO
 
 config DRAFTLING_HAS_CJK
     bool

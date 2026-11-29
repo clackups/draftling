@@ -120,18 +120,24 @@ caron, `3` circumflex, `4` breve, `5` ring, `6` ogonek, `8` dot above,
   9, 0 and `'` the low and English quotes (with Shift the single
   guillemets). The dead inverted breve, double grave and macron below
   of the standard type nothing: their letters are not in the fonts.
-- **AZERTY as on Linux** (FR-LX): the default French layout of Debian,
-  Ubuntu and other Linux systems (`fr`), for those used to it. The
-  keys are those of the classic AZERTY (FR), Shift + the key left of 1 gives `~`,
-  and Caps Lock types the capitals of `e-acute e-grave c-cedilla
-  a-grave u-grave`. AltGr and AltGr + Shift give what Linux gives:
-  `~ # { [ |`, the backtick, `\ ^ @ ] }` on the number row (AltGr + 9 is `^`, not
-  C-cedilla as on FR), ae (A), `<< >>` (Z, X), euro and cent (E),
-  o-stroke (O), thorn (P), sharp s (S), eth (D), l-stroke (L and W),
-  the low and curly quotes (V, B, N), bullet and middle dot (`;`,
-  `:`), `|` on the `<` key, and the dead keys: diaeresis and ring
-  (`^` key), macron (`$`), circumflex and caron (`u-grave`), grave and
-  breve (`*`), acute and double acute (`,`), dot below and above
-  (`!`), hook and horn (J), ogonek (Shift `=`). The arrows (AltGr + Y,
-  U, I) and the eighths (AltGr + Shift + 2, 5, 6, 7) are not in the
-  fonts: those keys type as without AltGr.
+- **AZERTY as on Linux** (FR-LX): the French layout of Ubuntu and
+  other Linux systems ("French (alt.)", XKB `fr(oss)`), for those used
+  to it. The keys are those of the classic AZERTY (FR), Shift + the key
+  left of 1 gives superscript 3, and Caps Lock types the capitals of
+  `e-acute e-grave c-cedilla a-grave u-grave`. AltGr and AltGr + Shift
+  give what Linux gives: `~ # { [ |`, the backtick, `\ ^ @ ] }` on the
+  number row (with Shift: dead caron and ogonek, E-acute, dead breve,
+  em dash, en dash, non-breaking hyphen, E-grave, trade mark,
+  C-cedilla, A-grave, not equal, plus-minus), oe (O), ae (A), the
+  circumflex letters (Z, R, U, I, P), the diaeresis letters (Q, D, Y,
+  J, K, M), thorn (T), eth (H), sharp s (S), l with middle dot (L),
+  o-stroke (`$`), `<< >>` and the curly double quotes (W, X), the
+  single quotes (F, G), copyright and registered (C), the narrow
+  no-break space (V), `<=` / `>=` on the `<` key, the inverted marks
+  (`,` and `!`), multiplication and division (`;`, `:`), the ellipsis
+  (Shift `,`), no-break spaces on AltGr + Space (with Shift a narrow
+  one) and the dead keys: tilde and ring (`^` key), acute (`u-grave`),
+  grave and macron (`*`), cedilla (Shift + the key left of 1). The
+  arrows (AltGr + B, AltGr + Shift + B, N, V), the dot operator and the
+  division slash (AltGr + Shift + `;` and `:`) are not in the fonts:
+  those keys type as one level down.

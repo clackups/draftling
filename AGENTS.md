@@ -2277,11 +2277,12 @@ of the number row, and AltGr + H is the level-5 latch `LV5_LATCH`,
 which makes the next key type its `L_LVL5` / `L_LVL6` entry, or its
 usual output when it has none; XKB's dead inverted breve, double
 grave and macron below are left out), French AZERTY as on Linux
-(`FR-LX`, XKB `fr(basic)` + `latin`, after `FR-AF`: FR's unmodified
-and Shift layers plus Shift + the key left of 1 = `~`, every AltGr / AltGr + Shift
-character and dead key of XKB, and L_CAPS for the accented letters
-as libxkbcommon capitalises them; the arrows and eighths are left
-out, not in the fonts) and
+(`FR-LX`, XKB `fr(oss)` + `nbsp(level3n)`, after `FR-AF`: FR's
+unmodified and Shift layers plus Shift + the key left of 1 =
+superscript 3, every AltGr / AltGr + Shift character and dead key of
+XKB, and L_CAPS for the accented letters as libxkbcommon capitalises
+them; the arrows, dot operator and division slash are left out, not in
+the fonts) and
 the US-based Vietnamese, Japanese, Chinese, Tamil 99 / Tamil
 Typewriter / Taravinyas (`TA99`, `TA-TW`, `TA-TV`) and Telugu RTS /
 Pothana / Apple (`TE-RT`, `TE-PO`, `TE-AP`; the last two with an
@@ -3237,7 +3238,7 @@ snapping as the Latin extension below).
 
 **Latin extension** (`lowres_latinx_NN.c`, `hires_latinx_NN.c`,
 compiled with the derived `DRAFTLING_HAS_LATIN_EXT_X`: VI, a CJK
-layout, BEPO or FR-LX, whose dead hook / horn / dot below type the
+layout or BEPO, whose dead hook / horn / dot below type the
 Vietnamese letters): the
 Vietnamese letters (U+0102/0103, U+0110/0111, U+0128/0129,
 U+0168/0169, U+01A0/01A1, U+01AF/01B0, U+1EA0..U+1EF9), the dong sign
@@ -4113,7 +4114,7 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
 
 Derived: `DRAFTLING_HAS_LATIN_EXT_A` (PL, CZ, SK, HU, RO, HR, TR,
 CRH, CRH-B, BEPO, FR-AF or FR-LX enabled) compiles the Latin Extended-A font subset;
-`DRAFTLING_HAS_LATIN_EXT_X` (VI, KO, JA, ZH, BEPO or FR-LX enabled) the Latin
+`DRAFTLING_HAS_LATIN_EXT_X` (VI, KO, JA, ZH or BEPO enabled) the Latin
 extension subset;
 `DRAFTLING_HAS_CJK` (KO, JA or ZH enabled) compiles the CJK
 fonts; `DRAFTLING_CJK_FONT_SET` (`ja` / `zh` / `ko`, the first enabled
