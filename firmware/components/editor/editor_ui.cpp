@@ -9653,6 +9653,8 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Shift+arrows", "Select text");
         help_row(out, cols, kc, "Ctrl+A", "Select all");
         help_row(out, cols, kc, "Ctrl+C / X / V", "Copy / cut / paste");
+        help_row(out, cols, kc, "Ctrl+Z", "Undo (the last 10 actions)");
+        help_row(out, cols, kc, "Ctrl+Y", "Redo (also Ctrl+Shift+Z)");
         help_row(out, cols, kc, "Ctrl+Left/Right", "Previous / next word");
         help_row(out, cols, kc, "Home / End", "Start / end of line");
         help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of document");
@@ -13442,6 +13444,29 @@ static void handle_editor_key(const kb_event_t *ev)
 #endif
 }
 
+/* A pause this long in typing ends the undo action (Ctrl+Z then takes
+ * back what was typed since). */
+#define UNDO_PAUSE_MS 2000
+
+/* Ctrl+Z / Ctrl+Y: undo or redo the focused document's last action. */
+static void editor_undo_redo(bool redo)
+{
+    if (s_append_only) {
+        editor_ui_set_status("Append-only: undo disabled");
+        return;
+    }
+    bool ok = redo ? editor_redo() : editor_undo();
+    if (ok) {
+        editor_ui_set_status(redo ? "Redo" : "Undo");
+    } else if (redo ? editor_can_redo() : editor_can_undo()) {
+        editor_ui_set_status("Buffer full -- cannot undo");
+    } else {
+        editor_ui_set_status(redo ? "Nothing to redo" : "Nothing to undo");
+    }
+    ensure_cursor_visible();
+    editor_ui_refresh();
+}
+
 static void handle_editor_key_main(const kb_event_t *ev)
 {
     bool ctrl  = (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) != 0;
@@ -13450,6 +13475,11 @@ static void handle_editor_key_main(const kb_event_t *ev)
     /* All editing acts on the focused pane's document; make sure the
      * engine's active doc and the widget aliases point at it. */
     pane_bind_focus();
+
+    /* After a pause the next edit starts a new undo action. */
+    static uint32_t s_last_key_tick;
+    if (lv_tick_elaps(s_last_key_tick) > UNDO_PAUSE_MS) editor_undo_seal();
+    s_last_key_tick = lv_tick_get();
 
     /* Set by the content-modifying key cases below. Pure cursor
      * navigation leaves this false so the post-key refresh repaints
@@ -13595,6 +13625,13 @@ static void handle_editor_key_main(const kb_event_t *ev)
         }
 
         switch (ch) {
+        case 'z':
+            /* Ctrl+Z undo, Ctrl+Shift+Z redo. */
+            editor_undo_redo(shift);
+            return;
+        case 'y':
+            editor_undo_redo(true);
+            return;
         case 's':
             show_save_prompt();
             break;

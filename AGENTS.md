@@ -1177,6 +1177,31 @@ The largest component. Contains:
   (`fmt_scan_t`) carries the index of the line being parsed; a format
   that needs the next line (Markdown hard breaks, Fountain elements)
   fetches it with `editor_get_line(sc->line + 1)`.
+- **Undo** (`editor.cpp`, `editor_undo()` / `editor_redo()`): every
+  edit function records its primitive operations (`undo_op_t`: an
+  insertion with the inserted bytes, a deletion with the deleted ones,
+  at a logical offset) into the document's history of
+  `UNDO_MAX_ACTIONS` (10) actions within `UNDO_MAX_BYTES` (512 KB,
+  PSRAM). `undo_begin()` merges an edit into the open action -- typing
+  (`UNDO_K_TYPE`, also an input method's `editor_replace_before()`,
+  which shortens the insertion it rewrites) after typing or after a
+  deleted selection, Backspace after Backspace, Delete after Delete --
+  when the cursor is where the last edit left it and the edit is not
+  a line break after typing; anything else starts a new action, which
+  drops the redoable ones. Paste, cut and `editor_replace_range()` are
+  actions of their own; `editor_undo_group_begin()` / `_end()` make
+  several calls one action (paste replacing a selection), and
+  `editor_undo_seal()` ends the open one (the UI calls it after
+  `UNDO_PAUSE_MS` without a key, and every save does). An edit too
+  large for the budget clears the history (`undo_fail()`); replacing
+  the whole text clears it too (`doc_invalidate_caches()`). Each
+  action carries a state id; `undo_saved` is the saved file's, so the
+  modified flag follows undo and redo. Undo restores the cursor and
+  selection from before the action. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in
+  `handle_editor_key_main()` (`editor_undo_redo()`, refused while
+  append-only editing is on). Host test: `test/undo/run.sh` (against
+  `linux/shim/include`, ASan); run it after changing the editing
+  functions or the history.
 - **editor_ui.cpp** -- LVGL-based user interface: title bar with battery
   and layout indicators, scrollable text area with Markdown rendering,
   status bar, file browser dialog, and settings menu (F1).

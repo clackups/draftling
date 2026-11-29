@@ -8,6 +8,15 @@ in the git log.
 
 ### Added
 
+- **Undo and redo**: Ctrl+Z takes back the last change in the editor,
+  up to the last 10, and Ctrl+Y (or Ctrl+Shift+Z) puts it back. A
+  change is a run of typing (up to a line break, a cursor move or a
+  two-second pause), a run of Backspace or Delete, a paste, a cut or
+  a replacement. Undo puts the cursor and the selection back where
+  they were, and undoing back to the saved text clears the "modified"
+  mark. Opening another file, a restart or sleep clears the history,
+  and so does a change too large to keep (hundreds of kilobytes).
+
 - **French AZERTY as on Linux**: the default firmware now includes
   FR-LX, the French layout of Debian, Ubuntu and other Linux systems,
   next to the classic (Windows) AZERTY. Turn it on in F1 -> Settings
