@@ -1,14 +1,14 @@
 # Draftling on the Micro Journal
 
 [Micro Journal](https://github.com/unkyulee/micro-journal) is a family
-of open-hardware writerdecks by unkyulee: small, single-purpose writing
+of open-hardware writerdecks by Un Kyu Lee: small, single-purpose writing
 machines with a keyboard and a screen. Draftling runs on most of them
 and replaces the stock firmware or software. This page explains what
 Draftling gives you on each revision and how to install it.
 
 | Revision | What it is | Draftling | Keyboard | Documents |
 | --- | --- | --- | --- | --- |
-| [Rev.2](#rev2-raspberry-pi) | Raspberry Pi with a wide 1280x400 screen | the Linux program | the device's USB keyboard | the Pi's SD card |
+| [Rev.2](#rev2-raspberry-pi) | Raspberry Pi Zero 2 W with a wide 1280x400 screen | the Linux program | the device's USB keyboard | the Pi's SD card |
 | [Rev 5.0 / 5.1](#rev-50--51) | ESP32-S3 screen for an external keyboard | firmware `microjournal_rev5` | USB keyboard (hubs work) | MicroSD card |
 | [Rev.6](#rev6) | ESP32-S3 with a built-in 48-key keyboard | firmware `microjournal_rev6` | built-in | MicroSD card |
 | [Rev.7](#rev7) | ESP32-S3 with a 4.7" e-paper screen | firmware `microjournal_rev7` | built-in (USB) | MicroSD card |
