@@ -8,6 +8,12 @@ in the git log.
 
 ### Added
 
+- **Ctrl+Backspace deletes a word**: in the editor, Ctrl+Backspace
+  deletes the word to the left of the cursor, together with the spaces
+  between it and the cursor (at the start of a line it joins the line
+  with the one above). With a selection it deletes the selection. Undo
+  brings the word back.
+
 - **Undo and redo**: Ctrl+Z takes back the last change in the editor,
   up to the last 10, and Ctrl+Y (or Ctrl+Shift+Z) puts it back. A
   change is a run of typing (up to a line break, a cursor move or a

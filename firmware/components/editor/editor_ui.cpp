@@ -9656,6 +9656,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Ctrl+Z", "Undo (the last 10 actions)");
         help_row(out, cols, kc, "Ctrl+Y", "Redo (also Ctrl+Shift+Z)");
         help_row(out, cols, kc, "Ctrl+Left/Right", "Previous / next word");
+        help_row(out, cols, kc, "Ctrl+Backspace", "Delete the word before the cursor");
         help_row(out, cols, kc, "Home / End", "Start / end of line");
         help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of document");
         help_row(out, cols, kc, "PgUp / PgDn", "Page up / down");
@@ -13598,6 +13599,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
         }
         if (ev->keycode == KB_KEY_TAB) {      /* Ctrl+Tab: switch pane */
             editor_ui_focus_other_pane();
+            return;
+        }
+        if (ev->keycode == KB_KEY_BACKSPACE) { /* Ctrl+Backspace: delete word */
+            if (s_append_only) {
+                editor_ui_set_status("Append-only: deletion disabled");
+                return;
+            }
+            if (!editor_delete_selection()) editor_delete_word_back();
+            s_visual_goal_x = -1;
+            ensure_cursor_visible();
+            editor_ui_refresh();
             return;
         }
         if (ev->keycode == KB_KEY_DOWN) {     /* Ctrl+Down: same as PgDn */

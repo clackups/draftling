@@ -2024,6 +2024,31 @@ extern "C" void editor_delete_back(void)
     undo_end();
 }
 
+/* Ctrl+Backspace: delete the spaces before the cursor and the word
+ * before them (up to a space, a tab or the start of the line), or only
+ * the line break when the cursor is at the start of a line. Recorded
+ * like Backspace, so a run of both is undone as one action. */
+extern "C" void editor_delete_word_back(void)
+{
+    if (READ_ONLY()) return;
+    if (s_gap_start == 0) return;
+    size_t ns = s_gap_start;
+    if (s_buf[ns - 1] == '\n') {
+        ns--;                     /* at the start of a line: the break only */
+    } else {
+        while (ns > 0 && (s_buf[ns - 1] == ' ' || s_buf[ns - 1] == '\t'))
+            ns--;
+        while (ns > 0 && s_buf[ns - 1] != ' ' &&
+               s_buf[ns - 1] != '\t' && s_buf[ns - 1] != '\n')
+            ns--;
+    }
+    undo_begin(UNDO_K_BACK, false);
+    undo_rec_del(ns, s_gap_start - ns);
+    remove_before_gap(ns);
+    content_changed(ns);
+    undo_end();
+}
+
 extern "C" void editor_delete_forward(void)
 {
     if (READ_ONLY()) return;

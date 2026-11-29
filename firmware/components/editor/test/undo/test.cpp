@@ -132,6 +132,16 @@ int main() {
     CHECK(text() == "");
     CHECK(editor_undo()); CHECK(text() == mid);
     CHECK(editor_undo()); CHECK(text() == "");
+    /* 14. Ctrl+Backspace: word and spaces before the cursor, line break */
+    editor_new_file(); type("one two  \n th\xC3\xA9");
+    editor_delete_word_back(); CHECK(text() == "one two  \n ");
+    editor_delete_word_back(); CHECK(text() == "one two  \n");
+    editor_delete_word_back(); CHECK(text() == "one two  ");
+    editor_delete_word_back(); CHECK(text() == "one ");
+    editor_delete_back();      CHECK(text() == "one");
+    editor_delete_word_back(); CHECK(text() == "");
+    editor_delete_word_back(); CHECK(text() == "");
+    CHECK(editor_undo()); CHECK(text() == "one two  \n th\xC3\xA9" && editor_get_cursor() == 15);
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;
 }
