@@ -143,8 +143,7 @@ load the firmware quickly without having to compile it.
   are supported. See [docs/git-sync.md](docs/git-sync.md).
 
 - **Firmware update from the SD card or over WiFi** on the
-  MicroJournal Rev.7, the Seeed reTerminal Sticky and the Xteink X4
-  Pro / X4 Classic: copy the board's image to the card, or let the
+  MicroJournal Rev.7: copy the board's image to the card, or let the
   device download the newest release, from F1 -> System & Storage. See [docs/firmware-update.md](docs/firmware-update.md).
 
 - **Per-file metadata saved**: when a `.md` file is closed (or

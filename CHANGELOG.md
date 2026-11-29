@@ -9,9 +9,8 @@ in the git log.
 ### Added
 
 - **Firmware update from the SD card or over WiFi**: on the
-  MicroJournal Rev.7, the Seeed reTerminal Sticky and the Xteink X4
-  Pro / X4 Classic, F1 -> System & Storage -> "Update firmware from SD
-  card..." installs a firmware image copied to the top folder of the
+  MicroJournal Rev.7, F1 -> System & Storage -> "Update firmware from
+  SD card..." installs a firmware image copied to the top folder of the
   card, and "Update firmware over WiFi..." downloads the newest release
   for the device from the web flasher, with no USB cable. Only an image made for the same board is accepted, and if the
   new firmware does not start, the device goes back to the previous

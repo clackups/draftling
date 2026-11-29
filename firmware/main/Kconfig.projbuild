@@ -1597,13 +1597,27 @@ config DRAFTLING_HAS_KERMIT
     default y if DRAFTLING_HAS_USB_MSC
     default n
 
-# Firmware update from a file on the SD card (components/fw_update):
-# every device build. F1 -> System & Storage offers it only when the
-# partition table has a spare OTA slot (fw_update_supported()).
+# Firmware update from a file on the SD card or over WiFi
+# (components/fw_update): built into every device image, offered in
+# F1 -> System & Storage only with DRAFTLING_FW_UPDATE_OFFER and a spare
+# OTA slot (fw_update_supported()).
 config DRAFTLING_HAS_FW_UPDATE
     bool
     default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB
     default n
+
+config DRAFTLING_FW_UPDATE_OFFER
+    bool "Offer firmware updates from the SD card and over WiFi"
+    depends on DRAFTLING_HAS_FW_UPDATE
+    default n
+    help
+        Shows F1 -> System & Storage -> "Update firmware from SD
+        card..." and "Update firmware over WiFi..." when the partition
+        table has a spare OTA slot. Set by the board presets that want
+        it (MicroJournal Rev.7). Off for the boards whose second slot is
+        kept for another firmware (the reTerminal Sticky and the Xteink
+        X4 boards dual-boot Crosspoint): an update would overwrite it.
+        The Draftling app description is in every image either way.
 
 config DRAFTLING_FW_UPDATE_MANIFEST_URL
     string "Firmware update server: the web flasher's manifest"

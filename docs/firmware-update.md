@@ -1,26 +1,22 @@
 # Updating the firmware from the SD card or over WiFi
 
-On boards whose firmware has two app slots, Draftling can install a
-new firmware image without a USB cable: from the SD card, or
-downloaded from the web flasher over WiFi. These boards have two app
-slots:
+On the MicroJournal Rev.7, whose USB-C port is hard to reach inside
+the enclosure, Draftling can install a new firmware image without a
+USB cable: from the SD card, or downloaded from the web flasher over
+WiFi. The menu items are F1 -> System & Storage -> "Update firmware
+from SD card..." and "Update firmware over WiFi...".
 
-- MicroJournal Rev.7
-- Seeed reTerminal Sticky
-- Xteink X4 Pro
-- Xteink X4 Classic (X4 v2)
-
-The menu items are shown only on these boards: F1 -> System & Storage
--> "Update firmware from SD card..." and "Update firmware over
-WiFi...".
+The Seeed reTerminal Sticky and the Xteink X4 Pro / X4 Classic also
+have two app slots, but they keep the second one for another firmware
+(Crosspoint, side by side with Draftling), which an update would
+overwrite. They are updated over USB with the web flasher.
 
 ## Before the first update
 
 The MicroJournal Rev.7 got its two app slots in the same release as
 this feature. Flash that release (or a later one) over USB once, from
 https://flasher.draftling.art/. Every update after that can come from
-the SD card. The other three boards have always had two app slots: any
-release with this menu item can update itself.
+the SD card or over WiFi.
 
 ## Over WiFi
 

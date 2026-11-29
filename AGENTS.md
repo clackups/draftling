@@ -2558,8 +2558,11 @@ its source is left out without the flag.
   newer image.
 - `fw_update_supported()`: `esp_ota_get_next_update_partition()` finds
   a spare slot, i.e. the partition table has otadata + ota_0 / ota_1
-  (Rev.7, reTerminal Sticky, X4 Pro, X4 Classic); the menu row is shown
-  only then.
+  (Rev.7, reTerminal Sticky, X4 Pro, X4 Classic). The menu rows need it
+  and the prompted `CONFIG_DRAFTLING_FW_UPDATE_OFFER` (default n, set by
+  `sdkconfig.defaults.microjournal_rev7` only): the Sticky and the X4
+  boards keep their second slot for Crosspoint (dual boot), which an
+  update would overwrite, so they get neither the rows nor rollback.
 - `fw_update_find(dir)`: the `draftling*.bin` files in the card's root;
   the first one that passes `check_file()` (image magic, chip id,
   `esp_app_desc_t` magic and project name, Draftling description and
@@ -2597,8 +2600,11 @@ its source is left out without the flag.
   `sync_wifi_done()`), and while it waits for the WiFi or the server
   (`s_fwu_checking`, on a 10 KB internal-stack task `fwu_check_task`)
   the menu header says so and Esc drops the result.
-- Rollback: the four OTA boards set `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
-  (a bootloader setting, so it takes effect after a USB flash). A new
+- Rollback: the Rev.7 sets `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
+  (a bootloader setting, so it takes effect after a USB flash). Not on
+  the dual-boot boards: an image installed by another firmware's
+  updater (Crosspoint) would boot on probation, never be confirmed, and
+  the bootloader would go back to Draftling at the next reset. A new
   image boots in `ESP_OTA_IMG_PENDING_VERIFY`; `main.cpp` calls
   `fw_update_boot_done()` at the end of `app_main()`, which marks it
   valid and reports `FW_UPDATE_BOOT_UPDATED` (running the `new`
@@ -4091,6 +4097,7 @@ in C / C++ code:
 | DRAFTLING_BATTERY_AXP2101         | Selects the AXP2101 PMIC backend (`battery_init_axp2101(shared_i2c_bus)`); real integrated charger, so charging state is reported directly. Same chip's ALDO3 output also powers the e-paper panel -- see `battery_axp2101_enable_display_rail()`, called from the display backend's `display_set_shared_i2c_bus()` before `display_init()` | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_BATTERY_M5PM1           | Selects the M5PM1 backend (`battery_init_m5pm1(shared_i2c_bus)`, called early in boot since the chip gates the board's rails); voltage-only, "charging" = on USB. Its PWM0 drives the front-light (`battery_m5pm1_set_frontlight()`) | M5Stack PaperMono |
 | DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." / "over WiFi..." show only with a spare OTA slot; `DRAFTLING_FW_UPDATE_MANIFEST_URL` names the manifest the WiFi update reads | every device build (not Linux / web) |
+| DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`) |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |
 | DRAFTLING_USB_HOST_NATIVE         | Prompted, every ESP32-S3 board except those with `DRAFTLING_NATIVE_USB_PINS_TAKEN`: the native USB port (GPIO19 / GPIO20) is a USB keyboard host instead of a device -- sets DRAFTLING_HAS_USB_HOST, turns off DRAFTLING_HAS_USB_MSC (and so Kermit), selects ESP-IDF's `USB_HOST_HUBS_SUPPORTED` (the `usb` component, only in the build while usb_host_hid is), sets DRAFTLING_NO_BLUETOOTH to save battery: `ble_keyboard.cpp` compiles to its no-op stubs and main.cpp never calls `ble_keyboard_init()`, even with `CONFIG_BT_ENABLED` still on in the board's sdkconfig (the controller is never started; `CONFIG_BT_ENABLED=n`, as in the microjournal presets, only saves flash) | default y on MicroJournal Rev 5; set by the `microjournal_rev7` preset |
 | DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001 |

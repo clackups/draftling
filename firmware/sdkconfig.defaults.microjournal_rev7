@@ -28,3 +28,5 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_microjournal_rev7.csv"
 # (fw_update_boot_done()); one that resets before that is replaced by
 # the previous firmware.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Offer both updates in F1 -> System & Storage.
+CONFIG_DRAFTLING_FW_UPDATE_OFFER=y

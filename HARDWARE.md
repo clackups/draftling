@@ -222,9 +222,7 @@ Xteink X4 Pro e-reader.
   12 px on the left and 8 px on top on the unit it was tuned on). Set
   F1 -> Settings -> Display -> Screen margins to match your unit.
 - Dual-OTA partition table, so the stock Xteink or the Crosspoint
-  firmware can be installed again later with their own updaters, and
-  Draftling can update itself from the SD card or over WiFi
-  ([docs/firmware-update.md](docs/firmware-update.md)).
+  firmware can be installed again later with their own updaters.
 - Source: the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk)
   (MIT), which reverse-engineered the OEM firmware.
 
@@ -241,8 +239,7 @@ the X4 Pro.
   (wakes the device, forgets the paired keyboards on a 2 s hold), side
   keys = Up / Down, bottom keys = Left / Right / Enter / Esc.
 - SD card via USB and Sync via browser.
-- Screen margins, the dual-OTA partition table and firmware updates
-  from the SD card or over WiFi as on the X4 Pro.
+- Screen margins and the dual-OTA partition table as on the X4 Pro.
 - Source: the FreeInk SDK (`docs/xteink-x4c-support.md`).
 
 
@@ -281,8 +278,7 @@ a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
 - No SD card via USB or Sync via browser: the USB-C port goes through a
   USB-to-UART bridge.
 - Dual-OTA partition table, so the Crosspoint firmware can be installed
-  later, and Draftling can update itself from the SD card or over WiFi
-  ([docs/firmware-update.md](docs/firmware-update.md)).
+  later.
 - The temperature / humidity sensor, motion sensor, RTC, microphone and
   buzzer are not used.
 - Sources: Seeed's hardware overview and the

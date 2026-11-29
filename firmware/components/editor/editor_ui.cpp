@@ -6444,7 +6444,7 @@ static void refresh_menu_items(void)
             if (project_root_docs(NULL, 0, &total, NULL) >= 0 && total > 0)
                 menu_add(MENU_ITEM_ROOT_DOCS, "Files outside projects...");
         }
-#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_OFFER)
         if (fw_update_supported()) {
             menu_add(MENU_ITEM_FW_UPDATE, "Update firmware from " STORAGE_NAME "...");
 #if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
