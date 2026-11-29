@@ -799,8 +799,22 @@ config DRAFTLING_DISPLAY_RLCD
 # RAM layout, other voltages and timing.
 config DRAFTLING_RLCD_PANEL_YDP420
     bool
-    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8 && !DRAFTLING_RLCD_REV8_TYPE1
     default n
+
+# DRAFTLING_RLCD_REV8_TYPE1 (prompted, set by the microjournal_rev8_type1
+# preset): the MicroJournal Rev.8's older "type 1" display module, with
+# another init sequence and RAM layout (150 x 200 bytes, two 4-bit
+# groups per byte) than the YDP420 "type 2" one; see display_rlcd.cpp.
+# The panel cannot be read back, so the module is chosen at build time.
+config DRAFTLING_RLCD_REV8_TYPE1
+    bool "MicroJournal Rev.8: older \"type 1\" display module"
+    depends on DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default n
+    help
+        Build for the Rev.8's older display module, the one Micro
+        Journal's firmware calls "type 1" (RLCD_TYPE 1). Leave it off
+        for the current "type 2" module (Osptek YDP420H001-V3).
 
 # DRAFTLING_DISPLAY_MIPI_DSI is set automatically when the selected
 # board uses a MIPI-DSI color LCD driven through the ESP32-P4's

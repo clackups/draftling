@@ -13,7 +13,8 @@ in the git log.
   with Fn + the number row for F1 - F12; any key wakes the device from
   sleep. There is no MicroSD slot, so the documents are kept in the
   internal flash (8 MB). Sync via browser works on the lower USB-C
-  port. Only the current ("type 2") display module is supported. See
+  port. Both display modules are supported, with one image each: the
+  current one ("type 2") and the older one ("type 1"). See
   HARDWARE.md.
 
 - **Firmware update from the SD card or over WiFi**: on the

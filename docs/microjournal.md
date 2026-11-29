@@ -12,7 +12,7 @@ Draftling gives you on each revision and how to install it.
 | [Rev 5.0 / 5.1](#rev-50--51) | ESP32-S3 screen for an external keyboard | firmware `microjournal_rev5` | USB keyboard (hubs work) | MicroSD card |
 | [Rev.6](#rev6) | ESP32-S3 with a built-in 48-key keyboard | firmware `microjournal_rev6` | built-in | MicroSD card |
 | [Rev.7](#rev7) | ESP32-S3 with a 4.7" e-paper screen | firmware `microjournal_rev7` | built-in (USB) | MicroSD card |
-| [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | firmware `microjournal_rev8` | built-in | internal flash |
+| [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | firmware `microjournal_rev8` (type 2 display) or `microjournal_rev8_type1` | built-in | internal flash |
 
 Rev.3 (a phone with a keyboard) and Rev.4 (a keyboard that becomes a
 writing device) have no Draftling version.
@@ -306,9 +306,17 @@ Ctrl+R redraws it at once.
 ("Melodica"): an ESP32-S3-DevKitC-1 (N16R8) with a 4.2" 400x300
 reflective LCD and a built-in 69-key ISO mechanical keyboard.
 
-- **Screen:** the Osptek YDP420H001-V3 (ST7306) reflective LCD, what
-  the stock firmware calls "type 2". No backlight; readable in
-  daylight. The older "type 1" module is not supported.
+- **Screen:** a 4.2" reflective LCD, no backlight, readable in
+  daylight. Rev.8 units carry one of two display modules, which the
+  stock firmware calls "type 1" (the older one) and "type 2" (the
+  Osptek YDP420H001-V3). Draftling cannot detect which, so there are
+  two images: "MicroJournal Rev.8" for type 2 and "MicroJournal Rev.8
+  (type 1 display)" for type 1. Use the one matching the stock
+  firmware build your device ran (`firmware_rev_8_type1.bin` or
+  `firmware_rev_8_type2.bin`). With the wrong image, the picture
+  fills only a band in the middle of the screen, squeezed to half its
+  height: flash the other one. On the type 1 module two neighbouring
+  columns share one dot, as with the stock firmware.
 - **Keyboard:** built in and read directly; no Bluetooth or USB
   keyboard needed (Bluetooth is left out). See the key map below.
 - **Documents:** there is no MicroSD slot, so the documents live in the

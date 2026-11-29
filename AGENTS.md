@@ -797,8 +797,20 @@ Per-board display backends behind a single C API:
   (`CONFIG_DRAFTLING_RLCD_PANEL_YDP420`): same RAM layout and window,
   the supplier's voltage / timing sequence from the upstream
   `ST7305_4p2_BW_DisplayDriver` (`RLCD_TYPE` 2), ending with
-  inversion on so ink stays a clear bit. The upstream "type 1" module
-  (a 300x400 nibble-per-pixel layout) is not supported.
+  inversion on so ink stays a clear bit. The Rev.8's older "type 1"
+  module (`CONFIG_DRAFTLING_RLCD_REV8_TYPE1`, prompted, set by the
+  `microjournal_rev8_type1` preset through
+  `sdkconfig.defaults.microjournal_rev8_type1`; the panel is write-only,
+  so no detection) uses upstream's `RLCD_TYPE` 1 sequence and RAM:
+  150 bytes x 200 rows, window 0x05..0x36 x 0x00..0xC7, row r =
+  landscape columns 2r / 2r + 1, two 4-bit groups per byte for two
+  landscape rows counted from the bottom. Upstream fills a group for
+  one pixel, so a column pair shares it; the driver keeps a
+  full-resolution 1-bpp frame (`s_disp_buf`, row-major) and
+  `display_flush()` folds each column pair into `s_panel_buf`, dark
+  when either has ink. A type-2 frame on a type-1 panel lands in the
+  middle half of its column window, squeezed to half height (seen on
+  hardware).
 - **display_epdiy.cpp** -- E-paper backend for the M5Stack PaperS3
   ED047TC1 panel and the LilyGO T5 E-Paper S3 Pro / Pro Lite
   ED047TC2 panel, both driven by the `vroland/epdiy` managed
@@ -3704,7 +3716,8 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   `main/boards/microjournal_rev8.h`): ESP32-S3-DevKitC-1 N16R8, 4.2"
   400x300 Osptek YDP420H001-V3 reflective LCD (ST7306) on SPI3
   (MOSI=11, SCK=12, CS=10, DC=46, RST=3; `display_rlcd.cpp` with
-  `DRAFTLING_RLCD_PANEL_YDP420`), and a 69-key ISO keyboard as an
+  `DRAFTLING_RLCD_PANEL_YDP420`; the older "type 1" module with the
+  `microjournal_rev8_type1` preset, `DRAFTLING_RLCD_REV8_TYPE1`), and a 69-key ISO keyboard as an
   8 x 9 diode matrix (rows 8,18,17,16,15,7,6,5; columns
   1,2,42,41,40,39,45,48,47; `components/matrix_kbd`, keymap
   `KBD_LAYERS[2]`: base and Fn = `MKBD_LAYER(1)`, no Shift layer). Key numbers,
@@ -4406,7 +4419,7 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `guition_jc3248w535`, `sunton_8048s070`, `sunton_8048s043`,
 `waveshare_touch_lcd_7`, `elecrow_crowpanel_50`, `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_lcd_316`, `freenove_fnk0104a`, `freenove_fnk0104b`,
 `freenove_fnk0104s`, `freenove_fnk0104n`, `microjournal_rev5`,
-`microjournal_rev6`, `microjournal_rev8`,
+`microjournal_rev6`, `microjournal_rev8`, `microjournal_rev8_type1`,
 `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
@@ -4464,7 +4477,7 @@ GitHub release assets. Currently: `xteink_x4_pro`, `xteink_x4_classic`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `freenove_fnk0104a`, `freenove_fnk0104s`,
 `microjournal_rev5`, `microjournal_rev6`, `microjournal_rev7`,
-`microjournal_rev8` and `m5stack_tab5`, each with the default language pack. Only `seeed_reterminal_sticky`, `freenove_fnk0104a` and
+`microjournal_rev8`, `microjournal_rev8_type1` and `m5stack_tab5`, each with the default language pack. Only `seeed_reterminal_sticky`, `freenove_fnk0104a` and
 `freenove_fnk0104s` (`ALL_PACK_BOARDS` in `firmware/build_release.sh`)
 also get one image per non-default pack, listed in the release's
 `languagePacks` array in `manifest.json`.

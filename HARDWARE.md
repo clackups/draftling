@@ -63,7 +63,7 @@ Features used in the table:
 | [Viewe UEDX24320028E-WB-A + UEED035HV](#viewe-uedx24320028e-wb-a-with-ueed035hv-rx40-l001-display) | `viewe_uedx24320028_ueed035hv` | 3.5" 480x320 transflective | yes | yes | - | yes |
 | [MicroJournal Rev 5.0 / 5.1](#microjournal-rev-50--51) | `microjournal_rev5` | 2.8" 320x240 LCD | - | - | - | - |
 | [MicroJournal Rev.6](#microjournal-rev6) | `microjournal_rev6` | 2.8" 320x240 LCD | - | - | - | - |
-| [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8` | 4.2" 400x300 reflective LCD | - | - | - | yes |
+| [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8`, `microjournal_rev8_type1` | 4.2" 400x300 reflective LCD | - | - | - | yes |
 | [NiceMCU-C5E-DEV_2.8IPS](#nicemcu-c5e-dev_28ips) | `nicemcu_c5_28ips` | 2.8" 320x240 IPS | yes | yes | - | - |
 | [OnePage Reader](#onepage-reader) | `onepage_c61` | 4.26" 800x480 e-paper | - | - | yes | - |
 
@@ -336,8 +336,8 @@ The storage is formatted on first boot. The build refuses a storage
 partition smaller than 1 MB. On a 4 MB flash only the default and
 Vietnamese language packs fit next to the storage.
 
-The `seeed_trmnl_75_og_diy` and `microjournal_rev8` presets are built
-this way.
+The `seeed_trmnl_75_og_diy`, `microjournal_rev8` and
+`microjournal_rev8_type1` presets are built this way.
 
 
 ## Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI Display
@@ -613,10 +613,14 @@ mechanical keyboard, built around an ESP32-S3-DevKitC-1 N16R8.
 All Micro Journal revisions, for users:
 [docs/microjournal.md](docs/microjournal.md).
 
-- 4.2" 400x300 reflective LCD (Osptek YDP420H001-V3, ST7306): no
-  backlight, readable in daylight. This is the panel the upstream
-  firmware calls "type 2"; the older "type 1" module is not supported
-  yet.
+- 4.2" 400x300 reflective LCD: no backlight, readable in daylight.
+  Two display modules exist, which the firmware cannot tell apart: the
+  current Osptek YDP420H001-V3 (ST7306), which the upstream firmware
+  calls "type 2" (preset `microjournal_rev8`), and the older "type 1"
+  module (preset `microjournal_rev8_type1`). Flash the image for your
+  module: with the other one the picture fills only a band in the
+  middle of the screen. On the type 1 module two neighbouring columns
+  share one dot, as with the stock firmware.
 - Built-in 69-key ISO keyboard, wired straight to the ESP32-S3 (no
   Bluetooth or USB keyboard needed; Bluetooth is left out). Ctrl, Alt,
   AltGr and the Windows key work as on a computer. Fn + the number row
