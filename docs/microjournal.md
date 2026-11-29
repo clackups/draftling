@@ -55,6 +55,9 @@ yourself (`idf.py --preset microjournal_rev8 build`, and so on).
 Which USB port to use, and how to get the board into download mode if
 the flasher cannot connect, is in each revision's section below.
 
+Later updates on the Rev.7 need no USB cable: see
+[Updating the Rev.7 firmware](#updating-the-rev7-firmware).
+
 To go back to the stock firmware, flash it the way the Micro Journal
 instructions describe.
 
@@ -219,7 +222,47 @@ QMK, plugged into the T5's USB-C port).
   the USB port belongs to the keyboard.
 - **Flashing:** unplug the keyboard cable from the T5, connect the T5 to
   the computer, and put it in download mode if needed (hold BOOT while
-  pressing reset).
+  pressing reset). This is needed only for the first installation;
+  later updates can come from the SD card or over WiFi (below).
+
+### Updating the Rev.7 firmware
+
+The T5's USB-C port sits deep inside the Rev.7, so Draftling can update
+itself without a cable. The firmware has two slots: an update is
+written into the one not in use, and the device switches to it only
+once it has been checked. There are three ways:
+
+1. **Over USB, with the web flasher.** Needed once: the first
+   installation, and once more when coming from a Draftling version
+   without the two slots (they arrived together with the SD card and
+   WiFi updates; the flasher puts the new partition table in place, and
+   settings and documents are kept). Connect the T5 as described under
+   "Flashing" above.
+2. **From the SD card.** Download the Rev.7 image,
+   `draftling-microjournal_rev7.bin`, from the web flasher's `firmware/`
+   folder, copy it to the top folder of the MicroSD card, and choose
+   F1 -> System & Storage -> "Update firmware from SD card...". The
+   header shows the version on the card next to the one running now;
+   "Install and restart" installs it. The file is renamed to
+   `draftling-microjournal_rev7.bin.done` afterwards.
+3. **Over WiFi.** F1 -> System & Storage -> "Update firmware over
+   WiFi..." connects to the WiFi network (the one in `wifi.cfg` or
+   chosen in F1 -> Connectivity -> WiFi; the menu shows its name), asks
+   https://flasher.draftling.art/ for the newest Rev.7 release in your
+   language pack, and shows its version. "Install and restart"
+   downloads it straight into the spare slot.
+
+Either way every open document is saved first, a progress message is
+shown, and the device restarts with the new version. The update
+refuses to start below 20 % battery unless the device is charging, and
+only an image made for the Rev.7 is accepted: the image of the plain
+LilyGO T5 4.7" board, which would leave the keyboard without a USB
+host, is refused.
+
+If the new firmware does not start, the device goes back to the
+previous one by itself, and the file browser says so after the next
+start. A damaged file or a broken-off download leaves the current
+firmware in place. More in [docs/firmware-update.md](firmware-update.md).
 
 E-paper notes: the screen refreshes only the part that changed while
 you type, and redraws completely from time to time to clear ghosting.
