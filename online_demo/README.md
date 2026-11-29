@@ -164,7 +164,9 @@ and a "refresh" mark lights under the screen while the panel is busy.
 
 On the first visit, `samples/` (embedded in every variant) is copied
 onto the card: a `MyDrafts` project with Markdown, Fountain and
-plain-text examples and a `git.cfg`, and a `wifi.cfg` naming an open
+plain-text examples, a short public-domain story as an EPUB book
+(`A-Days-Lodging.epub`, its entries stored, not deflated, since the
+demo's miniz cannot inflate) and a `git.cfg`, and a `wifi.cfg` naming an open
 network, so Ctrl+G works straight away. "Reset demo" on the page
 deletes all of the demo's browser data -- the card, every board's
 settings and the remembered screen / pack -- and starts a fresh demo
