@@ -477,9 +477,10 @@ screen. `src/http_client_web.c` is
 (the sync task is a worker), so Git servers must allow the page with
 CORS headers (Draftbox does). The page's Files panel (F9) runs its
 requests on the LVGL loop (`src/files_web.c`, `WEB_EV_FILES`): list,
-download a document or a ZIP (documents only, never `git.cfg`),
-upload into a project (refused while the document is open with
-unsaved changes; reloaded through `editor_ui_files_changed()` /
+download a document or a ZIP (documents and `.epub` books only, never
+`git.cfg`), upload into a project (refused while the document is open with
+unsaved changes, or while a book is open at all; reloaded through
+`editor_ui_files_changed()` /
 `editor_reload_path()` otherwise), create a project. F11 is full
 screen with `navigator.keyboard.lock()` where available. The help page
 (F10) lists these in a "Web browser" section (`build_help_text()`,

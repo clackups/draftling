@@ -8,6 +8,12 @@ in the git log.
 
 ### Added
 
+- **EPUB books in the web client's Files panel**: the Files panel (F9)
+  now lists the EPUB books of each project, downloads them on their
+  own or in the ZIP files, and uploads .epub files into a project. A
+  book that is open in Draftling has to be closed before it can be
+  replaced.
+
 - **Swap the panes**: in split screen, Ctrl+4 swaps the documents of
   the two panes. Each keeps its place in the text, the pane sizes stay
   as they are, and the keyboard focus moves with the document.

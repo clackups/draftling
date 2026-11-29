@@ -9669,7 +9669,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
 #if defined(CONFIG_DRAFTLING_WEB_PAGE)
     /* Keys the web client's page handles itself (web_client/web/client.js). */
     help_heading(out, "Web browser");
-    help_row(out, cols, kc, "F9", "Files: download a document, a project or everything (ZIP); upload documents into a project. Saves the open documents first");
+    help_row(out, cols, kc, "F9", "Files: download a document or book, a project or everything (ZIP); upload documents and EPUB books into a project. Saves the open documents first");
     help_row(out, cols, kc, "F11", "Full screen; in Chrome and Edge, hold Esc to leave it");
     help_row(out, cols, kc, "Ctrl+C / X / V", "Copy / cut / paste with the system clipboard");
     if (s_mac_key_names) {
