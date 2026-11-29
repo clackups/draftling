@@ -18,3 +18,13 @@ CONFIG_BT_ENABLED=n
 # USB-OTG host and USB-Serial/JTAG share the S3 internal PHY. Keep the
 # console on UART so the USB-OTG controller can own the PHY.
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+
+# Two OTA app slots, so the firmware can be updated from the SD card
+# (F1 -> System & Storage -> "Update firmware from SD card"): the USB-C
+# port is hard to reach inside the enclosure. See
+# partitions_microjournal_rev7.csv.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_microjournal_rev7.csv"
+# A new image boots on probation and is accepted once the editor is up
+# (fw_update_boot_done()); one that resets before that is replaced by
+# the previous firmware.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

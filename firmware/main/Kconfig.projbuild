@@ -1597,6 +1597,14 @@ config DRAFTLING_HAS_KERMIT
     default y if DRAFTLING_HAS_USB_MSC
     default n
 
+# Firmware update from a file on the SD card (components/fw_update):
+# every device build. F1 -> System & Storage offers it only when the
+# partition table has a spare OTA slot (fw_update_supported()).
+config DRAFTLING_HAS_FW_UPDATE
+    bool
+    default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB
+    default n
+
 config DRAFTLING_USB_MSC_IDLE_TIMEOUT_SEC
     int
     depends on DRAFTLING_HAS_USB_MSC

@@ -9,6 +9,7 @@
 #include <esp_log.h>
 #include <esp_system.h>
 #include <esp_app_desc.h>
+#include <ctype.h>
 #include <esp_mac.h>
 #include <esp_chip_info.h>
 #include <esp_flash.h>
@@ -83,6 +84,9 @@
 #include "standby.h"
 #include "lowres.h"
 #include "battery.h"
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+#include "fw_update.h"
+#endif
 #include "wifi_icon.h"
 #include "freertos/task.h"
 
@@ -1235,6 +1239,7 @@ enum menu_item_t {
     MENU_ITEM_USB_MSC,       /* CONFIG_DRAFTLING_HAS_USB_MSC */
     MENU_ITEM_FORMAT_SD,
     MENU_ITEM_ROOT_DOCS,     /* only when documents lie in the root */
+    MENU_ITEM_FW_UPDATE,     /* CONFIG_DRAFTLING_HAS_FW_UPDATE, spare OTA slot */
     /* Every level below the top one ends with it */
     MENU_ITEM_BACK,
 };
@@ -1264,6 +1269,15 @@ typedef enum {
     FMT_STEP_CONFIRM2,   /* second confirmation */
 } fmt_step_t;
 static fmt_step_t s_fmt_step     = FMT_STEP_NONE;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+/* "Update firmware from SD card" confirmation, rendered into
+ * s_menu_list like the Format picker (see open_fwu_picker()). */
+static bool s_fwu_open = false;
+static void open_fwu_picker(void);
+/* Shown once, the next time the file browser shows (see
+ * check_project_setup()): the outcome of an update before this boot. */
+static char s_fwu_notice[160];
+#endif
 static int        s_fmt_sel      = 0;
 static int        s_fmt_sel_prev = -1;
 static bool       s_fmt_keep_wifi = false;
@@ -5576,6 +5590,13 @@ static void browser_go_up(void)
 static void check_project_setup(void)
 {
     if (s_save_open || s_msg_open || s_menu_open || s_setup_busy) return;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_notice[0]) {
+        show_msg_popup("Update firmware", s_fwu_notice, false);
+        s_fwu_notice[0] = '\0';
+        return;
+    }
+#endif
     if (sd_handed_off_msg()) return;
     if (!sd_card_is_ready()) {
         if (s_setup_dismissed) return;
@@ -6152,6 +6173,7 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_USB_MSC:     return 'u';  /* "SD card via USB: ..." */
     case MENU_ITEM_FORMAT_SD:   return 'f';  /* "Format SD card..." */
     case MENU_ITEM_ROOT_DOCS:   return 'o';  /* "Files outside projects..." */
+    case MENU_ITEM_FW_UPDATE:   return 'w';  /* "Update firmware from SD card..." */
     default:                    return 0;
     }
 }
@@ -6415,6 +6437,10 @@ static void refresh_menu_items(void)
             if (project_root_docs(NULL, 0, &total, NULL) >= 0 && total > 0)
                 menu_add(MENU_ITEM_ROOT_DOCS, "Files outside projects...");
         }
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        if (fw_update_supported())
+            menu_add(MENU_ITEM_FW_UPDATE, "Update firmware from " STORAGE_NAME "...");
+#endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
     }
@@ -6489,6 +6515,9 @@ static void show_menu(void)
     s_dbx_open = false;
     if (s_dbx_panel) lv_obj_add_flag(s_dbx_panel, LV_OBJ_FLAG_HIDDEN);
     s_fmt_step = FMT_STEP_NONE;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    s_fwu_open = false;
+#endif
     s_xfer_open = false;
     s_xfer_migrate = false;
     s_rootdocs_open = false;
@@ -9112,6 +9141,225 @@ static void open_fmt_picker(void)
     fmt_set_step(have_wifi ? FMT_STEP_WIFI : FMT_STEP_CONFIRM1);
 }
 
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+/* ---- "Update firmware from SD card" (components/fw_update) ----
+ *
+ * The row is offered when the partition table has a spare OTA slot.
+ * It looks for an image of this board at the root of the card
+ * (fw_update_find()), asks Install / Cancel with the two versions in
+ * the header, saves every open document and runs fw_update_install()
+ * on a task with an internal-RAM stack, showing the progress in the
+ * busy message pop-up, then restarts. */
+static fw_update_image_t s_fwu_img;
+static int s_fwu_sel = 0, s_fwu_sel_prev = -1;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+static list_touch_ctx_t s_fwu_touch_ctx;
+#endif
+static void fwu_picker_activate(int idx);
+
+static void refresh_fwu_picker_items(void)
+{
+    char hdr[160];
+    lv_obj_clean(s_menu_list);
+    snprintf(hdr, sizeof(hdr), "Install Draftling %s (%s)? Now: %s",
+             s_fwu_img.version, s_fwu_img.pack, esp_app_get_description()->version);
+    lv_label_set_text(s_lbl_menu_hdr, hdr);
+    lv_list_add_btn(s_menu_list, NULL, "Cancel");
+    lv_list_add_btn(s_menu_list, NULL, "Install and restart");
+    apply_list_selection_styles(s_menu_list, s_fwu_sel);
+    s_fwu_sel_prev = s_fwu_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_fwu_touch_ctx.p_sel      = &s_fwu_sel;
+    s_fwu_touch_ctx.p_sel_prev = &s_fwu_sel_prev;
+    s_fwu_touch_ctx.activate   = fwu_picker_activate;
+    list_touch_attach(s_menu_list, &s_fwu_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
+static void close_fwu_picker(void)
+{
+    s_fwu_open = false;
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    refresh_menu_items();
+}
+
+/* Why the firmware cannot be updated right now, or NULL. */
+static const char *fwu_blocked_reason(void)
+{
+    const char *busy = sd_handed_off_msg();
+    if (busy) return busy;
+    if (!sd_card_is_mounted()) return "Update firmware: no " STORAGE_NAME;
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
+        return "Update firmware: wait for Git sync to finish";
+    int pct = battery_read_percent();
+    if (pct >= 0 && pct < 20 && battery_read_charging() != 1)
+        return "Update firmware: battery low, charge the device first";
+    return NULL;
+}
+
+static void fwu_untitled_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && !editor_doc_get_path(doc))
+        *(bool *)ctx = true;
+}
+
+static void fwu_save_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc) &&
+        editor_doc_save(doc) != ESP_OK)
+        *(bool *)ctx = true;
+}
+
+static void fwu_progress_cb(int percent, void *ctx)
+{
+    int *last = (int *)ctx;
+    /* Every 10 %: an e-paper refresh per step is slow enough. */
+    if (percent / 10 == *last / 10 && percent != 100) return;
+    *last = percent;
+    if (!draftling_lvgl_port_lock(200)) return;
+    char text[200];
+    snprintf(text, sizeof(text),
+             "Installing Draftling %s: %d%%\n"
+             "Do not remove the " STORAGE_NAME " or switch the device off.",
+             s_fwu_img.version, percent);
+    lv_label_set_text(s_msg_text_lbl, text);
+    draftling_lvgl_port_unlock();
+}
+
+static void fwu_task(void *arg)
+{
+    (void)arg;
+    int last = -10;
+    const char *why = NULL;
+    esp_err_t err = fw_update_install(&s_fwu_img, fwu_progress_cb, &last, &why);
+    char text[200];
+    if (err == ESP_OK) {
+        snprintf(text, sizeof(text),
+                 "Draftling %s is installed.\nThe device restarts now.",
+                 s_fwu_img.version);
+    } else {
+        snprintf(text, sizeof(text),
+                 "The update failed: %s.\nThe current firmware stays.",
+                 why ? why : esp_err_to_name(err));
+    }
+    draftling_lvgl_port_lock(-1);
+    show_msg_popup("Update firmware", text, err == ESP_OK);
+    if (err != ESP_OK) standby_set_inhibit(false);
+    draftling_lvgl_port_unlock();
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        esp_restart();
+    }
+    vTaskDelete(NULL);
+}
+
+static void fwu_start(void)
+{
+    const char *why = fwu_blocked_reason();
+    if (!why) {
+        bool untitled = false;
+        editor_doc_foreach(fwu_untitled_cb, &untitled);
+        if (untitled) why = "Update firmware: save or discard the new document first";
+    }
+    if (!why) {
+        bool failed = false;
+        editor_doc_foreach(fwu_save_cb, &failed);
+        if (failed) why = "Update firmware: could not save an open document";
+    }
+    close_fwu_picker();
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    standby_set_inhibit(true);
+    char text[200];
+    snprintf(text, sizeof(text),
+             "Installing Draftling %s...\n"
+             "Do not remove the " STORAGE_NAME " or switch the device off.",
+             s_fwu_img.version);
+    show_msg_popup("Update firmware", text, true);
+    /* Default stack caps: internal RAM, as flash writes need. */
+    if (xTaskCreatePinnedToCore(fwu_task, "fw_update", 6 * 1024, NULL, 3,
+                                NULL, 0) != pdPASS) {
+        standby_set_inhibit(false);
+        show_msg_popup("Update firmware",
+                       "The update failed: could not start the task.", false);
+    }
+}
+
+static void fwu_picker_activate(int idx)
+{
+    if (idx == 1) fwu_start();
+    else          close_fwu_picker();
+}
+
+static void handle_fwu_picker_key(const kb_event_t *ev)
+{
+    switch (ev->keycode) {
+    case KB_KEY_UP:
+        if (s_fwu_sel > 0) s_fwu_sel--;
+        update_list_highlight(s_menu_list, s_fwu_sel, s_fwu_sel_prev);
+        s_fwu_sel_prev = s_fwu_sel;
+        break;
+    case KB_KEY_DOWN:
+        if (s_fwu_sel < 1) s_fwu_sel++;
+        update_list_highlight(s_menu_list, s_fwu_sel, s_fwu_sel_prev);
+        s_fwu_sel_prev = s_fwu_sel;
+        break;
+    case KB_KEY_ENTER:
+        fwu_picker_activate(s_fwu_sel);
+        break;
+    case KB_KEY_ESCAPE:
+        close_fwu_picker();
+        break;
+    default:
+        break;
+    }
+}
+
+/* Entry point from the F1 menu row. */
+static void open_fwu_picker(void)
+{
+    const char *why = fwu_blocked_reason();
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    const char *missing = NULL;
+    if (fw_update_find(sd_card_get_mount_point(), &s_fwu_img, &missing) != ESP_OK) {
+        char text[300];
+        snprintf(text, sizeof(text),
+                 "%c%s.\nCopy the firmware image of this device "
+                 "(draftling-%s.bin, from flasher.draftling.art) to the "
+                 "top folder of the " STORAGE_NAME ".",
+                 toupper((unsigned char)missing[0]), missing + 1,
+                 fw_update_board_id());
+        close_menu();
+        show_msg_popup("Update firmware", text, false);
+        return;
+    }
+    s_fwu_open = true;
+    s_fwu_sel = 0;   /* Cancel */
+    refresh_fwu_picker_items();
+}
+
+extern "C" void editor_ui_firmware_update_notice(bool rolled_back, const char *ver)
+{
+    const char *own = esp_app_get_description()->version;
+    if (rolled_back)
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling %s did not start, so the previous firmware "
+                 "(%s) was restored.", ver ? ver : "?", own);
+    else if (ver && ver[0] && strcmp(ver, own) != 0)
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling was updated from %s to %s.", ver, own);
+    else
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling %s was installed.", own);
+}
+#endif
+
 static void save_modified_doc_cb(editor_doc_t *doc, void *ctx);
 
 /* Ctrl+G and F1 -> Git Sync: sync the project the user works in (see
@@ -9334,6 +9582,11 @@ static void menu_activate_item(int row)
     case MENU_ITEM_ROOT_DOCS:
         open_rootdocs_picker(false);
         break;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    case MENU_ITEM_FW_UPDATE:
+        open_fwu_picker();
+        break;
+#endif
     case MENU_ITEM_BOOKS:
         open_books_picker();
         break;
@@ -9438,6 +9691,9 @@ static void handle_menu_key(const kb_event_t *ev)
     if (s_books_open) { handle_books_key(ev); return; }
     if (s_toc_open) { handle_toc_key(ev); return; }
 
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_open) { handle_fwu_picker_key(ev); return; }
+#endif
     if (s_fmt_step != FMT_STEP_NONE) {
         int last_row = (s_fmt_step == FMT_STEP_WIFI) ? 2 : 1;
         switch (ev->keycode) {
@@ -14901,6 +15157,9 @@ static void apply_pending_sleep_request(void)
      * menu counts as an open dialog. */
     bool menu_picker = s_wifi_scan_picker_open || s_fmt_step != FMT_STEP_NONE ||
                        s_rootdocs_open || s_books_open || s_toc_open;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    menu_picker = menu_picker || s_fwu_open;
+#endif
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
     menu_picker = menu_picker || s_usbmsc_picker_open;
 #endif
@@ -16863,6 +17122,9 @@ static void rebuild_screens_for_theme(void)
 extern "C" bool editor_ui_can_relayout(void)
 {
     if (!s_scr) return false;   /* before editor_ui_init() */
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_open) return false;
+#endif
     if (s_restart_confirm_open || s_fmt_step != FMT_STEP_NONE || s_rootdocs_open ||
         s_books_open || s_toc_open || s_factory_reset_confirm || s_theme_picker_open ||
         s_layouts_picker_open || s_save_open || s_xfer_open ||

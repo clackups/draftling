@@ -149,7 +149,7 @@ INCLUDES := \
 	-I$(LVGL_DIR) -I$(LVGL_DIR)/src \
 	-I$(FIRMWARE)/main \
 	$(foreach c,editor display sd_card ble_keyboard kb_layout wifi_manager \
-		git_sync standby battery fonts usb_msc kermit ime,-I$(COMPONENTS)/$(c)/include) \
+		git_sync standby battery fonts usb_msc kermit ime fw_update,-I$(COMPONENTS)/$(c)/include) \
 	-I$(COMPONENTS)/editor/private_include -I$(F) -I$(COMPONENTS)/harfbuzz/src
 
 DEFINES := -DLV_CONF_INCLUDE_SIMPLE -D_GNU_SOURCE \

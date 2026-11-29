@@ -514,6 +514,11 @@ partitions_xteink_x4_classic.csv  Same dual-OTA layout for the Xteink
                             X4 Classic (X4 v2)
 partitions_seeed_reterminal_sticky.csv  Same dual-OTA layout for the
                             Seeed reTerminal Sticky (32 MB flash)
+partitions_microjournal_rev7.csv  Dual-OTA layout for the MicroJournal
+                            Rev.7 (nvs kept at 0x9000 / 0x6000 as in
+                            partitions.csv, otadata at 0xf000, ota_0 at
+                            0x20000), for firmware updates from the SD
+                            card
 partitions_storage_{4,8,16}mb.csv  factory app + "storage" data/fat
                             partition for CONFIG_DRAFTLING_STORAGE_FLASH
                             (documents in internal flash, see
@@ -574,6 +579,9 @@ components/                 Reusable IDF components
                             Kconfig
   kermit/                   Kermit file server on the serial console
                             ("Sync via browser")
+  fw_update/                Firmware update from an image file on the
+                            SD card (OTA slots) + the Draftling app
+                            description in every image
   power/                    TCA9554-latched battery rail + PWR-button driver
   sd_card/                  SD card (SDMMC 1-bit) file operations
   standby/                  Deep-sleep / standby inactivity timer
@@ -1630,7 +1638,9 @@ Connectivity...           WiFi... (Status, Connect to <SSID> | Disconnect,
                           with CONFIG_DRAFTLING_NO_BLUETOOTH)
 System & Storage...       Hardware information / SD card via USB /
                           Format SD card... / Files outside projects...
-                          (only while documents lie in the root)
+                          (only while documents lie in the root) /
+                          Update firmware from SD card... (only with a
+                          spare OTA slot, letter `W`)
 Open a book...            (the book browser, while a card is mounted)
 Sleep now
 Quit Draftling            (only with CONFIG_DRAFTLING_HAS_QUIT)
@@ -2516,6 +2526,64 @@ Public API: `ime_init()`, `ime_builtin_ja_dict()`,
 `ime_builtin_zh_dict()`, `ime_handle_key()`, `ime_commit()`,
 `ime_composing()`, `ime_status()`, `ime_set_status_cells()`,
 `ime_text_cells()`.
+
+### components/fw_update/
+
+Firmware update from a file on the SD card, F1 -> System & Storage ->
+"Update firmware from SD card..." (`MENU_ITEM_FW_UPDATE`, letter `W`).
+User docs: `docs/firmware-update.md`. Built with the derived
+`CONFIG_DRAFTLING_HAS_FW_UPDATE` (every device build; off for Linux and
+the web client, which have no `IDF_TARGET`; the online demo has a
+stand-in, `online_demo/src/fw_update_demo.c`, whose
+`fw_update_supported()` is false). The component's requirements are
+unconditional (CONFIG_* is empty in the early requirements pass); only
+its source is left out without the flag.
+
+- **Draftling app description**: `fw_update.c` puts
+  `draftling_custom_desc` (`draftling_desc_t`: magic "DRFT", `format`,
+  `board`, `pack`) into `.rodata_custom_desc`, which ESP-IDF's linker
+  script places right after `esp_app_desc_t`, so it is at a fixed file
+  offset in every image (image header + first segment header +
+  `esp_app_desc_t` = 288 bytes); `-u draftling_custom_desc` keeps it
+  from being garbage collected. `board` is `DRAFTLING_BOARD_ID`, the
+  name of the build directory (`build/<board>`, `build/<pack>/<board>`:
+  the preset name), so presets that share a hardware model
+  (`lilygo_t5_47_s3` / `microjournal_rev7`) still differ. Only add
+  fields at the end; raise `format` when an older updater must refuse a
+  newer image.
+- `fw_update_supported()`: `esp_ota_get_next_update_partition()` finds
+  a spare slot, i.e. the partition table has otadata + ota_0 / ota_1
+  (Rev.7, reTerminal Sticky, X4 Pro, X4 Classic); the menu row is shown
+  only then.
+- `fw_update_find(dir)`: the `draftling*.bin` files in the card's root;
+  the first one that passes `check_file()` (image magic, chip id,
+  `esp_app_desc_t` magic and project name, Draftling description and
+  board, fits the slot) is offered; otherwise the reason of the best
+  candidate.
+- `fw_update_install()`: `esp_ota_begin()` (sequential erase), 4 KB
+  chunks from an internal-RAM buffer, `esp_ota_end()` (checksum and
+  SHA-256), `esp_ota_set_boot_partition()`, NVS `fwupdate` / `prev` and
+  `new` (the versions before and after), then the file is renamed to
+  `<name>.done`. The editor runs it on `fwu_task` (6 KB stack from
+  internal RAM: flash writes switch the PSRAM off) behind the busy
+  message pop-up, with the progress every 10 %, and restarts.
+  `fwu_start()` refuses while the card is handed off, a Git sync runs,
+  an untitled document has unsaved changes or the battery is below 20 %
+  and not charging, saves every open document and holds
+  `standby_set_inhibit()`.
+- Rollback: the four OTA boards set `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
+  (a bootloader setting, so it takes effect after a USB flash). A new
+  image boots in `ESP_OTA_IMG_PENDING_VERIFY`; `main.cpp` calls
+  `fw_update_boot_done()` at the end of `app_main()`, which marks it
+  valid and reports `FW_UPDATE_BOOT_UPDATED` (running the `new`
+  version) or `FW_UPDATE_BOOT_ROLLED_BACK` (running another one: the
+  bootloader went back). `editor_ui_firmware_update_notice()` keeps the
+  text, and `check_project_setup()` shows it in the message pop-up the
+  next time the file browser shows.
+
+Public API: `fw_update_supported()`, `fw_update_board_id()`,
+`fw_update_lang_pack()`, `fw_update_find()`, `fw_update_install()`,
+`fw_update_boot_done()`.
 
 ### components/kermit/
 
@@ -3995,6 +4063,7 @@ in C / C++ code:
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
 | DRAFTLING_BATTERY_AXP2101         | Selects the AXP2101 PMIC backend (`battery_init_axp2101(shared_i2c_bus)`); real integrated charger, so charging state is reported directly. Same chip's ALDO3 output also powers the e-paper panel -- see `battery_axp2101_enable_display_rail()`, called from the display backend's `display_set_shared_i2c_bus()` before `display_init()` | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_BATTERY_M5PM1           | Selects the M5PM1 backend (`battery_init_m5pm1(shared_i2c_bus)`, called early in boot since the chip gates the board's rails); voltage-only, "charging" = on USB. Its PWM0 drives the front-light (`battery_m5pm1_set_frontlight()`) | M5Stack PaperMono |
+| DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." shows only with a spare OTA slot | every device build (not Linux / web) |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |
 | DRAFTLING_USB_HOST_NATIVE         | Prompted, every ESP32-S3 board except those with `DRAFTLING_NATIVE_USB_PINS_TAKEN`: the native USB port (GPIO19 / GPIO20) is a USB keyboard host instead of a device -- sets DRAFTLING_HAS_USB_HOST, turns off DRAFTLING_HAS_USB_MSC (and so Kermit), selects ESP-IDF's `USB_HOST_HUBS_SUPPORTED` (the `usb` component, only in the build while usb_host_hid is), sets DRAFTLING_NO_BLUETOOTH to save battery: `ble_keyboard.cpp` compiles to its no-op stubs and main.cpp never calls `ble_keyboard_init()`, even with `CONFIG_BT_ENABLED` still on in the board's sdkconfig (the controller is never started; `CONFIG_BT_ENABLED=n`, as in the microjournal presets, only saves flash) | default y on MicroJournal Rev 5; set by the `microjournal_rev7` preset |
 | DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001 |
@@ -4359,13 +4428,16 @@ tree referenced in steps 1-4.
    `firmware/build/<board>/bootloader/bootloader.bin`,
    `firmware/build/<board>/partition_table/partition-table.bin`, and
    `firmware/build/<board>/draftling.bin`).
-   `xteink_x4_pro`, `xteink_x4_classic` and `seeed_reterminal_sticky`
-   each also need a fourth image, `draftling-<board>-otadata.bin`
+   `xteink_x4_pro`, `xteink_x4_classic`, `seeed_reterminal_sticky`
+   and `microjournal_rev7` each also need a fourth image,
+   `draftling-<board>-otadata.bin`
    (from `firmware/build/<board>/ota_data_initial.bin`): their
    partition tables are dual-OTA (`partitions_xteink_x4_pro.csv` /
    `partitions_xteink_x4_classic.csv` /
-   `partitions_seeed_reterminal_sticky.csv`), so a clean flash must
-   also (re)initialise the `otadata` partition at `0xd000` -- an 8 KB
+   `partitions_seeed_reterminal_sticky.csv` /
+   `partitions_microjournal_rev7.csv`), so a clean flash must
+   also (re)initialise the `otadata` partition (`0xd000`; `0xf000` on
+   the Rev.7) -- an 8 KB
    all-`0xFF` blob that makes the bootloader pick `ota_0`. Otherwise a
    stale `otadata` left by the stock firmware could point the
    bootloader at the empty `ota_1`. `waveshare_epaper_397` uses the
@@ -4380,8 +4452,9 @@ tree referenced in steps 1-4.
    - Add `firmware/vX.Y.Z/` (in `draftling-flasher`) with those images, named
      as above, for each board included in this release (including
      `draftling-xteink_x4_pro-otadata.bin`,
-     `draftling-xteink_x4_classic-otadata.bin` and
-     `draftling-seeed_reterminal_sticky-otadata.bin` for those three
+     `draftling-xteink_x4_classic-otadata.bin`,
+     `draftling-seeed_reterminal_sticky-otadata.bin` and
+     `draftling-microjournal_rev7-otadata.bin` for those four
      boards).
    - In `manifest.json`, each board has its own `releases` array
      (newest first). By default the flasher keeps only the latest
@@ -4393,11 +4466,15 @@ tree referenced in steps 1-4.
      untouched -- they keep pointing at whatever tag they last shipped
      under -- and likewise the Tab5's
      `c6-upgrade-<V>` release (see above). `xteink_x4_pro`,
-     `xteink_x4_classic` and `seeed_reterminal_sticky` each have a
-     fourth `parts` entry:
+     `xteink_x4_classic`, `seeed_reterminal_sticky` and
+     `microjournal_rev7` each have a fourth `parts` entry:
      `{ "path": "firmware/vX.Y.Z/draftling-<board>-otadata.bin",
      "offset": "0xd000" }` (their `draftling-<board>.bin` app part
-     still sits at `0x10000`).
+     still sits at `0x10000`). The Rev.7 differs: otadata at `0xf000`
+     and the app at `0x20000` (`partitions_microjournal_rev7.csv`);
+     take the offsets from `flasher_args.json`. The `draftling-<board>.bin`
+     files also serve as the images for "Update firmware from SD card"
+     (`docs/firmware-update.md`), so keep their names.
    - Delete every file under `firmware/` that neither a `manifest.json`
      entry nor `linux.html` references any more (check every board, not
      just the ones just updated; e.g. keep the `.deb` files `linux.html`

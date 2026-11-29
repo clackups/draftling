@@ -8,6 +8,17 @@ in the git log.
 
 ### Added
 
+- **Firmware update from the SD card**: on the MicroJournal Rev.7, the
+  Seeed reTerminal Sticky and the Xteink X4 Pro / X4 Classic, F1 ->
+  System & Storage -> "Update firmware from SD card..." installs a
+  firmware image copied to the top folder of the card, with no USB
+  cable. Only an image made for the same board is accepted, and if the
+  new firmware does not start, the device goes back to the previous
+  one by itself. The MicroJournal Rev.7 needs one more flash over USB
+  first (its partition table changes to make room for a second
+  firmware slot; settings and documents are kept). See
+  docs/firmware-update.md.
+
 - **Cursor position on opening a document**: a new setting, F1 ->
   Settings -> Editor -> "Cursor on opening", chooses where the cursor
   is when you open a document: where you left it (as before), where it

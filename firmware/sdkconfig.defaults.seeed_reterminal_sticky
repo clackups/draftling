@@ -31,3 +31,9 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_seeed_reterminal_sticky.csv"
 # sets the power latch (main/boards/seeed_reterminal_sticky.h). Skipping
 # the PSRAM test at start-up shortens that press.
 # CONFIG_SPIRAM_MEMTEST is not set
+
+# Firmware update from the SD card (F1 -> System & Storage -> "Update
+# firmware from SD card"): a new image boots on probation and is
+# accepted once the editor is up (fw_update_boot_done()); one that
+# resets before that is replaced by the previous firmware.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

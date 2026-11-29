@@ -1,0 +1,65 @@
+# Updating the firmware from the SD card
+
+On boards whose firmware has two app slots, Draftling can install a
+new firmware image from the SD card, without a USB cable:
+
+- MicroJournal Rev.7
+- Seeed reTerminal Sticky
+- Xteink X4 Pro
+- Xteink X4 Classic (X4 v2)
+
+The menu item is shown only on these boards: F1 -> System & Storage ->
+"Update firmware from SD card...".
+
+## Before the first update
+
+The MicroJournal Rev.7 got its two app slots in the same release as
+this feature. Flash that release (or a later one) over USB once, from
+https://flasher.draftling.art/. Every update after that can come from
+the SD card. The other three boards have always had two app slots: any
+release with this menu item can update itself.
+
+## Steps
+
+1. Download the image of your device, `draftling-<board>.bin`, from
+   the web flasher's `firmware/` folder (for example
+   `draftling-microjournal_rev7.bin`). Only the main image is needed,
+   not the `-bootloader`, `-partition-table` or `-otadata` files.
+2. Copy it to the top folder of the SD card (next to `wifi.cfg` and the
+   project folders). Do not rename the file to something that does not
+   start with `draftling` and end with `.bin`.
+3. Charge the battery or connect the device to power: the update
+   refuses to start below 20 % unless the device is charging.
+4. F1 -> System & Storage -> "Update firmware from SD card...". The
+   header shows the version on the card, its language pack and the
+   version running now. Choose "Install and restart".
+5. Every open document is saved, and the image is written while a
+   progress message is shown (about a minute). Do not remove the card
+   or switch the device off. The device then restarts with the new
+   firmware.
+
+The image file is renamed to `draftling-<board>.bin.done`, so it is
+not installed again; delete it when you like.
+
+## What is checked
+
+- The file must be a Draftling image for this board: an image for
+  another board, even a similar one (the LilyGO T5 4.7" image on a
+  MicroJournal Rev.7, which would leave the keyboard dead), is refused.
+  Images of releases before this feature are refused too, since they do
+  not say which board they are for.
+- Any language pack of the same board is accepted; the new pack starts
+  with its own keyboard-layout settings.
+- The image's checksum is verified before the device switches to it.
+  A damaged file leaves the current firmware in place.
+
+## If the new firmware does not start
+
+The new firmware runs on probation until the editor has started. If
+it crashes or resets before that, the device goes back to the previous
+firmware by itself, and after the next start the file browser says
+that the update was rolled back. If even the previous firmware does
+not start, flash the device over USB as usual.
+
+Downgrades work the same way: copy an older image (one that has this
+feature) and install it.

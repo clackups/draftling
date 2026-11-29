@@ -1,0 +1,22 @@
+# MicroJournal Rev.7 -- partition table
+#
+# The LilyGO T5 4.7" board's 16 MB flash with two OTA app slots
+# instead of the single "factory" slot of partitions.csv, so the
+# firmware can be updated from the SD card (components/fw_update):
+# the Rev.7's USB-C port sits deep inside the enclosure. Draftling
+# runs from ota_0 after a USB flash; an update from the SD card goes
+# into the other slot and "otadata" says which one boots.
+#
+# "nvs" keeps the offset and size it has in partitions.csv, so the
+# settings survive the change to this table; "otadata" and "phy_init"
+# follow it, and ota_0 starts at the next 64 KB boundary. Each app
+# slot (0x7E0000 = ~7.9 MB) holds the largest language pack (~4.8 MB)
+# with room to spare. No "nvs_keys" (only for NVS encryption, which
+# Draftling does not enable).
+#
+# Name,   Type, SubType,  Offset,    Size,      Flags
+nvs,      data, nvs,      0x9000,    0x6000,
+otadata,  data, ota,      0xf000,    0x2000,
+phy_init, data, phy,      0x11000,   0x1000,
+ota_0,    app,  ota_0,    0x20000,   0x7E0000,
+ota_1,    app,  ota_1,    0x800000,  0x7E0000,
