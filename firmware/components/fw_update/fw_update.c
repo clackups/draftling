@@ -499,10 +499,26 @@ static bool root_member(js_t *j, const char *key, void *ctx)
     return js_skip(j, 0);
 }
 
-static esp_http_client_handle_t net_open(const char *url, const char *range)
+/* The response's Content-Range, caught as its header arrives:
+ * esp_http_client_get_header() reads the request's headers, not the
+ * response's. */
+typedef struct { char content_range[64]; } net_resp_t;
+
+static esp_err_t net_event(esp_http_client_event_t *e)
+{
+    net_resp_t *r = (net_resp_t *)e->user_data;
+    if (r && e->event_id == HTTP_EVENT_ON_HEADER && e->header_key && e->header_value &&
+        strcasecmp(e->header_key, "Content-Range") == 0)
+        snprintf(r->content_range, sizeof(r->content_range), "%s", e->header_value);
+    return ESP_OK;
+}
+
+static esp_http_client_handle_t net_open(const char *url, const char *range, net_resp_t *resp)
 {
     esp_http_client_config_t cfg = {0};
     cfg.url = url;
+    cfg.event_handler = net_event;
+    cfg.user_data = resp;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.timeout_ms = NET_TIMEOUT_MS;
     cfg.buffer_size = 4096;
@@ -542,7 +558,7 @@ static bool net_read(void *src, char *buf, size_t n)
 static esp_err_t manifest_find(const char *manifest_url, char *url, size_t url_size,
                                char *tag, size_t tag_size, const char **why)
 {
-    esp_http_client_handle_t c = net_open(manifest_url, NULL);
+    esp_http_client_handle_t c = net_open(manifest_url, NULL, NULL);
     if (!c) { *why = "cannot connect to the update server"; return ESP_FAIL; }
     int64_t len = esp_http_client_fetch_headers(c);
     int status = esp_http_client_get_status_code(c);
@@ -609,29 +625,34 @@ esp_err_t fw_update_net_find(fw_update_image_t *img, const char **why)
     /* The image's start: header, app and Draftling descriptions. */
     char range[32];
     snprintf(range, sizeof(range), "bytes=0-%u", (unsigned)(sizeof(image_head_t) - 1));
-    esp_http_client_handle_t c = net_open(url, range);
+    net_resp_t resp = { "" };
+    esp_http_client_handle_t c = net_open(url, range, &resp);
     if (!c) { *why = "cannot connect to the update server"; return ESP_FAIL; }
     int64_t len = esp_http_client_fetch_headers(c);
     int status = esp_http_client_get_status_code(c);
     size_t size = 0;
     if (status == 206) {
         /* Content-Range: bytes 0-343/2257312 */
-        char *cr = NULL;
-        if (esp_http_client_get_header(c, "Content-Range", &cr) == ESP_OK && cr) {
-            const char *t = strrchr(cr, '/');
-            if (t) size = (size_t)strtoul(t + 1, NULL, 10);
+        const char *t = strrchr(resp.content_range, '/');
+        if (t) size = (size_t)strtoul(t + 1, NULL, 10);
+        if (size == 0) {
+            net_close(c);
+            ESP_LOGW(TAG, "206 without a usable Content-Range (\"%s\")", resp.content_range);
+            *why = "the update server did not say how large the image is";
+            return ESP_FAIL;
         }
     } else if (status == 200 && len > 0) {
         size = (size_t)len;   /* no ranges: read the start, then stop */
     } else {
         net_close(c);
+        ESP_LOGW(TAG, "%s: HTTP %d", url, status);
         *why = "the image is missing on the update server";
         return ESP_ERR_NOT_FOUND;
     }
     image_head_t head;
     bool got = net_read(c, (char *)&head, sizeof(head));
     net_close(c);
-    if (!got || size == 0) {
+    if (!got) {
         *why = "the download broke off";
         return ESP_FAIL;
     }
@@ -646,7 +667,7 @@ esp_err_t fw_update_net_install(const fw_update_image_t *img,
                                 const char **why)
 {
     *why = NULL;
-    esp_http_client_handle_t c = net_open(img->path, NULL);
+    esp_http_client_handle_t c = net_open(img->path, NULL, NULL);
     if (!c) { *why = "cannot connect to the update server"; return ESP_FAIL; }
     int64_t len = esp_http_client_fetch_headers(c);
     if (esp_http_client_get_status_code(c) != 200 || len != (int64_t)img->size) {
