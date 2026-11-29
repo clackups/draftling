@@ -804,13 +804,14 @@ Per-board display backends behind a single C API:
   so no detection) uses upstream's `RLCD_TYPE` 1 sequence and RAM:
   150 bytes x 200 rows, window 0x05..0x36 x 0x00..0xC7, row r =
   landscape columns 2r / 2r + 1, two 4-bit groups per byte for two
-  landscape rows counted from the bottom. Upstream fills a group for
-  one pixel, so a column pair shares it; the driver keeps a
-  full-resolution 1-bpp frame (`s_disp_buf`, row-major) and
-  `display_flush()` folds each column pair into `s_panel_buf`, dark
-  when either has ink. A type-2 frame on a type-1 panel lands in the
-  middle half of its column window, squeezed to half height (seen on
-  hardware).
+  landscape rows counted from the bottom: 2 bits per pixel, a group
+  being the column pair (`T1_X0_HIGH`: the left column in the upper
+  bit pair). Upstream fills a group for one pixel, so a column pair
+  shares a dot, which smeared small text on hardware; the driver keeps
+  a 1-bpp frame (`s_disp_buf`, row-major) and `display_flush()` packs
+  each pixel into its own bit pair of `s_panel_buf`. A type-2 frame on
+  a type-1 panel lands in the middle half of its column window,
+  squeezed to half height (seen on hardware).
 - **display_epdiy.cpp** -- E-paper backend for the M5Stack PaperS3
   ED047TC1 panel and the LilyGO T5 E-Paper S3 Pro / Pro Lite
   ED047TC2 panel, both driven by the `vroland/epdiy` managed

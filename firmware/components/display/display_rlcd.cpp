@@ -55,14 +55,19 @@ static uint8_t *s_invert_buf = NULL;
  * x 200 rows (window 0x05..0x36 x 0x00..0xC7, 30000 bytes): row r is
  * landscape columns 2r and 2r + 1, and each byte holds two 4-bit
  * groups for two neighbouring landscape rows (high nibble = even
- * panel row, counted from the bottom). Upstream fills a group whole
- * for one pixel, so a column pair shares it; here s_disp_buf keeps
- * the full-resolution frame (1 bit per pixel, row-major) and
- * display_flush() folds each column pair into s_panel_buf, dark when
- * either column has ink, so thin strokes are not lost. */
+ * panel row, counted from the bottom). That is 2 bits per pixel: a
+ * group is the column pair, one bit pair per column. Upstream fills a
+ * group whole for one pixel, so a column pair shares one dot (half
+ * the horizontal resolution, which smeared small text on hardware);
+ * here every pixel gets its own bit pair, both bits set alike.
+ * s_disp_buf keeps the frame at 1 bit per pixel, row-major, and
+ * display_flush() packs it into s_panel_buf. T1_X0_HIGH: the left
+ * column of a pair is the group's upper bit pair (as the left column
+ * is the upper bit in the type 2 layout). */
 #define T1_ROW_BYTES 150
 #define T1_ROWS      200
 #define T1_LEN       (T1_ROW_BYTES * T1_ROWS)
+#define T1_X0_HIGH   1
 static uint8_t *s_panel_buf = NULL;
 #endif
 
@@ -366,11 +371,20 @@ extern "C" void display_flush(void)
         uint8_t *row = s_panel_buf + r * T1_ROW_BYTES;
         for (int c = 0; c < T1_ROW_BYTES; c++) {
             int y0 = s_height - 1 - 2 * c, y1 = y0 - 1;
-            uint8_t b = 0;
+            /* White = both bits of the pixel's pair set (inversion
+             * on, see display_set_pixel). */
+            const uint8_t hi = T1_X0_HIGH ? 0x2 : 0x1;   /* x0's pair */
+            const uint8_t lo = T1_X0_HIGH ? 0x1 : 0x2;   /* x1's pair */
+            uint8_t g0 = 0, g1 = 0;   /* the two groups, 2 bits per column */
             if (x1 < s_width && y1 >= 0) {
-                if (!(t1_ink(x0, y0) || t1_ink(x1, y0))) b |= 0xF0;
-                if (!(t1_ink(x0, y1) || t1_ink(x1, y1))) b |= 0x0F;
+                if (!t1_ink(x0, y0)) g0 |= hi;
+                if (!t1_ink(x1, y0)) g0 |= lo;
+                if (!t1_ink(x0, y1)) g1 |= hi;
+                if (!t1_ink(x1, y1)) g1 |= lo;
             }
+            /* Spread each column bit over its bit pair. */
+            static const uint8_t pairs[4] = { 0x0, 0x3, 0xC, 0xF };
+            uint8_t b = (uint8_t)((pairs[g0] << 4) | pairs[g1]);
             row[c] = s_invert ? (uint8_t)~b : b;
         }
     }
