@@ -220,10 +220,41 @@ QMK, plugged into the T5's USB-C port).
   at the back; there is no wake button.
 - No Bluetooth (saves battery). No SD card via USB or Sync via browser:
   the USB port belongs to the keyboard.
-- **Flashing:** unplug the keyboard cable from the T5, connect the T5 to
-  the computer, and put it in download mode if needed (hold BOOT while
-  pressing reset). This is needed only for the first installation;
-  later updates can come from the SD card or over WiFi (below).
+- **Flashing:** the T5's USB-C port is inside the display enclosure;
+  see [Reaching the T5's USB port](#reaching-the-t5s-usb-port) below.
+  This is needed only for the first installation; later updates can
+  come from the SD card or over WiFi (see
+  [Updating the Rev.7 firmware](#updating-the-rev7-firmware)).
+
+### Reaching the T5's USB port
+
+These steps follow
+[a Reddit post by u/Far-Sentence-8889](https://www.reddit.com/r/writerDeck/comments/1y71fdo/long_post_to_install_draftling_on_micro_journal/),
+who opened a Rev.7 to install Draftling. They are not from the Rev.7's
+designer: work carefully, at your own risk.
+
+The USB-C port you see when you remove the lid under the display is
+**not** the T5's: it belongs to the keyboard controller, at the other
+end of the internal USB cable. The T5 sits in the display enclosure:
+
+1. Remove six screws: the two Allen screws above the "microjournal"
+   label, two screws on the keyboard (one between Enter and PgUp, one
+   between the arrow keys and End), and two screws underneath the
+   device.
+2. Lift off the display enclosure and remove its four Allen screws.
+3. The enclosure does not open yet: the hinge is held by rubber
+   O-rings. Slip them out gently.
+4. Open the enclosure. The USB-C cable plugged into the T5 is the
+   keyboard's connection; unplug it, and connect the T5's USB-C port to
+   the computer instead.
+5. Note the three small buttons on the T5 board; two of them are reset
+   (labelled RST) and boot. If the web flasher cannot connect, put the
+   board in download mode: hold boot, press and release RST, then let
+   go of boot.
+
+After flashing, plug the keyboard cable back into the T5 and
+reassemble in the reverse order: O-rings, the enclosure's four
+screws, then the six outer screws.
 
 ### Updating the Rev.7 firmware
 
