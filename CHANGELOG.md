@@ -12,17 +12,468 @@ in the git log.
   Espressif's ESP32-S31-Korvo-1 board with the
   ESP32-S3-LCD-EV-Board-SUB3 4.3" touch display, with a USB keyboard
   in its USB-A port or a Bluetooth keyboard. It is the first ESP32-S31
-  board Draftling supports. Not yet tested on the device.
-- **Tamil language pack**: a new firmware image with US-English and
-  Tamil. It has the official Tamil keyboard layouts -- Tamil 99 (the
-  Government of Tamil Nadu standard, with its automatic pulli), the
-  Tamil Typewriter layout and InScript -- and the Taravinyas input
-  engine, which picks letters by place and manner of articulation.
-  Tamil text is drawn with Noto Sans Tamil, each consonant joined
-  with its vowel sign, the letters of a word joined up and the k-ssa
-  and sri ligatures in place. Lines are spaced about 30 % further
-  apart in this firmware so the Tamil letters can be drawn large
-  enough to read. See docs/language-packs.md.
+  board Draftling supports.
+
+- **Firmware update from the SD card or over WiFi**: on the
+  MicroJournal Rev.7, F1 -> System & Storage -> "Update firmware from
+  SD card..." installs a firmware image copied to the top folder of the
+  card, and "Update firmware over WiFi..." downloads the newest release
+  for the device from the web flasher, with no USB cable. Only an image made for the same board is accepted, and if the
+  new firmware does not start, the device goes back to the previous
+  one by itself. The MicroJournal Rev.7 needs one more flash over USB
+  first (its partition table changes to make room for a second
+  firmware slot; settings and documents are kept). See
+  docs/firmware-update.md.
+
+- **Cursor position on opening a document**: a new setting, F1 ->
+  Settings -> Editor -> "Cursor on opening", chooses where the cursor
+  is when you open a document: where you left it (as before), where it
+  was when you last saved the file, or at the end of the document.
+  Reloading the open document after a Git sync now keeps the cursor
+  where it is.
+
+- **Ctrl+Backspace and Ctrl+Delete delete a word**: in the editor,
+  Ctrl+Backspace deletes the word to the left of the cursor, together
+  with the spaces between it and the cursor, and Ctrl+Delete the word
+  to the right with the spaces before it (at the start or end of a line
+  they join the line with its neighbour). With a selection they delete
+  the selection. Undo brings the word back.
+
+- **Undo and redo**: Ctrl+Z takes back the last change in the editor,
+  up to the last 10, and Ctrl+Y (or Ctrl+Shift+Z) puts it back. A
+  change is a run of typing (up to a line break, a cursor move or a
+  two-second pause), a run of Backspace or Delete, a paste, a cut or
+  a replacement. Undo puts the cursor and the selection back where
+  they were, and undoing back to the saved text clears the "modified"
+  mark. Opening another file, a restart or sleep clears the history,
+  and so does a change too large to keep (hundreds of kilobytes).
+
+- **French AZERTY as on Linux**: the default firmware now includes
+  FR-LX, the French layout of Ubuntu and other Linux systems ("French
+  (alt.)"), next to the classic (Windows) AZERTY. Turn it on in F1 ->
+  Settings -> Keyboard -> Active layouts. It types what Linux types:
+  AltGr + O is oe, AltGr + 9 is `^`, AltGr gives ae, the circumflex and
+  diaeresis letters, `<< >>`, the curly quotes, dashes, no-break spaces
+  and dead keys, and Caps Lock types the capital accented letters. See
+  docs/typing/default.md.
+
+- **Rounded screen corners on every device**: F1 -> Settings ->
+  Display -> "Rounded screen corners", until now only in the web
+  client, is on every board and in the Linux program. For a screen
+  whose corners are rounded or hidden behind a rounded bezel, pick the
+  corner radius in pixels (4 to 64, off by default): the title and
+  status bars grow over the corners and their text moves in from
+  them, so no letter is cut off, while the text area keeps the full
+  width. On color screens it takes effect at once; on e-paper and the
+  reflective LCD after a restart.
+
+- **EPUB books in the web client's Files panel**: the Files panel (F9)
+  now lists the EPUB books of each project, downloads them on their
+  own or in the ZIP files, and uploads .epub files into a project. A
+  book that is open in Draftling has to be closed before it can be
+  replaced.
+
+- **Swap the panes**: in split screen, Ctrl+4 swaps the documents of
+  the two panes. Each keeps its place in the text, the pane sizes stay
+  as they are, and the keyboard focus moves with the document.
+
+- **EPUB reader**: books in the EPUB format can be read from any folder
+  of the card. Books in the root folder are listed after the projects
+  and books in a project next to its documents; B in the file browser
+  or F1 -> "Open a book..." browses every folder. Chapters are shown
+  with headings, bold, italic, lists and quotes in the firmware's
+  fonts, without their Markdown marks and without a cursor; PgDn /
+  Space turn the pages and continue into the next chapter, N / P
+  change chapter, C lists the contents. The top bar shows the book's
+  title, the chapter and the progress through it, the bottom bar the
+  chapter's name. The reading position is kept, and a book being read
+  when the device went to sleep opens again on waking. Pictures (JPEG
+  and PNG) are shown in the text, scaled to fit the screen, and in
+  black and white with dithering on monochrome screens. See README.md.
+- **Keep some files outside projects**: in the "Files outside
+  projects" dialog, I (or "Choose files..." on a touchscreen) lists the
+  documents in the root folder; Enter marks one to stay there, and the
+  dialog stops asking about it. The choice is saved on the card and can
+  be changed in F1 -> System & Storage -> "Files outside projects...".
+  `My Clippings.txt`, which e-book reader firmware (Crosspoint,
+  Crossink) keeps in the root of a shared card, is always left where it
+  is. Based on a contribution by languidlost (PR #115).
+
+- **Documents in the internal flash, for boards without a MicroSD
+  slot**: Draftling can now keep the documents, projects and Git
+  history in a part of the device's own flash memory instead of on a
+  MicroSD card (1 MB on 4 MB-flash boards, 3 MB on 8 MB, 8 MB on
+  16 MB). It is set up when the firmware is built; the storage is
+  prepared on first start, and F1 -> System & Storage -> "Format
+  internal storage..." erases it. A document may take up to an eighth
+  of that space (about 120 KB, 380 KB or 1 MB), since saving and Git
+  sync need room for copies and the history next to it; the limit is
+  shown as "Max file size" on the hardware information page. The first
+  board using it is the
+  Seeed Studio TRMNL 7.5" (OG) DIY Kit (`seeed_trmnl_75_og_diy`).
+- **French AZERTY AFNOR layout**: the default firmware now includes
+  the French standard AZERTY of 2019 (FR-AF, https://norme-azerty.fr/)
+  next to the classic AZERTY. Turn it on in F1 -> Settings ->
+  Keyboard -> Active layouts. It has every character of the standard:
+  the capital accented letters with Caps Lock, French quotes and
+  no-break spaces, the dead keys, and AltGr + H for the "European"
+  letters (schwa, thorn, eth, eng, ...). See docs/typing/default.md.
+- **Dvorak and BEPO keyboard layouts**: the default firmware now
+  includes the US Dvorak layout (DV) and the French BEPO layout
+  (BEPO). Turn them on in F1 -> Settings -> Keyboard -> Active
+  layouts. BEPO has all of its AltGr characters and dead keys,
+  including dead Greek, macron, stroke, currency, horn, hook and dot
+  below, and the default firmware's fonts now also show those
+  characters (Greek, the mathematical signs, primes, daggers, the
+  opening curly quotes, schwa, Vietnamese letters, ...). See
+  docs/typing/default.md for what BEPO's AltGr keys type.
+- **LilyGO T5 4.7" E-Paper (ESP32-S3) and MicroJournal Rev.7**: new
+  presets `lilygo_t5_47_s3` for the LilyGO T5 4.7" e-paper board
+  (ESP32-S3 version, documents on its MicroSD card) and
+  `microjournal_rev7` for the Micro Journal Rev.7 writerdeck built
+  around it, whose built-in keyboard plugs into the board's USB-C
+  port.
+- **USB keyboard on any ESP32-S3 board**: a new build option, "Use the
+  native USB port as a USB host for a keyboard", lets an ESP32-S3
+  board take a USB keyboard on its native USB port instead of offering
+  "SD card via USB" there. Keyboards behind a USB hub work too, also
+  on the MicroJournal Rev 5. The keyboard needs 5 V from outside, for
+  example from a USB OTG splitter with a power input. Such a firmware
+  leaves Bluetooth out to save battery. See HARDWARE.md, "USB keyboard
+  host".
+- **Linux: copy and paste with other programs**: in Draftling for
+  Linux, Ctrl+C and Ctrl+X in the editor now also put the selected
+  text on the desktop clipboard, and Ctrl+V pastes text copied in any
+  other program, on Wayland and X11 desktops alike, including in the
+  Flatpak. Windows line ends in pasted text become plain line ends.
+- **Draftling in a web browser**: a new web client runs the full
+  editor as a web application that fills the browser window, with
+  every language, layout and input method built in. Documents and
+  settings stay in the browser's own storage, which Draftling asks the
+  browser to keep for good (it does not start until the browser
+  agrees, so the documents cannot be cleared to make room). Git sync
+  and Draftbox work over the browser's connection, with Draftbox
+  repositories or any Git server that allows web clients. Ctrl+C,
+  Ctrl+X and Ctrl+V use the system clipboard; on a Mac, Command works
+  as Ctrl. F11 switches to full screen, where Chrome and Edge also
+  pass Esc and their own shortcuts to Draftling. F9 opens a Files
+  panel to download a document, a project or everything as a ZIP
+  file, and to upload .md, .fountain and .txt files into a project.
+  Draftling saves the open documents when the tab is hidden, and asks
+  before the page is closed with unsaved changes. The help page (F10)
+  lists these browser keys in a "Web browser" section. On phones and
+  tablets, a tap on the screen brings up the on-screen keyboard (and
+  lets a Bluetooth keyboard type on Android), and a key bar below the
+  screen adds Esc, Tab, Ctrl, the arrows and the menu; it hides while a
+  physical keyboard is in use. The on-screen keyboard stays up while no
+  physical keyboard is in use, and comes back when dismissed. Its word
+  suggestions and autocorrection are off. The bar's buttons all fit the
+  screen, in two rows on a narrow phone. Back (and Escape on a
+  physical keyboard, which Android turns into Back) works as Esc in
+  Draftling instead of closing the app; F1 -> "Quit Draftling" saves
+  and closes it.
+  For phones with rounded screen corners, F1 -> Settings -> Display ->
+  "Rounded screen corners" sets the corner radius (16 to 64, in the
+  browser's pixels; off by default): in full screen the title and
+  status bars then grow over the corners and their text moves in from
+  them, so no letter is cut off, while the text area keeps the full
+  width of the screen. The key bar's end buttons move in as well.
+  F1 -> Settings -> Display -> "Orientation" (as the screen, landscape
+  or portrait) and "Rotate 180" turn the whole page at once, so a
+  phone whose screen stays in portrait can be used in landscape, on a
+  stand with a keyboard, say. On a Mac, iPhone or iPad the hints and
+  the help page name the keys as Cmd+ and Opt+ (Command and Option);
+  the few shortcuts macOS or the browser keep for Command, such as
+  Ctrl+Q and Ctrl+W, still say Ctrl, since Control works there.
+  F1 -> Settings -> Display -> "Brightness" (also Ctrl+B) dims the
+  whole page, for writing in the dark; a web page cannot change the
+  screen's own brightness.
+
+### Changed
+
+- **Home / End on the line you see; Ctrl+Home / Ctrl+End on the
+  paragraph**: in a paragraph that wraps over several lines, Home and
+  End now go to the start or end of the line on screen, and Ctrl+Home
+  and Ctrl+End to the start or end of the whole paragraph (before, Home
+  and End did that, and Ctrl+Home / Ctrl+End jumped to the start or end
+  of the document). With Shift they select, as before. To reach the
+  top or bottom of the document, use PgUp / PgDn (or Ctrl+Up /
+  Ctrl+Down) repeatedly.
+
+- **Active layouts sorted by language**: F1 -> Settings -> Keyboard ->
+  Active layouts lists US-English first and then every other layout
+  in alphabetical order of its name, so the layouts of one language
+  are next to each other (French AZERTY, AZERTY AFNOR, BEPO, Canada,
+  Switzerland). The Swiss and Canadian layouts are now named "French
+  (Switzerland)", "German (Switzerland)" and "French (Canada)" there.
+  The layout codes in the title bar are unchanged.
+### Fixed
+
+- **Seeed Studio TRMNL 7.5" (OG) DIY Kit: blank screen**: the firmware
+  for this kit was the reTerminal E1001 firmware, but the kit's driver
+  board connects the screen to different pins, so nothing was ever
+  shown. It now has firmware of its own. The buttons D1 and D2 scroll
+  a screen up and down, D4 wakes the device, and the battery level is
+  shown.
+
+- **Word movement as on a desktop**: Ctrl+Left / Ctrl+Right (and
+  Ctrl+Shift for selecting, Ctrl+Backspace, Ctrl+Delete) now stop
+  where desktop text fields do: Ctrl+Right goes to the end of the next
+  word instead of the start of the one after it, and punctuation is a
+  stop of its own, so in "Hello! World!" Ctrl+Right goes from the start
+  to "Hello", then past the "!", and Ctrl+Left from the end stops
+  before the last "!". Letters, digits and "_" make up words.
+- **Chinese and Japanese candidates no longer vanish**: on smaller
+  screens the candidate list in the status bar could disappear while
+  typing pinyin or kana -- for example after the eighth letter of
+  "changshi" -- so the word could not be chosen. The list now always
+  fits the status bar: it is split into more pages where needed, and a
+  long run of letters is shown by its end.
+- **Garbled screen at some window sizes**: in the web client and the
+  Linux program, a window of certain widths (often in portrait: a
+  phone held upright, or Orientation set to portrait) showed a sheared,
+  repeated picture: the status bar several times side by side and the
+  text squeezed into one part of the screen. The screen is now drawn
+  correctly at every size. The same could happen on a device with
+  some combinations of screen margins and 2x scale.
+- **Keyboard layout kept across restarts**: after sleep or a restart
+  Draftling always started with the US layout, even when another one
+  was in use. It now comes back with the layout that was selected
+  last (Ctrl+L, Win+Space or F1 -> Keyboard).
+- **File and project names in Latin letters**: while a non-Latin
+  layout was selected (Ukrainian, Hebrew, Korean, the Indic layouts,
+  ...), typing a name on Ctrl+S, rename or a new project gave a name
+  in that script, which other computers and Git hosts handle badly.
+  The name prompt now switches to a Latin layout while it is open:
+  one of the active layouts if there is one, otherwise US. The
+  previous layout comes back when the prompt closes. A file name also
+  takes only plain ASCII characters: accented letters and the
+  characters other systems refuse or treat specially in file names
+  (`\ : * ? " < > | & ' $`) are ignored when typed.
+- **Spaces at the end of a full row**: pressing Space at the end of a
+  row that was already full seemed to do nothing -- the cursor went
+  off the right edge, and the spaces disappeared once the next letter
+  was typed. Spaces past the edge now start the next row, so every
+  press moves the cursor and the text appears where it is.
+- **USB keyboard going silent**: a USB keyboard (M5Stack Tab5,
+  MicroJournal, any board with the new USB host option) stopped
+  typing, fully or for most keys, after a single failed transfer --
+  more likely behind a USB hub -- until it was unplugged. The input is
+  now restarted at once. Keyboards that report their keys on two
+  interfaces no longer lose keys either.
+
+## [1.0.33] - 2026-11-24
+
+### Added
+
+- **Draftling for Linux as a Flatpak**: Flatpak bundles for 64-bit
+  Intel / AMD (x86_64) and 64-bit Arm (aarch64) computers, which
+  install on any distribution with Flatpak and run in a Wayland or
+  X11 window. Your documents and settings are kept in the app's own
+  folder, `~/.var/app/art.draftling.Draftling/`. The Flatpak uses the
+  computer's network connection as it is: it has no WiFi menu or
+  Ctrl+W, and Git sync simply tries to connect. It also has no
+  backlight setting and no battery indicator, which the sandbox
+  cannot reach. The Debian package keeps all of these.
+- **Word count during a writing sprint**: the Ctrl+T dialog, now
+  titled "Start a writing sprint", has a "Show word count" checkbox
+  (Enter or Space ticks it). When ticked, the top bar shows how many
+  words you have written since the sprint started, next to the
+  keyboard layout, for timers as well as word goals; the status bars
+  then stay on screen while you type. The setting is remembered.
+- **Brazilian Portuguese (ABNT2) keyboard layout**: the default
+  firmware now includes the Brazilian ABNT2 layout (BR), with
+  c-cedilla on its own key, the acute / grave / tilde / circumflex /
+  diaeresis accents, and the extra `/ ?` key left of the right Shift.
+  Turn it on in F1 -> Settings -> Keyboard -> Active layouts.
+- **Telugu in the Indic language pack**: the Indic firmware now also
+  writes Telugu, shaped on the device like on a desktop: vowel signs
+  joined to their consonant and conjuncts with the following
+  consonants drawn below the first. Five keyboard layouts: Telugu
+  InScript (the Government of India standard), Sarala (the frequent
+  letters on the home row), RTS (phonetic: type `telugu` or
+  `namaskaaram` in Latin letters and see it in Telugu as you type),
+  Pothana and Apple (one key per letter; a vowel key after a
+  consonant types its sign). Turn them on in F1 -> Settings ->
+  Keyboard -> Active layouts. The letters come from Noto Sans Telugu.
+  See docs/typing/indic.md.
+
+### Changed
+
+- **Linux: an application icon**: the Linux program now has its own
+  icon in the desktop's menu and task bar instead of a generic text
+  editor one.
+- **Status bars stay for input methods that use them**: when one of
+  your active keyboard layouts shows its typing in the status bar --
+  Japanese, Chinese, Tamil Taravinyas or Telugu RTS -- the status bars
+  no longer hide while you type, so the candidates and the letters
+  being composed stay visible. F1 -> Settings -> Editor shows "Hide
+  status bars while typing: on (not with ...)" then; remove that
+  layout from Active layouts to let the bars hide again.
+
+### Fixed
+
+- **Over-long names and settings no longer act on the wrong file**: a
+  file path too long for the editor used to be cut short, so "Save
+  as" could write the document under a different, shortened name; it
+  is now refused. Copying a file to another project reports a failed
+  write instead of leaving an incomplete copy. In `git.cfg`, a
+  repository URL, branch or path too long to fit used to be cut short
+  and synced against a different place on the server; Git sync now
+  stops with "Repository URL or path in git.cfg too long" (or
+  "Invalid branch name in git.cfg").
+- **Active layouts list stays put when you tick a layout**: in F1 ->
+  Settings -> Keyboard -> Active layouts, ticking or unticking a
+  layout near the bottom of a long list (as in the Indic pack) no
+  longer scrolls the list; only the checkbox changes.
+
+## [1.0.32] - 2026-11-22
+
+### Added
+
+- **Word count goal**: the Ctrl+T dialog now offers a word goal next
+  to the 15, 25 and 50 minute timers. Pick "Word goal" and type the
+  number of words you want to write (1000 the first time); your last
+  choice, and the figure, are offered again next time. The line on the
+  right edge of the screen grows as you write and reaches the bottom
+  when the goal is reached, then blinks and goes away. The words you
+  add to any open document count; deleted words count against the goal.
+  The count catches up a couple of seconds after you stop typing. As
+  with the timer, the device does not go to sleep on its own until the
+  goal is reached or you stop it (Ctrl+T, "Stop the word goal");
+  Ctrl+P still puts it to sleep.
+
+## [1.0.31] - 2026-11-21
+
+### Added
+
+- **Draftling for Linux**: the editor as a native program for Linux
+  computers, built from the same code as the firmware. It runs in a
+  Wayland or X11 window (which can be resized), with the computer's
+  own keyboard (the
+  layout is chosen in Draftling) and mouse, keeps the documents in
+  `~/.local/share/draftling` (or a folder given with `--data-dir`),
+  synchronises projects with Git over the computer's network, and
+  connects to WiFi through NetworkManager. Ctrl+P and the inactivity
+  timeout save and turn the window black until the next key or click;
+  F1 -> "Quit Draftling" ends the program. Ctrl+B and F1 -> Settings
+  -> Display -> Backlight set the screen's backlight where the computer
+  lets a program do so (laptops, many single-board computer displays),
+  and otherwise dim the window. The program has every
+  language (all keyboard layouts, input methods and fonts of the
+  language packs); single-pack programs can be built too. It is built
+  with `make` in `linux/` (also as a Debian package); see
+  `linux/README.md`.
+
+### Changed
+
+- **No Bluetooth menu without Bluetooth**: on the MicroJournal Rev 5,
+  which takes a USB keyboard and has Bluetooth switched off, F1 ->
+  Connectivity no longer offers a Bluetooth sub-menu that could not do
+  anything.
+
+## [1.0.30] - 2026-11-19
+
+### Added
+
+- **Writing timer**: Ctrl+T, in the editor or the file browser, starts
+  a 15, 25 or 50 minute timer (the last choice is offered first next
+  time; 25 minutes the first time). A thin line on the right edge of
+  the screen grows from the top and reaches the bottom when the time is
+  up, then blinks for 5 seconds and goes away. The text moves aside to
+  make room for the line, so nothing is covered. The device does not go
+  to sleep on its own while a timer runs. Ctrl+T while a timer runs
+  shows the minutes left and lets you restart or stop it.
+
+## [1.0.29] - 2026-11-17
+
+### Added
+
+- **Crimean Tatar keyboard layout**: the default firmware now includes
+  Ave Team's Crimean Tatar Roman layout (CRH, see
+  https://keyboard.aveteam.org/en/crh-more) and its variant B (CRH-B,
+  with the i and dotless i keys swapped): every Crimean Tatar letter on
+  its own key, the Ukrainian punctuation, and dead keys for the
+  Romanian Crimean Tatar letters. Turn it on in F1 -> Settings ->
+  Keyboard -> Active layouts.
+- **En / em dashes and the curly apostrophe are displayed**: in the
+  default firmware, text containing an en dash, an em dash or a right
+  single quote (as typed by many desktop editors) now shows these
+  characters; they used to be left blank.
+
+### Changed
+
+- **Layout switch shows the status bars briefly**: while the status
+  bars are hidden for typing, switching the keyboard layout (Ctrl+L or
+  Win+Space) shows them for half a second, so you can see the new
+  layout in the title bar.
+
+### Fixed
+
+- **Crash when WiFi connects**: with the Indic language pack (seen on
+  the Seeed reTerminal Sticky), the device could restart the moment
+  WiFi connected, before showing "WiFi: connected". WiFi status
+  updates are now handled by the user-interface task, which has room
+  for them.
+
+## [1.0.28] - 2026-11-16
+
+### Added
+
+- **Status bars hide while you type**: the title bar and the status
+  bar of the editor now disappear at the first key press and come
+  back when you stop typing for 30 seconds, or right away when there
+  is a message to show (Saved, Git progress, input-method
+  candidates). While they are hidden the text area grows into their
+  space without moving the text: where the title bar was, the text
+  above shows. When they return the text stays put too, and the view
+  scrolls if the cursor would end up under them. Turn it off with
+  F1 -> Settings -> Editor -> "Hide status bars while typing", and
+  pick 15, 30, 60 or 120 seconds with "Show status bars after idle".
+
+- **Bengali in the Indic language pack**: the Indic firmware now also
+  writes Bengali (Bangla) and Assamese, shaped on the device like on a
+  desktop: conjuncts, the reph, ra- and ya-phala and the vowel signs
+  drawn before or around their consonant. Three keyboard layouts: the
+  Bengali InScript layout (the Government of India standard), Probhat
+  (letters on the keys of their Latin sound) and the National (Jatiya)
+  layout of Bangladesh, whose vowel keys type the independent vowel
+  where no consonant comes before. Turn them on in F1 -> Settings ->
+  Keyboard -> Active layouts. The letters come from Noto Sans Bengali.
+  See docs/typing/indic.md.
+
+### Fixed
+
+- **OnePage Reader: keyboard no longer drops on Indic text**: on the
+  Indic firmware, opening or scrolling through Devanagari or Bengali
+  text could disconnect the Bluetooth keyboard, because the text
+  shaper used up the memory the radio needs. It now keeps its data in
+  the larger external memory (all boards).
+
+### Changed
+
+- **Indic language pack no longer for 4 MB-flash boards**: with
+  Bengali added, the Indic firmware no longer fits the Elecrow
+  CrowPanel ESP32 HMI 5.0" and the Guition JC4827W543C, and the build
+  refuses it there. Their other language packs are unchanged.
+
+## [1.0.27] - 2026-11-14
+
+### Added
+
+- **Indic language pack**: a new firmware image with US-English,
+  Devanagari and Tamil. Devanagari (Hindi, Marathi, Nepali, Sanskrit)
+  has the Hindi and Marathi InScript layouts (the Government of India
+  standard) and the Nepali Traditional and Romanized layouts, and is
+  shaped on the device like on a desktop: conjuncts, half forms, the
+  reph and the i sign before its consonant cluster. Tamil has the
+  official layouts -- Tamil 99 (the Government of Tamil Nadu standard,
+  with its automatic pulli), the Tamil Typewriter layout and InScript
+  -- and the Taravinyas input engine, which picks letters by place and
+  manner of articulation. The letters come from Noto Sans Devanagari
+  and Noto Sans Tamil; lines are spaced about 30 % further apart in
+  this firmware so the Indic letters can be drawn large enough to
+  read. See docs/language-packs.md.
 
 ### Changed
 

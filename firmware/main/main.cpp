@@ -46,6 +46,9 @@
 #include "ble_keyboard.h"
 #include "editor.h"
 #include "editor_ui.h"
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+#include "fw_update.h"
+#endif
 #include "wifi_manager.h"
 #include "git_sync.h"
 #include "standby.h"
@@ -234,6 +237,8 @@ static void pre_sleep_autosave(void)
      * active one. Each callback saves the body if modified and always
      * writes the cursor/scroll sidecar so reopening resumes in place. */
     editor_doc_foreach(pre_sleep_save_doc_cb, NULL);
+    /* A book being read is opened again on the next start. */
+    editor_ui_save_session();
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
     /* E-paper retains its image without power. Wipe the panel to a
      * clean white frame so the user does not see the editor frozen on
@@ -855,6 +860,19 @@ static void pre_sleep_h752_deinit(void)
 #endif /* CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752 */
 #endif /* LilyGO T5 EPD S3 family */
 
+#if defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_47_S3)
+/* LilyGO T5 4.7" ESP32-S3: save, wipe the panel (pre_sleep_autosave),
+ * then release the SD card and switch the panel supplies off through
+ * the display's shift register before deep sleep. */
+static void pre_sleep_t5_47_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: LilyGO T5 4.7\" peripheral teardown");
+    pre_sleep_autosave();
+    (void)sd_card_deinit();
+    display_deep_sleep_prepare();
+}
+#endif /* CONFIG_DRAFTLING_MODEL_LILYGO_T5_47_S3 */
+
 #if defined(CONFIG_DRAFTLING_MODEL_XTEINK_X4_PRO)
 static void pre_sleep_xteink_x4_pro_deinit(void)
 {
@@ -1118,6 +1136,20 @@ static void pre_sleep_seeed_reterminal_e1001_deinit(void)
     display_deep_sleep_prepare();
 }
 #endif /* CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_E1001 */
+
+#if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+static void pre_sleep_seeed_trmnl_75_og_diy_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: Seeed TRMNL 7.5in (OG) DIY Kit teardown");
+
+    pre_sleep_autosave();
+    /* Deep-sleep command, then the panel supply (GPIO43) off and held
+     * (display_deep_sleep_prepare()); the chip-wide digital-pad hold
+     * keeps it off through deep sleep. app_main() releases it. */
+    display_deep_sleep_prepare();
+    gpio_deep_sleep_hold_en();
+}
+#endif /* CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY */
 
 #if defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
 static void pre_sleep_crowpanel_50_deinit(void)
@@ -1973,6 +2005,46 @@ static void reterminal_sticky_btn_init(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY */
 
+#if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+/* ---- Seeed TRMNL 7.5" (OG) DIY Kit buttons D1 / D2 ----
+ *
+ * D1 and D2 (active-low, internal pull-ups) inject Page Up / Page
+ * Down on release, as on the reTerminal Sticky. D4 (WAKEUP_GPIO_NUM)
+ * keeps the generic wakeup_btn_init() path (wake source, 2 s hold =
+ * forget BLE keyboards). */
+
+static void trmnl_btn_poll_cb(void *arg)
+{
+    (void)arg;
+    static const btn_key_t kButtons[] = {
+        { BTN_UP_PIN,   KB_KEY_PAGEUP },
+        { BTN_DOWN_PIN, KB_KEY_PAGEDOWN },
+    };
+    static btn_state_t st[2];
+    btn_keys_poll(kButtons, st, 2, 2);
+}
+
+static void trmnl_btn_init(void)
+{
+    gpio_config_t g = {};
+    g.intr_type    = GPIO_INTR_DISABLE;
+    g.mode         = GPIO_MODE_INPUT;
+    g.pin_bit_mask = (1ULL << BTN_UP_PIN) | (1ULL << BTN_DOWN_PIN);
+    g.pull_up_en   = GPIO_PULLUP_ENABLE;
+    g.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    gpio_config(&g);
+
+    esp_timer_create_args_t targs = {};
+    targs.callback = trmnl_btn_poll_cb;
+    targs.name     = "trmnl_btn";
+    esp_timer_handle_t t = NULL;
+    ESP_ERROR_CHECK(esp_timer_create(&targs, &t));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(t, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    ESP_LOGI(TAG, "TRMNL kit D1/D2 button poller started (GPIO%d/GPIO%d)",
+             BTN_UP_PIN, BTN_DOWN_PIN);
+}
+#endif /* CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY */
+
 #if defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
 /* ---- M5Stack PaperMono Button A / Button B ----
  *
@@ -2102,8 +2174,12 @@ static void wakeup_btn_init(void)
                  WAKEUP_GPIO_NUM);
         return;
     }
+#if defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
+    ESP_LOGI(TAG, "Wakeup button poller started (GPIO%d, level now %d)",
+#else
     ESP_LOGI(TAG, "Wakeup button poller started (GPIO%d, level now %d; "
                   "hold 2 s to forget all keyboards)",
+#endif
              WAKEUP_GPIO_NUM,
              gpio_get_level((gpio_num_t)WAKEUP_GPIO_NUM));
 }
@@ -2276,6 +2352,13 @@ static void pre_sleep_tab5_deinit(void)
 
 extern "C" void app_main(void)
 {
+#if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+    /* The pre-sleep hook armed the chip-wide digital-pad hold to keep
+     * the panel supply (GPIO43) off; on the ESP32-S3 it survives the
+     * wake reset and would freeze the panel pins. display_init()
+     * releases GPIO43's own hold. */
+    gpio_deep_sleep_hold_dis();
+#endif
 #if defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     /* Power-rail latch (D flip-flop, D = PWR_HOLD=GPIO45, clock =
      * PWR_LOCK=GPIO46): must be set as early as possible. The
@@ -2896,10 +2979,10 @@ extern "C" void app_main(void)
      * E-Paper S3 Pro / Pro Lite, the in-tree epd_board_papers3 on
      * the M5Stack PaperS3). Pin parameters are ignored. */
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
-#elif defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD)
-    /* Original LilyGO H752 EPD47 backend. Owns all panel GPIOs via
-     * the vendored LilyGO shift-register driver. Pin parameters are
-     * ignored. */
+#elif defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD) || defined(CONFIG_DRAFTLING_DISPLAY_T5_47_EPD)
+    /* Shift-register EPD47 backend (original LilyGO H752, LilyGO T5
+     * 4.7" ESP32-S3). Owns all panel GPIOs through the vendored
+     * FastEPD panel definition. Pin parameters are ignored. */
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_XTEINK_EPD)
     /* Xteink X4 Pro / X4 Classic SPI e-paper backend. Owns all panel
@@ -3030,8 +3113,26 @@ extern "C" void app_main(void)
     gpio_set_drive_capability((gpio_num_t)EPD_MOSI_PIN, GPIO_DRIVE_CAP_1);
 #endif
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SEEED_E1001)
-    /* Seeed Studio reTerminal E1001 (7.5" 800x480 UC8179 e-paper).
-     * Owns all panel GPIOs internally (see display_seeed_e1001.cpp). */
+    /* 7.5" 800x480 UC8179 e-paper: Seeed Studio reTerminal E1001 and
+     * TRMNL 7.5" (OG) DIY Kit, pins from the board header. */
+    {
+        display_uc8179_config_t uc = {};
+        uc.sclk     = EPD_SCK_PIN;
+        uc.mosi     = EPD_MOSI_PIN;
+        uc.miso     = EPD_MISO_PIN;
+        uc.cs       = EPD_CS_PIN;
+        uc.dc       = EPD_DC_PIN;
+        uc.rst      = EPD_RST_PIN;
+        uc.busy     = EPD_BUSY_PIN;
+#if defined(EPD_POWER_EN_PIN)
+        uc.power_en = EPD_POWER_EN_PIN;
+#else
+        uc.power_en = -1;
+#endif
+        uc.sd_cs    = SD_SPI_CS_PIN;
+        uc.sd_en    = SD_EN_PIN;
+        display_uc8179_config(&uc);
+    }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
     /* Seeed reTerminal Sticky SPI e-paper backend. Owns all panel
@@ -3067,7 +3168,7 @@ extern "C" void app_main(void)
          * portrait panel; its reference firmware also software-
          * rotates to 640x172 landscape (USER_DISP_ROT_90), so we
          * take the same path. */
-#if defined(CONFIG_DRAFTLING_MODEL_JC3248W535) || \
+#if defined(CONFIG_DRAFTLING_MODEL_GUITION_JC3248W535) || \
     defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349)
         cfg.swap_xy = true;
 #else
@@ -3240,8 +3341,23 @@ extern "C" void app_main(void)
     }
 
     /* Initialize SD card */
-    ESP_LOGI(TAG, "Initializing SD card...");
     esp_err_t sd_ret = ESP_FAIL;
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+    /* Documents in internal flash (board without a MicroSD slot): mount
+     * the FAT partition at the card's mount point instead of probing a
+     * card. A card slot the board may have is left alone. */
+    ESP_LOGI(TAG, "Mounting flash document storage...");
+    sd_ret = sd_card_init_flash(CONFIG_DRAFTLING_STORAGE_FLASH_PARTITION,
+                                SD_MOUNT_POINT);
+    if (sd_ret != ESP_OK) {
+        ESP_LOGE(TAG, "Flash storage mount failed: %s", esp_err_to_name(sd_ret));
+        if (draftling_lvgl_port_lock(-1)) {
+            editor_ui_set_status("ERROR: internal storage not ready");
+            draftling_lvgl_port_unlock();
+        }
+    }
+#else
+    ESP_LOGI(TAG, "Initializing SD card...");
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPDIY)
     /* Hold the LVGL port lock across the whole SD mount sequence on
      * epdiy e-paper boards (M5Stack PaperS3, LilyGO T5 E-Paper S3 Pro
@@ -3375,6 +3491,7 @@ extern "C" void app_main(void)
         draftling_lvgl_port_unlock();
     }
 #endif
+#endif /* CONFIG_DRAFTLING_STORAGE_FLASH */
 
 #if defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO) || \
     defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752)
@@ -3667,8 +3784,9 @@ extern "C" void app_main(void)
     }
 #endif
 
-    /* Bring up USB Host + HID keyboard driver (Tab5 USB-A /
-     * MicroJournal native USB port).
+    /* Bring up USB Host + HID keyboard driver (Tab5 USB-A, or the
+     * ESP32-S3 native USB port with CONFIG_DRAFTLING_USB_HOST_NATIVE:
+     * MicroJournal Rev 5 / Rev.7 and any other S3 board built so).
      * If a USB keyboard is enumerated within the probe window we
      * disable BLE so the wired keyboard is the sole input source;
      * if the user later unplugs the USB keyboard, the disconnect
@@ -3730,12 +3848,12 @@ extern "C" void app_main(void)
             editor_ui_show_file_browser();
             draftling_lvgl_port_unlock();
         }
-#if defined(CONFIG_BT_ENABLED)
+#if defined(CONFIG_BT_ENABLED) && !defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
         ble_keyboard_init();
         ble_keyboard_disable();
 #endif
     } else {
-#if defined(CONFIG_BT_ENABLED)
+#if defined(CONFIG_BT_ENABLED) && !defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
         ESP_LOGI(TAG, "Initializing Bluetooth keyboard...");
         /* Now that we know we are going down the BLE path, replace
          * the neutral "Initializing..." caption editor_ui_init()
@@ -3865,6 +3983,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_t5_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752)
     standby_set_pre_sleep_cb(pre_sleep_h752_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_47_S3)
+    standby_set_pre_sleep_cb(pre_sleep_t5_47_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_TAB5)
     standby_set_pre_sleep_cb(pre_sleep_tab5_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_XTEINK_X4_PRO)
@@ -3877,6 +3997,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_ws_epaper397_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_E1001)
     standby_set_pre_sleep_cb(pre_sleep_seeed_reterminal_e1001_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+    standby_set_pre_sleep_cb(pre_sleep_seeed_trmnl_75_og_diy_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     standby_set_pre_sleep_cb(pre_sleep_reterminal_sticky_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
@@ -3949,6 +4071,10 @@ extern "C" void app_main(void)
      * Down), alongside (not instead of) the generic Power/wakeup
      * handler above. */
     reterminal_sticky_btn_init();
+#elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+    /* D1 / D2 = Page Up / Page Down, alongside the generic D4 /
+     * wakeup handler above. */
+    trmnl_btn_init();
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
     /* Button A / B short presses = Page Up / Page Down, alongside the
      * generic handler above (A held 2 s forgets BLE keyboards) and the
@@ -3978,5 +4104,22 @@ extern "C" void app_main(void)
     power_set_long_press_cb(standby_enter_sleep);
 #endif
 
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    /* Everything is up: accept a firmware image installed from the SD
+     * card that boots on probation (otherwise the bootloader would go
+     * back to the old one at the next reset), and tell the user how
+     * an update before this boot went. */
+    {
+        char ver[32];
+        fw_update_boot_t r = fw_update_boot_done(ver, sizeof(ver));
+        if (r != FW_UPDATE_BOOT_NORMAL)
+            editor_ui_firmware_update_notice(r == FW_UPDATE_BOOT_ROLLED_BACK, ver);
+    }
+#endif
+
+#if defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
+    ESP_LOGI(TAG, "Draftling ready. Waiting for a USB keyboard...");
+#else
     ESP_LOGI(TAG, "Draftling ready. Waiting for Bluetooth keyboard...");
+#endif
 }

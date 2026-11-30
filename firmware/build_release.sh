@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build every web-flasher image of a release (every board x every
-# language pack) in parallel. Run from anywhere with ESP-IDF exported.
+# Build every web-flasher image of a release in parallel: the default
+# language pack for every flasher board, and every pack for the boards
+# in ALL_PACK_BOARDS. Run from anywhere with ESP-IDF exported.
 #
-#   ./build_release.sh                 # all flasher boards, all packs
+#   ./build_release.sh                 # all flasher boards
 #   ./build_release.sh xteink_x4_pro   # only the boards named
 #
 # Builds of one project tree share managed_components/,
@@ -26,11 +27,15 @@
 set -u
 cd "$(dirname "$0")"
 
-PACKS="default vietnamese korean japanese chinese tamil"
+ALL_PACKS="default vietnamese korean japanese chinese indic"
+# Boards that get every language pack; the others get only "default".
+ALL_PACK_BOARDS="seeed_reterminal_sticky freenove_fnk0104a freenove_fnk0104s"
+# Packs too large for a 4 MB flash (CMakeLists.txt refuses them there).
+LARGE_PACKS="indic"
 # One line per dependency set.
 DEP_GROUPS=(
-    "xteink_x4_pro xteink_x4_classic waveshare_rlcd42 waveshare_epaper_397 lilygo_t5_epd_s3_pro seeed_reterminal_e1001 seeed_reterminal_sticky m5stack_papermono"
-    "microjournal_rev5"
+    "xteink_x4_pro xteink_x4_classic waveshare_rlcd42 waveshare_epaper_397 seeed_reterminal_e1001 seeed_trmnl_75_og_diy seeed_reterminal_sticky m5stack_papermono freenove_fnk0104a freenove_fnk0104s"
+    "microjournal_rev5 microjournal_rev7"
     "m5stack_tab5"
 )
 
@@ -40,6 +45,10 @@ export IDF_PY_BUILD_JOBS=${IDF_PY_BUILD_JOBS:-4}
 LOGDIR=build/release-logs
 mkdir -p "$LOGDIR"
 : > "$LOGDIR/failed"
+
+flash_4mb() {   # board: true when its flash is 4 MB or smaller
+    grep -qE '^CONFIG_ESPTOOLPY_FLASHSIZE_(2|4)MB=y' "sdkconfig.defaults.$1" 2>/dev/null
+}
 
 wanted() {   # board
     [ ${#ONLY[@]} -eq 0 ] && return 0
@@ -74,7 +83,15 @@ for group in "${DEP_GROUPS[@]}"; do
     queue=()
     for b in $group; do
         if wanted "$b"; then
-            for p in $PACKS; do queue+=("$b $p"); done
+            packs=default
+            case " $ALL_PACK_BOARDS " in *" $b "*) packs=$ALL_PACKS ;; esac
+            for p in $packs; do
+                if flash_4mb "$b" && [[ " $LARGE_PACKS " == *" $p "* ]]; then
+                    echo "skip    $b $p (does not fit 4 MB flash)"
+                    continue
+                fi
+                queue+=("$b $p")
+            done
         fi
     done
     [ ${#queue[@]} -eq 0 ] && continue

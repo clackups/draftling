@@ -1,5 +1,13 @@
 menu "DRAFTLING Configuration"
 
+# IDF_TARGET_WEB: the web client's build (web_client/, whose
+# tools/Kconfig.web sets it). There is no such ESP-IDF target; it is
+# declared here so the hardware-model choice below can refer to it in
+# every build.
+config IDF_TARGET_WEB
+    bool
+
+
 choice DRAFTLING_HARDWARE_MODEL
     prompt "Hardware Model"
     default DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
@@ -43,6 +51,22 @@ config DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
         the older LilyGO EPD47 shift-register display driver path
         instead of epdiy's epd_board_v7 PCA9535/TPS65185 path.
 
+config DRAFTLING_MODEL_LILYGO_T5_47_S3
+    bool "LilyGO T5 4.7\" E-Paper (ESP32-S3 version)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        LilyGO T5 4.7" e-paper board, ESP32-S3 version (16 MB flash,
+        8 MB PSRAM), with the 960x540 ED047TC1 panel. The panel's control
+        lines sit behind a 74HC4094 shift register, driven through the
+        vendored FastEPD library (components/display/display_h752.cpp).
+        MicroSD on SPI (CS=42, MOSI=15, SCK=11, MISO=16), user button on
+        GPIO21 as the wake source. The USB-C port is the ESP32-S3's native
+        USB: by default a USB device ("SD card via USB", "Sync via
+        browser"); with DRAFTLING_USB_HOST_NATIVE a USB host for a
+        keyboard (the MicroJournal Rev.7 build). Pins are defined in
+        main/boards/lilygo_t5_47_s3.h. Not yet tested on physical
+        hardware.
+
 config DRAFTLING_MODEL_M5STACK_PAPERS3
     bool "M5Stack PaperS3"
     depends on IDF_TARGET_ESP32S3
@@ -72,7 +96,7 @@ config DRAFTLING_MODEL_M5STACK_TAB5
         USB-HS host port and an ESP32-C6 co-processor for Wi-Fi /
         Bluetooth. See https://docs.m5stack.com/en/core/Tab5.
 
-config DRAFTLING_MODEL_JC3248W535
+config DRAFTLING_MODEL_GUITION_JC3248W535
     bool "Guition JC3248W535 (ESP32-S3, AXS15231B, 3.5\" color LCD, 480x320)"
     depends on IDF_TARGET_ESP32S3
     help
@@ -375,6 +399,22 @@ config DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
         KEY2 (GPIO5) scroll the editor a screen at a time (Page Up /
         Page Down). PCF8563 RTC on I2C.
 
+config DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
+    bool "Seeed Studio TRMNL 7.5\" (OG) DIY Kit (UC8179, 7.5\" e-paper, 800x480)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        Seeed Studio TRMNL 7.5" (OG) DIY Kit: a XIAO ESP32-S3 Plus on
+        the XIAO ePaper Display Board EE04 with the reTerminal E1001's
+        7.5" 800x480 UC8179 e-paper, driven by
+        components/display/display_seeed_e1001.cpp with this board's
+        pins (main/boards/seeed_trmnl_75_og_diy.h). No MicroSD slot:
+        the preset keeps documents in the internal flash. Battery ADC
+        on GPIO1 (divider enable GPIO6). Buttons D1 (GPIO2) and D2
+        (GPIO3) are Page Up / Page Down, D4 (GPIO5) wakes the device
+        and forgets keyboards on a 2 s hold. The panel's CS and supply
+        enable are GPIO44 / GPIO43, the UART0 pins, so the console is
+        on the native USB.
+
 config DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     bool "Seeed reTerminal Sticky (ESP32-S3, SSD1677, 3.97\" e-paper, 800x480, touch)"
     depends on IDF_TARGET_ESP32S3
@@ -483,9 +523,201 @@ config DRAFTLING_MODEL_ESPRESSIF_S31_KORVO1
         backlight is not software-controlled and nothing can wake the
         chip from deep sleep except RESET. No battery. Pins and panel
         timings from Espressif's esp_boards component
-        (esp32_s31_korvo_1). UNTESTED on physical hardware.
+        (esp32_s31_korvo_1).
+
+config DRAFTLING_MODEL_LINUX
+    bool "Linux (native application, linux/)"
+    depends on IDF_TARGET_LINUX
+    help
+        The editor as a native Linux application, built by the
+        Makefile in linux/ (not by idf.py): a Wayland or X11 window
+        with the computer's own keyboard, a folder on the local file system in place of the
+        SD card (~/.local/share/draftling by default), the host's IP
+        network for Git sync and NetworkManager for WiFi. The window
+        can be resized (DRAFTLING_DISPLAY_RESIZABLE); the screen size
+        below is only the initial window size. See linux/README.md.
+
+config DRAFTLING_MODEL_WEB
+    bool "Web browser (WebAssembly application, web_client/)"
+    depends on IDF_TARGET_WEB
+    help
+        The editor as a web application, built to WebAssembly by the
+        Makefile in web_client/ (not by idf.py): a canvas filling the
+        browser window, the computer's own keyboard, the browser's
+        origin-private file system (OPFS) in place of the SD card, the
+        browser's own network connection for Git sync and Draftbox
+        (the servers must allow it with CORS headers) and the system
+        clipboard. The screen follows the window's size
+        (DRAFTLING_DISPLAY_RESIZABLE); the size below is only the
+        initial one. See web_client/README.md.
 
 endchoice
+
+# Boards that use GPIO19 / GPIO20 -- the ESP32-S3's native USB D- / D+
+# -- for something else (I2C to the touch controller on all of them),
+# so the USB host option below is not offered there.
+config DRAFTLING_NATIVE_USB_PINS_TAKEN
+    bool
+    default y if DRAFTLING_MODEL_ELECROW_CROWPANEL_50
+    default y if DRAFTLING_MODEL_VIEWE_UEDX80480043
+    default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default y if DRAFTLING_MODEL_SUNTON_8048S043
+    default y if DRAFTLING_MODEL_SUNTON_8048S070
+    default n
+
+config DRAFTLING_USB_HOST_NATIVE
+    bool "Use the native USB port as a USB host for a keyboard"
+    depends on IDF_TARGET_ESP32S3 && !DRAFTLING_NATIVE_USB_PINS_TAKEN
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default n
+    select USB_HOST_HUBS_SUPPORTED
+    help
+        Run the ESP32-S3's native USB port (GPIO19 D- / GPIO20 D+) as a
+        USB host for a keyboard (components/usb_kbd), with USB hub
+        support, instead of as a USB device. Any ESP32-S3 board whose
+        connector is wired to the native USB pins can do this; on a
+        board whose USB port goes through a USB-to-UART bridge the
+        native pins have to be wired to a USB socket by hand.
+
+        Most boards do not supply 5 V on their USB port: the keyboard
+        (or hub) needs 5 V on VBUS from outside, e.g. a powered OTG
+        splitter or a self-powered hub, which usually powers the board
+        as well. The MicroJournal Rev 5 has a USB-A host socket; the
+        MicroJournal Rev.7 (microjournal_rev7 preset, a LilyGO T5 4.7"
+        ESP32-S3) feeds VBUS from its battery boost module.
+
+        With this option "SD card via USB" and "Sync via browser" are
+        not available, and flashing over USB needs the board in
+        download mode (hold BOOT while resetting). The console stays on
+        UART0.
+
+        Bluetooth is left out of such a build to save battery
+        (DRAFTLING_NO_BLUETOOTH): the BLE keyboard code is compiled to
+        stubs and the Bluetooth controller is never started, even if
+        ESP-IDF's Bluetooth stays enabled in the board's sdkconfig.
+        Setting CONFIG_BT_ENABLED=n as well (Component config ->
+        Bluetooth; the microjournal_rev5 / _rev7 presets do) only makes
+        the image smaller.
+
+# Document storage in the ESP32's own flash instead of a MicroSD card,
+# for boards (or board variants) without a card slot. Board-agnostic:
+# any device build can use it. sd_card_init_flash() mounts a FAT file
+# system on wear levelling from the data/fat partition named below at
+# the card's mount point, so the editor, the projects and Git sync work
+# unchanged. The partition table must provide that partition; the
+# partitions_storage_{4,8,16}mb.csv tables (selected together with this
+# option by sdkconfig.defaults.storage_flash_{4,8,16}mb) do. The
+# top-level CMakeLists.txt refuses a build whose partition is missing,
+# not data/fat, or smaller than 1 MB.
+config DRAFTLING_STORAGE_FLASH
+    bool "Store documents in a flash partition instead of a MicroSD card"
+    depends on !DRAFTLING_MODEL_LINUX && !DRAFTLING_MODEL_WEB
+    default n
+    help
+        Keep the documents, projects, Git history and wifi.cfg in a FAT
+        file system in the internal flash instead of on a MicroSD card,
+        for boards without a card slot. The MicroSD slot, if the board
+        has one, is not used.
+
+        The partition table must contain a data/fat partition with the
+        label below, at least 1 MB large. Ready-made tables for 4, 8
+        and 16 MB of flash: partitions_storage_4mb.csv (2.94 MB app,
+        1 MB storage), partitions_storage_8mb.csv (4.94 MB app, 3 MB
+        storage) and partitions_storage_16mb.csv (7.94 MB app, 8 MB
+        storage); add sdkconfig.defaults.storage_flash_<size> to the
+        board's SDKCONFIG_DEFAULTS to select this option and the table.
+
+        The partition is formatted on first boot. "SD card via USB" is
+        not available with this option.
+
+config DRAFTLING_STORAGE_FLASH_PARTITION
+    string "Flash storage partition label"
+    depends on DRAFTLING_STORAGE_FLASH
+    default "storage"
+    help
+        Label of the data/fat partition that holds the documents.
+
+config DRAFTLING_STORAGE_FLASH_DOC_DIVISOR
+    int "Largest document: 1/N of the flash storage"
+    depends on DRAFTLING_STORAGE_FLASH
+    range 4 64
+    default 8
+    help
+        A document may take at most this fraction of the flash file
+        system (on top of the PSRAM limit), because it needs much more
+        room than its own size: a save writes a second copy before
+        replacing the file, a Git sync keeps the commit's blob, the
+        fetched pack and a merge's three versions and result in scratch
+        files, and the Git history keeps every committed version. With
+        8: about 120 KB on the 4 MB table, 380 KB on 8 MB, 1 MB on
+        16 MB. The limit is shown as "Max file size" on the hardware
+        information page.
+
+# The Linux program packaged as a Flatpak (linux/packaging/flatpak/, selected by
+# linux/sdkconfig.defaults.flatpak). Inside the sandbox it cannot set
+# the screen backlight or read the battery, and the network belongs to
+# the host: no backlight or battery indicator, and no WiFi control
+# (DRAFTLING_NETWORK_HOST_MANAGED).
+config DRAFTLING_LINUX_FLATPAK
+    bool "Linux: Flatpak build (no backlight, battery or WiFi control)"
+    depends on DRAFTLING_MODEL_LINUX
+    default n
+    help
+        Build the Linux program for the Flatpak sandbox: documents and
+        settings in the app's own folders, the host's network
+        connection taken as always up, no backlight setting and no
+        battery indicator.
+
+# DRAFTLING_NETWORK_HOST_MANAGED: the network connection is the host's
+# business. The editor has no WiFi menu, Ctrl+W or WiFi step in
+# "Format SD card", and wifi_manager_network_up() is always true, so
+# Git sync and Draftbox just try the network.
+config DRAFTLING_NETWORK_HOST_MANAGED
+    bool
+    default y if DRAFTLING_LINUX_FLATPAK
+    # Web browser: the browser's connection; a page cannot see or
+    # control the WiFi.
+    default y if DRAFTLING_MODEL_WEB
+    default n
+
+# DRAFTLING_WEB_PAGE: the editor runs inside a web page (the web
+# client), which adds keys of its own around it -- F9 opens the page's
+# Files panel, F11 switches to full screen -- passes the system
+# clipboard through, takes Command as Ctrl on a Mac and leaves some
+# shortcuts to the browser. The help page (F10) lists them.
+config DRAFTLING_WEB_PAGE
+    bool
+    default y if DRAFTLING_MODEL_WEB
+    default n
+
+# The screen may have rounded corners (a phone, a window, a panel
+# behind a bezel with rounded cut-outs): Settings -> Display ->
+# "Rounded screen corners" grows the title and status bars over them.
+# Every build: applied at once on color builds (the screens are
+# rebuilt like for a theme change), after a restart elsewhere.
+config DRAFTLING_DISPLAY_ROUND_CORNERS
+    bool
+    default y
+
+# The host says which corners of the canvas are rounded and how many
+# canvas pixels a unit of the setting is (editor_ui_set_screen_corners();
+# the web client: only in full screen, CSS pixels). Without it all four
+# corners of the screen are rounded and the unit is a panel pixel.
+# Needs DRAFTLING_DISPLAY_RESIZABLE.
+config DRAFTLING_DISPLAY_HOST_CORNERS
+    bool
+    default y if DRAFTLING_MODEL_WEB
+    default n
+
+# The host turns the screen (the web client's page): Settings ->
+# Display -> "Orientation" (as the screen / landscape / portrait) and
+# "Rotate 180" are applied at once by the host
+# (editor_host_rotation_changed()), which then reports the new size.
+# Needs DRAFTLING_DISPLAY_RESIZABLE.
+config DRAFTLING_DISPLAY_HOST_ROTATE
+    bool
+    default y if DRAFTLING_MODEL_WEB
+    default n
 
 # ---- Derived: display category (driven by hardware-model choice) ----
 #
@@ -496,7 +728,7 @@ endchoice
 config DRAFTLING_DISPLAY_COLOR
     bool
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
-    default y if DRAFTLING_MODEL_JC3248W535
+    default y if DRAFTLING_MODEL_GUITION_JC3248W535
     default y if DRAFTLING_MODEL_M5STACK_TAB5
     default y if DRAFTLING_MODEL_SUNTON_8048S070
     default y if DRAFTLING_MODEL_SUNTON_8048S043
@@ -513,6 +745,24 @@ config DRAFTLING_DISPLAY_COLOR
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
     default y if DRAFTLING_MODEL_NICEMCU_C5_28IPS
     default y if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
+    default y if DRAFTLING_MODEL_LINUX
+    default y if DRAFTLING_MODEL_WEB
+    default n
+
+# DRAFTLING_DISPLAY_RESIZABLE is set when the screen is a window whose
+# size can change while the editor runs (the Linux application). The
+# editor then takes its screen size from the LVGL display instead of
+# DRAFTLING_DISPLAY_WIDTH / HEIGHT, splits panes along the window's
+# long axis, leaves out the Settings rows that only make sense for a
+# fixed panel (orientation, rotate 180, screen margins) and lays its
+# screens out again when the LVGL port reports a new size
+# (editor_ui_relayout()). The relayout rebuilds the screens like a
+# color-theme change, so it needs DRAFTLING_DISPLAY_COLOR.
+config DRAFTLING_DISPLAY_RESIZABLE
+    bool
+    depends on DRAFTLING_DISPLAY_COLOR
+    default y if DRAFTLING_MODEL_LINUX
+    default y if DRAFTLING_MODEL_WEB
     default n
 
 # DRAFTLING_DISPLAY_TRANSFLECTIVE is set automatically when the
@@ -533,7 +783,7 @@ config DRAFTLING_DISPLAY_TRANSFLECTIVE
 config DRAFTLING_DISPLAY_AXS15231B
     bool
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
-    default y if DRAFTLING_MODEL_JC3248W535
+    default y if DRAFTLING_MODEL_GUITION_JC3248W535
     default n
 
 # DRAFTLING_DISPLAY_RLCD is set automatically when the selected
@@ -804,6 +1054,7 @@ config DRAFTLING_DISPLAY_EPD
     default y if DRAFTLING_MODEL_M5STACK_PAPERS3
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
+    default y if DRAFTLING_MODEL_LILYGO_T5_47_S3
     default y if DRAFTLING_MODEL_XTEINK_X4_PRO
     default y if DRAFTLING_MODEL_XTEINK_X4_CLASSIC
     default y if DRAFTLING_MODEL_ELECROW_CROWPANEL_579
@@ -812,6 +1063,7 @@ config DRAFTLING_DISPLAY_EPD
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
     default y if DRAFTLING_MODEL_ONEPAGE_C61
+    default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default n
 
 # DRAFTLING_DISPLAY_EPDIY is set automatically when the selected
@@ -837,6 +1089,15 @@ config DRAFTLING_DISPLAY_EPDIY
 config DRAFTLING_DISPLAY_H752_EPD
     bool
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
+    default n
+
+# DRAFTLING_DISPLAY_T5_47_EPD selects the same FastEPD shift-register
+# backend (components/display/display_h752.cpp) for the LilyGO T5 4.7"
+# ESP32-S3 board, with its own pin set (FastEPD panel
+# BB_PANEL_LILYGO_T5_47_S3) and no front-light.
+config DRAFTLING_DISPLAY_T5_47_EPD
+    bool
+    default y if DRAFTLING_MODEL_LILYGO_T5_47_S3
     default n
 
 # DRAFTLING_DISPLAY_XTEINK_EPD selects the from-scratch SPI e-paper
@@ -901,6 +1162,7 @@ config DRAFTLING_DISPLAY_SSD1677_SPI
 config DRAFTLING_DISPLAY_SEEED_E1001
     bool
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
 
 # DRAFTLING_DISPLAY_RETERMINAL_STICKY selects the from-scratch SPI
 # e-paper backend for the Seeed reTerminal Sticky
@@ -975,7 +1237,25 @@ config DRAFTLING_DISPLAY_HAS_BACKLIGHT
     # M5Stack PaperMono: front-light PWM on the M5PM1's GPIO3 (PWM0),
     # set over I2C by the display backend.
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
+    # Linux: the computer screen's backlight (/sys/class/backlight)
+    # when it can be set, otherwise the window's pixels are dimmed.
+    # Not in the Flatpak, whose sandbox cannot set either.
+    default y if DRAFTLING_MODEL_LINUX && !DRAFTLING_LINUX_FLATPAK
+    # Web client: the page dims what it shows ("Brightness"); a web
+    # page cannot set the screen's own brightness.
+    default y if DRAFTLING_MODEL_WEB
     default n
+
+# Backlight brightness on a fresh install (no saved setting), in
+# percent; raised to DRAFTLING_BACKLIGHT_MIN_PCT if lower. A backend
+# that reports the hardware's current level (display_get_backlight(),
+# the Linux program with a screen backlight) keeps that level instead.
+config DRAFTLING_BACKLIGHT_DEFAULT_PCT
+    int
+    depends on DRAFTLING_DISPLAY_HAS_BACKLIGHT
+    # Linux: a full-brightness window until the user dims it.
+    default 100 if DRAFTLING_MODEL_LINUX || DRAFTLING_MODEL_WEB
+    default 50
 
 # Backlight LEDC PWM frequency of the RGB backend (direct-GPIO
 # backlight boards). Prompted so it can be tuned per unit: the Elecrow
@@ -1121,6 +1401,7 @@ config DRAFTLING_HAS_BATTERY
     # backend's file header comment.
     default y if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
 
     # Seeed reTerminal Sticky: battery is monitored via a BQ27220 fuel
     # gauge on its own, dedicated I2C bus (driver in components/battery,
@@ -1131,6 +1412,9 @@ config DRAFTLING_HAS_BATTERY
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
     # OnePage Reader: cell voltage through a 1:2 divider on GPIO5.
     default y if DRAFTLING_MODEL_ONEPAGE_C61
+    # Linux: the laptop battery from /sys/class/power_supply (hidden
+    # when the computer has none). Not in the Flatpak.
+    default y if DRAFTLING_MODEL_LINUX && !DRAFTLING_LINUX_FLATPAK
     default n
 
 # Selects the M5Stack M5PM1 power-management backend in
@@ -1268,13 +1552,18 @@ config DRAFTLING_CHARGER_WATCHDOG_REASSERT
 # board whose sdkconfig has Bluetooth off.
 config DRAFTLING_NO_BLUETOOTH
     bool
-    default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    # A USB keyboard host build leaves Bluetooth out to save battery
+    # (MicroJournal Rev 5 / Rev.7 and any S3 board with the option).
+    default y if DRAFTLING_USB_HOST_NATIVE
+    # Linux, web browser: the computer's own keyboard, no BLE stack.
+    default y if DRAFTLING_MODEL_LINUX
+    default y if DRAFTLING_MODEL_WEB
     default n
 
 config DRAFTLING_HAS_USB_HOST
     bool
     default y if DRAFTLING_MODEL_M5STACK_TAB5
-    default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_USB_HOST_NATIVE
     # ESP32-S31-Korvo-1: USB 2.0 Type-A host port on the chip's
     # USB-OTG; BLE keyboards are supported as well.
     default y if DRAFTLING_MODEL_ESPRESSIF_S31_KORVO1
@@ -1324,10 +1613,13 @@ config DRAFTLING_USB_KBD_PROBE_MS
 # so it is deliberately absent from this list.
 config DRAFTLING_HAS_USB_MSC
     bool
+    # The native USB port is a USB host instead (option above).
+    depends on !DRAFTLING_USB_HOST_NATIVE
     default y if DRAFTLING_MODEL_XTEINK_X4_PRO
     default y if DRAFTLING_MODEL_XTEINK_X4_CLASSIC
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
+    default y if DRAFTLING_MODEL_LILYGO_T5_47_S3
     default y if DRAFTLING_MODEL_M5STACK_PAPERS3
     default y if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     default y if DRAFTLING_MODEL_WAVESHARE_RLCD42
@@ -1357,6 +1649,38 @@ config DRAFTLING_HAS_KERMIT
     bool
     default y if DRAFTLING_HAS_USB_MSC
     default n
+
+# Firmware update from a file on the SD card or over WiFi
+# (components/fw_update): built into every device image, offered in
+# F1 -> System & Storage only with DRAFTLING_FW_UPDATE_OFFER and a spare
+# OTA slot (fw_update_supported()).
+config DRAFTLING_HAS_FW_UPDATE
+    bool
+    default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB
+    default n
+
+config DRAFTLING_FW_UPDATE_OFFER
+    bool "Offer firmware updates from the SD card and over WiFi"
+    depends on DRAFTLING_HAS_FW_UPDATE
+    default n
+    help
+        Shows F1 -> System & Storage -> "Update firmware from SD
+        card..." and "Update firmware over WiFi..." when the partition
+        table has a spare OTA slot. Set by the board presets that want
+        it (MicroJournal Rev.7). Off for the boards whose second slot is
+        kept for another firmware (the reTerminal Sticky and the Xteink
+        X4 boards dual-boot Crosspoint): an update would overwrite it.
+        The Draftling app description is in every image either way.
+
+config DRAFTLING_FW_UPDATE_MANIFEST_URL
+    string "Firmware update server: the web flasher's manifest"
+    depends on DRAFTLING_HAS_FW_UPDATE
+    default "https://flasher.draftling.art/manifest.json"
+    help
+        F1 -> System & Storage -> "Update firmware over WiFi" downloads
+        this manifest and installs the app image of the newest release
+        listed for this board and language pack. Image paths in it are
+        relative to the manifest's folder.
 
 config DRAFTLING_USB_MSC_IDLE_TIMEOUT_SEC
     int
@@ -1471,9 +1795,13 @@ config DRAFTLING_WAKEUP_GPIO
     default 18 if DRAFTLING_MODEL_WAVESHARE_RLCD42
     default 0  if DRAFTLING_MODEL_M5STACK_PAPERS3
     default 0  if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
-    default 0  if DRAFTLING_MODEL_JC3248W535
+    default 0  if DRAFTLING_MODEL_GUITION_JC3248W535
     default 0  if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default 48 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
+    # LilyGO T5 4.7" ESP32-S3: user button on GPIO21 (RTC-capable).
+    # BOOT (GPIO0) cannot be used: it is the display shift register's
+    # strobe line.
+    default 21 if DRAFTLING_MODEL_LILYGO_T5_47_S3
     # M5Stack Tab5 (ESP32-P4): no BOOT button is wired to an LP_IO
     # (the only LP_IO range on the P4 is GPIO0-15), so there is no
     # GPIO wake source available. On Tab5 standby enters real deep
@@ -1520,6 +1848,8 @@ config DRAFTLING_WAKEUP_GPIO
     default 0  if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     # Seeed Studio reTerminal E1001: KEY0 button on GPIO3 (active-low, RTC-capable).
     default 3  if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    # Seeed Studio TRMNL 7.5" (OG) DIY Kit: button D4 ("KEY3") on GPIO5.
+    default 5  if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
 
     # Seeed reTerminal Sticky: combined Power/AI button on GPIO4
     # (active-low).
@@ -1540,6 +1870,9 @@ config DRAFTLING_WAKEUP_GPIO
     # ESP32-S31's eight LP IO pins, which has no EXT0 either, so the
     # RESET button wakes the device.
     default 61 if DRAFTLING_MODEL_ESPRESSIF_S31_KORVO1
+    # Linux, web browser: no wake button.
+    default -1 if DRAFTLING_MODEL_LINUX
+    default -1 if DRAFTLING_MODEL_WEB
     default 0
 
 # DRAFTLING_WAKEUP_EXT1: arm DRAFTLING_WAKEUP_GPIO through EXT1
@@ -1603,7 +1936,7 @@ config DRAFTLING_SLEEP_BUTTON_GPIO
 # power switch (Guition JC3248W535).
 config DRAFTLING_TOUCHSCREEN
     bool "Enable touchscreen input"
-    default y if DRAFTLING_MODEL_JC3248W535
+    default y if DRAFTLING_MODEL_GUITION_JC3248W535
     default y if DRAFTLING_MODEL_M5STACK_PAPERS3
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
     default y if DRAFTLING_MODEL_M5STACK_TAB5
@@ -1655,6 +1988,11 @@ config DRAFTLING_TOUCHSCREEN
     default y if DRAFTLING_MODEL_GUITION_JC4827W543C
     default y if DRAFTLING_MODEL_NICEMCU_C5_28IPS
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
+    # Linux: the mouse (or a touchscreen) on the Wayland / X11 window
+    # drives the LVGL pointer; in the web browser, the mouse, pen or
+    # finger on the page's canvas.
+    default y if DRAFTLING_MODEL_LINUX
+    default y if DRAFTLING_MODEL_WEB
     default n
     help
         Enable I2C touch-controller support and an LVGL pointer
@@ -1672,7 +2010,7 @@ config DRAFTLING_TOUCHSCREEN
 config DRAFTLING_TOUCH_AXS5106L
     bool
     depends on DRAFTLING_TOUCHSCREEN
-    default y if DRAFTLING_MODEL_JC3248W535
+    default y if DRAFTLING_MODEL_GUITION_JC3248W535
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
     default n
     help
@@ -1753,7 +2091,7 @@ config DRAFTLING_TOUCH_INT_GPIO
     int
     depends on DRAFTLING_TOUCHSCREEN
     range -1 54
-    default 3  if DRAFTLING_MODEL_JC3248W535
+    default 3  if DRAFTLING_MODEL_GUITION_JC3248W535
     default 3  if DRAFTLING_MODEL_GUITION_JC4827W543C
     default 48 if DRAFTLING_MODEL_M5STACK_PAPERS3
     default 3  if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
@@ -1872,6 +2210,10 @@ config DRAFTLING_TOUCH_DEBUG_LOG
 # sleep + wake-on-touch.
 config DRAFTLING_STANDBY_DISPLAY_OFF
     bool "Standby: turn display off (keep MCU running) instead of deep sleep"
+    # Linux, web browser: sleep blanks the window; a key or click turns
+    # it on again.
+    default y if DRAFTLING_MODEL_LINUX
+    default y if DRAFTLING_MODEL_WEB
     default n
     help
         On standby, blank the display and put the panel into its
@@ -1885,10 +2227,19 @@ config DRAFTLING_STANDBY_DISPLAY_OFF
         DRAFTLING_STANDBY_WAKE_ON_TOUCH if you have a touch
         controller wired to an RTC GPIO.
 
+# DRAFTLING_HAS_QUIT: the program can end (the Linux application). The
+# F1 menu gets "Quit Draftling", which asks about unsaved changes like
+# "Sleep now" does and then calls standby_quit(). A device has nothing
+# to quit to, so it never sets this.
+config DRAFTLING_HAS_QUIT
+    bool
+    default y if DRAFTLING_MODEL_LINUX || DRAFTLING_MODEL_WEB
+    default n
+
 config DRAFTLING_STANDBY_WAKE_ON_TOUCH
     bool "Standby: wake from deep sleep on touchscreen tap"
     depends on DRAFTLING_TOUCHSCREEN
-    default y if DRAFTLING_MODEL_JC3248W535
+    default y if DRAFTLING_MODEL_GUITION_JC3248W535
     default n
     help
         On standby, enter real deep sleep and arm EXT0 on the
@@ -1906,8 +2257,9 @@ config DRAFTLING_DISPLAY_WIDTH
     default 960 if DRAFTLING_MODEL_M5STACK_PAPERS3
     default 960 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default 960 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
+    default 960 if DRAFTLING_MODEL_LILYGO_T5_47_S3
     default 640 if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
-    default 480 if DRAFTLING_MODEL_JC3248W535
+    default 480 if DRAFTLING_MODEL_GUITION_JC3248W535
     default 720 if DRAFTLING_MODEL_M5STACK_TAB5
     default 800 if DRAFTLING_MODEL_SUNTON_8048S070
     default 800 if DRAFTLING_MODEL_SUNTON_8048S043
@@ -1939,11 +2291,16 @@ config DRAFTLING_DISPLAY_WIDTH
     default 800 if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     default 800 if DRAFTLING_MODEL_ONEPAGE_C61
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default 800 if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 800 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     # NiceMCU-C5E-DEV_2.8IPS: native 240x320 portrait panel, rendered
     # landscape by the display backend (MADCTL MV).
     default 320 if DRAFTLING_MODEL_NICEMCU_C5_28IPS
+    # Linux, web browser: the initial window size; the window can be
+    # resized.
+    default 1024 if DRAFTLING_MODEL_LINUX
+    default 1024 if DRAFTLING_MODEL_WEB
     help
         Display width in pixels (derived). Driven by the hardware-model
         choice. Must be a multiple of 8 for e-paper backends.
@@ -1955,8 +2312,9 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 540 if DRAFTLING_MODEL_M5STACK_PAPERS3
     default 540 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default 540 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
+    default 540 if DRAFTLING_MODEL_LILYGO_T5_47_S3
     default 172 if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
-    default 320 if DRAFTLING_MODEL_JC3248W535
+    default 320 if DRAFTLING_MODEL_GUITION_JC3248W535
     default 1280 if DRAFTLING_MODEL_M5STACK_TAB5
     default 480 if DRAFTLING_MODEL_SUNTON_8048S070
     default 480 if DRAFTLING_MODEL_SUNTON_8048S043
@@ -1977,9 +2335,12 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     default 480 if DRAFTLING_MODEL_ONEPAGE_C61
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default 480 if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     default 240 if DRAFTLING_MODEL_NICEMCU_C5_28IPS
+    default 640 if DRAFTLING_MODEL_LINUX
+    default 640 if DRAFTLING_MODEL_WEB
     help
         Display height in pixels (derived). Driven by the hardware-model
         choice.
@@ -2045,6 +2406,7 @@ config DRAFTLING_DISPLAY_HIDPI
     default y if DRAFTLING_MODEL_M5STACK_PAPERS3
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
+    default y if DRAFTLING_MODEL_LILYGO_T5_47_S3
     default y if DRAFTLING_MODEL_M5STACK_TAB5
     default y if DRAFTLING_MODEL_SUNTON_8048S070
     default y if DRAFTLING_MODEL_SUNTON_8048S043
@@ -2063,16 +2425,23 @@ config DRAFTLING_DISPLAY_HIDPI
     # OnePage Reader: the Xteink X4's 800x480 4.26" panel.
     default y if DRAFTLING_MODEL_ONEPAGE_C61
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
 
     # Seeed reTerminal Sticky: same 3.97" 800x480 panel class as the
     # Waveshare ESP32-S3-ePaper-3.97 above (~235 DPI).
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
+    # Linux, web browser: computer screens get the Hack fonts only.
+    default y if DRAFTLING_MODEL_LINUX
+    default y if DRAFTLING_MODEL_WEB
     default n
 config DRAFTLING_EPD_FULL_REFRESH_INTERVAL
     int "E-paper full-refresh interval (partial updates between full refreshes)"
     depends on DRAFTLING_DISPLAY_EPD
     range 1 1000
+    # The LilyGO T5 4.7" S3's "full" refresh is a partial-waveform pass
+    # over every pixel (~140 ms, no flash), so it can run often.
+    default 8 if DRAFTLING_MODEL_LILYGO_T5_47_S3
     default 30
     help
         How many partial refreshes the e-paper driver performs before it
@@ -2104,6 +2473,8 @@ config DRAFTLING_NO_KEYBOARD_SLEEP_SEC
     int "Deep-sleep timeout when no keyboard connects (s)"
     range 0 3600
     default 0 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
+    default 0 if DRAFTLING_MODEL_LINUX
+    default 0 if DRAFTLING_MODEL_WEB
     default 180
     help
         If no Bluetooth keyboard connects within this many seconds

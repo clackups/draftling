@@ -1,4 +1,4 @@
-# Language packs: Vietnamese, Korean, Japanese, Chinese, Tamil
+# Language packs: Vietnamese, Korean, Japanese, Chinese, Indic
 
 Draftling firmware comes in several language packs. Each one is a
 separate firmware image with US-English plus the layouts, input
@@ -11,7 +11,7 @@ methods and fonts of its languages:
 | Korean | US, KO |
 | Japanese | US, JA |
 | Chinese | US, ZH (Simplified Chinese) |
-| Tamil | US, TA99 (Tamil 99), TA-TW (Tamil Typewriter), TA-IN (Tamil InScript), TA-TV (Taravinyas) |
+| Indic | US, HI-IN (Hindi InScript), MR-IN (Marathi InScript), NE-TR (Nepali Traditional), NE-RO (Nepali Romanized), BN-IN (Bengali InScript), BN-PR (Bengali Probhat), BN-NJ (Bengali National / Jatiya), TE-IN (Telugu InScript), TE-SA (Telugu Sarala), TE-RT (Telugu RTS), TE-PO (Telugu Pothana), TE-AP (Telugu Apple), TA99 (Tamil 99), TA-TW (Tamil Typewriter), TA-IN (Tamil InScript), TA-TV (Taravinyas) |
 
 How to build an image for a pack is described in
 [BUILDING.md](../BUILDING.md#language-packs).
@@ -20,10 +20,12 @@ Brief typing guides, one per pack:
 [default](typing/default.md) (European and Canadian layouts),
 [Vietnamese](typing/vietnamese.md), [Korean](typing/korean.md),
 [Japanese](typing/japanese.md), [Chinese](typing/chinese.md),
-[Tamil](typing/tamil.md). The sections below have the full details.
+[Indic](typing/indic.md) (Devanagari, Bengali, Telugu and Tamil). The sections below
+have the full details.
 
-With an input method (VI, KO, JA, ZH, and the Tamil layouts other
-than InScript), the text being typed is
+With an input method (VI, KO, JA, ZH, the Tamil layouts other than
+InScript, the vowel keys of Bengali National, and Telugu RTS, Pothana
+and Apple), the text being typed is
 composed right in the document, before the cursor. Candidates to pick
 from are listed in the status bar at the bottom. Moving the cursor, a
 Ctrl / Alt shortcut or switching the layout ends the composition and
@@ -33,7 +35,7 @@ letters.
 
 Use a US-English (QWERTY) keyboard for all of them. Korean keyboards
 type the jamo printed on a US keyboard's keys in the Dubeolsik layout,
-Tamil keyboards the letters of their layout.
+Devanagari, Bengali, Telugu and Tamil keyboards the letters of their layout.
 
 ## Vietnamese (VI): Telex
 
@@ -122,13 +124,130 @@ composition, `,` `.` `?` `!` `:` `;` and `\` type full-width Chinese
 punctuation. The dictionary comes from the Android Open Source
 Project's PinyinIME (about 65,000 words).
 
-## Tamil
+## Indic: Devanagari, Bengali, Telugu and Tamil
 
-The Tamil pack has the official Tamil keyboard layouts -- Tamil 99
-(the Government of Tamil Nadu standard), the Tamil Typewriter layout
-and InScript (the Government of India standard) -- plus the
-Taravinyas input engine. Only US and Tamil 99 are active at first;
-turn the others on in F1 -> Settings -> Keyboard -> Active layouts.
+The Indic pack has Devanagari (Hindi, Marathi, Nepali, Sanskrit and the
+other languages written in it), Bengali (Bengali / Bangla and
+Assamese), Telugu and Tamil. US, Hindi InScript and Tamil 99 are active at
+first; turn the others on in F1 -> Settings -> Keyboard -> Active
+layouts.
+
+The Indic pack does not fit boards with 4 MB of flash (Elecrow
+CrowPanel ESP32 HMI 5.0", Guition JC4827W543C); the build refuses it
+there.
+
+### Devanagari
+
+Four plain layouts, without an input method: type each syllable in
+the order it is spoken -- consonant, then its vowel sign -- and join
+consonants with the virama (halant). The editor draws the syllable
+the way it is written (see "Indic text on the screen" below).
+
+- **HI-IN, Hindi InScript**: the Government of India standard,
+  Enhanced InScript (BIS 2016) as in the m17n "hi-inscript2" input
+  method: vowel signs on the left hand, the vowels with Shift,
+  consonants on the right, the Devanagari digits on the number row,
+  and on Shift + 3 .. 8 the rakar, reph, jnya, tra, ksha and shra.
+  AltGr types the rarer letters (the nukta letters, vocalic l, om,
+  avagraha) and AltGr + 1 / 2 the zero-width joiner / non-joiner.
+- **MR-IN, Marathi InScript**: the same with the Marathi letters
+  (m17n "mr-inscript2"): eyelash ra on Shift + J, candra a on Shift + 1.
+- **NE-TR, Nepali Traditional**: the layout of Nepali typewriters
+  (m17n "ne-trad").
+- **NE-RO, Nepali Romanized**: letters on the keys of their Latin sound
+  (m17n "ne-rom").
+
+The key tables are in the [typing guide](typing/indic.md). The Hindi
+Remington (typewriter) layout is not included yet: it is typed in
+visual order and needs an input method.
+
+### Bengali
+
+Three layouts, typed like Devanagari in the order a syllable is
+spoken -- consonant, then its vowel sign, even for the i, e, ai, o and
+au signs drawn before or around the consonant -- with the hasanta
+(virama) between the consonants of a conjunct. The editor draws the
+syllable the way it is written.
+
+- **BN-IN, Bengali InScript**: the Government of India standard,
+  Enhanced InScript as in the m17n "bn-inscript2" input method, with
+  the same key positions as Hindi InScript: vowel signs on the left
+  hand, the vowels with Shift, consonants on the right, the Bengali
+  digits on the number row, and on Shift + 1, 3 .. 8 the a-ya-aa,
+  ra-phala, reph, jnya, tra, ksha and shra. `z` types khanda ta
+  (as XKB "in(ben_inscript)"), AltGr the rarer letters and signs
+  (rra, rha, vocalic l, the taka sign) and AltGr + 1 / 2 the
+  zero-width joiner / non-joiner.
+- **BN-PR, Probhat**: a phonetic layout (m17n "bn-probhat", XKB
+  "bd(probhat)"): letters on the keys of their Latin sound -- `k` ka,
+  `m` ma, `a` aa sign, `i` i sign -- Shift for the aspirated or
+  retroflex letter, `/` hasanta, `.` danda. Common in Bangladesh and
+  on Linux.
+- **BN-NJ, National (Jatiya)**: the standard keyboard of Bangladesh
+  (m17n "bn-national-jatiya"; the key positions of Bijoy), with its
+  automatic vowel forming: a vowel key types the vowel sign right
+  after a consonant and the independent vowel anywhere else (`h` after
+  `j` gives ka-aa, `h` alone gives aa). To put an independent vowel
+  right after a consonant, type the hasanta `g` first: `j g d` = ka i.
+  Unlike Bijoy itself, the i, e and ai signs are typed after their
+  consonant, not before. The Assamese ra and wa are on AltGr + `f` and
+  AltGr + Shift + `F`.
+
+The key tables are in the [typing guide](typing/indic.md).
+
+### Telugu
+
+Five layouts, all typed like Devanagari in the order a syllable is
+spoken -- consonant, then its vowel sign -- with the virama between
+the consonants of a conjunct. The editor draws the syllable the way
+it is written: the vowel sign joined to its consonant, the following
+consonants of a conjunct below the first (the vattu).
+
+- **TE-IN, Telugu InScript**: the Government of India standard,
+  Enhanced InScript as in the m17n "te-inscript2" input method, with
+  the same key positions as Hindi InScript: vowel signs on the left
+  hand (short e and o on `z` and `` ` ``), the vowels with Shift,
+  consonants on the right, the Telugu digits on the number row, and
+  on Shift + 3, 5 .. 8 the ra-vattu, jnya, tra, ksha and shra. AltGr
+  types the rarer letters (tsa, dza, vocalic l and ll, the length
+  marks, the Telugu fractions) and AltGr + 1 / 2 the zero-width
+  joiner / non-joiner.
+- **TE-SA, Sarala**: Krishna Dhullipalla's layout for fast Telugu
+  typing, as XKB "in(tel-sarala)": the frequent letters on the home
+  row, each vowel sign with its independent vowel on Shift, `f`
+  virama, Latin digits on the number row and the Telugu digits on
+  AltGr + digit. The punctuation whose keys type letters (`[ ] ; , .
+  /` and the backquote) is on AltGr; AltGr + `-` / `=` types the
+  zero-width non-joiner / joiner.
+
+- **TE-RT, RTS**: phonetic typing with the Rice Transliteration
+  Standard and its RIT supplement (as m17n "te-rts"), the Latin
+  spelling used on Telugu websites: each word is typed in Latin
+  letters (`telugu`, `namaskaaram`, `kRshNa`) and shown in Telugu as
+  it is typed, longest match first, so `k` becomes kha when `h`
+  follows. The Latin letters of the word are shown in the status bar,
+  and Backspace removes the last of them while the word is open. `n`
+  and `m` before another consonant (except `r` and `y`) and `m` at the
+  end of a word are written as the anusvara; `n&` / `m&` keep the
+  letter. Digits type Telugu digits, `|` the danda.
+- **TE-PO, Pothana**: T. Desikachari's layout (m17n "te-pothana"):
+  one key per letter, mostly by sound, consonants with their inherent
+  a (`k` ka, `h` virama); a vowel key right after a consonant types
+  the vowel sign, elsewhere the independent vowel.
+- **TE-AP, Apple**: the key positions of Apple's Telugu keyboard
+  (m17n "te-apple"), with the same vowel rule; a conjunct can be
+  typed with the vowel before the halant, as on a Mac (consonant,
+  vowel, halant, consonant). Pothana and Apple put the Telugu digits
+  and the punctuation their letters displace on AltGr.
+
+Shift + Space types the zero-width non-joiner in RTS, Pothana and
+Apple. The key tables are in the [typing guide](typing/indic.md).
+
+### Tamil
+
+The official Tamil keyboard layouts -- Tamil 99 (the Government of
+Tamil Nadu standard), the Tamil Typewriter layout and InScript (the
+Government of India standard) -- plus the Taravinyas input engine.
 The letters are named here by their usual transliteration (`ka`,
 `Ta` = retroflex t, `Na` = retroflex n, `n2a` = the alveolar n,
 `zha`, `La`, `Ra`); the vowel sign of a vowel is "the aa sign" and
@@ -229,16 +348,29 @@ consonant mode, is `r j` (ta) `e k` (ma) `v` `d j x` (i sign) `v`
 step, other letter keys do nothing, and digits, punctuation and Space
 type as usual.
 
-### Tamil text on the screen
+### Indic text on the screen
 
-The Tamil letters come from Noto Sans Tamil, drawn in black and
-white. Tamil needs much more room above and below the letters than
-Latin text, so the Tamil firmware spaces all lines about 30 % further
-apart than the other firmware images and draws the Tamil letters to
-fill that height; the Latin letters keep their size. A consonant and its vowel sign
-are drawn as one syllable, the letters of a word join up with the
-font's own spacing (Tamil is not squeezed into the monospace grid of
-the Latin text), and the ligatures k-ssa and sri are drawn as such.
+Devanagari comes from Noto Sans Devanagari, Bengali from Noto Sans
+Bengali, Telugu from Noto Sans Telugu, Tamil from Noto Sans Tamil, all
+drawn in black and white. They need much more room above
+and below the letters than Latin text, so the Indic firmware spaces
+all lines about 30 % further apart than the other firmware images and
+draws the Indic letters to fill that height; the Latin letters keep
+their size. The letters of a word join up with the fonts' own spacing
+(they are not squeezed into the monospace grid of the Latin text).
+
+Devanagari, Bengali and Telugu are shaped on the device with
+HarfBuzz, the text shaper of desktop systems, from the fonts' own
+rules: conjuncts and half forms, the reph, ra- and ya-phala, the
+Telugu vattu forms, the vowel signs before or around their consonant
+cluster and the marks above and below are drawn as in a desktop
+editor. File names, titles and the status bar show Devanagari,
+Bengali and Telugu letter by letter, unshaped. A few rare
+stacks (vocalic rr / l signs, some deep conjuncts) may stick out of
+the line by a pixel or two.
+
+A Tamil consonant and its vowel sign are drawn as one syllable, and
+the ligatures k-ssa and sri are drawn as such.
 The cursor steps over a syllable or ligature as a whole with Left /
 Right; Backspace removes the vowel sign first, then the consonant. A vowel sign without a consonant before it is shown on a
 dotted circle.
@@ -257,9 +389,13 @@ plus every character of their dictionaries.
 Vietnamese letters, curly quotes and dashes come from Greybeard, or on
 high-density screens from Noto Sans Mono.
 
-Tamil letters come from Noto Sans Tamil (see "Tamil text on the
-screen" above).
+Devanagari, Bengali, Telugu and Tamil letters come from Noto Sans
+Devanagari, Noto Sans Bengali, Noto Sans Telugu and Noto Sans Tamil (see "Indic text on the screen"
+above).
 
 Font and dictionary licenses: `firmware/components/fonts/cjk/LICENSE.txt`,
+`firmware/components/fonts/deva/LICENSE.txt`,
+`firmware/components/fonts/beng/LICENSE.txt`,
+`firmware/components/fonts/telu/LICENSE.txt`,
 `firmware/components/fonts/tamil/LICENSE.txt` and
 `firmware/components/ime/dict/LICENSE.txt`.

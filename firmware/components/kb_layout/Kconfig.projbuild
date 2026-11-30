@@ -41,12 +41,31 @@ choice DRAFTLING_LANG_PACK
             PinyinIME dictionary, about 1 MB), with the GB 2312 hanzi
             pixel fonts in Simplified Chinese glyph style.
 
-    config DRAFTLING_LANG_PACK_TAMIL
-        bool "Tamil (US, Tamil 99, Typewriter, InScript, Taravinyas)"
+    config DRAFTLING_LANG_PACK_INDIC
+        bool "Indic (US, Devanagari, Bengali, Telugu, Tamil)"
         help
-            US-English plus Tamil with the official input methods
-            (Tamil 99, Tamil Typewriter, InScript) and the Taravinyas
-            input engine, with Tamil glyphs from Noto Sans Tamil.
+            US-English plus the Devanagari script (Hindi and Marathi
+            InScript, Nepali Traditional and Romanized layouts),
+            Bengali (InScript, Probhat and National (Jatiya) layouts),
+            Telugu (InScript, Sarala, RTS, Pothana and Apple layouts)
+            and Tamil (Tamil 99, Tamil Typewriter, InScript and the
+            Taravinyas input engine),
+            with glyphs from Noto Sans Devanagari, Noto Sans Bengali,
+            Noto Sans Telugu and Noto Sans Tamil. Devanagari, Bengali
+            and Telugu text is shaped on the device with HarfBuzz. Too
+            large for boards with 4 MB of flash.
+
+    config DRAFTLING_LANG_PACK_ALL
+        bool "All languages (every layout and input method; Linux and web only)"
+        depends on IDF_TARGET_LINUX || IDF_TARGET_WEB
+        help
+            Every keyboard layout, input method and font of the other
+            packs in one program: the European layouts, Vietnamese,
+            Korean, Japanese, Chinese and the Indic scripts. The CJK
+            fonts are the three sets merged (DRAFTLING_CJK_FONT_SET
+            "all", built by linux/tools/merge_cjk_fonts.py). Only for
+            the Linux application and the web client: the image does not
+            fit a device's flash.
 
 endchoice
 
@@ -57,7 +76,8 @@ config DRAFTLING_LANG_PACK_NAME
     default "korean" if DRAFTLING_LANG_PACK_KOREAN
     default "japanese" if DRAFTLING_LANG_PACK_JAPANESE
     default "chinese" if DRAFTLING_LANG_PACK_CHINESE
-    default "tamil" if DRAFTLING_LANG_PACK_TAMIL
+    default "indic" if DRAFTLING_LANG_PACK_INDIC
+    default "all" if DRAFTLING_LANG_PACK_ALL
 
 config KB_LAYOUT_ENABLE_US
     bool "US-English (QWERTY)"
@@ -67,24 +87,28 @@ config KB_LAYOUT_ENABLE_US
 
 config KB_LAYOUT_ENABLE_UA
     bool "Ukrainian (Cyrillic)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Ukrainian Cyrillic keyboard layout.
 
 config KB_LAYOUT_ENABLE_DE
     bool "German (QWERTZ)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the German QWERTZ keyboard layout with umlauts.
 
 config KB_LAYOUT_ENABLE_FR
     bool "French (AZERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the French AZERTY keyboard layout with accents.
 
 config KB_LAYOUT_ENABLE_HE
     bool "Hebrew (Israeli standard)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Hebrew (Israeli standard SI 1452) keyboard layout.
@@ -95,6 +119,7 @@ config KB_LAYOUT_ENABLE_HE
 
 config KB_LAYOUT_ENABLE_DE_CH
     bool "Swiss German (QWERTZ)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Swiss German QWERTZ keyboard layout (umlauts on
@@ -103,6 +128,7 @@ config KB_LAYOUT_ENABLE_DE_CH
 
 config KB_LAYOUT_ENABLE_FR_CH
     bool "Swiss French (QWERTZ)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Swiss French QWERTZ keyboard layout (e-acute /
@@ -111,6 +137,7 @@ config KB_LAYOUT_ENABLE_FR_CH
 
 config KB_LAYOUT_ENABLE_IT
     bool "Italian (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Italian QWERTY keyboard layout with accented
@@ -118,13 +145,25 @@ config KB_LAYOUT_ENABLE_IT
 
 config KB_LAYOUT_ENABLE_PT
     bool "Portuguese (Portugal, QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Portuguese (Portugal) QWERTY keyboard layout with
         c-cedilla and the acute / grave / tilde / circumflex dead keys.
 
+config KB_LAYOUT_ENABLE_BR
+    bool "Portuguese (Brazil, ABNT2)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Enable the Brazilian ABNT2 keyboard layout (Windows
+        "Portuguese (Brazilian ABNT2)", XKB "br(abnt2)"): c-cedilla on
+        its own key, acute / grave / tilde / circumflex / diaeresis
+        dead keys, and the extra / ? key left of Right Shift.
+
 config KB_LAYOUT_ENABLE_ES
     bool "Spanish (Spain, QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Spanish (Spain) QWERTY keyboard layout with n-tilde
@@ -132,6 +171,7 @@ config KB_LAYOUT_ENABLE_ES
 
 config KB_LAYOUT_ENABLE_GB
     bool "United Kingdom (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the United Kingdom QWERTY keyboard layout (pound sign
@@ -139,6 +179,7 @@ config KB_LAYOUT_ENABLE_GB
 
 config KB_LAYOUT_ENABLE_SE_FI
     bool "Swedish / Finnish (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Swedish / Finnish QWERTY keyboard layout (a-ring, a / o-umlaut;
@@ -147,6 +188,7 @@ config KB_LAYOUT_ENABLE_SE_FI
 
 config KB_LAYOUT_ENABLE_NO
     bool "Norwegian (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Norwegian QWERTY keyboard layout (a-ring, ae, o-slash; accent
@@ -155,6 +197,7 @@ config KB_LAYOUT_ENABLE_NO
 
 config KB_LAYOUT_ENABLE_DK
     bool "Danish (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Danish QWERTY keyboard layout (a-ring, ae, o-slash; accent
@@ -163,6 +206,7 @@ config KB_LAYOUT_ENABLE_DK
 
 config KB_LAYOUT_ENABLE_PL
     bool "Polish (programmers, QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Polish programmers layout: US QWERTY with the Polish letters
@@ -171,6 +215,7 @@ config KB_LAYOUT_ENABLE_PL
 
 config KB_LAYOUT_ENABLE_CZ
     bool "Czech (QWERTZ)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Czech QWERTZ keyboard layout (accented letters on the number
@@ -179,6 +224,7 @@ config KB_LAYOUT_ENABLE_CZ
 
 config KB_LAYOUT_ENABLE_SK
     bool "Slovak (QWERTZ)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Slovak QWERTZ keyboard layout (accented letters on the number
@@ -187,6 +233,7 @@ config KB_LAYOUT_ENABLE_SK
 
 config KB_LAYOUT_ENABLE_HU
     bool "Hungarian (QWERTZ)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Hungarian QWERTZ keyboard layout (every Hungarian letter on its
@@ -195,6 +242,7 @@ config KB_LAYOUT_ENABLE_HU
 
 config KB_LAYOUT_ENABLE_RO
     bool "Romanian (standard, QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Romanian standard QWERTY keyboard layout (s / t with comma
@@ -203,6 +251,7 @@ config KB_LAYOUT_ENABLE_RO
 
 config KB_LAYOUT_ENABLE_HR
     bool "Croatian / Slovenian (QWERTZ)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Croatian / Slovenian QWERTZ keyboard layout (s / c / z-caron,
@@ -211,6 +260,7 @@ config KB_LAYOUT_ENABLE_HR
 
 config KB_LAYOUT_ENABLE_TR
     bool "Turkish Q (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the Turkish Q keyboard layout (dotless i, g-breve, s-cedilla). Pulls in the Latin Extended-A font
@@ -218,6 +268,7 @@ config KB_LAYOUT_ENABLE_TR
 
 config KB_LAYOUT_ENABLE_FR_CA
     bool "Canadian French, traditional (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable the traditional Canadian French QWERTY keyboard layout
@@ -225,8 +276,30 @@ config KB_LAYOUT_ENABLE_FR_CA
         circumflex / cedilla / diaeresis / grave dead keys, guillemets
         on the key left of Z.
 
+config KB_LAYOUT_ENABLE_CRH
+    bool "Crimean Tatar, Latin (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Enable Ave Team's Crimean Tatar Roman keyboard layout
+        (keyboard.aveteam.org/en/crh-more): QWERTY letters with the
+        Ukrainian punctuation, the Crimean Tatar letters (dotless i,
+        g-breve, s-cedilla, n-tilde, a-circumflex, o / u-diaeresis,
+        c-cedilla) on their own keys and on AltGr. Pulls in the Latin
+        Extended-A font subset.
+
+config KB_LAYOUT_ENABLE_CRH_B
+    bool "Crimean Tatar, Latin, variant B (QWERTY)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Variant B of the Crimean Tatar Roman layout: the I key types
+        i (Shift: I-dot) and the key right of s-cedilla types the
+        dotless i. Pulls in the Latin Extended-A font subset.
+
 config KB_LAYOUT_ENABLE_VI
     bool "Vietnamese (Telex input)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_VIETNAMESE
     help
         Enable Vietnamese typing with the Telex input method on a
@@ -237,6 +310,7 @@ config KB_LAYOUT_ENABLE_VI
 
 config KB_LAYOUT_ENABLE_KO
     bool "Korean (2-set Hangul)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_KOREAN
     help
         Enable the Korean Dubeolsik (2-set) layout. Jamo are composed
@@ -245,6 +319,7 @@ config KB_LAYOUT_ENABLE_KO
 
 config KB_LAYOUT_ENABLE_JA
     bool "Japanese (romaji, kana-kanji conversion)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_JAPANESE
     help
         Enable Japanese input: romaji typed on a US-English keyboard
@@ -254,6 +329,7 @@ config KB_LAYOUT_ENABLE_JA
 
 config KB_LAYOUT_ENABLE_ZH
     bool "Chinese (pinyin)"
+    default y if DRAFTLING_LANG_PACK_ALL
     default y if DRAFTLING_LANG_PACK_CHINESE
     help
         Enable Simplified Chinese input with full pinyin on a
@@ -263,7 +339,8 @@ config KB_LAYOUT_ENABLE_ZH
 
 config KB_LAYOUT_ENABLE_TA99
     bool "Tamil 99"
-    default y if DRAFTLING_LANG_PACK_TAMIL
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
     help
         Enable the Tamil 99 layout, the Government of Tamil Nadu
         standard (G.O. Ms. 17 of 1999): vowels on the left hand,
@@ -273,7 +350,8 @@ config KB_LAYOUT_ENABLE_TA99
 
 config KB_LAYOUT_ENABLE_TA_TW
     bool "Tamil Typewriter"
-    default y if DRAFTLING_LANG_PACK_TAMIL
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
     help
         Enable the Tamil Typewriter layout of the Tamil Nadu
         government typewriting examinations (the layout of eKalappai
@@ -283,7 +361,8 @@ config KB_LAYOUT_ENABLE_TA_TW
 
 config KB_LAYOUT_ENABLE_TA_IN
     bool "Tamil InScript"
-    default y if DRAFTLING_LANG_PACK_TAMIL
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
     help
         Enable the Tamil InScript layout, the Government of India
         standard for Indian scripts (as in Windows "Tamil" and XKB
@@ -293,7 +372,8 @@ config KB_LAYOUT_ENABLE_TA_IN
 
 config KB_LAYOUT_ENABLE_TA_TV
     bool "Tamil Taravinyas"
-    default y if DRAFTLING_LANG_PACK_TAMIL
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
     help
         Enable the Taravinyas Tamil input engine
         (github.com/BandhanPramanik/tamil-input-engine-checkbox): a
@@ -304,12 +384,225 @@ config DRAFTLING_HAS_TAMIL
     bool
     default y if KB_LAYOUT_ENABLE_TA99 || KB_LAYOUT_ENABLE_TA_TW || KB_LAYOUT_ENABLE_TA_IN || KB_LAYOUT_ENABLE_TA_TV
 
+config KB_LAYOUT_ENABLE_HI_IN
+    bool "Hindi InScript (Devanagari)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Devanagari InScript layout, the Government of India
+        standard (Enhanced InScript, BIS 2016, as m17n "hi-inscript2"):
+        vowel signs on the left hand (Shift: the vowels), consonants on
+        the right, Devanagari digits on the number row and the conjuncts
+        ksha, tra, jnya, shra on Shift + digits. Also types Sanskrit,
+        Konkani, Maithili and the other Devanagari languages. Pulls in
+        the Devanagari fonts and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_MR_IN
+    bool "Marathi InScript (Devanagari)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Marathi Enhanced InScript layout (m17n
+        "mr-inscript2"): Hindi InScript plus the Marathi letters
+        (lla on Shift + N, eyelash ra on Shift + J, the candra signs).
+        Pulls in the Devanagari fonts and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_NE_TR
+    bool "Nepali Traditional (Devanagari)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Nepali Traditional layout (m17n "ne-trad"), the
+        typewriter-derived layout used in Nepal. Pulls in the
+        Devanagari fonts and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_NE_RO
+    bool "Nepali Romanized (Devanagari)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Nepali Romanized layout (m17n "ne-rom"): Devanagari
+        letters on the keys of their Latin sound (k = ka, s = sa).
+        Pulls in the Devanagari fonts and HarfBuzz.
+
+config DRAFTLING_HAS_DEVANAGARI
+    bool
+    default y if KB_LAYOUT_ENABLE_HI_IN || KB_LAYOUT_ENABLE_MR_IN || KB_LAYOUT_ENABLE_NE_TR || KB_LAYOUT_ENABLE_NE_RO
+
+config KB_LAYOUT_ENABLE_BN_IN
+    bool "Bengali InScript"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Bengali InScript layout, the Government of India
+        standard (Enhanced InScript, as m17n "bn-inscript2"): vowel
+        signs on the left hand (Shift: the vowels), consonants on the
+        right, Bengali digits on the number row and the conjuncts
+        ksha, tra, jnya, shra on Shift + digits. Pulls in the Bengali
+        fonts and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_BN_PR
+    bool "Bengali Probhat"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Probhat layout (m17n "bn-probhat", XKB "bd(probhat)"):
+        a phonetic layout, Bengali letters on the keys of their Latin
+        sound (k = ka, m = ma), common in Bangladesh and on Linux.
+        Pulls in the Bengali fonts and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_BN_NJ
+    bool "Bengali National (Jatiya)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the National (Jatiya) layout, the standard keyboard of
+        Bangladesh (m17n "bn-national-jatiya"; the Bijoy key positions
+        in Unicode order), with its automatic vowel forming: a vowel
+        sign key types the independent vowel where no consonant comes
+        before it, and g (hasanta) followed by a vowel key also types
+        the independent vowel. The Assamese ra and wa are on AltGr + f
+        / AltGr + Shift + f. Pulls in the Bengali fonts and HarfBuzz.
+
+config DRAFTLING_HAS_BENGALI
+    bool
+    default y if KB_LAYOUT_ENABLE_BN_IN || KB_LAYOUT_ENABLE_BN_PR || KB_LAYOUT_ENABLE_BN_NJ
+
+config KB_LAYOUT_ENABLE_TE_IN
+    bool "Telugu InScript"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Telugu InScript layout, the Government of India
+        standard (Enhanced InScript, as m17n "te-inscript2" and XKB
+        "in(tel)"): vowel signs on the left hand (Shift: the vowels),
+        consonants on the right, Telugu digits on the number row and
+        the conjuncts ksha, tra, jnya, shra on Shift + digits. Pulls in
+        the Telugu fonts and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_TE_SA
+    bool "Telugu Sarala"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Sarala layout (XKB "in(tel-sarala)", m17n
+        "te-sarala"), designed by Krishna Dhullipalla for fast Telugu
+        typing: the frequent letters on the home row, vowel signs with
+        their independent vowels on Shift, Latin digits on the number
+        row and the Telugu digits on AltGr. Pulls in the Telugu fonts
+        and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_TE_RTS
+    bool "Telugu RTS (phonetic)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable phonetic Telugu typing with the Rice Transliteration
+        Standard (RTS, with the RIT supplement; as m17n "te-rts") on a
+        US-English keyboard: a word is typed in Latin letters (telugu,
+        namaskaaram, kRshNa) and shown in Telugu as it is typed. n / m
+        before a consonant and m at the end of a word become the
+        anusvara. Pulls in the Telugu fonts and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_TE_PO
+    bool "Telugu Pothana"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the Pothana layout of T. Desikachari (as m17n
+        "te-pothana") on a US-English keyboard: one key per letter,
+        mostly by sound (k = ka, h = virama); a vowel key right after a
+        consonant types the vowel sign. AltGr types the Telugu digits.
+        Pulls in the Telugu fonts and HarfBuzz.
+
+config KB_LAYOUT_ENABLE_TE_AP
+    bool "Telugu Apple"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_INDIC
+    help
+        Enable the layout of Apple's Telugu keyboard (as m17n
+        "te-apple") on a US-English keyboard: one key per letter; a
+        vowel key after a consonant types the vowel sign, and a
+        conjunct can be typed with the vowel before the halant. AltGr
+        types the Telugu digits. Pulls in the Telugu fonts and
+        HarfBuzz.
+
+config KB_LAYOUT_ENABLE_DVORAK
+    bool "English (Dvorak)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Enable the US Dvorak keyboard layout (Windows "United
+        States-Dvorak", XKB "us(dvorak)"). Shortcuts follow the Dvorak
+        letters.
+
+config KB_LAYOUT_ENABLE_BEPO
+    bool "French (BEPO)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Enable the French ergonomic BEPO layout (XKB "fr(bepo)"):
+        accented letters on their own keys, the digits on Shift, and
+        the AltGr layer with all of its dead keys (Greek, hook, horn,
+        dot below, ...). Pulls in the Latin Extended-A and Latin
+        extension font subsets.
+
+config KB_LAYOUT_ENABLE_FR_AFNOR
+    bool "French (AZERTY, AFNOR)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Enable the French standard AZERTY layout of 2019 (AFNOR
+        NF Z71-300, norme-azerty.fr; XKB "fr(afnor)"): the classic
+        AZERTY letters with every French character, the capital
+        accented letters on Caps Lock, and an AltGr layer with dead
+        keys and a level-5 latch (AltGr + H). Pulls in the Latin
+        Extended-A font subset.
+
+config KB_LAYOUT_ENABLE_FR_LINUX
+    bool "French (AZERTY, Linux)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Enable the French layout of Ubuntu and other Linux systems
+        (XKB "fr(oss)", "French (alt.)"): the classic AZERTY with XKB's
+        full AltGr and AltGr + Shift layers (oe, ae, circumflex and
+        diaeresis letters, French quotes, dashes, no-break spaces,
+        dead keys) and the capital accented letters on Caps Lock.
+        Pulls in the Latin Extended-A font subset.
+
+config DRAFTLING_HAS_TELUGU
+    bool
+    default y if KB_LAYOUT_ENABLE_TE_IN || KB_LAYOUT_ENABLE_TE_SA || KB_LAYOUT_ENABLE_TE_RTS || KB_LAYOUT_ENABLE_TE_PO || KB_LAYOUT_ENABLE_TE_AP
+
+# Devanagari, Bengali and Telugu are shaped on the device by HarfBuzz
+# (components/harfbuzz, components/fonts/indic_font.c).
+config DRAFTLING_HAS_INDIC_SHAPING
+    bool
+    default y if DRAFTLING_HAS_DEVANAGARI || DRAFTLING_HAS_BENGALI || DRAFTLING_HAS_TELUGU
+
+# Indic scripts need much more room above and below the letter body
+# than Latin: with any of them, the fonts get taller lines
+# (components/fonts, TALL_LINE_EXTRA).
+config DRAFTLING_TALL_LINES
+    bool
+    default y if DRAFTLING_HAS_TAMIL || DRAFTLING_HAS_DEVANAGARI || DRAFTLING_HAS_BENGALI || DRAFTLING_HAS_TELUGU
+
 # Latin Extended-A font subset (components/fonts/*_latina_NN.c): the
-# letters of the Central / Eastern European, Baltic and Turkish
-# languages and the spacing accents of their dead keys.
+# letters of the Central / Eastern European, Baltic, Turkish and
+# Crimean Tatar languages, the spacing accents of their dead keys and
+# a few punctuation marks (dashes, curly quotes) their layouts type.
 config DRAFTLING_HAS_LATIN_EXT_A
     bool
-    default y if KB_LAYOUT_ENABLE_PL || KB_LAYOUT_ENABLE_CZ || KB_LAYOUT_ENABLE_SK || KB_LAYOUT_ENABLE_HU || KB_LAYOUT_ENABLE_RO || KB_LAYOUT_ENABLE_HR || KB_LAYOUT_ENABLE_TR
+    default y if KB_LAYOUT_ENABLE_PL || KB_LAYOUT_ENABLE_CZ || KB_LAYOUT_ENABLE_SK || KB_LAYOUT_ENABLE_HU || KB_LAYOUT_ENABLE_RO || KB_LAYOUT_ENABLE_HR || KB_LAYOUT_ENABLE_TR || KB_LAYOUT_ENABLE_CRH || KB_LAYOUT_ENABLE_CRH_B || KB_LAYOUT_ENABLE_BEPO || KB_LAYOUT_ENABLE_FR_AFNOR || KB_LAYOUT_ENABLE_FR_LINUX
+
+# Latin extension font subset (components/fonts/*_latinx_NN.c): the
+# Vietnamese letters, the dong sign and typographic punctuation, for
+# Vietnamese Telex, the CJK packs and BEPO's dead hook / horn / dot
+# below.
+config DRAFTLING_HAS_LATIN_EXT_X
+    bool
+    default y if KB_LAYOUT_ENABLE_VI || DRAFTLING_HAS_CJK || KB_LAYOUT_ENABLE_BEPO
 
 config DRAFTLING_HAS_CJK
     bool
@@ -318,9 +611,13 @@ config DRAFTLING_HAS_CJK
 # Which CJK font set is compiled in (components/fonts/cjk/<set>/): the
 # glyph repertoire and regional glyph style of one language. With more
 # than one CJK layout enabled by hand, the first of ja, zh, ko wins.
+# "all" (the Linux-only "all" pack) is the three merged: kana from ja,
+# bopomofo from zh, Hangul from ko, Han characters in the Japanese
+# style where ja has them, else the Chinese one.
 config DRAFTLING_CJK_FONT_SET
     string
     depends on DRAFTLING_HAS_CJK
+    default "all" if DRAFTLING_LANG_PACK_ALL
     default "ja" if KB_LAYOUT_ENABLE_JA
     default "zh" if KB_LAYOUT_ENABLE_ZH
     default "ko"

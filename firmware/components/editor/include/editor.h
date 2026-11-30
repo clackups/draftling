@@ -5,6 +5,7 @@ extern "C" {
 #endif
 
 #include <stddef.h>
+#include <stdint.h>
 #include <stdbool.h>
 #include <esp_err.h>
 #include <sdkconfig.h>
@@ -14,7 +15,11 @@ extern "C" {
  * Sized dynamically at startup from the free PSRAM available when
  * editor_init() runs (after the display, LVGL widget heap, and
  * editor UI have taken their share). The gap buffer is the only
- * per-document allocation of that size.
+ * per-document allocation of that size. With the documents in
+ * internal flash (CONFIG_DRAFTLING_STORAGE_FLASH) it is further capped
+ * at 1/CONFIG_DRAFTLING_STORAGE_FLASH_DOC_DIVISOR of the file system
+ * once that is mounted (room for the save copy, Git scratch files and
+ * history).
  *
  * Returns 0 before editor_init() has run. */
 size_t editor_get_max_doc_size(void);
@@ -99,6 +104,12 @@ void editor_doc_foreach(void (*cb)(editor_doc_t *doc, void *ctx), void *ctx);
  * never silently dropped on an error. */
 void editor_discard_all_changes(void);
 
+/* Reload every open document whose file is path from the SD card, as
+ * after something else rewrote the file (the web client's Files panel).
+ * A document with unsaved changes is left alone and the call returns
+ * ESP_ERR_INVALID_STATE; ESP_OK when nothing has path open. */
+esp_err_t editor_reload_path(const char *path);
+
 void editor_init(void);
 esp_err_t editor_open_file(const char *path);
 esp_err_t editor_save_file(void);
@@ -126,6 +137,30 @@ void editor_set_format(editor_doc_format_t f);
 /* True if path ends in a document extension; stores its format in
  * *out (when non-NULL). */
 bool editor_path_format(const char *path, editor_doc_format_t *out);
+
+/* ---- Books (EPUB) ----
+ *
+ * editor_open_file() on a .epub opens it as a book: the document holds
+ * one chapter, converted to Markdown, and is read only -- every edit
+ * function refuses (returns false / ESP_ERR_NOT_SUPPORTED) and it is
+ * never saved. Only the reading position is kept, in the usual
+ * metadata sidecar (chapter, cursor, scroll line). */
+bool editor_path_is_book(const char *path);   /* a .epub name */
+bool editor_is_read_only(void);               /* the active document is a book */
+bool editor_doc_is_read_only(const editor_doc_t *doc);
+int  editor_book_chapter(void);               /* 0-based, -1 if not a book */
+int  editor_book_chapter_count(void);
+const char *editor_book_title(void);          /* NULL if none */
+const char *editor_book_chapter_title(int chapter);   /* NULL if untitled */
+/* Load another chapter, the cursor at its start or end. On failure the
+ * current chapter stays (editor_book_error() says why). */
+esp_err_t editor_book_goto(int chapter, bool at_end);
+/* Why the last book / chapter open failed. */
+const char *editor_book_error(void);
+/* A file of the active document's book (a picture of an image line),
+ * in a new PSRAM buffer the caller frees with heap_caps_free(), or
+ * NULL. */
+void *editor_book_read_file(const char *name, size_t *len);
 /* The file extension of a format, without the dot ("md", ...). */
 const char *editor_format_ext(editor_doc_format_t f);
 
@@ -193,6 +228,19 @@ size_t editor_change_mark_get(int slot);
 int editor_get_scroll_line(void);
 void editor_set_scroll_line(int line);
 
+/* Change tracking for a whole document, without making it active.
+ * editor_doc_epoch() changes whenever the text is replaced as a whole
+ * (open, new, close, discard, reload); editor_doc_generation() changes
+ * with every edit as well. Used by the Ctrl+T word goal. */
+uint32_t editor_doc_epoch(const editor_doc_t *doc);
+uint32_t editor_doc_generation(const editor_doc_t *doc);
+/* The text of doc as the two halves of its gap buffer (before and after
+ * the cursor), without moving the gap. Valid until the next edit of
+ * doc. Returns the total length. */
+size_t editor_doc_text_parts(const editor_doc_t *doc,
+                             const char **a, size_t *a_len,
+                             const char **b, size_t *b_len);
+
 /* Raw selection-anchor accessors (logical byte offset; < 0 = none).
  * Used by the split-screen UI to save / restore a per-pane selection. */
 int editor_get_sel_anchor(void);
@@ -222,9 +270,23 @@ size_t editor_peek_before(char *out, size_t max);
 /* Replace the del bytes before the cursor with text (input methods). */
 bool editor_replace_before(size_t del, const char *text);
 void editor_delete_back(void);
+/* Ctrl+Backspace / Ctrl+Delete: delete the spaces and the word (or
+ * punctuation run) before / after the cursor, within the line. */
+void editor_delete_word_back(void);
+void editor_delete_word_forward(void);
 void editor_delete_forward(void);
 
 void editor_set_cursor(size_t pos);
+
+/* Where editor_open_file() puts the cursor of a document it opens (a
+ * reload of the file already shown keeps the cursor): where it was
+ * left, where it was when the file was last saved, or at the end. */
+typedef enum {
+    EDITOR_OPEN_POS_LAST = 0,
+    EDITOR_OPEN_POS_SAVED,
+    EDITOR_OPEN_POS_END,
+} editor_open_pos_t;
+void editor_set_open_position(editor_open_pos_t pos);
 
 /* Find / Replace */
 int editor_find(const char *needle, size_t from_pos);
@@ -242,6 +304,36 @@ void editor_select_all(void);
 bool editor_copy(void);
 bool editor_cut(void);
 bool editor_paste(void);
+/* Replace the selection (if any) with text, as a paste does; false when
+ * it does not fit the buffer (nothing is changed then). */
+bool editor_paste_text(const char *text, size_t len);
+/* The clipboard's text, or NULL when it is empty or kept in the
+ * hidden file on the SD card (a copy too large for memory). Valid
+ * until the next copy or cut. */
+const char *editor_clipboard_data(size_t *len);
+
+/* Undo / redo. Every edit made through the functions above is kept in
+ * the active document's history, grouped into actions -- what one
+ * editor_undo() takes back: a run of typing (ended by a line break, a
+ * cursor move or editor_undo_seal()), a run of Backspace or Delete, a
+ * paste, a cut, a replacement. The last 10 actions are kept, within a
+ * memory budget; an edit too large for it clears the history.
+ * Replacing the whole text (open, new, close, discard, reload) clears
+ * it too. Undo restores the cursor and selection from before the
+ * action, redo puts the cursor where the action left it; the modified
+ * flag follows (undoing back to the saved text clears it). Both return
+ * false when there is nothing to undo / redo, the document is read
+ * only, or the text would no longer fit the buffer. */
+bool editor_undo(void);
+bool editor_redo(void);
+bool editor_can_undo(void);
+bool editor_can_redo(void);
+/* End the current action: the next edit starts a new one (the UI calls
+ * it after a pause in typing). */
+void editor_undo_seal(void);
+/* Make every edit until the matching _end() one action (nestable). */
+void editor_undo_group_begin(void);
+void editor_undo_group_end(void);
 
 #ifdef __cplusplus
 }

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "ime_internal.h"
+#include "cjk_width.h"
 
 static const ime_host_t *s_host;
 static const ime_engine_t *s_engine;   /* engine of the open composition */
@@ -141,19 +142,6 @@ size_t utf8_last_len(const char *s, size_t len)
     return len - i;
 }
 
-bool is_wide_cp(uint32_t cp)
-{
-    return (cp >= 0x2E80 && cp <= 0x2FDF) ||
-           (cp >= 0x3000 && cp <= 0x33FF) ||
-           (cp >= 0x3400 && cp <= 0x4DBF) ||
-           (cp >= 0x4E00 && cp <= 0x9FFF) ||
-           (cp >= 0xAC00 && cp <= 0xD7A3) ||
-           (cp >= 0xF900 && cp <= 0xFAFF) ||
-           (cp >= 0xFE30 && cp <= 0xFE4F) ||
-           (cp >= 0xFF01 && cp <= 0xFF60) ||
-           (cp >= 0xFFE0 && cp <= 0xFFE6);
-}
-
 int ime_text_cells(const char *s, size_t len)
 {
     int cells = 0;
@@ -162,7 +150,7 @@ int ime_text_cells(const char *s, size_t len)
         size_t n;
         uint32_t cp = utf8_decode(s + i, len - i, &n);
         if (n == 0) break;
-        cells += is_wide_cp(cp) ? 2 : 1;
+        cells += cjk_cp_is_wide(cp) ? 2 : 1;
         i += n;
     }
     return cells;
@@ -192,9 +180,22 @@ bool cands_add(ime_cands_t *cl, const char *text, size_t len, uint8_t span)
     return true;
 }
 
-void cands_paginate(ime_cands_t *cl, int prefix_cells)
+/* The prefix (the letters typed) gets at most half of the status bar;
+ * a longer one is shown as ".." and its end (cands_format()). */
+static int prefix_max_cells(void)
 {
-    int avail = g_status_cells - prefix_cells;
+    return g_status_cells / 2;
+}
+
+static int dec_digits(int n)
+{
+    int d = 1;
+    while (n >= 10) { n /= 10; d++; }
+    return d;
+}
+
+static void paginate_in(ime_cands_t *cl, int avail)
+{
     if (avail < 8) avail = 8;
     cl->pages = 0;
     int i = 0;
@@ -203,7 +204,7 @@ void cands_paginate(ime_cands_t *cl, int prefix_cells)
         int used = 0, on_page = 0;
         while (i < cl->count && on_page < 9) {
             const char *t = cl->c[i].text;
-            int w = 3 + ime_text_cells(t, strlen(t));   /* "1." + text + gap */
+            int w = 3 + ime_text_cells(t, strlen(t));   /* " 1." + text */
             if (on_page > 0 && used + w > avail) break;
             used += w;
             on_page++;
@@ -211,6 +212,23 @@ void cands_paginate(ime_cands_t *cl, int prefix_cells)
         }
     }
     cl->page_start[cl->pages] = cl->count;
+}
+
+void cands_paginate(ime_cands_t *cl, int prefix_cells)
+{
+    if (prefix_cells > prefix_max_cells()) prefix_cells = prefix_max_cells();
+    /* One cell more for the selected candidate (" 1[xx]" instead of
+     * " 1.xx"), and with several pages the " p/N" indicator: the
+     * editor hides a status line that does not fit the bar. */
+    int avail = g_status_cells - prefix_cells - 1;
+    int reserve = 0;
+    for (;;) {
+        paginate_in(cl, avail - reserve);
+        if (cl->pages <= 1) break;
+        int need = 2 + 2 * dec_digits(cl->pages);
+        if (reserve >= need) break;
+        reserve = need;
+    }
 }
 
 int cands_page_of(const ime_cands_t *cl, int idx)
@@ -235,7 +253,25 @@ static void append_fmt(char *out, size_t out_size, size_t *pos, const char *fmt,
 void cands_format(const ime_cands_t *cl, const char *prefix, char *out, size_t out_size)
 {
     if (out_size == 0) return;
-    ime_copy(out, out_size, prefix ? prefix : "");
+    if (!prefix) prefix = "";
+    size_t plen = strlen(prefix);
+    int max = prefix_max_cells();
+    if (ime_text_cells(prefix, plen) > max) {
+        /* ".." and as much of the end as fits. */
+        size_t st = plen;
+        int cells = 2;
+        while (st > 0) {
+            size_t k = utf8_last_len(prefix, st);
+            size_t n;
+            int w = cjk_cp_is_wide(utf8_decode(prefix + st - k, k, &n)) ? 2 : 1;
+            if (cells + w > max) break;
+            cells += w;
+            st -= k;
+        }
+        ime_join(out, out_size, "..", prefix + st);
+    } else {
+        ime_copy(out, out_size, prefix);
+    }
     size_t pos = strlen(out);
     if (cl->count == 0) return;
     int p = cands_page_of(cl, cl->sel);
@@ -326,6 +362,18 @@ static const ime_engine_t *engine_for(kb_ime_t kind)
 #ifdef CONFIG_KB_LAYOUT_ENABLE_TA_TV
     case KB_IME_TARAVINYAS: return &ime_taravinyas_engine;
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_NJ
+    case KB_IME_BENGALI_NJ: return &ime_bengali_nj_engine;
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_RTS
+    case KB_IME_TELUGU_RTS: return &ime_telugu_rts_engine;
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_PO
+    case KB_IME_TELUGU_POTHANA: return &ime_telugu_pothana_engine;
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_AP
+    case KB_IME_TELUGU_APPLE: return &ime_telugu_apple_engine;
+#endif
     default:            return NULL;
     }
 }
@@ -362,6 +410,19 @@ bool ime_composing(void)
 const char *ime_status(void)
 {
     return s_engine ? s_engine->status() : NULL;
+}
+
+bool ime_uses_status(kb_ime_t kind)
+{
+    switch (kind) {
+    case KB_IME_KANA:
+    case KB_IME_PINYIN:
+    case KB_IME_TARAVINYAS:
+    case KB_IME_TELUGU_RTS:
+        return true;
+    default:
+        return false;
+    }
 }
 
 void ime_set_status_cells(int cells)

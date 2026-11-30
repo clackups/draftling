@@ -91,6 +91,25 @@ typedef struct {
  * display_init(); the structure is copied. */
 void display_ssd1677_spi_config(const display_ssd1677_spi_config_t *cfg);
 
+/*
+ * Board wiring for the UC8179 7.5" 800x480 e-paper backend
+ * (display_seeed_e1001.cpp). miso, power_en, sd_cs and sd_en are -1
+ * when not wired. power_en is driven HIGH to power the panel and LOW
+ * after its deep-sleep command; sd_cs / sd_en belong to a MicroSD card
+ * sharing the bus, which is powered and deselected before the panel
+ * is touched.
+ */
+typedef struct {
+    int sclk, mosi, miso;
+    int cs, dc, rst, busy;
+    int power_en;
+    int sd_cs, sd_en;
+} display_uc8179_config_t;
+
+/* Only implemented by display_seeed_e1001.cpp. Must be called before
+ * display_init(); the structure is copied. */
+void display_uc8179_config(const display_uc8179_config_t *cfg);
+
 void display_clear(uint8_t color);
 void display_set_pixel(uint16_t x, uint16_t y, uint8_t color);
 
@@ -335,6 +354,16 @@ typedef struct {
  * to show a "Backlight" entry in the F1 Settings menu.
  */
 void display_set_backlight(int percent);
+
+/*
+ * The backlight level the hardware has now, in percent, for a backend
+ * whose backlight has a setting of its own that should stay until the
+ * user changes it (the Linux program on a screen with a backlight
+ * control); -1 otherwise. The editor uses it in place of its default
+ * when no level was saved. Optional: the editor carries a weak
+ * definition returning -1.
+ */
+int display_get_backlight(void);
 
 /*
  * Toggle a full visual inversion of the panel: pixels that would

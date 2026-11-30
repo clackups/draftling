@@ -38,6 +38,24 @@
             }
         },
         {
+            "name": "lilygo_t5_47_s3",
+            "displayName": "LilyGO T5 4.7in E-Paper (ESP32-S3), USB-C as USB device",
+            "binaryDir": "build/lilygo_t5_47_s3",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.lilygo_t5_47_s3",
+                "SDKCONFIG": "build/lilygo_t5_47_s3/sdkconfig"
+            }
+        },
+        {
+            "name": "microjournal_rev7",
+            "displayName": "MicroJournal Rev.7 (LilyGO T5 4.7in E-Paper ESP32-S3, USB host keyboard with hub support)",
+            "binaryDir": "build/microjournal_rev7",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.microjournal_rev7",
+                "SDKCONFIG": "build/microjournal_rev7/sdkconfig"
+            }
+        },
+        {
             "name": "waveshare_touch_lcd_349",
             "displayName": "Waveshare ESP32-S3-Touch-LCD-3.49",
             "binaryDir": "build/waveshare_touch_lcd_349",
@@ -56,12 +74,12 @@
             }
         },
         {
-            "name": "jc3248w535",
+            "name": "guition_jc3248w535",
             "displayName": "Guition JC3248W535",
-            "binaryDir": "build/jc3248w535",
+            "binaryDir": "build/guition_jc3248w535",
             "cacheVariables": {
-                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.jc3248w535",
-                "SDKCONFIG": "build/jc3248w535/sdkconfig"
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.guition_jc3248w535",
+                "SDKCONFIG": "build/guition_jc3248w535/sdkconfig"
             }
         },
         {
@@ -224,6 +242,15 @@
             "cacheVariables": {
                 "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.seeed_reterminal_e1001",
                 "SDKCONFIG": "build/seeed_reterminal_e1001/sdkconfig"
+            }
+        },
+        {
+            "name": "seeed_trmnl_75_og_diy",
+            "displayName": "Seeed Studio TRMNL 7.5in (OG) DIY Kit (UC8179, documents in internal flash)",
+            "binaryDir": "build/seeed_trmnl_75_og_diy",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.seeed_trmnl_75_og_diy;sdkconfig.defaults.storage_flash_16mb",
+                "SDKCONFIG": "build/seeed_trmnl_75_og_diy/sdkconfig"
             }
         },
         {

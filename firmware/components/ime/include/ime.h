@@ -1,7 +1,7 @@
 #pragma once
 
 /*
- * Input methods of the Vietnamese, Korean, Japanese, Chinese and Tamil
+ * Input methods of the Vietnamese, Korean, Japanese, Chinese and Indic
  * language packs.
  *
  *   KB_IME_TELEX   Vietnamese Telex (aa -> a-circumflex, s/f/r/x/j tones)
@@ -11,6 +11,12 @@
  *   KB_IME_TAMIL99 Tamil 99: vowel after consonant joins, auto pulli
  *   KB_IME_TAMIL_TW  Tamil Typewriter: visual-order pieces reordered
  *   KB_IME_TARAVINYAS  Tamil Taravinyas: place + manner of articulation
+ *   KB_IME_BENGALI_NJ  Bengali National (Jatiya): a vowel key types the
+ *                  independent vowel where no consonant comes before
+ *   KB_IME_TELUGU_RTS  Telugu RTS: Latin words transliterated as typed
+ *   KB_IME_TELUGU_POTHANA, KB_IME_TELUGU_APPLE  Telugu Pothana / Apple:
+ *                  one key per letter, a vowel key after a consonant
+ *                  types its sign
  *
  * The text being composed lives in the document itself, right before
  * the cursor; the input method edits it through the host callbacks
@@ -72,6 +78,12 @@ bool ime_composing(void);
 /* Status-bar text while composing or choosing a candidate, else NULL.
  * The pointer stays valid until the next ime_* call. */
 const char *ime_status(void);
+
+/* True for the input methods that show what is being typed, candidates
+ * or choices in the status bar (Japanese, Chinese, Taravinyas, Telugu
+ * RTS): the editor keeps the bars on screen while such a layout is
+ * active. */
+bool ime_uses_status(kb_ime_t kind);
 
 /* Width of the status bar in monospace cells (a CJK character takes
  * two); candidate pages are cut to fit. Default 40. */

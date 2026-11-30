@@ -13,6 +13,13 @@ keyboard, syncs over Wi-Fi, stores documents on a MicroSD card, and its
 BOOT button wakes it from sleep (hold it 2 s to forget the paired
 keyboards).
 
+The same editor also runs on Linux computers, as a native program in a
+Wayland or X11 window; it is built with
+`make` in `linux/` rather than with a preset (see
+[linux/README.md](linux/README.md)), and in a web browser, as a web
+application built with `make` in `web_client/` (see
+[web_client/README.md](web_client/README.md)).
+
 Features used in the table:
 
 - **Light**: the backlight or front-light can be dimmed from
@@ -28,6 +35,8 @@ Features used in the table:
 | [Waveshare ESP32-S3-RLCD-4.2](#waveshare-esp32-s3-rlcd-42) | `waveshare_rlcd42` | 4.2" 400x300 reflective LCD | - | - | yes | yes |
 | [LilyGO T5 E-Paper S3 Pro / Pro Lite](#lilygo-t5-e-paper-s3-pro-and-pro-lite) | `lilygo_t5_epd_s3_pro` | 4.7" 960x540 e-paper | yes | front-light | yes | yes |
 | [LilyGO T5 E-Paper S3 Pro (H752)](#lilygo-t5-e-paper-s3-pro-h752) | `lilygo_t5_epd_s3_pro_h752` | 4.7" 960x540 e-paper | yes | front-light | yes | yes |
+| [LilyGO T5 4.7" E-Paper (ESP32-S3)](#lilygo-t5-47-e-paper-esp32-s3) | `lilygo_t5_47_s3` | 4.7" 960x540 e-paper | - | - | - | yes |
+| [MicroJournal Rev.7](#microjournal-rev7) | `microjournal_rev7` | 4.7" 960x540 e-paper | - | - | - | - |
 | [M5Stack PaperS3](#m5stack-papers3) | `m5stack_papers3` | 4.7" 960x540 e-paper | yes | - | yes | yes |
 | [M5Stack PaperMono / PaperMono-Lite](#m5stack-papermono--papermono-lite) | `m5stack_papermono` | 3.97" 800x480 e-paper | yes | front-light | yes | yes |
 | [Xteink X4 Pro](#xteink-x4-pro) | `xteink_x4_pro` | 4.26" 800x480 e-paper | yes | front-light | yes | yes |
@@ -35,12 +44,13 @@ Features used in the table:
 | [Waveshare ESP32-S3-ePaper-3.97](#waveshare-esp32-s3-epaper-397) | `waveshare_epaper_397` | 3.97" 800x480 e-paper | - | - | yes | yes |
 | [Seeed reTerminal Sticky](#seeed-reterminal-sticky) | `seeed_reterminal_sticky` | 3.97" 800x480 e-paper | yes | - | yes | - |
 | [Seeed Studio reTerminal E1001](#seeed-studio-reterminal-e1001) | `seeed_reterminal_e1001` | 7.5" 800x480 e-paper | - | - | yes | - |
+| [Seeed Studio TRMNL 7.5" (OG) DIY Kit](#seeed-studio-trmnl-75-og-diy-kit) | `seeed_trmnl_75_og_diy` | 7.5" 800x480 e-paper | - | - | yes | - |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
 | [Waveshare ESP32-S3-Touch-LCD-3.49](#waveshare-esp32-s3-touch-lcd-349) | `waveshare_touch_lcd_349` | 3.49" 640x172 IPS | yes | yes | yes | yes |
 | [Waveshare ESP32-S3-Touch-LCD-7](#waveshare-esp32-s3-touch-lcd-7) | `waveshare_touch_lcd_7` | 7" 800x480 IPS | yes | on / off only | - | yes |
 | [Waveshare ESP32-S3-LCD-3.16](#waveshare-esp32-s3-lcd-316) | `waveshare_lcd_316` | 3.16" 820x320 IPS | - | yes | yes | yes |
-| [Guition JC3248W535](#guition-jc3248w535) | `jc3248w535` | 3.5" 480x320 IPS | yes | yes | - | - |
+| [Guition JC3248W535](#guition-jc3248w535) | `guition_jc3248w535` | 3.5" 480x320 IPS | yes | yes | - | - |
 | [Guition JC4827W543C](#guition-jc4827w543c) | `guition_jc4827w543c` | 4.3" 480x272 IPS | yes | yes | - | - |
 | [Sunton ESP32-8048S043C](#sunton-esp32-8048s043c-and-esp32-8048s070c) | `sunton_8048s043` | 4.3" 800x480 IPS | yes | yes | - | - |
 | [Sunton ESP32-8048S070C](#sunton-esp32-8048s043c-and-esp32-8048s070c) | `sunton_8048s070` | 7" 800x480 TN | optional | yes | - | - |
@@ -107,6 +117,56 @@ is the original revision (v1.0-240810) of the T5 E-Paper S3 Pro.
 - SD card via USB and Sync via browser.
 
 
+## LilyGO T5 4.7" E-Paper (ESP32-S3)
+
+[LilyGO T5 4.7" E-Paper](https://lilygo.cc/products/t5-4-7-inch-e-paper-v2-3),
+ESP32-S3 version (V2.3). Not the T5 E-Paper S3 Pro above: an older,
+different board.
+
+- 4.7" 960x540 e-paper panel.
+- No touch (the touch panel of the touch version is not used yet), no
+  front-light, no battery level.
+- MicroSD card slot on the back of the board.
+- The user button (IO21) wakes the device and forgets the paired
+  keyboards on a 2 s hold. The BOOT button is not used: its line also
+  drives the display.
+- SD card via USB and Sync via browser over the USB-C port, or a USB
+  keyboard instead (see [USB keyboard host](#usb-keyboard-host) and the
+  MicroJournal Rev.7 below).
+
+
+## MicroJournal Rev.7
+
+[Micro Journal Rev.7](https://github.com/unkyulee/micro-journal/tree/main/rev.7/7.0)
+("Kindred Gift"), an e-paper writerdeck built around the LilyGO T5
+4.7" E-Paper (ESP32-S3) above, with a built-in keyboard (a Raspberry
+Pi Pico running QMK, connected to the T5's USB-C port). The
+`microjournal_rev7` preset is the T5 firmware with the USB-C port as a
+USB keyboard host.
+See [docs/microjournal.md](docs/microjournal.md) for installing and
+using Draftling on the Micro Journal.
+
+- The keyboard works as on any computer: the Fn key with the number
+  row gives F1 - F12 (F1 opens the menu, F10 the help).
+- The knobs send Page Up / Page Down. Their clicks (F5 and Pause in the
+  stock keymap) do nothing in Draftling yet; they can be remapped with
+  Vial.
+- Documents are stored on a MicroSD card in the T5's slot, which can be
+  reached in the assembled device. (The stock Rev.7 firmware keeps them
+  in the internal flash instead and needs no card.)
+- Switch the power off at the back after the device goes to sleep
+  (Ctrl+P or the inactivity timeout); there is no wake button.
+- USB keyboard only: Bluetooth is left out to save battery.
+- No SD card via USB or Sync via browser: the USB port belongs to the
+  keyboard.
+- Firmware updates from the SD card or over WiFi (F1 -> System &
+  Storage, see
+  [docs/firmware-update.md](docs/firmware-update.md)), since the USB-C
+  port is hard to reach: the partition table has two app slots. Flash
+  a release with this feature over USB once; after that the SD card is
+  enough.
+
+
 ## M5Stack PaperS3
 
 [M5Stack PaperS3](https://docs.m5stack.com/en/core/papers3)
@@ -127,8 +187,7 @@ similar device.
 ## M5Stack PaperMono / PaperMono-Lite
 
 [M5Stack PaperMono-Lite](https://docs.m5stack.com/en/core/PaperMono-Lite) and
-[PaperMono](https://docs.m5stack.com/en/core/PaperMono). Tested on
-physical hardware.
+[PaperMono](https://docs.m5stack.com/en/core/PaperMono).
 
 - 3.97" 800x480 e-paper (SSD1677). The device is natively portrait;
   Draftling starts in landscape (F1 -> Settings -> Display ->
@@ -150,7 +209,7 @@ physical hardware.
 
 ## Xteink X4 Pro
 
-Xteink X4 Pro e-reader. Tested on physical hardware.
+Xteink X4 Pro e-reader.
 
 - 4.26" 800x480 e-paper. Units carry one of three panel controllers
   (SSD1677, UC8179 or UC8279); the firmware detects which at boot.
@@ -174,7 +233,7 @@ Xteink X4 Pro e-reader. Tested on physical hardware.
 ## Xteink X4 Classic (X4 v2)
 
 Xteink X4 Classic, also sold as "X4 v2": the buttons-only sibling of
-the X4 Pro. **Not tested on physical hardware.**
+the X4 Pro.
 
 - Same 4.26" 800x480 e-paper with controller detection as the X4 Pro.
 - No touch, no front-light.
@@ -190,7 +249,6 @@ the X4 Pro. **Not tested on physical hardware.**
 ## Waveshare ESP32-S3-ePaper-3.97
 
 [Waveshare ESP32-S3-ePaper-3.97](https://docs.waveshare.com/ESP32-S3-ePaper-3.97).
-Tested on physical hardware.
 
 - 3.97" 800x480 e-paper (SSD1677-compatible).
 - No touch, no front-light.
@@ -212,8 +270,7 @@ Tested on physical hardware.
 a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
 
 - 3.97" 800x480 e-paper. Units carry an SSD1677 or an SSD2677
-  controller, detected at boot; both are tested on physical
-  hardware.
+  controller, detected at boot.
 - GT911 touch.
 - No front-light.
 - Battery level and charging state (BQ27220 fuel gauge).
@@ -246,11 +303,49 @@ a 7.5" e-paper terminal, 32 MB flash.
 - The RTC, temperature sensor, LED and buzzer are not used.
 
 
+## Seeed Studio TRMNL 7.5" (OG) DIY Kit
+
+[Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html):
+a XIAO ESP32-S3 Plus on Seeed's XIAO ePaper driver board with the
+reTerminal E1001's 7.5" e-paper, 16 MB flash, no MicroSD slot. The
+documents are kept in the internal flash (see "Boards without a
+MicroSD slot" below): 8 MB of document storage.
+
+- 7.5" 800x480 e-paper (UC8179), as on the reTerminal E1001.
+- No touch, no front-light.
+- Battery level.
+- Buttons D1 and D2 scroll a screen up / down (Page Up / Page Down);
+  D4 wakes the device and forgets the paired keyboards on a 2 s hold.
+- The console log is on the XIAO's USB-C port.
+- F1 -> System & Storage -> "Format internal storage..." erases the
+  documents; there is no SD card via USB or Sync via browser.
+
+
+## Boards without a MicroSD slot
+
+Any board can keep its documents in a partition of the ESP32's own
+flash instead of on a MicroSD card: add
+`sdkconfig.defaults.storage_flash_4mb`, `_8mb` or `_16mb` (matching
+the board's flash size) to the end of the preset's
+`SDKCONFIG_DEFAULTS` in `firmware/CMakePresets.json`. It turns on
+`CONFIG_DRAFTLING_STORAGE_FLASH` and selects the partition table:
+
+| Flash | Table | App slot | Document storage |
+| --- | --- | --- | --- |
+| 4 MB | `partitions_storage_4mb.csv` | 2.94 MB | 1 MB |
+| 8 MB | `partitions_storage_8mb.csv` | 4.94 MB | 3 MB |
+| 16 MB | `partitions_storage_16mb.csv` | 7.94 MB | 8 MB |
+
+The storage is formatted on first boot. The build refuses a storage
+partition smaller than 1 MB. On a 4 MB flash only the default and
+Vietnamese language packs fit next to the storage.
+
+
 ## Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI Display
 
 [Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI
 Display](https://www.elecrow.com/crowpanel-esp32-5-79-e-paper-hmi-display-with-272-792-resolution-black-white-color-driven-by-spi-interface.html):
-8 MB flash. Extensively tested on physical hardware.
+8 MB flash.
 
 - 5.79" 792x272 e-paper (two SSD1683 controllers, one per half).
 - No touch, no front-light.
@@ -268,8 +363,7 @@ Display](https://www.elecrow.com/crowpanel-esp32-5-79-e-paper-hmi-display-with-2
 ## M5Stack Tab5
 
 [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5): an ESP32-P4
-tablet, 32 MB PSRAM. Much faster than the ESP32-S3 devices. Tested on
-physical hardware.
+tablet, 32 MB PSRAM. Much faster than the ESP32-S3 devices.
 
 - 5" 1280x720 IPS color LCD (ILI9881C or ST7123, detected
   automatically).
@@ -317,7 +411,6 @@ a desktop writer; too bulky for a portable one.
 ## Waveshare ESP32-S3-LCD-3.16
 
 [Waveshare ESP32-S3-LCD-3.16](https://www.waveshare.com/wiki/ESP32-S3-LCD-3.16).
-Tested on physical hardware.
 
 - Long, narrow 3.16" IPS color LCD (ST7701), shown landscape at
   820x320.
@@ -343,9 +436,10 @@ Guition JC3248W535.
 
 ## Guition JC4827W543C
 
-[Guition JC4827W543C](https://www.atomic14.com/esp32/boards/guition-jc4827w543/):
-4 MB flash. Tested on physical hardware. The resistive-touch
-(JC4827W543R) and no-touch (JC4827W543N) variants are not supported.
+[Guition
+JC4827W543C](https://www.atomic14.com/esp32/boards/guition-jc4827w543/):
+4 MB flash. The resistive-touch (JC4827W543R) and no-touch
+(JC4827W543N) variants are not supported.
 
 - 4.3" 480x272 IPS color LCD (NV3041A).
 - GT911 touch.
@@ -353,7 +447,7 @@ Guition JC3248W535.
 - No battery level: the board has a battery connector and a charger,
   but the battery is not measured.
 - No SD card via USB or Sync via browser.
-- 4 MB flash: the Japanese and Chinese language packs do not fit.
+- 4 MB flash: the Japanese, Chinese and Indic language packs do not fit.
 - Source: the vendor IO table in
   [profi-max/JC4827W543_4.3inch_ESP32S3_board](https://github.com/profi-max/JC4827W543_4.3inch_ESP32S3_board).
 
@@ -376,7 +470,7 @@ the pins and panel timings.
 [Elecrow CrowPanel ESP32 HMI
 5.0"](https://www.elecrow.com/wiki/esp32-display-502727-intelligent-touch-screen-wi-fi26ble-800480-hmi-display.html)
 (DIS07050H, [GitHub](https://github.com/Elecrow-RD/CrowPanel-5.0-HMI-ESP32-Display-800x480)):
-4 MB flash. Tested on physical hardware.
+4 MB flash.
 
 - 5" 800x480 TN color LCD.
 - GT911 touch.
@@ -388,14 +482,14 @@ the pins and panel timings.
   device; forget the paired keyboards with the "Forget KB" button on
   the keyboard prompt.
 - No SD card via USB or Sync via browser.
-- 4 MB flash: the Japanese and Chinese language packs do not fit.
+- 4 MB flash: the Japanese, Chinese and Indic language packs do not fit.
 - Standby current about 48 mA: not suited to portable designs.
 
 
 ## VIEWE UEDX80480043E-WB-A / -WB-B
 
 [VIEWE UEDX80480043E-WB](https://github.com/VIEWESMART/UEDX80480043ESP32-4.3inch-Touch-Display).
-One firmware for both revisions. Tested on physical hardware.
+One firmware for both revisions.
 
 - 4.3" 800x480 color LCD (ST7262).
 - GT911 touch.
@@ -416,7 +510,7 @@ kits: small, inexpensive color-LCD boards.
 - FNK0104S: 4.0" 480x320 LCD (ST7796; Freenove's documentation calls
   it ST7789) with FT6336U touch.
 - FNK0104N: 3.5" 480x320 IPS LCD (ST77922) with touch built into the
-  display controller. Tested on physical hardware.
+  display controller.
 - All: backlight, battery level, SD card via USB and Sync via browser.
 
 
@@ -427,7 +521,7 @@ board](https://github.com/VIEWESMART/UEDX24320028ESP32-2.8inch-Touch-Display)
 with the
 [UEED035HV-RX40-L001](https://viewedisplay.com/product/3-5-inch-320x480-sunlight-readable-transflective-with-super-low-power-tft-lcd-module/)
 display attached in place of its stock 2.8" panel (the board with the
-stock panel is not supported). Tested on physical hardware.
+stock panel is not supported).
 
 - 3.5" 480x320 transflective color LCD (ST7365): readable in daylight
   with the backlight off.
@@ -440,14 +534,16 @@ stock panel is not supported). Tested on physical hardware.
 ## MicroJournal Rev 5.0 / 5.1
 
 [Micro Journal](https://github.com/unkyulee/micro-journal) revisions
-5.0 and 5.1, an ESP32-S3 writerdeck. One firmware for both. Tested on
-physical hardware with Rev 5.0 only.
+5.0 and 5.1, an ESP32-S3 writerdeck. One firmware for both.
+See [docs/microjournal.md](docs/microjournal.md) for installing and
+using Draftling on the Micro Journal.
 
 - 2.8" 320x240 color LCD: ILI9341 on Rev 5.0, ST7789 on Rev 5.1,
   detected at boot (F1 -> System & Storage -> Hardware information
   shows which).
 - No touch, no backlight control, no battery level.
-- USB keyboard only: Bluetooth is disabled.
+- USB keyboard only: Bluetooth is disabled. Keyboards behind a USB hub
+  work too.
 - No wake button: after sleep, press reset or switch the power off and
   on.
 - No SD card via USB or Sync via browser.
@@ -457,7 +553,7 @@ physical hardware with Rev 5.0 only.
 
 [NiceMCU-C5E-DEV_2.8IPS](https://github.com/NiceMCU-01/NiceMCU-C5-2.8IPS)
 (also sold as NiceMCU-C5-2.8IPS): the only ESP32-C5 board, dual-band
-2.4 / 5 GHz Wi-Fi 6. Tested on physical hardware.
+2.4 / 5 GHz Wi-Fi 6.
 
 Not recommended for new builds: it is only slightly cheaper than the
 Freenove boards, has no battery input, and the ESP32-C5 has no USB
@@ -480,7 +576,7 @@ device support.
 The [ESP32-S31-Korvo-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp32-s31-korvo-1/index.html)
 multimedia development board (ESP32-S31: 16 MB flash, 16 MB PSRAM,
 Wi-Fi 6, Bluetooth 5.4) with the ESP32-S3-LCD-EV-Board-SUB3 4.3" LCD
-subboard on its LCD connector. **Not tested on physical hardware.**
+subboard on its LCD connector.
 Needs ESP-IDF v6.1 or later.
 
 - 4.3" 800x480 color LCD.
@@ -503,7 +599,7 @@ Needs ESP-IDF v6.1 or later.
 
 [OnePage Reader](https://github.com/MoveCall/onepage-reader): an
 open-hardware e-reader with an ESP32-C61 (Wi-Fi 6, BLE) in a sealed
-body. Tested on physical hardware.
+body.
 
 - 4.26" 800x480 e-paper (SSD1677, the Xteink X4 panel).
 - No touch, no front-light.
@@ -520,6 +616,38 @@ body. Tested on physical hardware.
   [Arduino board support](https://github.com/MoveCall/onepage-reader-sdk-arduino)
   and [CrossPoint port](https://github.com/MoveCall/crosspoint-onepage)
   (MIT).
+
+
+## USB keyboard host
+
+Any ESP32-S3 board can take a USB keyboard on the chip's native USB
+port (GPIO19 / GPIO20) instead of using it as a USB device: turn on
+"Use the native USB port as a USB host for a keyboard" in
+`idf.py --preset <board> menuconfig` (DRAFTLING Configuration,
+`CONFIG_DRAFTLING_USB_HOST_NATIVE`). Keyboards behind a USB hub work
+too. The MicroJournal Rev 5 and Rev.7 presets have it on.
+
+- The board's USB connector must be wired to the native USB pins.
+  On boards whose USB port goes through a USB-to-UART chip (no "USB" in
+  the table above) the pins have to be wired to a USB socket by hand.
+  The option is not offered on the boards that use GPIO19 / GPIO20 for
+  touch (Sunton, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed
+  reTerminal E1001).
+- Most boards do not supply 5 V on their USB port, and the cable
+  between the board and the keyboard (or hub) must carry 5 V on VBUS
+  anyway: a keyboard takes its power from it, and a self-powered hub
+  only connects to the board when it sees 5 V on its host cable (its
+  keyboard port may have power while the board still sees nothing).
+  Powering the board through its VCC / 5 V pin is not enough: that
+  supply does not reach the USB port's VBUS. Use a USB OTG splitter
+  with a power input, which powers the board as well, or wire the same
+  5 V to VBUS of the OTG cable.
+- SD card via USB and Sync via browser are not available then.
+  Flashing over USB needs download mode (hold BOOT while pressing
+  reset).
+- Bluetooth is left out of such a firmware to save battery, so only
+  the USB keyboard works. (Turning Bluetooth off in Component config ->
+  Bluetooth as well only makes the firmware smaller.)
 
 
 ## Other hardware

@@ -65,12 +65,14 @@
 #include "boards/lilygo_t5_epd_s3_pro.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752)
 #include "boards/lilygo_t5_epd_s3_pro_h752.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_47_S3)
+#include "boards/lilygo_t5_47_s3.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERS3)
 #include "boards/m5stack_papers3.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349)
 #include "boards/waveshare_touch_lcd_349.h"
-#elif defined(CONFIG_DRAFTLING_MODEL_JC3248W535)
-#include "boards/jc3248w535.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_GUITION_JC3248W535)
+#include "boards/guition_jc3248w535.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_TAB5)
 #include "boards/m5stack_tab5.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_SUNTON_8048S070)
@@ -109,6 +111,8 @@
 #include "boards/waveshare_epaper_397.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_E1001)
 #include "boards/seeed_reterminal_e1001.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+#include "boards/seeed_trmnl_75_og_diy.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
 #include "boards/seeed_reterminal_sticky.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
@@ -119,6 +123,10 @@
 #include "boards/onepage_c61.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_ESPRESSIF_S31_KORVO1)
 #include "boards/espressif_s31_korvo1.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_LINUX)
+#include "boards/linux.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_WEB)
+#include "boards/web.h"
 #else
 #error "No hardware model selected. Run idf.py menuconfig and choose a model."
 #endif

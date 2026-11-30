@@ -3,10 +3,13 @@
  *
  * Translates HID keycodes + modifier flags into UTF-8 strings
  * for US-English, Ukrainian, German, French, Hebrew, Swiss German,
- * Swiss French, Italian, Portuguese, Spanish, United Kingdom and
- * Korean and Tamil InScript layouts. Vietnamese, Japanese, Chinese and
- * the other Tamil layouts (Tamil 99, Typewriter, Taravinyas) type on
- * the US layout and are composed by an input method (components/ime/).
+ * Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, United Kingdom and the
+ * other European layouts, Dvorak, French BEPO, and the Korean, Tamil InScript, Devanagari,
+ * Bengali and Telugu layouts. Vietnamese, Japanese, Chinese and the other
+ * Tamil layouts (Tamil 99, Typewriter, Taravinyas) type on the US
+ * layout and are composed by an input method (components/ime/), and
+ * so are the Bengali National (Jatiya) layout's automatic vowel
+ * forming and the Telugu RTS, Pothana and Apple layouts.
  *
  * Non-ASCII characters are encoded as UTF-8 byte sequences using
  * hex escapes to keep the source file ASCII-only.
@@ -25,34 +28,40 @@
 static kb_layout_id_t s_layout = (kb_layout_id_t)0;
 
 /* Default "Active language layouts" set: US when compiled in, plus the
- * input-method layout (VI, KO, JA, ZH, TA99) of a pack, else the first
- * compiled-in layout so the set is never empty. */
-static uint32_t default_active_mask(void)
+ * main layouts of a pack (VI, KO, JA, ZH; TA99 and HI-IN), else the first
+ * compiled-in layout so the set is never empty. The "all" pack, which
+ * has every one of them, starts with US only. */
+static uint64_t default_active_mask(void)
 {
-    uint32_t mask = 0;
+    uint64_t mask = 0;
+#if !defined(CONFIG_DRAFTLING_LANG_PACK_ALL)
 #ifdef CONFIG_KB_LAYOUT_ENABLE_VI
-    mask |= (1u << KB_LAYOUT_VI);
+    mask |= (1ull << KB_LAYOUT_VI);
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_KO
-    mask |= (1u << KB_LAYOUT_KO);
+    mask |= (1ull << KB_LAYOUT_KO);
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_JA
-    mask |= (1u << KB_LAYOUT_JA);
+    mask |= (1ull << KB_LAYOUT_JA);
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_ZH
-    mask |= (1u << KB_LAYOUT_ZH);
+    mask |= (1ull << KB_LAYOUT_ZH);
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_TA99
-    mask |= (1u << KB_LAYOUT_TA99);
+    mask |= (1ull << KB_LAYOUT_TA99);
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_HI_IN
+    mask |= (1ull << KB_LAYOUT_HI_IN);
+#endif
+#endif /* !CONFIG_DRAFTLING_LANG_PACK_ALL */
 #ifdef CONFIG_KB_LAYOUT_ENABLE_US
-    mask |= (1u << KB_LAYOUT_US);
+    mask |= (1ull << KB_LAYOUT_US);
 #endif
-    if (mask == 0) mask = 1u;
+    if (mask == 0) mask = 1ull;
     return mask;
 }
 
-static uint32_t s_active_mask = default_active_mask();
+static uint64_t s_active_mask = default_active_mask();
 
 /* HID keycodes for letter/number/symbol keys: 0x04..0x38 (53 keys) */
 #define KC_A     0x04
@@ -84,7 +93,9 @@ static uint32_t s_active_mask = default_active_mask();
  * layer is not the capital of the letter (the Czech number row, the
  * Swiss accented letters). Other letter keys need no entry; see
  * is_upper_letter(). */
-enum { L_NORMAL, L_SHIFT, L_ALTGR, L_ALTGR_SHIFT, L_CAPS };
+/* L_LVL5 / L_LVL6: the key after the level-5 latch (LV5_LATCH, AltGr +
+ * H on the French AZERTY AFNOR layout), without and with Shift. */
+enum { L_NORMAL, L_SHIFT, L_ALTGR, L_ALTGR_SHIFT, L_CAPS, L_LVL5, L_LVL6 };
 
 typedef struct {
     uint8_t key;      /* HID keycode */
@@ -108,6 +119,19 @@ typedef struct {
 #define DK_RING   "\x01\xCB\x9A"  /* U+02DA ring above */
 #define DK_OGONEK "\x01\xCB\x9B"  /* U+02DB ogonek */
 #define DK_DACUTE "\x01\xCB\x9D"  /* U+02DD double acute */
+#define DK_COMMA  "\x01,"        /* comma below (no spacing form: a comma) */
+#define DK_MACRON "\x01\xC2\xAF"  /* U+00AF macron */
+#define DK_STROKE "\x01/"        /* stroke (spacing form: a slash) */
+#define DK_CURR   "\x01\xC2\xA4"  /* currency (U+00A4 currency sign) */
+#define DK_GREEK  "\x01\xC2\xB5"  /* Greek (spacing form: U+00B5 micro) */
+/* Horn, hook above and dot below have only combining forms, which the
+ * editor cannot show on their own; they type ' ? . instead. */
+#define DK_HORN   "\x01'"
+#define DK_HOOK   "\x01?"
+#define DK_DOTBEL "\x01."
+/* Level-5 latch: types nothing; the next key gives its L_LVL5 /
+ * L_LVL6 output (or its usual one when it has none). */
+#define LV5_LATCH "\x02"
 
 /* Latin-1 / punctuation characters used by the European layouts. */
 #define CH_SECT   "\xC2\xA7"  /* section sign */
@@ -806,6 +830,1333 @@ static const key_entry_t TA_IN_EXTRA[] = {
     { 0, 0, NULL },
 };
 #endif /* CONFIG_KB_LAYOUT_ENABLE_TA_IN */
+
+#if defined(CONFIG_KB_LAYOUT_ENABLE_HI_IN) || defined(CONFIG_KB_LAYOUT_ENABLE_MR_IN) || \
+    defined(CONFIG_KB_LAYOUT_ENABLE_NE_TR) || defined(CONFIG_KB_LAYOUT_ENABLE_NE_RO)
+/* ------------------------------------------------------------------ */
+/* Devanagari: Hindi and Marathi InScript, Nepali Traditional and     */
+/* Romanized                                                          */
+/* ------------------------------------------------------------------ */
+
+/* Generated from the m17n-db input methods "hi-inscript2" (Enhanced
+ * InScript, BIS 2016), "mr-inscript2", "ne-trad" and "ne-rom" (keys
+ * typed on a US keyboard -> output), with the InScript keys m17n
+ * leaves empty taken from XKB "in(deva)" (marked). Text is typed in
+ * Unicode order (consonant, then vowel sign); HarfBuzz shapes it for
+ * display. Keys without an m17n entry keep their US character, except
+ * letters, which type nothing. */
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_HI_IN
+static const char *const HI_IN_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xA5\x8B",  /* U+094B devanagari vowel sign o */
+    /* 05 'b' */ "\xE0\xA4\xB5",  /* U+0935 devanagari letter va */
+    /* 06 'c' */ "\xE0\xA4\xAE",  /* U+092E devanagari letter ma */
+    /* 07 'd' */ "\xE0\xA5\x8D",  /* U+094D devanagari sign virama */
+    /* 08 'e' */ "\xE0\xA4\xBE",  /* U+093E devanagari vowel sign aa */
+    /* 09 'f' */ "\xE0\xA4\xBF",  /* U+093F devanagari vowel sign i */
+    /* 0A 'g' */ "\xE0\xA5\x81",  /* U+0941 devanagari vowel sign u */
+    /* 0B 'h' */ "\xE0\xA4\xAA",  /* U+092A devanagari letter pa */
+    /* 0C 'i' */ "\xE0\xA4\x97",  /* U+0917 devanagari letter ga */
+    /* 0D 'j' */ "\xE0\xA4\xB0",  /* U+0930 devanagari letter ra */
+    /* 0E 'k' */ "\xE0\xA4\x95",  /* U+0915 devanagari letter ka */
+    /* 0F 'l' */ "\xE0\xA4\xA4",  /* U+0924 devanagari letter ta */
+    /* 10 'm' */ "\xE0\xA4\xB8",  /* U+0938 devanagari letter sa */
+    /* 11 'n' */ "\xE0\xA4\xB2",  /* U+0932 devanagari letter la */
+    /* 12 'o' */ "\xE0\xA4\xA6",  /* U+0926 devanagari letter da */
+    /* 13 'p' */ "\xE0\xA4\x9C",  /* U+091C devanagari letter ja */
+    /* 14 'q' */ "\xE0\xA5\x8C",  /* U+094C devanagari vowel sign au */
+    /* 15 'r' */ "\xE0\xA5\x80",  /* U+0940 devanagari vowel sign ii */
+    /* 16 's' */ "\xE0\xA5\x87",  /* U+0947 devanagari vowel sign e */
+    /* 17 't' */ "\xE0\xA5\x82",  /* U+0942 devanagari vowel sign uu */
+    /* 18 'u' */ "\xE0\xA4\xB9",  /* U+0939 devanagari letter ha */
+    /* 19 'v' */ "\xE0\xA4\xA8",  /* U+0928 devanagari letter na */
+    /* 1A 'w' */ "\xE0\xA5\x88",  /* U+0948 devanagari vowel sign ai */
+    /* 1B 'x' */ "\xE0\xA4\x82",  /* U+0902 devanagari sign anusvara */
+    /* 1C 'y' */ "\xE0\xA4\xAC",  /* U+092C devanagari letter ba */
+    /* 1D 'z' */ "\xE0\xA5\x86",  /* U+0946 devanagari vowel sign short e (XKB in(deva)) */
+    /* 1E '1' */ "\xE0\xA5\xA7",  /* U+0967 devanagari digit one */
+    /* 1F '2' */ "\xE0\xA5\xA8",  /* U+0968 devanagari digit two */
+    /* 20 '3' */ "\xE0\xA5\xA9",  /* U+0969 devanagari digit three */
+    /* 21 '4' */ "\xE0\xA5\xAA",  /* U+096A devanagari digit four */
+    /* 22 '5' */ "\xE0\xA5\xAB",  /* U+096B devanagari digit five */
+    /* 23 '6' */ "\xE0\xA5\xAC",  /* U+096C devanagari digit six */
+    /* 24 '7' */ "\xE0\xA5\xAD",  /* U+096D devanagari digit seven */
+    /* 25 '8' */ "\xE0\xA5\xAE",  /* U+096E devanagari digit eight */
+    /* 26 '9' */ "\xE0\xA5\xAF",  /* U+096F devanagari digit nine */
+    /* 27 '0' */ "\xE0\xA5\xA6",  /* U+0966 devanagari digit zero */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "-",
+    /* 2E '=' */ "\xE0\xA5\x83",  /* U+0943 devanagari vowel sign vocalic r */
+    /* 2F '[' */ "\xE0\xA4\xA1",  /* U+0921 devanagari letter dda */
+    /* 30 ']' */ "\xE0\xA4\xBC",  /* U+093C devanagari sign nukta */
+    /* 31 '\\' */ "\xE0\xA5\x89",  /* U+0949 devanagari vowel sign candra o */
+    /* 32  */ NULL,
+    /* 33 ';' */ "\xE0\xA4\x9A",  /* U+091A devanagari letter ca */
+    /* 34 "'" */ "\xE0\xA4\x9F",  /* U+091F devanagari letter tta */
+    /* 35 '`' */ "\xE0\xA5\x8A",  /* U+094A devanagari vowel sign short o (XKB in(deva)) */
+    /* 36 ',' */ ",",
+    /* 37 '.' */ ".",
+    /* 38 '/' */ "\xE0\xA4\xAF",  /* U+092F devanagari letter ya */
+};
+
+static const char *const HI_IN_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xA4\x93",  /* U+0913 devanagari letter o */
+    /* 05 'B' */ "\xE0\xA4\xB4",  /* U+0934 devanagari letter llla (XKB in(deva)) */
+    /* 06 'C' */ "\xE0\xA4\xA3",  /* U+0923 devanagari letter nna */
+    /* 07 'D' */ "\xE0\xA4\x85",  /* U+0905 devanagari letter a */
+    /* 08 'E' */ "\xE0\xA4\x86",  /* U+0906 devanagari letter aa */
+    /* 09 'F' */ "\xE0\xA4\x87",  /* U+0907 devanagari letter i */
+    /* 0A 'G' */ "\xE0\xA4\x89",  /* U+0909 devanagari letter u */
+    /* 0B 'H' */ "\xE0\xA4\xAB",  /* U+092B devanagari letter pha */
+    /* 0C 'I' */ "\xE0\xA4\x98",  /* U+0918 devanagari letter gha */
+    /* 0D 'J' */ "\xE0\xA4\xB1",  /* U+0931 devanagari letter rra (XKB in(deva)) */
+    /* 0E 'K' */ "\xE0\xA4\x96",  /* U+0916 devanagari letter kha */
+    /* 0F 'L' */ "\xE0\xA4\xA5",  /* U+0925 devanagari letter tha */
+    /* 10 'M' */ "\xE0\xA4\xB6",  /* U+0936 devanagari letter sha */
+    /* 11 'N' */ "\xE0\xA4\xB3",  /* U+0933 devanagari letter lla (XKB in(deva)) */
+    /* 12 'O' */ "\xE0\xA4\xA7",  /* U+0927 devanagari letter dha */
+    /* 13 'P' */ "\xE0\xA4\x9D",  /* U+091D devanagari letter jha */
+    /* 14 'Q' */ "\xE0\xA4\x94",  /* U+0914 devanagari letter au */
+    /* 15 'R' */ "\xE0\xA4\x88",  /* U+0908 devanagari letter ii */
+    /* 16 'S' */ "\xE0\xA4\x8F",  /* U+090F devanagari letter e */
+    /* 17 'T' */ "\xE0\xA4\x8A",  /* U+090A devanagari letter uu */
+    /* 18 'U' */ "\xE0\xA4\x99",  /* U+0919 devanagari letter nga */
+    /* 19 'V' */ "\xE0\xA4\xA9",  /* U+0929 devanagari letter nnna (XKB in(deva)) */
+    /* 1A 'W' */ "\xE0\xA4\x90",  /* U+0910 devanagari letter ai */
+    /* 1B 'X' */ "\xE0\xA4\x81",  /* U+0901 devanagari sign candrabindu */
+    /* 1C 'Y' */ "\xE0\xA4\xAD",  /* U+092D devanagari letter bha */
+    /* 1D 'Z' */ "\xE0\xA4\x8E",  /* U+090E devanagari letter short e (XKB in(deva)) */
+    /* 1E '!' */ "\xE0\xA4\x8D",  /* U+090D devanagari letter candra e */
+    /* 1F '@' */ "\xE0\xA5\x85",  /* U+0945 devanagari vowel sign candra e */
+    /* 20 '#' */ "\xE0\xA5\x8D\xE0\xA4\xB0",  /* U+094D devanagari sign virama U+0930 devanagari letter ra */
+    /* 21 '$' */ "\xE0\xA4\xB0\xE0\xA5\x8D",  /* U+0930 devanagari letter ra U+094D devanagari sign virama */
+    /* 22 '%' */ "\xE0\xA4\x9C\xE0\xA5\x8D\xE0\xA4\x9E",  /* U+091C devanagari letter ja U+094D devanagari sign virama U+091E devanagari letter nya */
+    /* 23 '^' */ "\xE0\xA4\xA4\xE0\xA5\x8D\xE0\xA4\xB0",  /* U+0924 devanagari letter ta U+094D devanagari sign virama U+0930 devanagari letter ra */
+    /* 24 '&' */ "\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\xB7",  /* U+0915 devanagari letter ka U+094D devanagari sign virama U+0937 devanagari letter ssa */
+    /* 25 '*' */ "\xE0\xA4\xB6\xE0\xA5\x8D\xE0\xA4\xB0",  /* U+0936 devanagari letter sha U+094D devanagari sign virama U+0930 devanagari letter ra */
+    /* 26 '(' */ "(",
+    /* 27 ')' */ ")",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "\xE0\xA4\x83",  /* U+0903 devanagari sign visarga */
+    /* 2E '+' */ "\xE0\xA4\x8B",  /* U+090B devanagari letter vocalic r */
+    /* 2F '{' */ "\xE0\xA4\xA2",  /* U+0922 devanagari letter ddha */
+    /* 30 '}' */ "\xE0\xA4\x9E",  /* U+091E devanagari letter nya */
+    /* 31 '|' */ "\xE0\xA4\x91",  /* U+0911 devanagari letter candra o */
+    /* 32  */ NULL,
+    /* 33 ':' */ "\xE0\xA4\x9B",  /* U+091B devanagari letter cha */
+    /* 34 '"' */ "\xE0\xA4\xA0",  /* U+0920 devanagari letter ttha */
+    /* 35 '~' */ "\xE0\xA4\x92",  /* U+0912 devanagari letter short o (XKB in(deva)) */
+    /* 36 '<' */ "\xE0\xA4\xB7",  /* U+0937 devanagari letter ssa */
+    /* 37 '>' */ "\xE0\xA5\xA4",  /* U+0964 devanagari danda */
+    /* 38 '?' */ "?",
+};
+
+static const key_entry_t HI_IN_EXTRA[] = {
+    { 0x2E, L_ALTGR_SHIFT, "\xE0\xA5\xA0" },  /* U+0960 devanagari letter vocalic rr */
+    { 0x36, L_ALTGR, "\xE0\xA5\xB0" },  /* U+0970 devanagari abbreviation sign */
+    { 0x37, L_ALTGR, "\xE0\xA5\xA5" },  /* U+0965 devanagari double danda */
+    { 0x1E, L_ALTGR, "\xE2\x80\x8D" },  /* U+200D zero width joiner */
+    { 0x1F, L_ALTGR, "\xE2\x80\x8C" },  /* U+200C zero width non-joiner */
+    { 0x21, L_ALTGR, "\xE2\x82\xB9" },  /* U+20B9 indian rupee sign */
+    { 0x2E, L_ALTGR, "\xE0\xA5\x84" },  /* U+0944 devanagari vowel sign vocalic rr */
+    { 0x37, L_ALTGR_SHIFT, "\xE0\xA4\xBD" },  /* U+093D devanagari sign avagraha */
+    { 0x09, L_ALTGR_SHIFT, "\xE0\xA4\x8C" },  /* U+090C devanagari letter vocalic l */
+    { 0x0B, L_ALTGR_SHIFT, "\xE0\xA5\x9E" },  /* U+095E devanagari letter fa */
+    { 0x0E, L_ALTGR_SHIFT, "\xE0\xA5\x99" },  /* U+0959 devanagari letter khha */
+    { 0x11, L_ALTGR_SHIFT, "\xE0\xA4\xB3" },  /* U+0933 devanagari letter lla */
+    { 0x15, L_ALTGR_SHIFT, "\xE0\xA5\xA1" },  /* U+0961 devanagari letter vocalic ll */
+    { 0x1B, L_ALTGR_SHIFT, "\xE0\xA5\x90" },  /* U+0950 devanagari om */
+    { 0x2F, L_ALTGR, "\xE0\xA5\x9C" },  /* U+095C devanagari letter dddha */
+    { 0x09, L_ALTGR, "\xE0\xA5\xA2" },  /* U+0962 devanagari vowel sign vocalic l */
+    { 0x0C, L_ALTGR, "\xE0\xA5\x9A" },  /* U+095A devanagari letter ghha */
+    { 0x0E, L_ALTGR, "\xE0\xA5\x98" },  /* U+0958 devanagari letter qa */
+    { 0x13, L_ALTGR, "\xE0\xA5\x9B" },  /* U+095B devanagari letter za */
+    { 0x15, L_ALTGR, "\xE0\xA5\xA3" },  /* U+0963 devanagari vowel sign vocalic ll */
+    { 0x2F, L_ALTGR_SHIFT, "\xE0\xA5\x9D" },  /* U+095D devanagari letter rha */
+    { 0, 0, NULL },
+};
+#endif
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_MR_IN
+static const char *const MR_IN_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xA5\x8B",  /* U+094B devanagari vowel sign o */
+    /* 05 'b' */ "\xE0\xA4\xB5",  /* U+0935 devanagari letter va */
+    /* 06 'c' */ "\xE0\xA4\xAE",  /* U+092E devanagari letter ma */
+    /* 07 'd' */ "\xE0\xA5\x8D",  /* U+094D devanagari sign virama */
+    /* 08 'e' */ "\xE0\xA4\xBE",  /* U+093E devanagari vowel sign aa */
+    /* 09 'f' */ "\xE0\xA4\xBF",  /* U+093F devanagari vowel sign i */
+    /* 0A 'g' */ "\xE0\xA5\x81",  /* U+0941 devanagari vowel sign u */
+    /* 0B 'h' */ "\xE0\xA4\xAA",  /* U+092A devanagari letter pa */
+    /* 0C 'i' */ "\xE0\xA4\x97",  /* U+0917 devanagari letter ga */
+    /* 0D 'j' */ "\xE0\xA4\xB0",  /* U+0930 devanagari letter ra */
+    /* 0E 'k' */ "\xE0\xA4\x95",  /* U+0915 devanagari letter ka */
+    /* 0F 'l' */ "\xE0\xA4\xA4",  /* U+0924 devanagari letter ta */
+    /* 10 'm' */ "\xE0\xA4\xB8",  /* U+0938 devanagari letter sa */
+    /* 11 'n' */ "\xE0\xA4\xB2",  /* U+0932 devanagari letter la */
+    /* 12 'o' */ "\xE0\xA4\xA6",  /* U+0926 devanagari letter da */
+    /* 13 'p' */ "\xE0\xA4\x9C",  /* U+091C devanagari letter ja */
+    /* 14 'q' */ "\xE0\xA5\x8C",  /* U+094C devanagari vowel sign au */
+    /* 15 'r' */ "\xE0\xA5\x80",  /* U+0940 devanagari vowel sign ii */
+    /* 16 's' */ "\xE0\xA5\x87",  /* U+0947 devanagari vowel sign e */
+    /* 17 't' */ "\xE0\xA5\x82",  /* U+0942 devanagari vowel sign uu */
+    /* 18 'u' */ "\xE0\xA4\xB9",  /* U+0939 devanagari letter ha */
+    /* 19 'v' */ "\xE0\xA4\xA8",  /* U+0928 devanagari letter na */
+    /* 1A 'w' */ "\xE0\xA5\x88",  /* U+0948 devanagari vowel sign ai */
+    /* 1B 'x' */ "\xE0\xA4\x82",  /* U+0902 devanagari sign anusvara */
+    /* 1C 'y' */ "\xE0\xA4\xAC",  /* U+092C devanagari letter ba */
+    /* 1D 'z' */ "\xE0\xA5\x86",  /* U+0946 devanagari vowel sign short e (XKB in(deva)) */
+    /* 1E '1' */ "\xE0\xA5\xA7",  /* U+0967 devanagari digit one */
+    /* 1F '2' */ "\xE0\xA5\xA8",  /* U+0968 devanagari digit two */
+    /* 20 '3' */ "\xE0\xA5\xA9",  /* U+0969 devanagari digit three */
+    /* 21 '4' */ "\xE0\xA5\xAA",  /* U+096A devanagari digit four */
+    /* 22 '5' */ "\xE0\xA5\xAB",  /* U+096B devanagari digit five */
+    /* 23 '6' */ "\xE0\xA5\xAC",  /* U+096C devanagari digit six */
+    /* 24 '7' */ "\xE0\xA5\xAD",  /* U+096D devanagari digit seven */
+    /* 25 '8' */ "\xE0\xA5\xAE",  /* U+096E devanagari digit eight */
+    /* 26 '9' */ "\xE0\xA5\xAF",  /* U+096F devanagari digit nine */
+    /* 27 '0' */ "\xE0\xA5\xA6",  /* U+0966 devanagari digit zero */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "-",
+    /* 2E '=' */ "\xE0\xA5\x83",  /* U+0943 devanagari vowel sign vocalic r */
+    /* 2F '[' */ "\xE0\xA4\xA1",  /* U+0921 devanagari letter dda */
+    /* 30 ']' */ "\xE0\xA4\xBC",  /* U+093C devanagari sign nukta */
+    /* 31 '\\' */ "\xE0\xA5\x89",  /* U+0949 devanagari vowel sign candra o */
+    /* 32  */ NULL,
+    /* 33 ';' */ "\xE0\xA4\x9A",  /* U+091A devanagari letter ca */
+    /* 34 "'" */ "\xE0\xA4\x9F",  /* U+091F devanagari letter tta */
+    /* 35 '`' */ "\xE0\xA5\x8A",  /* U+094A devanagari vowel sign short o */
+    /* 36 ',' */ ",",
+    /* 37 '.' */ ".",
+    /* 38 '/' */ "\xE0\xA4\xAF",  /* U+092F devanagari letter ya */
+};
+
+static const char *const MR_IN_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xA4\x93",  /* U+0913 devanagari letter o */
+    /* 05 'B' */ "\xE0\xA4\xB4",  /* U+0934 devanagari letter llla (XKB in(deva)) */
+    /* 06 'C' */ "\xE0\xA4\xA3",  /* U+0923 devanagari letter nna */
+    /* 07 'D' */ "\xE0\xA4\x85",  /* U+0905 devanagari letter a */
+    /* 08 'E' */ "\xE0\xA4\x86",  /* U+0906 devanagari letter aa */
+    /* 09 'F' */ "\xE0\xA4\x87",  /* U+0907 devanagari letter i */
+    /* 0A 'G' */ "\xE0\xA4\x89",  /* U+0909 devanagari letter u */
+    /* 0B 'H' */ "\xE0\xA4\xAB",  /* U+092B devanagari letter pha */
+    /* 0C 'I' */ "\xE0\xA4\x98",  /* U+0918 devanagari letter gha */
+    /* 0D 'J' */ "\xE0\xA4\xB1",  /* U+0931 devanagari letter rra */
+    /* 0E 'K' */ "\xE0\xA4\x96",  /* U+0916 devanagari letter kha */
+    /* 0F 'L' */ "\xE0\xA4\xA5",  /* U+0925 devanagari letter tha */
+    /* 10 'M' */ "\xE0\xA4\xB6",  /* U+0936 devanagari letter sha */
+    /* 11 'N' */ "\xE0\xA4\xB3",  /* U+0933 devanagari letter lla */
+    /* 12 'O' */ "\xE0\xA4\xA7",  /* U+0927 devanagari letter dha */
+    /* 13 'P' */ "\xE0\xA4\x9D",  /* U+091D devanagari letter jha */
+    /* 14 'Q' */ "\xE0\xA4\x94",  /* U+0914 devanagari letter au */
+    /* 15 'R' */ "\xE0\xA4\x88",  /* U+0908 devanagari letter ii */
+    /* 16 'S' */ "\xE0\xA4\x8F",  /* U+090F devanagari letter e */
+    /* 17 'T' */ "\xE0\xA4\x8A",  /* U+090A devanagari letter uu */
+    /* 18 'U' */ "\xE0\xA4\x99",  /* U+0919 devanagari letter nga */
+    /* 19 'V' */ "\xE0\xA4\xA9",  /* U+0929 devanagari letter nnna (XKB in(deva)) */
+    /* 1A 'W' */ "\xE0\xA4\x90",  /* U+0910 devanagari letter ai */
+    /* 1B 'X' */ "\xE0\xA4\x81",  /* U+0901 devanagari sign candrabindu */
+    /* 1C 'Y' */ "\xE0\xA4\xAD",  /* U+092D devanagari letter bha */
+    /* 1D 'Z' */ "\xE0\xA4\x8E",  /* U+090E devanagari letter short e (XKB in(deva)) */
+    /* 1E '!' */ "\xE0\xA5\xB2",  /* U+0972 devanagari letter candra a */
+    /* 1F '@' */ "\xE0\xA5\x85",  /* U+0945 devanagari vowel sign candra e */
+    /* 20 '#' */ "\xE0\xA5\x8D\xE0\xA4\xB0",  /* U+094D devanagari sign virama U+0930 devanagari letter ra */
+    /* 21 '$' */ "\xE0\xA4\xB0\xE0\xA5\x8D",  /* U+0930 devanagari letter ra U+094D devanagari sign virama */
+    /* 22 '%' */ "\xE0\xA4\x9C\xE0\xA5\x8D\xE0\xA4\x9E",  /* U+091C devanagari letter ja U+094D devanagari sign virama U+091E devanagari letter nya */
+    /* 23 '^' */ "\xE0\xA4\xA4\xE0\xA5\x8D\xE0\xA4\xB0",  /* U+0924 devanagari letter ta U+094D devanagari sign virama U+0930 devanagari letter ra */
+    /* 24 '&' */ "\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\xB7",  /* U+0915 devanagari letter ka U+094D devanagari sign virama U+0937 devanagari letter ssa */
+    /* 25 '*' */ "\xE0\xA4\xB6\xE0\xA5\x8D\xE0\xA4\xB0",  /* U+0936 devanagari letter sha U+094D devanagari sign virama U+0930 devanagari letter ra */
+    /* 26 '(' */ "(",
+    /* 27 ')' */ ")",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "\xE0\xA4\x83",  /* U+0903 devanagari sign visarga */
+    /* 2E '+' */ "\xE0\xA4\x8B",  /* U+090B devanagari letter vocalic r */
+    /* 2F '{' */ "\xE0\xA4\xA2",  /* U+0922 devanagari letter ddha */
+    /* 30 '}' */ "\xE0\xA4\x9E",  /* U+091E devanagari letter nya */
+    /* 31 '|' */ "\xE0\xA4\x91",  /* U+0911 devanagari letter candra o */
+    /* 32  */ NULL,
+    /* 33 ':' */ "\xE0\xA4\x9B",  /* U+091B devanagari letter cha */
+    /* 34 '"' */ "\xE0\xA4\xA0",  /* U+0920 devanagari letter ttha */
+    /* 35 '~' */ "\xE0\xA4\x92",  /* U+0912 devanagari letter short o */
+    /* 36 '<' */ "\xE0\xA4\xB7",  /* U+0937 devanagari letter ssa */
+    /* 37 '>' */ "\xE0\xA5\xA4",  /* U+0964 devanagari danda */
+    /* 38 '?' */ "?",
+};
+
+static const key_entry_t MR_IN_EXTRA[] = {
+    { 0x2E, L_ALTGR_SHIFT, "\xE0\xA5\xA0" },  /* U+0960 devanagari letter vocalic rr */
+    { 0x36, L_ALTGR, "\xE0\xA5\xB0" },  /* U+0970 devanagari abbreviation sign */
+    { 0x37, L_ALTGR, "\xE0\xA5\xA5" },  /* U+0965 devanagari double danda */
+    { 0x1E, L_ALTGR, "\xE2\x80\x8D" },  /* U+200D zero width joiner */
+    { 0x1F, L_ALTGR, "\xE2\x80\x8C" },  /* U+200C zero width non-joiner */
+    { 0x21, L_ALTGR, "\xE2\x82\xB9" },  /* U+20B9 indian rupee sign */
+    { 0x2E, L_ALTGR, "\xE0\xA5\x84" },  /* U+0944 devanagari vowel sign vocalic rr */
+    { 0x37, L_ALTGR_SHIFT, "\xE0\xA4\xBD" },  /* U+093D devanagari sign avagraha */
+    { 0x09, L_ALTGR_SHIFT, "\xE0\xA4\x8C" },  /* U+090C devanagari letter vocalic l */
+    { 0x15, L_ALTGR_SHIFT, "\xE0\xA5\xA1" },  /* U+0961 devanagari letter vocalic ll */
+    { 0x1B, L_ALTGR_SHIFT, "\xE0\xA5\x90" },  /* U+0950 devanagari om */
+    { 0x09, L_ALTGR, "\xE0\xA5\xA2" },  /* U+0962 devanagari vowel sign vocalic l */
+    { 0x15, L_ALTGR, "\xE0\xA5\xA3" },  /* U+0963 devanagari vowel sign vocalic ll */
+    { 0, 0, NULL },
+};
+#endif
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_NE_TR
+static const char *const NE_TR_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xA4\xAC",  /* U+092C devanagari letter ba */
+    /* 05 'b' */ "\xE0\xA4\xA6",  /* U+0926 devanagari letter da */
+    /* 06 'c' */ "\xE0\xA4\x85",  /* U+0905 devanagari letter a */
+    /* 07 'd' */ "\xE0\xA4\xAE",  /* U+092E devanagari letter ma */
+    /* 08 'e' */ "\xE0\xA4\xAD",  /* U+092D devanagari letter bha */
+    /* 09 'f' */ "\xE0\xA4\xBE",  /* U+093E devanagari vowel sign aa */
+    /* 0A 'g' */ "\xE0\xA4\xA8",  /* U+0928 devanagari letter na */
+    /* 0B 'h' */ "\xE0\xA4\x9C",  /* U+091C devanagari letter ja */
+    /* 0C 'i' */ "\xE0\xA4\xB7",  /* U+0937 devanagari letter ssa */
+    /* 0D 'j' */ "\xE0\xA4\xB5",  /* U+0935 devanagari letter va */
+    /* 0E 'k' */ "\xE0\xA4\xAA",  /* U+092A devanagari letter pa */
+    /* 0F 'l' */ "\xE0\xA4\xBF",  /* U+093F devanagari vowel sign i */
+    /* 10 'm' */ "\xE0\xA4\x83",  /* U+0903 devanagari sign visarga */
+    /* 11 'n' */ "\xE0\xA4\xB2",  /* U+0932 devanagari letter la */
+    /* 12 'o' */ "\xE0\xA4\xAF",  /* U+092F devanagari letter ya */
+    /* 13 'p' */ "\xE0\xA4\x89",  /* U+0909 devanagari letter u */
+    /* 14 'q' */ "\xE0\xA4\xA4\xE0\xA5\x8D\xE0\xA4\xB0",  /* U+0924 devanagari letter ta U+094D devanagari sign virama U+0930 devanagari letter ra */
+    /* 15 'r' */ "\xE0\xA4\x9A",  /* U+091A devanagari letter ca */
+    /* 16 's' */ "\xE0\xA4\x95",  /* U+0915 devanagari letter ka */
+    /* 17 't' */ "\xE0\xA4\xA4",  /* U+0924 devanagari letter ta */
+    /* 18 'u' */ "\xE0\xA4\x97",  /* U+0917 devanagari letter ga */
+    /* 19 'v' */ "\xE0\xA4\x96",  /* U+0916 devanagari letter kha */
+    /* 1A 'w' */ "\xE0\xA4\xA7",  /* U+0927 devanagari letter dha */
+    /* 1B 'x' */ "\xE0\xA4\xB9",  /* U+0939 devanagari letter ha */
+    /* 1C 'y' */ "\xE0\xA4\xA5",  /* U+0925 devanagari letter tha */
+    /* 1D 'z' */ "\xE0\xA4\xB6",  /* U+0936 devanagari letter sha */
+    /* 1E '1' */ "\xE0\xA5\xA7",  /* U+0967 devanagari digit one */
+    /* 1F '2' */ "\xE0\xA5\xA8",  /* U+0968 devanagari digit two */
+    /* 20 '3' */ "\xE0\xA5\xA9",  /* U+0969 devanagari digit three */
+    /* 21 '4' */ "\xE0\xA5\xAA",  /* U+096A devanagari digit four */
+    /* 22 '5' */ "\xE0\xA5\xAB",  /* U+096B devanagari digit five */
+    /* 23 '6' */ "\xE0\xA5\xAC",  /* U+096C devanagari digit six */
+    /* 24 '7' */ "\xE0\xA5\xAD",  /* U+096D devanagari digit seven */
+    /* 25 '8' */ "\xE0\xA5\xAE",  /* U+096E devanagari digit eight */
+    /* 26 '9' */ "\xE0\xA5\xAF",  /* U+096F devanagari digit nine */
+    /* 27 '0' */ "\xE0\xA5\xA6",  /* U+0966 devanagari digit zero */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "\xE0\xA4\x94",  /* U+0914 devanagari letter au */
+    /* 2E '=' */ "\xE2\x80\x8D",  /* U+200D zero width joiner */
+    /* 2F '[' */ "\xE0\xA4\xB0\xE0\xA5\x8D",  /* U+0930 devanagari letter ra U+094D devanagari sign virama */
+    /* 30 ']' */ "\xE0\xA5\x87",  /* U+0947 devanagari vowel sign e */
+    /* 31 '\\' */ "\xE0\xA5\x8D",  /* U+094D devanagari sign virama */
+    /* 32  */ NULL,
+    /* 33 ';' */ "\xE0\xA4\xB8",  /* U+0938 devanagari letter sa */
+    /* 34 "'" */ "\xE0\xA5\x81",  /* U+0941 devanagari vowel sign u */
+    /* 35 '`' */ "\xE0\xA4\x9E",  /* U+091E devanagari letter nya */
+    /* 36 ',' */ "\xE0\xA4\xBD",  /* U+093D devanagari sign avagraha */
+    /* 37 '.' */ "\xE0\xA5\xA4",  /* U+0964 devanagari danda */
+    /* 38 '/' */ "\xE0\xA4\xB0",  /* U+0930 devanagari letter ra */
+};
+
+static const char *const NE_TR_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xA4\x86",  /* U+0906 devanagari letter aa */
+    /* 05 'B' */ "\xE0\xA5\x8C",  /* U+094C devanagari vowel sign au */
+    /* 06 'C' */ "\xE0\xA4\x8B",  /* U+090B devanagari letter vocalic r */
+    /* 07 'D' */ "\xE0\xA4\x99\xE0\xA5\x8D\xE0\xA4\x97",  /* U+0919 devanagari letter nga U+094D devanagari sign virama U+0917 devanagari letter ga */
+    /* 08 'E' */ "\xE0\xA4\x90",  /* U+0910 devanagari letter ai */
+    /* 09 'F' */ "\xE0\xA4\x81",  /* U+0901 devanagari sign candrabindu */
+    /* 0A 'G' */ "\xE0\xA4\xA6\xE0\xA5\x8D\xE0\xA4\xA6",  /* U+0926 devanagari letter da U+094D devanagari sign virama U+0926 devanagari letter da */
+    /* 0B 'H' */ "\xE0\xA4\x9D",  /* U+091D devanagari letter jha */
+    /* 0C 'I' */ "\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\xB7",  /* U+0915 devanagari letter ka U+094D devanagari sign virama U+0937 devanagari letter ssa */
+    /* 0D 'J' */ "\xE0\xA5\x8B",  /* U+094B devanagari vowel sign o */
+    /* 0E 'K' */ "\xE0\xA4\xAB",  /* U+092B devanagari letter pha */
+    /* 0F 'L' */ "\xE0\xA5\x80",  /* U+0940 devanagari vowel sign ii */
+    /* 10 'M' */ "\xE0\xA4\xA1\xE0\xA5\x8D\xE0\xA4\xA1",  /* U+0921 devanagari letter dda U+094D devanagari sign virama U+0921 devanagari letter dda */
+    /* 11 'N' */ "\xE0\xA4\xA6\xE0\xA5\x8D\xE0\xA4\xAF",  /* U+0926 devanagari letter da U+094D devanagari sign virama U+092F devanagari letter ya */
+    /* 12 'O' */ "\xE0\xA4\x87",  /* U+0907 devanagari letter i */
+    /* 13 'P' */ "\xE0\xA4\x8F",  /* U+090F devanagari letter e */
+    /* 14 'Q' */ "\xE0\xA4\xA4\xE0\xA5\x8D\xE0\xA4\xA4",  /* U+0924 devanagari letter ta U+094D devanagari sign virama U+0924 devanagari letter ta */
+    /* 15 'R' */ "\xE0\xA4\xA6\xE0\xA5\x8D\xE0\xA4\xAC",  /* U+0926 devanagari letter da U+094D devanagari sign virama U+092C devanagari letter ba */
+    /* 16 'S' */ "\xE0\xA4\x99\xE0\xA5\x8D\xE0\xA4\x95",  /* U+0919 devanagari letter nga U+094D devanagari sign virama U+0915 devanagari letter ka */
+    /* 17 'T' */ "\xE0\xA4\x9F\xE0\xA5\x8D\xE0\xA4\x9F",  /* U+091F devanagari letter tta U+094D devanagari sign virama U+091F devanagari letter tta */
+    /* 18 'U' */ "\xE0\xA4\x8A",  /* U+090A devanagari letter uu */
+    /* 19 'V' */ "\xE0\xA5\x90",  /* U+0950 devanagari om */
+    /* 1A 'W' */ "\xE0\xA4\xA1\xE0\xA5\x8D\xE0\xA4\xA2",  /* U+0921 devanagari letter dda U+094D devanagari sign virama U+0922 devanagari letter ddha */
+    /* 1B 'X' */ "\xE0\xA4\xB9\xE0\xA5\x8D\xE0\xA4\xAF",  /* U+0939 devanagari letter ha U+094D devanagari sign virama U+092F devanagari letter ya */
+    /* 1C 'Y' */ "\xE0\xA4\xA0\xE0\xA5\x8D\xE0\xA4\xA0",  /* U+0920 devanagari letter ttha U+094D devanagari sign virama U+0920 devanagari letter ttha */
+    /* 1D 'Z' */ "\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\x95",  /* U+0915 devanagari letter ka U+094D devanagari sign virama U+0915 devanagari letter ka */
+    /* 1E '!' */ "\xE0\xA4\x9C\xE0\xA5\x8D\xE0\xA4\x9E",  /* U+091C devanagari letter ja U+094D devanagari sign virama U+091E devanagari letter nya */
+    /* 1F '@' */ "\xE0\xA4\x88",  /* U+0908 devanagari letter ii */
+    /* 20 '#' */ "\xE0\xA4\x98",  /* U+0918 devanagari letter gha */
+    /* 21 '$' */ "\xE0\xA4\xA6\xE0\xA5\x8D\xE0\xA4\xA7",  /* U+0926 devanagari letter da U+094D devanagari sign virama U+0927 devanagari letter dha */
+    /* 22 '%' */ "\xE0\xA4\x9B",  /* U+091B devanagari letter cha */
+    /* 23 '^' */ "\xE0\xA4\x9F",  /* U+091F devanagari letter tta */
+    /* 24 '&' */ "\xE0\xA4\xA0",  /* U+0920 devanagari letter ttha */
+    /* 25 '*' */ "\xE0\xA4\xA1",  /* U+0921 devanagari letter dda */
+    /* 26 '(' */ "\xE0\xA4\xA2",  /* U+0922 devanagari letter ddha */
+    /* 27 ')' */ "\xE0\xA4\xA3",  /* U+0923 devanagari letter nna */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "\xE0\xA4\x93",  /* U+0913 devanagari letter o */
+    /* 2E '+' */ "\xE2\x80\x8C",  /* U+200C zero width non-joiner */
+    /* 2F '{' */ "\xE0\xA5\x83",  /* U+0943 devanagari vowel sign vocalic r */
+    /* 30 '}' */ "\xE0\xA5\x88",  /* U+0948 devanagari vowel sign ai */
+    /* 31 '|' */ "\xE0\xA4\x82",  /* U+0902 devanagari sign anusvara */
+    /* 32  */ NULL,
+    /* 33 ':' */ "\xE0\xA4\x9F\xE0\xA5\x8D\xE0\xA4\xA0",  /* U+091F devanagari letter tta U+094D devanagari sign virama U+0920 devanagari letter ttha */
+    /* 34 '"' */ "\xE0\xA5\x82",  /* U+0942 devanagari vowel sign uu */
+    /* 35 '~' */ "\xE0\xA5\xA5",  /* U+0965 devanagari double danda */
+    /* 36 '<' */ "\xE0\xA4\x99",  /* U+0919 devanagari letter nga */
+    /* 37 '>' */ "\xE0\xA4\xB6\xE0\xA5\x8D\xE0\xA4\xB0",  /* U+0936 devanagari letter sha U+094D devanagari sign virama U+0930 devanagari letter ra */
+    /* 38 '?' */ "\xE0\xA4\xB0\xE0\xA5\x81",  /* U+0930 devanagari letter ra U+0941 devanagari vowel sign u */
+};
+#endif
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_NE_RO
+static const char *const NE_RO_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xA4\xBE",  /* U+093E devanagari vowel sign aa */
+    /* 05 'b' */ "\xE0\xA4\xAC",  /* U+092C devanagari letter ba */
+    /* 06 'c' */ "\xE0\xA4\x9B",  /* U+091B devanagari letter cha */
+    /* 07 'd' */ "\xE0\xA4\xA6",  /* U+0926 devanagari letter da */
+    /* 08 'e' */ "\xE0\xA5\x87",  /* U+0947 devanagari vowel sign e */
+    /* 09 'f' */ "\xE0\xA4\x89",  /* U+0909 devanagari letter u */
+    /* 0A 'g' */ "\xE0\xA4\x97",  /* U+0917 devanagari letter ga */
+    /* 0B 'h' */ "\xE0\xA4\xB9",  /* U+0939 devanagari letter ha */
+    /* 0C 'i' */ "\xE0\xA4\xBF",  /* U+093F devanagari vowel sign i */
+    /* 0D 'j' */ "\xE0\xA4\x9C",  /* U+091C devanagari letter ja */
+    /* 0E 'k' */ "\xE0\xA4\x95",  /* U+0915 devanagari letter ka */
+    /* 0F 'l' */ "\xE0\xA4\xB2",  /* U+0932 devanagari letter la */
+    /* 10 'm' */ "\xE0\xA4\xAE",  /* U+092E devanagari letter ma */
+    /* 11 'n' */ "\xE0\xA4\xA8",  /* U+0928 devanagari letter na */
+    /* 12 'o' */ "\xE0\xA5\x8B",  /* U+094B devanagari vowel sign o */
+    /* 13 'p' */ "\xE0\xA4\xAA",  /* U+092A devanagari letter pa */
+    /* 14 'q' */ "\xE0\xA4\x9F",  /* U+091F devanagari letter tta */
+    /* 15 'r' */ "\xE0\xA4\xB0",  /* U+0930 devanagari letter ra */
+    /* 16 's' */ "\xE0\xA4\xB8",  /* U+0938 devanagari letter sa */
+    /* 17 't' */ "\xE0\xA4\xA4",  /* U+0924 devanagari letter ta */
+    /* 18 'u' */ "\xE0\xA5\x81",  /* U+0941 devanagari vowel sign u */
+    /* 19 'v' */ "\xE0\xA4\xB5",  /* U+0935 devanagari letter va */
+    /* 1A 'w' */ "\xE0\xA5\x8C",  /* U+094C devanagari vowel sign au */
+    /* 1B 'x' */ "\xE0\xA4\xA1",  /* U+0921 devanagari letter dda */
+    /* 1C 'y' */ "\xE0\xA4\xAF",  /* U+092F devanagari letter ya */
+    /* 1D 'z' */ "\xE0\xA4\xB7",  /* U+0937 devanagari letter ssa */
+    /* 1E '1' */ "\xE0\xA5\xA7",  /* U+0967 devanagari digit one */
+    /* 1F '2' */ "\xE0\xA5\xA8",  /* U+0968 devanagari digit two */
+    /* 20 '3' */ "\xE0\xA5\xA9",  /* U+0969 devanagari digit three */
+    /* 21 '4' */ "\xE0\xA5\xAA",  /* U+096A devanagari digit four */
+    /* 22 '5' */ "\xE0\xA5\xAB",  /* U+096B devanagari digit five */
+    /* 23 '6' */ "\xE0\xA5\xAC",  /* U+096C devanagari digit six */
+    /* 24 '7' */ "\xE0\xA5\xAD",  /* U+096D devanagari digit seven */
+    /* 25 '8' */ "\xE0\xA5\xAE",  /* U+096E devanagari digit eight */
+    /* 26 '9' */ "\xE0\xA5\xAF",  /* U+096F devanagari digit nine */
+    /* 27 '0' */ "\xE0\xA5\xA6",  /* U+0966 devanagari digit zero */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "-",
+    /* 2E '=' */ "\xE2\x80\x8D",  /* U+200D zero width joiner */
+    /* 2F '[' */ "\xE0\xA4\x87",  /* U+0907 devanagari letter i */
+    /* 30 ']' */ "\xE0\xA4\x8F",  /* U+090F devanagari letter e */
+    /* 31 '\\' */ "\xE0\xA5\x90",  /* U+0950 devanagari om */
+    /* 32  */ NULL,
+    /* 33 ';' */ ";",
+    /* 34 "'" */ "'",
+    /* 35 '`' */ "\xE0\xA4\xBC",  /* U+093C devanagari sign nukta */
+    /* 36 ',' */ ",",
+    /* 37 '.' */ "\xE0\xA5\xA4",  /* U+0964 devanagari danda */
+    /* 38 '/' */ "\xE0\xA5\x8D",  /* U+094D devanagari sign virama */
+};
+
+static const char *const NE_RO_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xA4\x86",  /* U+0906 devanagari letter aa */
+    /* 05 'B' */ "\xE0\xA4\xAD",  /* U+092D devanagari letter bha */
+    /* 06 'C' */ "\xE0\xA4\x9A",  /* U+091A devanagari letter ca */
+    /* 07 'D' */ "\xE0\xA4\xA7",  /* U+0927 devanagari letter dha */
+    /* 08 'E' */ "\xE0\xA5\x88",  /* U+0948 devanagari vowel sign ai */
+    /* 09 'F' */ "\xE0\xA4\x8A",  /* U+090A devanagari letter uu */
+    /* 0A 'G' */ "\xE0\xA4\x98",  /* U+0918 devanagari letter gha */
+    /* 0B 'H' */ "\xE0\xA4\x85",  /* U+0905 devanagari letter a */
+    /* 0C 'I' */ "\xE0\xA5\x80",  /* U+0940 devanagari vowel sign ii */
+    /* 0D 'J' */ "\xE0\xA4\x9D",  /* U+091D devanagari letter jha */
+    /* 0E 'K' */ "\xE0\xA4\x96",  /* U+0916 devanagari letter kha */
+    /* 0F 'L' */ "\xE0\xA5\xA5",  /* U+0965 devanagari double danda */
+    /* 10 'M' */ "\xE0\xA4\x82",  /* U+0902 devanagari sign anusvara */
+    /* 11 'N' */ "\xE0\xA4\xA3",  /* U+0923 devanagari letter nna */
+    /* 12 'O' */ "\xE0\xA4\x93",  /* U+0913 devanagari letter o */
+    /* 13 'P' */ "\xE0\xA4\xAB",  /* U+092B devanagari letter pha */
+    /* 14 'Q' */ "\xE0\xA4\xA0",  /* U+0920 devanagari letter ttha */
+    /* 15 'R' */ "\xE0\xA5\x83",  /* U+0943 devanagari vowel sign vocalic r */
+    /* 16 'S' */ "\xE0\xA4\xB6",  /* U+0936 devanagari letter sha */
+    /* 17 'T' */ "\xE0\xA4\xA5",  /* U+0925 devanagari letter tha */
+    /* 18 'U' */ "\xE0\xA5\x82",  /* U+0942 devanagari vowel sign uu */
+    /* 19 'V' */ "\xE0\xA4\x81",  /* U+0901 devanagari sign candrabindu */
+    /* 1A 'W' */ "\xE0\xA4\x94",  /* U+0914 devanagari letter au */
+    /* 1B 'X' */ "\xE0\xA4\xA2",  /* U+0922 devanagari letter ddha */
+    /* 1C 'Y' */ "\xE0\xA4\x9E",  /* U+091E devanagari letter nya */
+    /* 1D 'Z' */ "\xE0\xA4\x8B",  /* U+090B devanagari letter vocalic r */
+    /* 1E '!' */ "!",
+    /* 1F '@' */ "@",
+    /* 20 '#' */ "#",
+    /* 21 '$' */ "\xE0\xA4\xB0\xE0\xA5\x81",  /* U+0930 devanagari letter ra U+0941 devanagari vowel sign u */
+    /* 22 '%' */ "%",
+    /* 23 '^' */ "^",
+    /* 24 '&' */ "&",
+    /* 25 '*' */ "*",
+    /* 26 '(' */ "(",
+    /* 27 ')' */ ")",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "_",
+    /* 2E '+' */ "\xE2\x80\x8C",  /* U+200C zero width non-joiner */
+    /* 2F '{' */ "\xE0\xA4\x88",  /* U+0908 devanagari letter ii */
+    /* 30 '}' */ "\xE0\xA4\x90",  /* U+0910 devanagari letter ai */
+    /* 31 '|' */ "\xE0\xA4\x83",  /* U+0903 devanagari sign visarga */
+    /* 32  */ NULL,
+    /* 33 ':' */ ":",
+    /* 34 '"' */ "\"",
+    /* 35 '~' */ "\xE0\xA4\xBD",  /* U+093D devanagari sign avagraha */
+    /* 36 '<' */ "\xE0\xA4\x99",  /* U+0919 devanagari letter nga */
+    /* 37 '>' */ "\xE0\xA5\xA5",  /* U+0965 devanagari double danda */
+    /* 38 '?' */ "?",
+};
+#endif
+#endif /* Devanagari */
+
+#if defined(CONFIG_KB_LAYOUT_ENABLE_BN_IN) || defined(CONFIG_KB_LAYOUT_ENABLE_BN_PR) || \
+    defined(CONFIG_KB_LAYOUT_ENABLE_BN_NJ)
+/* ------------------------------------------------------------------ */
+/* Bengali: InScript, Probhat and National (Jatiya)                   */
+/* ------------------------------------------------------------------ */
+
+/* Generated from the m17n-db input methods "bn-inscript2" (Enhanced
+ * InScript), "bn-probhat" and "bn-national-jatiya" (keys typed on a US
+ * keyboard -> output), with the InScript keys m17n leaves empty taken
+ * from XKB "in(ben_inscript)" (marked; m17n's z, U+02BC modifier
+ * apostrophe, which the fonts lack, too). Text is typed in Unicode
+ * order (consonant, then vowel sign); HarfBuzz shapes it for display.
+ * Keys without an m17n entry keep their US character, except letters,
+ * which type nothing. The National (Jatiya) table gives the vowel
+ * signs; its input method (components/ime/ime_bengali.c) types the
+ * independent vowel instead where no consonant comes before, as m17n's
+ * "automatic vowel forming" does. */
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_IN
+static const char *const BN_IN_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xA7\x8B",  /* U+09CB bengali vowel sign o */
+    /* 05 'b' */ "\xE0\xA6\xAC",  /* U+09AC bengali letter ba (XKB in(ben_inscript)) */
+    /* 06 'c' */ "\xE0\xA6\xAE",  /* U+09AE bengali letter ma */
+    /* 07 'd' */ "\xE0\xA7\x8D",  /* U+09CD bengali sign virama */
+    /* 08 'e' */ "\xE0\xA6\xBE",  /* U+09BE bengali vowel sign aa */
+    /* 09 'f' */ "\xE0\xA6\xBF",  /* U+09BF bengali vowel sign i */
+    /* 0A 'g' */ "\xE0\xA7\x81",  /* U+09C1 bengali vowel sign u */
+    /* 0B 'h' */ "\xE0\xA6\xAA",  /* U+09AA bengali letter pa */
+    /* 0C 'i' */ "\xE0\xA6\x97",  /* U+0997 bengali letter ga */
+    /* 0D 'j' */ "\xE0\xA6\xB0",  /* U+09B0 bengali letter ra */
+    /* 0E 'k' */ "\xE0\xA6\x95",  /* U+0995 bengali letter ka */
+    /* 0F 'l' */ "\xE0\xA6\xA4",  /* U+09A4 bengali letter ta */
+    /* 10 'm' */ "\xE0\xA6\xB8",  /* U+09B8 bengali letter sa */
+    /* 11 'n' */ "\xE0\xA6\xB2",  /* U+09B2 bengali letter la */
+    /* 12 'o' */ "\xE0\xA6\xA6",  /* U+09A6 bengali letter da */
+    /* 13 'p' */ "\xE0\xA6\x9C",  /* U+099C bengali letter ja */
+    /* 14 'q' */ "\xE0\xA7\x8C",  /* U+09CC bengali vowel sign au */
+    /* 15 'r' */ "\xE0\xA7\x80",  /* U+09C0 bengali vowel sign ii */
+    /* 16 's' */ "\xE0\xA7\x87",  /* U+09C7 bengali vowel sign e */
+    /* 17 't' */ "\xE0\xA7\x82",  /* U+09C2 bengali vowel sign uu */
+    /* 18 'u' */ "\xE0\xA6\xB9",  /* U+09B9 bengali letter ha */
+    /* 19 'v' */ "\xE0\xA6\xA8",  /* U+09A8 bengali letter na */
+    /* 1A 'w' */ "\xE0\xA7\x88",  /* U+09C8 bengali vowel sign ai */
+    /* 1B 'x' */ "\xE0\xA6\x82",  /* U+0982 bengali sign anusvara */
+    /* 1C 'y' */ "\xE0\xA6\xAC",  /* U+09AC bengali letter ba */
+    /* 1D 'z' */ "\xE0\xA7\x8E",  /* U+09CE bengali letter khanda ta (XKB in(ben_inscript)) */
+    /* 1E '1' */ "\xE0\xA7\xA7",  /* U+09E7 bengali digit one */
+    /* 1F '2' */ "\xE0\xA7\xA8",  /* U+09E8 bengali digit two */
+    /* 20 '3' */ "\xE0\xA7\xA9",  /* U+09E9 bengali digit three */
+    /* 21 '4' */ "\xE0\xA7\xAA",  /* U+09EA bengali digit four */
+    /* 22 '5' */ "\xE0\xA7\xAB",  /* U+09EB bengali digit five */
+    /* 23 '6' */ "\xE0\xA7\xAC",  /* U+09EC bengali digit six */
+    /* 24 '7' */ "\xE0\xA7\xAD",  /* U+09ED bengali digit seven */
+    /* 25 '8' */ "\xE0\xA7\xAE",  /* U+09EE bengali digit eight */
+    /* 26 '9' */ "\xE0\xA7\xAF",  /* U+09EF bengali digit nine */
+    /* 27 '0' */ "\xE0\xA7\xA6",  /* U+09E6 bengali digit zero */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "-",
+    /* 2E '=' */ "\xE0\xA7\x83",  /* U+09C3 bengali vowel sign vocalic r */
+    /* 2F '[' */ "\xE0\xA6\xA1",  /* U+09A1 bengali letter dda */
+    /* 30 ']' */ "\xE0\xA6\xBC",  /* U+09BC bengali sign nukta */
+    /* 31 '\\' */ "\\",
+    /* 32  */ NULL,
+    /* 33 ';' */ "\xE0\xA6\x9A",  /* U+099A bengali letter ca */
+    /* 34 "'" */ "\xE0\xA6\x9F",  /* U+099F bengali letter tta */
+    /* 35 '`' */ "\xE2\x80\x8D",  /* U+200D zero width joiner (XKB in(ben_inscript)) */
+    /* 36 ',' */ ",",
+    /* 37 '.' */ ".",
+    /* 38 '/' */ "\xE0\xA7\x9F",  /* U+09DF bengali letter yya */
+};
+
+static const char *const BN_IN_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xA6\x93",  /* U+0993 bengali letter o */
+    /* 05 'B' */ "\xE0\xA6\xAC",  /* U+09AC bengali letter ba (XKB in(ben_inscript)) */
+    /* 06 'C' */ "\xE0\xA6\xA3",  /* U+09A3 bengali letter nna */
+    /* 07 'D' */ "\xE0\xA6\x85",  /* U+0985 bengali letter a */
+    /* 08 'E' */ "\xE0\xA6\x86",  /* U+0986 bengali letter aa */
+    /* 09 'F' */ "\xE0\xA6\x87",  /* U+0987 bengali letter i */
+    /* 0A 'G' */ "\xE0\xA6\x89",  /* U+0989 bengali letter u */
+    /* 0B 'H' */ "\xE0\xA6\xAB",  /* U+09AB bengali letter pha */
+    /* 0C 'I' */ "\xE0\xA6\x98",  /* U+0998 bengali letter gha */
+    /* 0D 'J' */ "\xE0\xA7\x9D",  /* U+09DD bengali letter rha (XKB in(ben_inscript)) */
+    /* 0E 'K' */ "\xE0\xA6\x96",  /* U+0996 bengali letter kha */
+    /* 0F 'L' */ "\xE0\xA6\xA5",  /* U+09A5 bengali letter tha */
+    /* 10 'M' */ "\xE0\xA6\xB6",  /* U+09B6 bengali letter sha */
+    /* 11 'N' */ "\xE0\xA6\xB2",  /* U+09B2 bengali letter la (XKB in(ben_inscript)) */
+    /* 12 'O' */ "\xE0\xA6\xA7",  /* U+09A7 bengali letter dha */
+    /* 13 'P' */ "\xE0\xA6\x9D",  /* U+099D bengali letter jha */
+    /* 14 'Q' */ "\xE0\xA6\x94",  /* U+0994 bengali letter au */
+    /* 15 'R' */ "\xE0\xA6\x88",  /* U+0988 bengali letter ii */
+    /* 16 'S' */ "\xE0\xA6\x8F",  /* U+098F bengali letter e */
+    /* 17 'T' */ "\xE0\xA6\x8A",  /* U+098A bengali letter uu */
+    /* 18 'U' */ "\xE0\xA6\x99",  /* U+0999 bengali letter nga */
+    /* 19 'V' */ "\xE0\xA6\xA8",  /* U+09A8 bengali letter na (XKB in(ben_inscript)) */
+    /* 1A 'W' */ "\xE0\xA6\x90",  /* U+0990 bengali letter ai */
+    /* 1B 'X' */ "\xE0\xA6\x81",  /* U+0981 bengali sign candrabindu */
+    /* 1C 'Y' */ "\xE0\xA6\xAD",  /* U+09AD bengali letter bha */
+    /* 1D 'Z' */ NULL,
+    /* 1E '!' */ "\xE0\xA6\x85\xE0\xA7\x8D\xE0\xA6\xAF\xE0\xA6\xBE",  /* U+0985 bengali letter a U+09CD bengali sign virama U+09AF bengali letter ya U+09BE bengali vowel sign aa */
+    /* 1F '@' */ "@",
+    /* 20 '#' */ "\xE0\xA7\x8D\xE0\xA6\xB0",  /* U+09CD bengali sign virama U+09B0 bengali letter ra */
+    /* 21 '$' */ "\xE0\xA6\xB0\xE0\xA7\x8D",  /* U+09B0 bengali letter ra U+09CD bengali sign virama */
+    /* 22 '%' */ "\xE0\xA6\x9C\xE0\xA7\x8D\xE0\xA6\x9E",  /* U+099C bengali letter ja U+09CD bengali sign virama U+099E bengali letter nya */
+    /* 23 '^' */ "\xE0\xA6\xA4\xE0\xA7\x8D\xE0\xA6\xB0",  /* U+09A4 bengali letter ta U+09CD bengali sign virama U+09B0 bengali letter ra */
+    /* 24 '&' */ "\xE0\xA6\x95\xE0\xA7\x8D\xE0\xA6\xB7",  /* U+0995 bengali letter ka U+09CD bengali sign virama U+09B7 bengali letter ssa */
+    /* 25 '*' */ "\xE0\xA6\xB6\xE0\xA7\x8D\xE0\xA6\xB0",  /* U+09B6 bengali letter sha U+09CD bengali sign virama U+09B0 bengali letter ra */
+    /* 26 '(' */ "(",
+    /* 27 ')' */ ")",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "\xE0\xA6\x83",  /* U+0983 bengali sign visarga */
+    /* 2E '+' */ "\xE0\xA6\x8B",  /* U+098B bengali letter vocalic r */
+    /* 2F '{' */ "\xE0\xA6\xA2",  /* U+09A2 bengali letter ddha */
+    /* 30 '}' */ "\xE0\xA6\x9E",  /* U+099E bengali letter nya */
+    /* 31 '|' */ "|",
+    /* 32  */ NULL,
+    /* 33 ':' */ "\xE0\xA6\x9B",  /* U+099B bengali letter cha */
+    /* 34 '"' */ "\xE0\xA6\xA0",  /* U+09A0 bengali letter ttha */
+    /* 35 '~' */ "\xE2\x80\x8C",  /* U+200C zero width non-joiner (XKB in(ben_inscript)) */
+    /* 36 '<' */ "\xE0\xA6\xB7",  /* U+09B7 bengali letter ssa */
+    /* 37 '>' */ "\xE0\xA5\xA4",  /* U+0964 devanagari danda */
+    /* 38 '?' */ "\xE0\xA6\xAF",  /* U+09AF bengali letter ya */
+};
+
+static const key_entry_t BN_IN_EXTRA[] = {
+    { 0x1E, L_ALTGR, "\xE2\x80\x8D" },  /* U+200D zero width joiner */
+    { 0x1E, L_ALTGR_SHIFT, "\xE0\xA7\xB4" },  /* U+09F4 bengali currency numerator one */
+    { 0x1F, L_ALTGR_SHIFT, "\xE0\xA7\xB5" },  /* U+09F5 bengali currency numerator two */
+    { 0x1F, L_ALTGR, "\xE2\x80\x8C" },  /* U+200C zero width non-joiner */
+    { 0x20, L_ALTGR_SHIFT, "\xE0\xA7\xB6" },  /* U+09F6 bengali currency numerator three */
+    { 0x21, L_ALTGR_SHIFT, "\xE0\xA7\xB7" },  /* U+09F7 bengali currency numerator four */
+    { 0x21, L_ALTGR, "\xE2\x82\xB9" },  /* U+20B9 indian rupee sign */
+    { 0x22, L_ALTGR_SHIFT, "\xE0\xA7\xB8" },  /* U+09F8 bengali currency numerator one less than the denominator */
+    { 0x23, L_ALTGR_SHIFT, "\xE0\xA7\xB9" },  /* U+09F9 bengali currency denominator sixteen */
+    { 0x2E, L_ALTGR, "\xE0\xA7\x84" },  /* U+09C4 bengali vowel sign vocalic rr */
+    { 0x2E, L_ALTGR_SHIFT, "\xE0\xA7\xA0" },  /* U+09E0 bengali letter vocalic rr */
+    { 0x15, L_ALTGR_SHIFT, "\xE0\xA7\xA1" },  /* U+09E1 bengali letter vocalic ll */
+    { 0x15, L_ALTGR, "\xE0\xA7\xA3" },  /* U+09E3 bengali vowel sign vocalic ll */
+    { 0x2F, L_ALTGR_SHIFT, "\xE0\xA7\x9D" },  /* U+09DD bengali letter rha */
+    { 0x2F, L_ALTGR, "\xE0\xA7\x9C" },  /* U+09DC bengali letter rra */
+    { 0x09, L_ALTGR_SHIFT, "\xE0\xA6\x8C" },  /* U+098C bengali letter vocalic l */
+    { 0x09, L_ALTGR, "\xE0\xA7\xA2" },  /* U+09E2 bengali vowel sign vocalic l */
+    { 0x0F, L_ALTGR, "\xE0\xA7\x8E" },  /* U+09CE bengali letter khanda ta */
+    { 0x1B, L_ALTGR, "\xE0\xA7\xBA" },  /* U+09FA bengali isshar */
+    { 0x36, L_ALTGR_SHIFT, "\xE0\xA7\xB2" },  /* U+09F2 bengali rupee mark */
+    { 0x36, L_ALTGR, "\xE0\xA7\xB3" },  /* U+09F3 bengali rupee sign */
+    { 0x37, L_ALTGR_SHIFT, "\xE0\xA6\xBD" },  /* U+09BD bengali sign avagraha */
+    { 0x37, L_ALTGR, "\xE0\xA5\xA5" },  /* U+0965 devanagari double danda */
+    { 0x38, L_ALTGR_SHIFT, "\xE0\xA7\xBB" },  /* U+09FB bengali ganda mark */
+    { 0x38, L_ALTGR, "\xE0\xA7\x8D\xE0\xA6\xAF" },  /* U+09CD bengali sign virama U+09AF bengali letter ya */
+    { 0, 0, NULL },
+};
+#endif
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_PR
+static const char *const BN_PR_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xA6\xBE",  /* U+09BE bengali vowel sign aa */
+    /* 05 'b' */ "\xE0\xA6\xAC",  /* U+09AC bengali letter ba */
+    /* 06 'c' */ "\xE0\xA6\x9A",  /* U+099A bengali letter ca */
+    /* 07 'd' */ "\xE0\xA6\xA1",  /* U+09A1 bengali letter dda */
+    /* 08 'e' */ "\xE0\xA7\x80",  /* U+09C0 bengali vowel sign ii */
+    /* 09 'f' */ "\xE0\xA6\xA4",  /* U+09A4 bengali letter ta */
+    /* 0A 'g' */ "\xE0\xA6\x97",  /* U+0997 bengali letter ga */
+    /* 0B 'h' */ "\xE0\xA6\xB9",  /* U+09B9 bengali letter ha */
+    /* 0C 'i' */ "\xE0\xA6\xBF",  /* U+09BF bengali vowel sign i */
+    /* 0D 'j' */ "\xE0\xA6\x9C",  /* U+099C bengali letter ja */
+    /* 0E 'k' */ "\xE0\xA6\x95",  /* U+0995 bengali letter ka */
+    /* 0F 'l' */ "\xE0\xA6\xB2",  /* U+09B2 bengali letter la */
+    /* 10 'm' */ "\xE0\xA6\xAE",  /* U+09AE bengali letter ma */
+    /* 11 'n' */ "\xE0\xA6\xA8",  /* U+09A8 bengali letter na */
+    /* 12 'o' */ "\xE0\xA6\x93",  /* U+0993 bengali letter o */
+    /* 13 'p' */ "\xE0\xA6\xAA",  /* U+09AA bengali letter pa */
+    /* 14 'q' */ "\xE0\xA6\xA6",  /* U+09A6 bengali letter da */
+    /* 15 'r' */ "\xE0\xA6\xB0",  /* U+09B0 bengali letter ra */
+    /* 16 's' */ "\xE0\xA6\xB8",  /* U+09B8 bengali letter sa */
+    /* 17 't' */ "\xE0\xA6\x9F",  /* U+099F bengali letter tta */
+    /* 18 'u' */ "\xE0\xA7\x81",  /* U+09C1 bengali vowel sign u */
+    /* 19 'v' */ "\xE0\xA6\x86",  /* U+0986 bengali letter aa */
+    /* 1A 'w' */ "\xE0\xA7\x82",  /* U+09C2 bengali vowel sign uu */
+    /* 1B 'x' */ "\xE0\xA6\xB6",  /* U+09B6 bengali letter sha */
+    /* 1C 'y' */ "\xE0\xA6\x8F",  /* U+098F bengali letter e */
+    /* 1D 'z' */ "\xE0\xA7\x9F",  /* U+09DF bengali letter yya */
+    /* 1E '1' */ "\xE0\xA7\xA7",  /* U+09E7 bengali digit one */
+    /* 1F '2' */ "\xE0\xA7\xA8",  /* U+09E8 bengali digit two */
+    /* 20 '3' */ "\xE0\xA7\xA9",  /* U+09E9 bengali digit three */
+    /* 21 '4' */ "\xE0\xA7\xAA",  /* U+09EA bengali digit four */
+    /* 22 '5' */ "\xE0\xA7\xAB",  /* U+09EB bengali digit five */
+    /* 23 '6' */ "\xE0\xA7\xAC",  /* U+09EC bengali digit six */
+    /* 24 '7' */ "\xE0\xA7\xAD",  /* U+09ED bengali digit seven */
+    /* 25 '8' */ "\xE0\xA7\xAE",  /* U+09EE bengali digit eight */
+    /* 26 '9' */ "\xE0\xA7\xAF",  /* U+09EF bengali digit nine */
+    /* 27 '0' */ "\xE0\xA7\xA6",  /* U+09E6 bengali digit zero */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "-",
+    /* 2E '=' */ "=",
+    /* 2F '[' */ "\xE0\xA7\x87",  /* U+09C7 bengali vowel sign e */
+    /* 30 ']' */ "\xE0\xA7\x8B",  /* U+09CB bengali vowel sign o */
+    /* 31 '\\' */ "\xE2\x80\x8C",  /* U+200C zero width non-joiner */
+    /* 32  */ NULL,
+    /* 33 ';' */ ";",
+    /* 34 "'" */ "'",
+    /* 35 '`' */ "\xE2\x80\x8D",  /* U+200D zero width joiner */
+    /* 36 ',' */ ",",
+    /* 37 '.' */ "\xE0\xA5\xA4",  /* U+0964 devanagari danda */
+    /* 38 '/' */ "\xE0\xA7\x8D",  /* U+09CD bengali sign virama */
+};
+
+static const char *const BN_PR_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xA6\x85",  /* U+0985 bengali letter a */
+    /* 05 'B' */ "\xE0\xA6\xAD",  /* U+09AD bengali letter bha */
+    /* 06 'C' */ "\xE0\xA6\x9B",  /* U+099B bengali letter cha */
+    /* 07 'D' */ "\xE0\xA6\xA2",  /* U+09A2 bengali letter ddha */
+    /* 08 'E' */ "\xE0\xA6\x88",  /* U+0988 bengali letter ii */
+    /* 09 'F' */ "\xE0\xA6\xA5",  /* U+09A5 bengali letter tha */
+    /* 0A 'G' */ "\xE0\xA6\x98",  /* U+0998 bengali letter gha */
+    /* 0B 'H' */ "\xE0\xA6\x83",  /* U+0983 bengali sign visarga */
+    /* 0C 'I' */ "\xE0\xA6\x87",  /* U+0987 bengali letter i */
+    /* 0D 'J' */ "\xE0\xA6\x9D",  /* U+099D bengali letter jha */
+    /* 0E 'K' */ "\xE0\xA6\x96",  /* U+0996 bengali letter kha */
+    /* 0F 'L' */ "\xE0\xA6\x82",  /* U+0982 bengali sign anusvara */
+    /* 10 'M' */ "\xE0\xA6\x99",  /* U+0999 bengali letter nga */
+    /* 11 'N' */ "\xE0\xA6\xA3",  /* U+09A3 bengali letter nna */
+    /* 12 'O' */ "\xE0\xA6\x94",  /* U+0994 bengali letter au */
+    /* 13 'P' */ "\xE0\xA6\xAB",  /* U+09AB bengali letter pha */
+    /* 14 'Q' */ "\xE0\xA6\xA7",  /* U+09A7 bengali letter dha */
+    /* 15 'R' */ "\xE0\xA7\x9C",  /* U+09DC bengali letter rra */
+    /* 16 'S' */ "\xE0\xA6\xB7",  /* U+09B7 bengali letter ssa */
+    /* 17 'T' */ "\xE0\xA6\xA0",  /* U+09A0 bengali letter ttha */
+    /* 18 'U' */ "\xE0\xA6\x89",  /* U+0989 bengali letter u */
+    /* 19 'V' */ "\xE0\xA6\x8B",  /* U+098B bengali letter vocalic r */
+    /* 1A 'W' */ "\xE0\xA6\x8A",  /* U+098A bengali letter uu */
+    /* 1B 'X' */ "\xE0\xA7\x9D",  /* U+09DD bengali letter rha */
+    /* 1C 'Y' */ "\xE0\xA6\x90",  /* U+0990 bengali letter ai */
+    /* 1D 'Z' */ "\xE0\xA6\xAF",  /* U+09AF bengali letter ya */
+    /* 1E '!' */ "!",
+    /* 1F '@' */ "@",
+    /* 20 '#' */ "#",
+    /* 21 '$' */ "\xE0\xA7\xB3",  /* U+09F3 bengali rupee sign */
+    /* 22 '%' */ "%",
+    /* 23 '^' */ "^",
+    /* 24 '&' */ "\xE0\xA6\x9E",  /* U+099E bengali letter nya */
+    /* 25 '*' */ "\xE0\xA7\x8E",  /* U+09CE bengali letter khanda ta */
+    /* 26 '(' */ "(",
+    /* 27 ')' */ ")",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "_",
+    /* 2E '+' */ "+",
+    /* 2F '{' */ "\xE0\xA7\x88",  /* U+09C8 bengali vowel sign ai */
+    /* 30 '}' */ "\xE0\xA7\x8C",  /* U+09CC bengali vowel sign au */
+    /* 31 '|' */ "\xE0\xA5\xA5",  /* U+0965 devanagari double danda */
+    /* 32  */ NULL,
+    /* 33 ':' */ ":",
+    /* 34 '"' */ "\"",
+    /* 35 '~' */ "~",
+    /* 36 '<' */ "\xE0\xA7\x83",  /* U+09C3 bengali vowel sign vocalic r */
+    /* 37 '>' */ "\xE0\xA6\x81",  /* U+0981 bengali sign candrabindu */
+    /* 38 '?' */ "?",
+};
+
+static const key_entry_t BN_PR_EXTRA[] = {
+    { 0x1E, L_ALTGR, "\xE0\xA7\xB4" },  /* U+09F4 bengali currency numerator one */
+    { 0x1F, L_ALTGR, "\xE0\xA7\xB5" },  /* U+09F5 bengali currency numerator two */
+    { 0x20, L_ALTGR, "\xE0\xA7\xB6" },  /* U+09F6 bengali currency numerator three */
+    { 0x21, L_ALTGR_SHIFT, "\xE0\xA7\xB2" },  /* U+09F2 bengali rupee mark */
+    { 0x21, L_ALTGR, "\xE0\xA7\xB7" },  /* U+09F7 bengali currency numerator four */
+    { 0x24, L_ALTGR, "\xE0\xA7\xBA" },  /* U+09FA bengali isshar */
+    { 0x27, L_ALTGR_SHIFT, "\xE0\xA7\xB9" },  /* U+09F9 bengali currency denominator sixteen */
+    { 0x27, L_ALTGR, "\xE0\xA7\xB8" },  /* U+09F8 bengali currency numerator one less than the denominator */
+    { 0x15, L_ALTGR, "\xE2\x82\xB9" },  /* U+20B9 indian rupee sign */
+    { 0x30, L_ALTGR, "\xE0\xA7\x97" },  /* U+09D7 bengali au length mark */
+    { 0x04, L_ALTGR_SHIFT, "\xE0\xA7\xA0" },  /* U+09E0 bengali letter vocalic rr */
+    { 0x04, L_ALTGR, "\xE0\xA6\x8C" },  /* U+098C bengali letter vocalic l */
+    { 0x16, L_ALTGR_SHIFT, "\xE0\xA7\xA3" },  /* U+09E3 bengali vowel sign vocalic ll */
+    { 0x16, L_ALTGR, "\xE0\xA7\xA1" },  /* U+09E1 bengali letter vocalic ll */
+    { 0x07, L_ALTGR_SHIFT, "\xE0\xA7\xA2" },  /* U+09E2 bengali vowel sign vocalic l */
+    { 0x07, L_ALTGR, "\xE0\xA7\x84" },  /* U+09C4 bengali vowel sign vocalic rr */
+    { 0x0B, L_ALTGR, "\xE0\xA6\xBD" },  /* U+09BD bengali sign avagraha */
+    { 0x37, L_ALTGR, "\xE0\xA6\xBC" },  /* U+09BC bengali sign nukta */
+    { 0, 0, NULL },
+};
+#endif
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_NJ
+static const char *const BN_NJ_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xA7\x83",  /* U+09C3 bengali vowel sign vocalic r */
+    /* 05 'b' */ "\xE0\xA6\xA8",  /* U+09A8 bengali letter na */
+    /* 06 'c' */ "\xE0\xA7\x87",  /* U+09C7 bengali vowel sign e */
+    /* 07 'd' */ "\xE0\xA6\xBF",  /* U+09BF bengali vowel sign i */
+    /* 08 'e' */ "\xE0\xA6\xA1",  /* U+09A1 bengali letter dda */
+    /* 09 'f' */ "\xE0\xA6\xAC",  /* U+09AC bengali letter ba */
+    /* 0A 'g' */ "\xE0\xA7\x8D",  /* U+09CD bengali sign virama */
+    /* 0B 'h' */ "\xE0\xA6\xBE",  /* U+09BE bengali vowel sign aa */
+    /* 0C 'i' */ "\xE0\xA6\xB9",  /* U+09B9 bengali letter ha */
+    /* 0D 'j' */ "\xE0\xA6\x95",  /* U+0995 bengali letter ka */
+    /* 0E 'k' */ "\xE0\xA6\xA4",  /* U+09A4 bengali letter ta */
+    /* 0F 'l' */ "\xE0\xA6\xA6",  /* U+09A6 bengali letter da */
+    /* 10 'm' */ "\xE0\xA6\xAE",  /* U+09AE bengali letter ma */
+    /* 11 'n' */ "\xE0\xA6\xB8",  /* U+09B8 bengali letter sa */
+    /* 12 'o' */ "\xE0\xA6\x97",  /* U+0997 bengali letter ga */
+    /* 13 'p' */ "\xE0\xA7\x9C",  /* U+09DC bengali letter rra */
+    /* 14 'q' */ "\xE0\xA6\x99",  /* U+0999 bengali letter nga */
+    /* 15 'r' */ "\xE0\xA6\xAA",  /* U+09AA bengali letter pa */
+    /* 16 's' */ "\xE0\xA7\x81",  /* U+09C1 bengali vowel sign u */
+    /* 17 't' */ "\xE0\xA6\x9F",  /* U+099F bengali letter tta */
+    /* 18 'u' */ "\xE0\xA6\x9C",  /* U+099C bengali letter ja */
+    /* 19 'v' */ "\xE0\xA6\xB0",  /* U+09B0 bengali letter ra */
+    /* 1A 'w' */ "\xE0\xA6\xAF",  /* U+09AF bengali letter ya */
+    /* 1B 'x' */ "\xE0\xA7\x8B",  /* U+09CB bengali vowel sign o */
+    /* 1C 'y' */ "\xE0\xA6\x9A",  /* U+099A bengali letter ca */
+    /* 1D 'z' */ "\xE0\xA6\x81",  /* U+0981 bengali sign candrabindu */
+    /* 1E '1' */ "\xE0\xA7\xA7",  /* U+09E7 bengali digit one */
+    /* 1F '2' */ "\xE0\xA7\xA8",  /* U+09E8 bengali digit two */
+    /* 20 '3' */ "\xE0\xA7\xA9",  /* U+09E9 bengali digit three */
+    /* 21 '4' */ "\xE0\xA7\xAA",  /* U+09EA bengali digit four */
+    /* 22 '5' */ "\xE0\xA7\xAB",  /* U+09EB bengali digit five */
+    /* 23 '6' */ "\xE0\xA7\xAC",  /* U+09EC bengali digit six */
+    /* 24 '7' */ "\xE0\xA7\xAD",  /* U+09ED bengali digit seven */
+    /* 25 '8' */ "\xE0\xA7\xAE",  /* U+09EE bengali digit eight */
+    /* 26 '9' */ "\xE0\xA7\xAF",  /* U+09EF bengali digit nine */
+    /* 27 '0' */ "\xE0\xA7\xA6",  /* U+09E6 bengali digit zero */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "-",
+    /* 2E '=' */ "=",
+    /* 2F '[' */ "[",
+    /* 30 ']' */ "]",
+    /* 31 '\\' */ "\\",
+    /* 32  */ NULL,
+    /* 33 ';' */ ";",
+    /* 34 "'" */ "'",
+    /* 35 '`' */ "\xE2\x80\x8C",  /* U+200C zero width non-joiner */
+    /* 36 ',' */ ",",
+    /* 37 '.' */ ".",
+    /* 38 '/' */ "/",
+};
+
+static const char *const BN_NJ_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xA7\x97",  /* U+09D7 bengali au length mark */
+    /* 05 'B' */ "\xE0\xA6\xA3",  /* U+09A3 bengali letter nna */
+    /* 06 'C' */ "\xE0\xA7\x88",  /* U+09C8 bengali vowel sign ai */
+    /* 07 'D' */ "\xE0\xA7\x80",  /* U+09C0 bengali vowel sign ii */
+    /* 08 'E' */ "\xE0\xA6\xA2",  /* U+09A2 bengali letter ddha */
+    /* 09 'F' */ "\xE0\xA6\xAD",  /* U+09AD bengali letter bha */
+    /* 0A 'G' */ "\xE0\xA5\xA4",  /* U+0964 devanagari danda */
+    /* 0B 'H' */ "\xE0\xA6\x85",  /* U+0985 bengali letter a */
+    /* 0C 'I' */ "\xE0\xA6\x9E",  /* U+099E bengali letter nya */
+    /* 0D 'J' */ "\xE0\xA6\x96",  /* U+0996 bengali letter kha */
+    /* 0E 'K' */ "\xE0\xA6\xA5",  /* U+09A5 bengali letter tha */
+    /* 0F 'L' */ "\xE0\xA6\xA7",  /* U+09A7 bengali letter dha */
+    /* 10 'M' */ "\xE0\xA6\xB6",  /* U+09B6 bengali letter sha */
+    /* 11 'N' */ "\xE0\xA6\xB7",  /* U+09B7 bengali letter ssa */
+    /* 12 'O' */ "\xE0\xA6\x98",  /* U+0998 bengali letter gha */
+    /* 13 'P' */ "\xE0\xA7\x9D",  /* U+09DD bengali letter rha */
+    /* 14 'Q' */ "\xE0\xA6\x82",  /* U+0982 bengali sign anusvara */
+    /* 15 'R' */ "\xE0\xA6\xAB",  /* U+09AB bengali letter pha */
+    /* 16 'S' */ "\xE0\xA7\x82",  /* U+09C2 bengali vowel sign uu */
+    /* 17 'T' */ "\xE0\xA6\xA0",  /* U+09A0 bengali letter ttha */
+    /* 18 'U' */ "\xE0\xA6\x9D",  /* U+099D bengali letter jha */
+    /* 19 'V' */ "\xE0\xA6\xB2",  /* U+09B2 bengali letter la */
+    /* 1A 'W' */ "\xE0\xA7\x9F",  /* U+09DF bengali letter yya */
+    /* 1B 'X' */ "\xE0\xA7\x8C",  /* U+09CC bengali vowel sign au */
+    /* 1C 'Y' */ "\xE0\xA6\x9B",  /* U+099B bengali letter cha */
+    /* 1D 'Z' */ "\xE0\xA6\x83",  /* U+0983 bengali sign visarga */
+    /* 1E '!' */ "!",
+    /* 1F '@' */ "@",
+    /* 20 '#' */ "#",
+    /* 21 '$' */ "$",
+    /* 22 '%' */ "%",
+    /* 23 '^' */ "^",
+    /* 24 '&' */ "&",
+    /* 25 '*' */ "*",
+    /* 26 '(' */ "(",
+    /* 27 ')' */ ")",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "_",
+    /* 2E '+' */ "+",
+    /* 2F '{' */ "{",
+    /* 30 '}' */ "}",
+    /* 31 '|' */ "|",
+    /* 32  */ NULL,
+    /* 33 ':' */ ":",
+    /* 34 '"' */ "\"",
+    /* 35 '~' */ "\xE2\x80\x8D",  /* U+200D zero width joiner */
+    /* 36 '<' */ "<",
+    /* 37 '>' */ ">",
+    /* 38 '?' */ "?",
+};
+
+static const key_entry_t BN_NJ_EXTRA[] = {
+    { 0x0B, L_ALTGR, "\xE0\xA6\x86" },  /* U+0986 bengali letter aa */
+    { 0x07, L_ALTGR, "\xE0\xA6\x87" },  /* U+0987 bengali letter i */
+    { 0x07, L_ALTGR_SHIFT, "\xE0\xA6\x88" },  /* U+0988 bengali letter ii */
+    { 0x16, L_ALTGR, "\xE0\xA6\x89" },  /* U+0989 bengali letter u */
+    { 0x16, L_ALTGR_SHIFT, "\xE0\xA6\x8A" },  /* U+098A bengali letter uu */
+    { 0x04, L_ALTGR, "\xE0\xA6\x8B" },  /* U+098B bengali letter vocalic r */
+    { 0x0F, L_ALTGR, "\xE0\xA6\x8C" },  /* U+098C bengali letter vocalic l */
+    { 0x06, L_ALTGR, "\xE0\xA6\x8F" },  /* U+098F bengali letter e */
+    { 0x06, L_ALTGR_SHIFT, "\xE0\xA6\x90" },  /* U+0990 bengali letter ai */
+    { 0x1B, L_ALTGR, "\xE0\xA6\x93" },  /* U+0993 bengali letter o */
+    { 0x1B, L_ALTGR_SHIFT, "\xE0\xA6\x94" },  /* U+0994 bengali letter au */
+    { 0x04, L_ALTGR_SHIFT, "\xE0\xA7\xA0" },  /* U+09E0 bengali letter vocalic rr */
+    { 0x0F, L_ALTGR_SHIFT, "\xE0\xA7\xA1" },  /* U+09E1 bengali letter vocalic ll */
+    { 0x08, L_ALTGR, "\xE0\xA7\x84" },  /* U+09C4 bengali vowel sign vocalic rr */
+    { 0x14, L_ALTGR, "\xE0\xA7\xA2" },  /* U+09E2 bengali vowel sign vocalic l */
+    { 0x14, L_ALTGR_SHIFT, "\xE0\xA7\xA3" },  /* U+09E3 bengali vowel sign vocalic ll */
+    { 0x23, L_ALTGR_SHIFT, "\xE0\xA7\x8E" },  /* U+09CE bengali letter khanda ta */
+    { 0x37, L_ALTGR, "\xE0\xA6\xBC" },  /* U+09BC bengali sign nukta */
+    { 0x0C, L_ALTGR, "\xE0\xA6\xBD" },  /* U+09BD bengali sign avagraha */
+    { 0x1D, L_ALTGR, "\xE0\xA7\xBA" },  /* U+09FA bengali isshar */
+    { 0x09, L_ALTGR, "\xE0\xA7\xB0" },  /* U+09F0 bengali letter ra with middle diagonal */
+    { 0x09, L_ALTGR_SHIFT, "\xE0\xA7\xB1" },  /* U+09F1 bengali letter ra with lower diagonal */
+    { 0x21, L_ALTGR_SHIFT, "\xE0\xA7\xB2" },  /* U+09F2 bengali rupee mark */
+    { 0x21, L_ALTGR, "\xE0\xA7\xB3" },  /* U+09F3 bengali rupee sign */
+    { 0x1E, L_ALTGR, "\xE0\xA7\xB4" },  /* U+09F4 bengali currency numerator one */
+    { 0x1F, L_ALTGR, "\xE0\xA7\xB5" },  /* U+09F5 bengali currency numerator two */
+    { 0x20, L_ALTGR, "\xE0\xA7\xB6" },  /* U+09F6 bengali currency numerator three */
+    { 0x22, L_ALTGR, "\xE0\xA7\xB7" },  /* U+09F7 bengali currency numerator four */
+    { 0x23, L_ALTGR, "\xE0\xA7\xB8" },  /* U+09F8 bengali currency numerator one less than the denominator */
+    { 0x27, L_ALTGR, "\xE0\xA7\xB9" },  /* U+09F9 bengali currency denominator sixteen */
+    { 0x0A, L_ALTGR, "\xE0\xA5\xA5" },  /* U+0965 devanagari double danda */
+    { 0x0E, L_ALTGR, "\xE0\xA7\x8E" },  /* U+09CE bengali letter khanda ta */
+    { 0x2D, L_ALTGR, "\xE2\x80\x8C" },  /* U+200C zero width non-joiner */
+    { 0x35, L_ALTGR_SHIFT, "\xE2\x80\x8D" },  /* U+200D zero width joiner */
+    { 0x35, L_ALTGR, "\xE2\x80\x8C" },  /* U+200C zero width non-joiner */
+    { 0x2E, L_ALTGR, "\xE2\x80\x8D" },  /* U+200D zero width joiner */
+    { 0, 0, NULL },
+};
+#endif
+#endif /* Bengali */
+
+#if defined(CONFIG_KB_LAYOUT_ENABLE_TE_IN) || defined(CONFIG_KB_LAYOUT_ENABLE_TE_SA)
+/* ------------------------------------------------------------------ */
+/* Telugu: InScript and Sarala                                        */
+/* ------------------------------------------------------------------ */
+
+/* InScript: generated from the m17n-db input method "te-inscript2"
+ * (Enhanced InScript; keys typed on a US keyboard -> output, G- =
+ * AltGr), with the keys m17n leaves empty taken from XKB "in(tel)"
+ * (marked). Sarala: generated from XKB "in(tel-sarala)" (four levels:
+ * normal, Shift, AltGr, AltGr + Shift), plus the zero width joiners of
+ * m17n "te-sarala" on AltGr + - / AltGr + =. Text is typed in Unicode
+ * order (consonant, then vowel sign); HarfBuzz shapes it for display.
+ * Keys without an entry keep their US character, except letters,
+ * which type nothing. */
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_IN
+static const char *const TE_IN_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xB1\x8B",  /* U+0C4B telugu vowel sign oo */
+    /* 05 'b' */ "\xE0\xB0\xB5",  /* U+0C35 telugu letter va */
+    /* 06 'c' */ "\xE0\xB0\xAE",  /* U+0C2E telugu letter ma */
+    /* 07 'd' */ "\xE0\xB1\x8D",  /* U+0C4D telugu sign virama */
+    /* 08 'e' */ "\xE0\xB0\xBE",  /* U+0C3E telugu vowel sign aa */
+    /* 09 'f' */ "\xE0\xB0\xBF",  /* U+0C3F telugu vowel sign i */
+    /* 0A 'g' */ "\xE0\xB1\x81",  /* U+0C41 telugu vowel sign u */
+    /* 0B 'h' */ "\xE0\xB0\xAA",  /* U+0C2A telugu letter pa */
+    /* 0C 'i' */ "\xE0\xB0\x97",  /* U+0C17 telugu letter ga */
+    /* 0D 'j' */ "\xE0\xB0\xB0",  /* U+0C30 telugu letter ra */
+    /* 0E 'k' */ "\xE0\xB0\x95",  /* U+0C15 telugu letter ka */
+    /* 0F 'l' */ "\xE0\xB0\xA4",  /* U+0C24 telugu letter ta */
+    /* 10 'm' */ "\xE0\xB0\xB8",  /* U+0C38 telugu letter sa */
+    /* 11 'n' */ "\xE0\xB0\xB2",  /* U+0C32 telugu letter la */
+    /* 12 'o' */ "\xE0\xB0\xA6",  /* U+0C26 telugu letter da */
+    /* 13 'p' */ "\xE0\xB0\x9C",  /* U+0C1C telugu letter ja */
+    /* 14 'q' */ "\xE0\xB1\x8C",  /* U+0C4C telugu vowel sign au */
+    /* 15 'r' */ "\xE0\xB1\x80",  /* U+0C40 telugu vowel sign ii */
+    /* 16 's' */ "\xE0\xB1\x87",  /* U+0C47 telugu vowel sign ee */
+    /* 17 't' */ "\xE0\xB1\x82",  /* U+0C42 telugu vowel sign uu */
+    /* 18 'u' */ "\xE0\xB0\xB9",  /* U+0C39 telugu letter ha */
+    /* 19 'v' */ "\xE0\xB0\xA8",  /* U+0C28 telugu letter na */
+    /* 1A 'w' */ "\xE0\xB1\x88",  /* U+0C48 telugu vowel sign ai */
+    /* 1B 'x' */ "\xE0\xB0\x82",  /* U+0C02 telugu sign anusvara */
+    /* 1C 'y' */ "\xE0\xB0\xAC",  /* U+0C2C telugu letter ba */
+    /* 1D 'z' */ "\xE0\xB1\x86",  /* U+0C46 telugu vowel sign e */
+    /* 1E '1' */ "\xE0\xB1\xA7",  /* U+0C67 telugu digit one */
+    /* 1F '2' */ "\xE0\xB1\xA8",  /* U+0C68 telugu digit two */
+    /* 20 '3' */ "\xE0\xB1\xA9",  /* U+0C69 telugu digit three */
+    /* 21 '4' */ "\xE0\xB1\xAA",  /* U+0C6A telugu digit four */
+    /* 22 '5' */ "\xE0\xB1\xAB",  /* U+0C6B telugu digit five */
+    /* 23 '6' */ "\xE0\xB1\xAC",  /* U+0C6C telugu digit six */
+    /* 24 '7' */ "\xE0\xB1\xAD",  /* U+0C6D telugu digit seven */
+    /* 25 '8' */ "\xE0\xB1\xAE",  /* U+0C6E telugu digit eight */
+    /* 26 '9' */ "\xE0\xB1\xAF",  /* U+0C6F telugu digit nine */
+    /* 27 '0' */ "\xE0\xB1\xA6",  /* U+0C66 telugu digit zero */
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "-",
+    /* 2E '=' */ "\xE0\xB1\x83",  /* U+0C43 telugu vowel sign vocalic r */
+    /* 2F '[' */ "\xE0\xB0\xA1",  /* U+0C21 telugu letter dda */
+    /* 30 ']' */ "\xE0\xB0\x9E",  /* U+0C1E telugu letter nya (XKB in(tel)) */
+    /* 31 '\\' */ "\\",
+    /* 32  */ NULL,
+    /* 33 ';' */ "\xE0\xB0\x9A",  /* U+0C1A telugu letter ca */
+    /* 34 "'" */ "\xE0\xB0\x9F",  /* U+0C1F telugu letter tta */
+    /* 35 '`' */ "\xE0\xB1\x8A",  /* U+0C4A telugu vowel sign o */
+    /* 36 ',' */ ",",
+    /* 37 '.' */ ".",
+    /* 38 '/' */ "\xE0\xB0\xAF",  /* U+0C2F telugu letter ya */
+};
+
+static const char *const TE_IN_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xB0\x93",  /* U+0C13 telugu letter oo */
+    /* 05 'B' */ NULL,
+    /* 06 'C' */ "\xE0\xB0\xA3",  /* U+0C23 telugu letter nna */
+    /* 07 'D' */ "\xE0\xB0\x85",  /* U+0C05 telugu letter a */
+    /* 08 'E' */ "\xE0\xB0\x86",  /* U+0C06 telugu letter aa */
+    /* 09 'F' */ "\xE0\xB0\x87",  /* U+0C07 telugu letter i */
+    /* 0A 'G' */ "\xE0\xB0\x89",  /* U+0C09 telugu letter u */
+    /* 0B 'H' */ "\xE0\xB0\xAB",  /* U+0C2B telugu letter pha */
+    /* 0C 'I' */ "\xE0\xB0\x98",  /* U+0C18 telugu letter gha */
+    /* 0D 'J' */ "\xE0\xB0\xB1",  /* U+0C31 telugu letter rra */
+    /* 0E 'K' */ "\xE0\xB0\x96",  /* U+0C16 telugu letter kha */
+    /* 0F 'L' */ "\xE0\xB0\xA5",  /* U+0C25 telugu letter tha */
+    /* 10 'M' */ "\xE0\xB0\xB6",  /* U+0C36 telugu letter sha */
+    /* 11 'N' */ "\xE0\xB0\xB3",  /* U+0C33 telugu letter lla */
+    /* 12 'O' */ "\xE0\xB0\xA7",  /* U+0C27 telugu letter dha */
+    /* 13 'P' */ "\xE0\xB0\x9D",  /* U+0C1D telugu letter jha */
+    /* 14 'Q' */ "\xE0\xB0\x94",  /* U+0C14 telugu letter au */
+    /* 15 'R' */ "\xE0\xB0\x88",  /* U+0C08 telugu letter ii */
+    /* 16 'S' */ "\xE0\xB0\x8F",  /* U+0C0F telugu letter ee */
+    /* 17 'T' */ "\xE0\xB0\x8A",  /* U+0C0A telugu letter uu */
+    /* 18 'U' */ "\xE0\xB0\x99",  /* U+0C19 telugu letter nga */
+    /* 19 'V' */ NULL,
+    /* 1A 'W' */ "\xE0\xB0\x90",  /* U+0C10 telugu letter ai */
+    /* 1B 'X' */ "\xE0\xB0\x81",  /* U+0C01 telugu sign candrabindu */
+    /* 1C 'Y' */ "\xE0\xB0\xAD",  /* U+0C2D telugu letter bha */
+    /* 1D 'Z' */ "\xE0\xB0\x8E",  /* U+0C0E telugu letter e */
+    /* 1E '!' */ "!",
+    /* 1F '@' */ "@",
+    /* 20 '#' */ "\xE0\xB1\x8D\xE0\xB0\xB0",  /* U+0C4D telugu sign virama U+0C30 telugu letter ra */
+    /* 21 '$' */ "$",
+    /* 22 '%' */ "\xE0\xB0\x9C\xE0\xB1\x8D\xE0\xB0\x9E",  /* U+0C1C telugu letter ja U+0C4D telugu sign virama U+0C1E telugu letter nya */
+    /* 23 '^' */ "\xE0\xB0\xA4\xE0\xB1\x8D\xE0\xB0\xB0",  /* U+0C24 telugu letter ta U+0C4D telugu sign virama U+0C30 telugu letter ra */
+    /* 24 '&' */ "\xE0\xB0\x95\xE0\xB1\x8D\xE0\xB0\xB7",  /* U+0C15 telugu letter ka U+0C4D telugu sign virama U+0C37 telugu letter ssa */
+    /* 25 '*' */ "\xE0\xB0\xB6\xE0\xB1\x8D\xE0\xB0\xB0",  /* U+0C36 telugu letter sha U+0C4D telugu sign virama U+0C30 telugu letter ra */
+    /* 26 '(' */ "(",
+    /* 27 ')' */ ")",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "\xE0\xB0\x83",  /* U+0C03 telugu sign visarga */
+    /* 2E '+' */ "\xE0\xB0\x8B",  /* U+0C0B telugu letter vocalic r */
+    /* 2F '{' */ "\xE0\xB0\xA2",  /* U+0C22 telugu letter ddha */
+    /* 30 '}' */ "\xE0\xB0\x9E",  /* U+0C1E telugu letter nya */
+    /* 31 '|' */ "|",
+    /* 32  */ NULL,
+    /* 33 ':' */ "\xE0\xB0\x9B",  /* U+0C1B telugu letter cha */
+    /* 34 '"' */ "\xE0\xB0\xA0",  /* U+0C20 telugu letter ttha */
+    /* 35 '~' */ "\xE0\xB0\x92",  /* U+0C12 telugu letter o */
+    /* 36 '<' */ "\xE0\xB0\xB7",  /* U+0C37 telugu letter ssa */
+    /* 37 '>' */ "\xE0\xA5\xA4",  /* U+0964 devanagari danda */
+    /* 38 '?' */ "?",
+};
+
+static const key_entry_t TE_IN_EXTRA[] = {
+    { 0x1E, L_ALTGR_SHIFT, "\xE0\xB1\xB9" },  /* U+0C79 telugu fraction digit one for odd powers of four */
+    { 0x1E, L_ALTGR, "\xE2\x80\x8D" },  /* U+200D zero width joiner */
+    { 0x1F, L_ALTGR_SHIFT, "\xE0\xB1\xBC" },  /* U+0C7C telugu fraction digit one for even powers of four */
+    { 0x1F, L_ALTGR, "\xE2\x80\x8C" },  /* U+200C zero width non-joiner */
+    { 0x20, L_ALTGR_SHIFT, "\xE0\xB1\xBA" },  /* U+0C7A telugu fraction digit two for odd powers of four */
+    { 0x21, L_ALTGR_SHIFT, "\xE0\xB1\xBD" },  /* U+0C7D telugu fraction digit two for even powers of four */
+    { 0x21, L_ALTGR, "\xE2\x82\xB9" },  /* U+20B9 indian rupee sign */
+    { 0x22, L_ALTGR_SHIFT, "\xE0\xB1\xBB" },  /* U+0C7B telugu fraction digit three for odd powers of four */
+    { 0x23, L_ALTGR_SHIFT, "\xE0\xB1\xBE" },  /* U+0C7E telugu fraction digit three for even powers of four */
+    { 0x27, L_ALTGR_SHIFT, "\xE0\xB1\xB8" },  /* U+0C78 telugu fraction digit zero for odd powers of four */
+    { 0x2D, L_ALTGR, "\xE0\xB1\xBF" },  /* U+0C7F telugu sign tuumu */
+    { 0x2E, L_ALTGR_SHIFT, "\xE0\xB1\xA0" },  /* U+0C60 telugu letter vocalic rr */
+    { 0x2E, L_ALTGR, "\xE0\xB1\x84" },  /* U+0C44 telugu vowel sign vocalic rr */
+    { 0x15, L_ALTGR_SHIFT, "\xE0\xB1\xA3" },  /* U+0C63 telugu vowel sign vocalic ll */
+    { 0x15, L_ALTGR, "\xE0\xB1\xA1" },  /* U+0C61 telugu letter vocalic ll */
+    { 0x13, L_ALTGR, "\xE0\xB1\x99" },  /* U+0C59 telugu letter dza */
+    { 0x09, L_ALTGR_SHIFT, "\xE0\xB0\x8C" },  /* U+0C0C telugu letter vocalic l */
+    { 0x09, L_ALTGR, "\xE0\xB1\xA2" },  /* U+0C62 telugu vowel sign vocalic l */
+    { 0x33, L_ALTGR, "\xE0\xB1\x98" },  /* U+0C58 telugu letter tsa */
+    { 0x1D, L_ALTGR_SHIFT, "\xE0\xB1\x96" },  /* U+0C56 telugu ai length mark */
+    { 0x1D, L_ALTGR, "\xE0\xB1\x95" },  /* U+0C55 telugu length mark */
+    { 0x37, L_ALTGR_SHIFT, "\xE0\xB0\xBD" },  /* U+0C3D telugu sign avagraha */
+    { 0x37, L_ALTGR, "\xE0\xA5\xA5" },  /* U+0965 devanagari double danda */
+    { 0, 0, NULL },
+};
+#endif
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_SA
+static const char *const TE_SA_NORMAL[] = {
+    /* 04 'a' */ "\xE0\xB0\xAF",  /* U+0C2F telugu letter ya */
+    /* 05 'b' */ "\xE0\xB0\xAC",  /* U+0C2C telugu letter ba */
+    /* 06 'c' */ "\xE0\xB0\xA1",  /* U+0C21 telugu letter dda */
+    /* 07 'd' */ "\xE0\xB0\xA6",  /* U+0C26 telugu letter da */
+    /* 08 'e' */ "\xE0\xB1\x87",  /* U+0C47 telugu vowel sign ee */
+    /* 09 'f' */ "\xE0\xB1\x8D",  /* U+0C4D telugu sign virama */
+    /* 0A 'g' */ "\xE0\xB0\x97",  /* U+0C17 telugu letter ga */
+    /* 0B 'h' */ "\xE0\xB0\x9A",  /* U+0C1A telugu letter ca */
+    /* 0C 'i' */ "\xE0\xB0\xBF",  /* U+0C3F telugu vowel sign i */
+    /* 0D 'j' */ "\xE0\xB0\xBE",  /* U+0C3E telugu vowel sign aa */
+    /* 0E 'k' */ "\xE0\xB0\x95",  /* U+0C15 telugu letter ka */
+    /* 0F 'l' */ "\xE0\xB0\xB2",  /* U+0C32 telugu letter la */
+    /* 10 'm' */ "\xE0\xB0\xAE",  /* U+0C2E telugu letter ma */
+    /* 11 'n' */ "\xE0\xB0\xA8",  /* U+0C28 telugu letter na */
+    /* 12 'o' */ "\xE0\xB1\x8B",  /* U+0C4B telugu vowel sign oo */
+    /* 13 'p' */ "\xE0\xB0\xAA",  /* U+0C2A telugu letter pa */
+    /* 14 'q' */ "\xE0\xB1\x86",  /* U+0C46 telugu vowel sign e */
+    /* 15 'r' */ "\xE0\xB0\xB0",  /* U+0C30 telugu letter ra */
+    /* 16 's' */ "\xE0\xB0\x82",  /* U+0C02 telugu sign anusvara */
+    /* 17 't' */ "\xE0\xB0\xA4",  /* U+0C24 telugu letter ta */
+    /* 18 'u' */ "\xE0\xB1\x81",  /* U+0C41 telugu vowel sign u */
+    /* 19 'v' */ "\xE0\xB0\xB5",  /* U+0C35 telugu letter va */
+    /* 1A 'w' */ "\xE0\xB0\xB8",  /* U+0C38 telugu letter sa */
+    /* 1B 'x' */ "\xE0\xB1\x82",  /* U+0C42 telugu vowel sign uu */
+    /* 1C 'y' */ "\xE0\xB1\x80",  /* U+0C40 telugu vowel sign ii */
+    /* 1D 'z' */ "\xE0\xB1\x8A",  /* U+0C4A telugu vowel sign o */
+    /* 1E '1' */ "1",
+    /* 1F '2' */ "2",
+    /* 20 '3' */ "3",
+    /* 21 '4' */ "4",
+    /* 22 '5' */ "5",
+    /* 23 '6' */ "6",
+    /* 24 '7' */ "7",
+    /* 25 '8' */ "8",
+    /* 26 '9' */ "9",
+    /* 27 '0' */ "0",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '-' */ "-",
+    /* 2E '=' */ "=",
+    /* 2F '[' */ "\xE0\xB0\x9C",  /* U+0C1C telugu letter ja */
+    /* 30 ']' */ "\xE0\xB1\x88",  /* U+0C48 telugu vowel sign ai */
+    /* 31 '\\' */ "\xE0\xB1\x8C",  /* U+0C4C telugu vowel sign au */
+    /* 32  */ NULL,
+    /* 33 ';' */ "\xE0\xB0\x9F",  /* U+0C1F telugu letter tta */
+    /* 34 "'" */ "'",
+    /* 35 '`' */ "\xE0\xB1\x83",  /* U+0C43 telugu vowel sign vocalic r */
+    /* 36 ',' */ ",",
+    /* 37 '.' */ ".",
+    /* 38 '/' */ "\xE0\xB0\xB6",  /* U+0C36 telugu letter sha */
+};
+
+static const char *const TE_SA_SHIFT[] = {
+    /* 04 'A' */ "\xE0\xB0\xBD",  /* U+0C3D telugu sign avagraha */
+    /* 05 'B' */ "\xE0\xB0\xAD",  /* U+0C2D telugu letter bha */
+    /* 06 'C' */ "\xE0\xB0\xA2",  /* U+0C22 telugu letter ddha */
+    /* 07 'D' */ "\xE0\xB0\xA7",  /* U+0C27 telugu letter dha */
+    /* 08 'E' */ "\xE0\xB0\x8F",  /* U+0C0F telugu letter ee */
+    /* 09 'F' */ "\xE0\xB0\x85",  /* U+0C05 telugu letter a */
+    /* 0A 'G' */ "\xE0\xB0\x98",  /* U+0C18 telugu letter gha */
+    /* 0B 'H' */ "\xE0\xB0\x9B",  /* U+0C1B telugu letter cha */
+    /* 0C 'I' */ "\xE0\xB0\x87",  /* U+0C07 telugu letter i */
+    /* 0D 'J' */ "\xE0\xB0\x86",  /* U+0C06 telugu letter aa */
+    /* 0E 'K' */ "\xE0\xB0\x96",  /* U+0C16 telugu letter kha */
+    /* 0F 'L' */ "\xE0\xB0\xB3",  /* U+0C33 telugu letter lla */
+    /* 10 'M' */ "\xE0\xB0\x81",  /* U+0C01 telugu sign candrabindu */
+    /* 11 'N' */ "\xE0\xB0\xA3",  /* U+0C23 telugu letter nna */
+    /* 12 'O' */ "\xE0\xB0\x93",  /* U+0C13 telugu letter oo */
+    /* 13 'P' */ "\xE0\xB0\xAB",  /* U+0C2B telugu letter pha */
+    /* 14 'Q' */ "\xE0\xB0\x8E",  /* U+0C0E telugu letter e */
+    /* 15 'R' */ "\xE0\xB0\xB1",  /* U+0C31 telugu letter rra */
+    /* 16 'S' */ "\xE0\xB0\x83",  /* U+0C03 telugu sign visarga */
+    /* 17 'T' */ "\xE0\xB0\xA5",  /* U+0C25 telugu letter tha */
+    /* 18 'U' */ "\xE0\xB0\x89",  /* U+0C09 telugu letter u */
+    /* 19 'V' */ "\xE0\xB0\xB9",  /* U+0C39 telugu letter ha */
+    /* 1A 'W' */ "\xE0\xB0\xB7",  /* U+0C37 telugu letter ssa */
+    /* 1B 'X' */ "\xE0\xB0\x8A",  /* U+0C0A telugu letter uu */
+    /* 1C 'Y' */ "\xE0\xB0\x88",  /* U+0C08 telugu letter ii */
+    /* 1D 'Z' */ "\xE0\xB0\x92",  /* U+0C12 telugu letter o */
+    /* 1E '!' */ "!",
+    /* 1F '@' */ "@",
+    /* 20 '#' */ "#",
+    /* 21 '$' */ "$",
+    /* 22 '%' */ "%",
+    /* 23 '^' */ "^",
+    /* 24 '&' */ "&",
+    /* 25 '*' */ "*",
+    /* 26 '(' */ "(",
+    /* 27 ')' */ ")",
+    /* 28  */ NULL,
+    /* 29  */ NULL,
+    /* 2A  */ NULL,
+    /* 2B  */ NULL,
+    /* 2C ' ' */ " ",
+    /* 2D '_' */ "_",
+    /* 2E '+' */ "+",
+    /* 2F '{' */ "\xE0\xB0\x9D",  /* U+0C1D telugu letter jha */
+    /* 30 '}' */ "\xE0\xB0\x90",  /* U+0C10 telugu letter ai */
+    /* 31 '|' */ "\xE0\xB0\x94",  /* U+0C14 telugu letter au */
+    /* 32  */ NULL,
+    /* 33 ':' */ "\xE0\xB0\xA0",  /* U+0C20 telugu letter ttha */
+    /* 34 '"' */ "\"",
+    /* 35 '~' */ "\xE0\xB0\x8B",  /* U+0C0B telugu letter vocalic r */
+    /* 36 '<' */ "\xE0\xB0\x9E",  /* U+0C1E telugu letter nya */
+    /* 37 '>' */ "\xE0\xB0\x99",  /* U+0C19 telugu letter nga */
+    /* 38 '?' */ "?",
+};
+
+static const key_entry_t TE_SA_EXTRA[] = {
+    { 0x08, L_ALTGR, "\xE0\xB1\x84" },  /* U+0C44 telugu vowel sign vocalic rr */
+    { 0x0B, L_ALTGR, "\xE0\xB1\x98" },  /* U+0C58 telugu letter tsa */
+    { 0x0B, L_ALTGR_SHIFT, "\xE0\xB1\x99" },  /* U+0C59 telugu letter dza */
+    { 0x0E, L_ALTGR, "\xE0\xB1\xA2" },  /* U+0C62 telugu vowel sign vocalic l */
+    { 0x0E, L_ALTGR_SHIFT, "\xE0\xB1\xA3" },  /* U+0C63 telugu vowel sign vocalic ll */
+    { 0x0F, L_ALTGR, "\xE0\xB0\x8C" },  /* U+0C0C telugu letter vocalic l */
+    { 0x0F, L_ALTGR_SHIFT, "\xE0\xB1\xA1" },  /* U+0C61 telugu letter vocalic ll */
+    { 0x14, L_ALTGR, "\xE0\xB1\x84" },  /* U+0C44 telugu vowel sign vocalic rr */
+    { 0x14, L_ALTGR_SHIFT, "\xE0\xB0\xB4" },  /* U+0C34 telugu letter llla */
+    { 0x15, L_ALTGR, "\xE0\xB1\x84" },  /* U+0C44 telugu vowel sign vocalic rr */
+    { 0x15, L_ALTGR_SHIFT, "\xE0\xB1\xA0" },  /* U+0C60 telugu letter vocalic rr */
+    { 0x1A, L_ALTGR, "\xE0\xB1\x84" },  /* U+0C44 telugu vowel sign vocalic rr */
+    { 0x1E, L_ALTGR, "\xE0\xB1\xA7" },  /* U+0C67 telugu digit one */
+    { 0x1E, L_ALTGR_SHIFT, "\xE0\xB1\xB8" },  /* U+0C78 telugu fraction digit zero for odd powers of four */
+    { 0x1F, L_ALTGR, "\xE0\xB1\xA8" },  /* U+0C68 telugu digit two */
+    { 0x1F, L_ALTGR_SHIFT, "\xE0\xB1\xB9" },  /* U+0C79 telugu fraction digit one for odd powers of four */
+    { 0x20, L_ALTGR, "\xE0\xB1\xA9" },  /* U+0C69 telugu digit three */
+    { 0x20, L_ALTGR_SHIFT, "\xE0\xB1\xBA" },  /* U+0C7A telugu fraction digit two for odd powers of four */
+    { 0x21, L_ALTGR, "\xE0\xB1\xAA" },  /* U+0C6A telugu digit four */
+    { 0x21, L_ALTGR_SHIFT, "\xE0\xB1\xBB" },  /* U+0C7B telugu fraction digit three for odd powers of four */
+    { 0x22, L_ALTGR, "\xE0\xB1\xAB" },  /* U+0C6B telugu digit five */
+    { 0x22, L_ALTGR_SHIFT, "\xE0\xB1\xBC" },  /* U+0C7C telugu fraction digit one for even powers of four */
+    { 0x23, L_ALTGR, "\xE0\xB1\xAC" },  /* U+0C6C telugu digit six */
+    { 0x23, L_ALTGR_SHIFT, "\xE0\xB1\xBD" },  /* U+0C7D telugu fraction digit two for even powers of four */
+    { 0x24, L_ALTGR, "\xE0\xB1\xAD" },  /* U+0C6D telugu digit seven */
+    { 0x24, L_ALTGR_SHIFT, "\xE0\xB1\xBE" },  /* U+0C7E telugu fraction digit three for even powers of four */
+    { 0x25, L_ALTGR, "\xE0\xB1\xAE" },  /* U+0C6E telugu digit eight */
+    { 0x25, L_ALTGR_SHIFT, "\xE0\xB1\xBF" },  /* U+0C7F telugu sign tuumu */
+    { 0x26, L_ALTGR, "\xE0\xB1\xAF" },  /* U+0C6F telugu digit nine */
+    { 0x26, L_ALTGR_SHIFT, "\xE2\x82\xB9" },  /* U+20B9 indian rupee sign */
+    { 0x27, L_ALTGR, "\xE0\xB1\xA6" },  /* U+0C66 telugu digit zero */
+    { 0x27, L_ALTGR_SHIFT, "\xE0\xB1\x95" },  /* U+0C55 telugu length mark */
+    { 0x2D, L_ALTGR, "\xE2\x80\x8C" },  /* U+200C zero width non-joiner (m17n te-sarala) */
+    { 0x2D, L_ALTGR_SHIFT, "\xE0\xB1\x96" },  /* U+0C56 telugu ai length mark */
+    { 0x2E, L_ALTGR, "\xE2\x80\x8D" },  /* U+200D zero width joiner (m17n te-sarala) */
+    { 0x2F, L_ALTGR, "[" },
+    { 0x2F, L_ALTGR_SHIFT, "{" },
+    { 0x30, L_ALTGR, "]" },
+    { 0x30, L_ALTGR_SHIFT, "}" },
+    { 0x31, L_ALTGR, "\xE0\xA5\xA4" },  /* U+0964 devanagari danda */
+    { 0x31, L_ALTGR_SHIFT, "\xE0\xA5\xA5" },  /* U+0965 devanagari double danda */
+    { 0x33, L_ALTGR, ";" },
+    { 0x33, L_ALTGR_SHIFT, ":" },
+    { 0x35, L_ALTGR, "`" },
+    { 0x35, L_ALTGR_SHIFT, "~" },
+    { 0x36, L_ALTGR, "<" },
+    { 0x37, L_ALTGR, ">" },
+    { 0x38, L_ALTGR, "/" },
+    { 0, 0, NULL },
+};
+#endif
+#endif /* Telugu */
+
+#if defined(CONFIG_KB_LAYOUT_ENABLE_TE_PO) || defined(CONFIG_KB_LAYOUT_ENABLE_TE_AP)
+/* Telugu Pothana and Apple type on the US layout through their input
+ * methods (components/ime/ime_telugu.c), whose letters take most of the
+ * punctuation keys. AltGr gives the Telugu digits and the US
+ * punctuation back; the input methods pass AltGr keys through. */
+static const key_entry_t TE_ONEKEY_EXTRA[] = {
+    { 0x1E, L_ALTGR, "\xE0\xB1\xA7" },  /* U+0C67 telugu digit one */
+    { 0x1F, L_ALTGR, "\xE0\xB1\xA8" },  /* U+0C68 telugu digit two */
+    { 0x20, L_ALTGR, "\xE0\xB1\xA9" },  /* U+0C69 telugu digit three */
+    { 0x21, L_ALTGR, "\xE0\xB1\xAA" },  /* U+0C6A telugu digit four */
+    { 0x22, L_ALTGR, "\xE0\xB1\xAB" },  /* U+0C6B telugu digit five */
+    { 0x23, L_ALTGR, "\xE0\xB1\xAC" },  /* U+0C6C telugu digit six */
+    { 0x24, L_ALTGR, "\xE0\xB1\xAD" },  /* U+0C6D telugu digit seven */
+    { 0x25, L_ALTGR, "\xE0\xB1\xAE" },  /* U+0C6E telugu digit eight */
+    { 0x26, L_ALTGR, "\xE0\xB1\xAF" },  /* U+0C6F telugu digit nine */
+    { 0x27, L_ALTGR, "\xE0\xB1\xA6" },  /* U+0C66 telugu digit zero */
+    { 0x2F, L_ALTGR, "[" },
+    { 0x2F, L_ALTGR_SHIFT, "{" },
+    { 0x30, L_ALTGR, "]" },
+    { 0x30, L_ALTGR_SHIFT, "}" },
+    { 0x31, L_ALTGR, "\\" },
+    { 0x31, L_ALTGR_SHIFT, "|" },
+    { 0x33, L_ALTGR, ";" },
+    { 0x33, L_ALTGR_SHIFT, ":" },
+    { 0x34, L_ALTGR, "'" },
+    { 0x34, L_ALTGR_SHIFT, "\"" },
+    { 0x35, L_ALTGR, "`" },
+    { 0x35, L_ALTGR_SHIFT, "~" },
+    { 0x36, L_ALTGR, "," },
+    { 0x36, L_ALTGR_SHIFT, "<" },
+    { 0x37, L_ALTGR, "." },
+    { 0x37, L_ALTGR_SHIFT, ">" },
+    { 0x38, L_ALTGR, "/" },
+    { 0x38, L_ALTGR_SHIFT, "?" },
+    { 0, 0, NULL },
+};
+#endif
 
 #if defined(CONFIG_KB_LAYOUT_ENABLE_DE_CH) || defined(CONFIG_KB_LAYOUT_ENABLE_FR_CH)
 /* ------------------------------------------------------------------ */
@@ -2593,6 +3944,855 @@ static const key_entry_t FR_CA_EXTRA[] = {
 };
 #endif /* CONFIG_KB_LAYOUT_ENABLE_FR_CA */
 
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BR
+/* ------------------------------------------------------------------ */
+/* Portuguese (Brazil, ABNT2)                                         */
+/* ------------------------------------------------------------------ */
+/* Windows "Portuguese (Brazilian ABNT2)", XKB "br(abnt2)": c-cedilla
+ * right of L, dead acute / grave right of P, dead tilde / circumflex
+ * right of c-cedilla, dead diaeresis on Shift + 6, ' " left of 1,
+ * \ | on the ISO key left of Z, and the extra ABNT2 key left of Right
+ * Shift (HID 0x87, International1) typing / ? (AltGr: degree). The
+ * keys right of the brackets carry ordinal indicators on AltGr. */
+#define KC_INTL1 0x87
+static const char *const BR_NORMAL[] = {
+    LETTERS_QWERTY, DIGITS, CTRL_KEYS,
+    /* 2D */ "-",
+    /* 2E */ "=",
+    /* 2F */ DK_ACUTE,
+    /* 30 */ "[",
+    /* 31 */ "]",
+    /* 32 */ "]",
+    /* 33 */ CH_c_CED,
+    /* 34 */ DK_TILDE,
+    /* 35 */ "'",
+    /* 36 */ ",", ".", ";",
+};
+
+static const char *const BR_SHIFT[] = {
+    LETTERS_QWERTY_UP,
+    "!","@","#","$","%",DK_DIAER,"&","*","(",")",
+    CTRL_KEYS,
+    /* 2D */ "_",
+    /* 2E */ "+",
+    /* 2F */ DK_GRAVE,
+    /* 30 */ "{",
+    /* 31 */ "}",
+    /* 32 */ "}",
+    /* 33 */ CH_C_CED,
+    /* 34 */ DK_CIRC,
+    /* 35 */ "\x22",
+    /* 36 */ "<", ">", ":",
+};
+
+static const key_entry_t BR_EXTRA[] = {
+    { 0x1E,     L_ALTGR,  "\xC2\xB9" },   /* 1: U+00B9 superscript 1 */
+    { 0x1F,     L_ALTGR,  "\xC2\xB2" },   /* 2: U+00B2 superscript 2 */
+    { 0x20,     L_ALTGR,  "\xC2\xB3" },   /* 3: U+00B3 superscript 3 */
+    { 0x21,     L_ALTGR,  CH_POUND },     /* 4 */
+    { 0x22,     L_ALTGR,  CH_CENT },      /* 5 */
+    { 0x23,     L_ALTGR,  CH_NOT },       /* 6 */
+    { 0x2E,     L_ALTGR,  CH_SECT },      /* = key */
+    { 0x14,     L_ALTGR,  "/" },          /* q */
+    { 0x1A,     L_ALTGR,  "?" },          /* w */
+    { 0x08,     L_ALTGR,  CH_DEG },       /* e */
+    { 0x15,     L_ALTGR,  "\xC2\xAE" },   /* r: U+00AE registered */
+    { 0x06,     L_ALTGR,  "\xC2\xA9" },   /* c: U+00A9 copyright */
+    { 0x10,     L_ALTGR,  CH_MICRO },     /* m */
+    { 0x30,     L_ALTGR,  CH_ORDF },      /* [ key */
+    { 0x31,     L_ALTGR,  CH_ORDM },      /* ] key */
+    { 0x32,     L_ALTGR,  CH_ORDM },
+    { KC_ISO,   L_NORMAL, "\\" },
+    { KC_ISO,   L_SHIFT,  "|" },
+    { KC_INTL1, L_NORMAL, "/" },
+    { KC_INTL1, L_SHIFT,  "?" },
+    { KC_INTL1, L_ALTGR,  CH_DEG },
+    { 0, 0, NULL },
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_BR */
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_DVORAK
+/* ------------------------------------------------------------------ */
+/* English (Dvorak)                                                   */
+/* ------------------------------------------------------------------ */
+/* Windows "United States-Dvorak", XKB "us(dvorak)" without its AltGr
+ * dead keys: the letters and the ' , . ; / = - [ ] keys move, digits
+ * and the US symbols on them stay. Shortcuts follow the Dvorak
+ * letters (Ctrl+C is the key that types c). */
+static const char *const DVORAK_NORMAL[] = {
+    /* 04-0F */ "a","x","j","e",".","u","i","d","c","h","t","n",
+    /* 10-1B */ "m","b","r","l","'","p","o","y","g","k",",","q",
+    /* 1C-1D */ "f",";",
+    DIGITS, CTRL_KEYS,
+    /* 2D */ "[",
+    /* 2E */ "]",
+    /* 2F */ "/",
+    /* 30 */ "=",
+    /* 31 */ "\\",
+    /* 32 */ NULL,
+    /* 33 */ "s",
+    /* 34 */ "-",
+    /* 35 */ "`",
+    /* 36 */ "w", "v", "z",
+};
+
+static const char *const DVORAK_SHIFT[] = {
+    /* 04-0F */ "A","X","J","E",">","U","I","D","C","H","T","N",
+    /* 10-1B */ "M","B","R","L","\x22","P","O","Y","G","K","<","Q",
+    /* 1C-1D */ "F",":",
+    "!","@","#","$","%","^","&","*","(",")",
+    CTRL_KEYS,
+    /* 2D */ "{",
+    /* 2E */ "}",
+    /* 2F */ "?",
+    /* 30 */ "+",
+    /* 31 */ "|",
+    /* 32 */ NULL,
+    /* 33 */ "S",
+    /* 34 */ "_",
+    /* 35 */ "~",
+    /* 36 */ "W", "V", "Z",
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_DVORAK */
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BEPO
+/* ------------------------------------------------------------------ */
+/* French (BEPO)                                                      */
+/* ------------------------------------------------------------------ */
+/* The French ergonomic Dvorak-style layout, after XKB "fr(bepo)"
+ * (bepo 1.0) on an ISO keyboard. Letters a u i e , c t s r n m on the
+ * home row, e-acute / e-grave / a-grave / e-circumflex / c-cedilla on
+ * their own keys (e-circumflex on the ISO key left of Z), the symbols
+ * " << >> ( ) @ + - / * on the number row with the digits on Shift
+ * (and on Caps Lock, L_CAPS), a dead circumflex right of e-grave.
+ * Shift + Space types a no-break space, AltGr + Space "_", AltGr +
+ * Shift + Space a narrow no-break space. Every AltGr character and
+ * dead key of fr(bepo) is here; the dead keys reach what X11's Compose
+ * table gives for ASCII letters (dead Greek: the Greek alphabet; hook,
+ * horn, dot below: the Vietnamese letters and the latinx font subset).
+ * The layout pulls in the Latin Extended-A and latinx font subsets. */
+#define CH_NBSP  "\xC2\xA0"
+static const char *const BEPO_NORMAL[] = {
+    /* 04 a */ "a",
+    /* 05 b */ "k",
+    /* 06 c */ "x",
+    /* 07 d */ "i",
+    /* 08 e */ "p",
+    /* 09 f */ "e",
+    /* 0A g */ ",",
+    /* 0B h */ "c",
+    /* 0C i */ "d",
+    /* 0D j */ "t",
+    /* 0E k */ "s",
+    /* 0F l */ "r",
+    /* 10 m */ "q",
+    /* 11 n */ "'",
+    /* 12 o */ "l",
+    /* 13 p */ "j",
+    /* 14 q */ "b",
+    /* 15 r */ "o",
+    /* 16 s */ "u",
+    /* 17 t */ CH_e_GRV,
+    /* 18 u */ "v",
+    /* 19 v */ ".",
+    /* 1A w */ CH_e_ACU,
+    /* 1B x */ "y",
+    /* 1C y */ DK_CIRC,
+    /* 1D z */ CH_a_GRV,
+    /* 1E-27 */ "\x22", CH_LAQUO, CH_RAQUO, "(", ")", "@", "+", "-", "/", "*",
+    CTRL_KEYS,
+    /* 2D */ "=",
+    /* 2E */ "%",
+    /* 2F */ "z",
+    /* 30 */ "w",
+    /* 31 */ CH_c_CED,
+    /* 32 */ CH_c_CED,
+    /* 33 */ "n",
+    /* 34 */ "m",
+    /* 35 */ "$",
+    /* 36 */ "g", "h", "f",
+};
+
+static const char *const BEPO_SHIFT[] = {
+    /* 04 a */ "A",
+    /* 05 b */ "K",
+    /* 06 c */ "X",
+    /* 07 d */ "I",
+    /* 08 e */ "P",
+    /* 09 f */ "E",
+    /* 0A g */ ";",
+    /* 0B h */ "C",
+    /* 0C i */ "D",
+    /* 0D j */ "T",
+    /* 0E k */ "S",
+    /* 0F l */ "R",
+    /* 10 m */ "Q",
+    /* 11 n */ "?",
+    /* 12 o */ "L",
+    /* 13 p */ "J",
+    /* 14 q */ "B",
+    /* 15 r */ "O",
+    /* 16 s */ "U",
+    /* 17 t */ "\xC3\x88",     /* E-grave */
+    /* 18 u */ "V",
+    /* 19 v */ ":",
+    /* 1A w */ CH_E_ACU,
+    /* 1B x */ "Y",
+    /* 1C y */ "!",
+    /* 1D z */ "\xC3\x80",     /* A-grave */
+    DIGITS,
+    /* 28-2C */ NULL, NULL, NULL, NULL, CH_NBSP,
+    /* 2D */ CH_DEG,
+    /* 2E */ "`",
+    /* 2F */ "Z",
+    /* 30 */ "W",
+    /* 31 */ CH_C_CED,
+    /* 32 */ CH_C_CED,
+    /* 33 */ "N",
+    /* 34 */ "M",
+    /* 35 */ "#",
+    /* 36 */ "G", "H", "F",
+};
+
+static const key_entry_t BEPO_EXTRA[] = {
+    /* Caps Lock on the number row gives the digits. */
+    { 0x1E,   L_CAPS,        "1" },
+    { 0x1F,   L_CAPS,        "2" },
+    { 0x20,   L_CAPS,        "3" },
+    { 0x21,   L_CAPS,        "4" },
+    { 0x22,   L_CAPS,        "5" },
+    { 0x23,   L_CAPS,        "6" },
+    { 0x24,   L_CAPS,        "7" },
+    { 0x25,   L_CAPS,        "8" },
+    { 0x26,   L_CAPS,        "9" },
+    { 0x27,   L_CAPS,        "0" },
+    /* Number row */
+    { 0x35,   L_ALTGR,       "\xE2\x80\x93" },  /* $ key: U+2013 en dash */
+    { 0x35,   L_ALTGR_SHIFT, "\xC2\xB6" },      /* U+00B6 pilcrow */
+    { 0x1E,   L_ALTGR,       "\xE2\x80\x94" },  /* U+2014 em dash */
+    { 0x1E,   L_ALTGR_SHIFT, "\xE2\x80\x9E" },  /* U+201E low double quote */
+    { 0x1F,   L_ALTGR,       "<" },
+    { 0x1F,   L_ALTGR_SHIFT, "\xE2\x80\x9C" },  /* U+201C left double quote */
+    { 0x20,   L_ALTGR,       ">" },
+    { 0x20,   L_ALTGR_SHIFT, "\xE2\x80\x9D" },  /* U+201D right double quote */
+    { 0x21,   L_ALTGR,       "[" },
+    { 0x21,   L_ALTGR_SHIFT, "\xE2\x89\xA4" },  /* U+2264 less or equal */
+    { 0x22,   L_ALTGR,       "]" },
+    { 0x22,   L_ALTGR_SHIFT, "\xE2\x89\xA5" },  /* U+2265 greater or equal */
+    { 0x23,   L_ALTGR,       "^" },
+    { 0x24,   L_ALTGR,       "\xC2\xB1" },      /* U+00B1 plus-minus */
+    { 0x24,   L_ALTGR_SHIFT, CH_NOT },
+    { 0x25,   L_ALTGR,       "\xE2\x88\x92" },  /* U+2212 minus */
+    { 0x25,   L_ALTGR_SHIFT, "\xC2\xBC" },      /* U+00BC one quarter */
+    { 0x26,   L_ALTGR,       "\xC3\xB7" },      /* U+00F7 division */
+    { 0x26,   L_ALTGR_SHIFT, "\xC2\xBD" },      /* U+00BD one half */
+    { 0x27,   L_ALTGR,       "\xC3\x97" },      /* U+00D7 multiplication */
+    { 0x27,   L_ALTGR_SHIFT, "\xC2\xBE" },      /* U+00BE three quarters */
+    { 0x2D,   L_ALTGR,       "\xE2\x89\xA0" },  /* = key: U+2260 not equal */
+    { 0x2D,   L_ALTGR_SHIFT, "\xE2\x80\xB2" },  /* U+2032 prime */
+    { 0x2E,   L_ALTGR,       "\xE2\x80\xB0" },  /* % key: U+2030 per mille */
+    { 0x2E,   L_ALTGR_SHIFT, "\xE2\x80\xB3" },  /* U+2033 double prime */
+    /* Top row */
+    { 0x14,   L_ALTGR,       "|" },             /* b */
+    { 0x14,   L_ALTGR_SHIFT, CH_BROKEN },
+    { 0x1A,   L_ALTGR,       DK_ACUTE },        /* e-acute */
+    { 0x1A,   L_ALTGR_SHIFT, DK_DACUTE },
+    { 0x08,   L_ALTGR,       "&" },             /* p */
+    { 0x08,   L_ALTGR_SHIFT, CH_SECT },
+    { 0x15,   L_ALTGR,       "\xC5\x93" },      /* o: U+0153 oe */
+    { 0x15,   L_ALTGR_SHIFT, "\xC5\x92" },      /* U+0152 OE */
+    { 0x17,   L_ALTGR,       DK_GRAVE },        /* e-grave */
+    { 0x17,   L_ALTGR_SHIFT, "`" },
+    { 0x1C,   L_ALTGR,       CH_IEXCL },        /* dead circumflex */
+    { 0x18,   L_ALTGR,       DK_CARON },        /* v */
+    { 0x0C,   L_ALTGR,       "\xC3\xB0" },      /* d: U+00F0 eth */
+    { 0x0C,   L_ALTGR_SHIFT, "\xC3\x90" },      /* U+00D0 ETH */
+    { 0x12,   L_ALTGR,       DK_STROKE },       /* l */
+    { 0x13,   L_ALTGR,       "\xC4\xB3" },      /* j: U+0133 ij */
+    { 0x13,   L_ALTGR_SHIFT, "\xC4\xB2" },      /* U+0132 IJ */
+    { 0x2F,   L_ALTGR,       "\xC9\x99" },      /* z: U+0259 schwa */
+    { 0x2F,   L_ALTGR_SHIFT, "\xC6\x8F" },      /* U+018F SCHWA */
+    { 0x30,   L_ALTGR,       DK_BREVE },        /* w */
+    /* Home row */
+    { 0x04,   L_ALTGR,       "\xC3\xA6" },      /* a: U+00E6 ae */
+    { 0x04,   L_ALTGR_SHIFT, "\xC3\x86" },      /* U+00C6 AE */
+    { 0x16,   L_ALTGR,       CH_u_GRV },        /* u */
+    { 0x16,   L_ALTGR_SHIFT, "\xC3\x99" },      /* U+00D9 U-grave */
+    { 0x07,   L_ALTGR,       DK_DIAER },        /* i */
+    { 0x07,   L_ALTGR_SHIFT, DK_DOT },
+    { 0x09,   L_ALTGR,       CH_EURO },         /* e */
+    { 0x09,   L_ALTGR_SHIFT, DK_CURR },
+    { 0x0A,   L_ALTGR,       "\xE2\x80\x99" },  /* , key: U+2019 apostrophe */
+    { 0x0A,   L_ALTGR_SHIFT, DK_HORN },
+    { 0x0B,   L_ALTGR,       "\xC2\xA9" },      /* c: U+00A9 copyright */
+    { 0x0B,   L_ALTGR_SHIFT, "\xC5\xBF" },      /* U+017F long s */
+    { 0x0D,   L_ALTGR,       "\xC3\xBE" },      /* t: U+00FE thorn */
+    { 0x0D,   L_ALTGR_SHIFT, "\xC3\x9E" },      /* U+00DE THORN */
+    { 0x0E,   L_ALTGR,       "\xC3\x9F" },      /* s: U+00DF sharp s */
+    { 0x0E,   L_ALTGR_SHIFT, "\xE1\xBA\x9E" },  /* U+1E9E capital sharp s */
+    { 0x0F,   L_ALTGR,       "\xC2\xAE" },      /* r: U+00AE registered */
+    { 0x0F,   L_ALTGR_SHIFT, "\xE2\x84\xA2" },  /* U+2122 trade mark */
+    { 0x33,   L_ALTGR,       DK_TILDE },        /* n */
+    { 0x34,   L_ALTGR,       DK_MACRON },       /* m */
+    { 0x34,   L_ALTGR_SHIFT, CH_ORDM },
+    { 0x31,   L_ALTGR,       DK_CEDIL },        /* c-cedilla */
+    { 0x31,   L_ALTGR_SHIFT, DK_COMMA },
+    { 0x32,   L_ALTGR,       DK_CEDIL },
+    { 0x32,   L_ALTGR_SHIFT, DK_COMMA },
+    /* Bottom row */
+    { KC_ISO, L_NORMAL,      "\xC3\xAA" },      /* U+00EA e-circumflex */
+    { KC_ISO, L_SHIFT,       "\xC3\x8A" },      /* U+00CA E-circumflex */
+    { KC_ISO, L_ALTGR,       "/" },
+    { 0x1D,   L_ALTGR,       "\\" },            /* a-grave */
+    { 0x1B,   L_ALTGR,       "{" },             /* y */
+    { 0x1B,   L_ALTGR_SHIFT, "\xE2\x80\x98" },  /* U+2018 left single quote */
+    { 0x06,   L_ALTGR,       "}" },             /* x */
+    { 0x06,   L_ALTGR_SHIFT, "\xE2\x80\x99" },  /* U+2019 */
+    { 0x19,   L_ALTGR,       "\xE2\x80\xA6" },  /* . key: U+2026 ellipsis */
+    { 0x19,   L_ALTGR_SHIFT, CH_MIDDOT },
+    { 0x05,   L_ALTGR,       "~" },             /* k */
+    { 0x11,   L_ALTGR,       CH_IQUES },        /* ' key */
+    { 0x11,   L_ALTGR_SHIFT, DK_HOOK },
+    { 0x10,   L_ALTGR,       DK_RING },         /* q */
+    { 0x10,   L_ALTGR_SHIFT, DK_DOTBEL },
+    { 0x36,   L_ALTGR,       DK_GREEK },        /* g */
+    { 0x37,   L_ALTGR,       "\xE2\x80\xA0" },  /* h: U+2020 dagger */
+    { 0x37,   L_ALTGR_SHIFT, "\xE2\x80\xA1" },  /* U+2021 double dagger */
+    { 0x38,   L_ALTGR,       DK_OGONEK },       /* f */
+    { 0x38,   L_ALTGR_SHIFT, CH_ORDF },
+    { 0x2C,   L_ALTGR,       "_" },             /* Space */
+    { 0x2C,   L_ALTGR_SHIFT, "\xE2\x80\xAF" },  /* U+202F narrow no-break space */
+    { 0, 0, NULL },
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_BEPO */
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_AFNOR
+/* ------------------------------------------------------------------ */
+/* French AZERTY, AFNOR (NF Z71-300)                                  */
+/* ------------------------------------------------------------------ */
+/* The French standard AZERTY of 2019 (norme-azerty.fr), after XKB
+ * "fr(afnor)", on an ISO keyboard. Like the classic AZERTY the number
+ * row types a-grave, e-acute, e-grave, e-circumflex, ( ) and quotes
+ * with the digits on Shift; Caps Lock gives the capital accented
+ * letters there (L_CAPS), as do AltGr + Shift. ' " is right of the
+ * zero, the dead circumflex / diaeresis next to it, @ # left of the
+ * one, and - + / * . , : ; < > on their own keys. AltGr + H is the
+ * level-5 latch ("European letters"): the next key types its L_LVL5
+ * / L_LVL6 character (ordinals, schwa, thorn, dotless i, eth, eng,
+ * ij, long s, the low and single quotes). XKB's dead inverted breve,
+ * double grave and macron below are left out: the fonts have none of
+ * their letters. Pulls in the Latin Extended-A font subset. */
+#define CH_NBSP_AF "\xC2\xA0"
+static const char *const FR_AFNOR_NORMAL[] = {
+    /* 04 a */ "q",
+    /* 05 b */ "b",
+    /* 06 c */ "c",
+    /* 07 d */ "d",
+    /* 08 e */ "e",
+    /* 09 f */ "f",
+    /* 0A g */ "g",
+    /* 0B h */ "h",
+    /* 0C i */ "i",
+    /* 0D j */ "j",
+    /* 0E k */ "k",
+    /* 0F l */ "l",
+    /* 10 m */ ".",
+    /* 11 n */ "n",
+    /* 12 o */ "o",
+    /* 13 p */ "p",
+    /* 14 q */ "a",
+    /* 15 r */ "r",
+    /* 16 s */ "s",
+    /* 17 t */ "t",
+    /* 18 u */ "u",
+    /* 19 v */ "v",
+    /* 1A w */ "z",
+    /* 1B x */ "x",
+    /* 1C y */ "y",
+    /* 1D z */ "w",
+    /* 1E-27 */ CH_a_GRV, CH_e_ACU, CH_e_GRV, "\xC3\xAA", "(", ")",
+    "\xE2\x80\x98",            /* U+2018 left single quote */
+    "\xE2\x80\x99",            /* U+2019 right single quote */
+    CH_LAQUO, CH_RAQUO,
+    CTRL_KEYS,
+    /* 2D */ "'",
+    /* 2E */ DK_CIRC,
+    /* 2F */ "-",
+    /* 30 */ "+",
+    /* 31 */ "*",
+    /* 32 */ "*",
+    /* 33 */ "m",
+    /* 34 */ "/",
+    /* 35 */ "@",
+    /* 36 */ ",", ":", ";",
+};
+
+static const char *const FR_AFNOR_SHIFT[] = {
+    /* 04 a */ "Q",
+    /* 05 b */ "B",
+    /* 06 c */ "C",
+    /* 07 d */ "D",
+    /* 08 e */ "E",
+    /* 09 f */ "F",
+    /* 0A g */ "G",
+    /* 0B h */ "H",
+    /* 0C i */ "I",
+    /* 0D j */ "J",
+    /* 0E k */ "K",
+    /* 0F l */ "L",
+    /* 10 m */ "?",
+    /* 11 n */ "N",
+    /* 12 o */ "O",
+    /* 13 p */ "P",
+    /* 14 q */ "A",
+    /* 15 r */ "R",
+    /* 16 s */ "S",
+    /* 17 t */ "T",
+    /* 18 u */ "U",
+    /* 19 v */ "V",
+    /* 1A w */ "Z",
+    /* 1B x */ "X",
+    /* 1C y */ "Y",
+    /* 1D z */ "W",
+    DIGITS,
+    /* 28-2C */ NULL, NULL, NULL, NULL, " ",
+    /* 2D */ "\x22",
+    /* 2E */ DK_DIAER,
+    /* 2F */ "\xE2\x80\x93",      /* U+2013 en dash */
+    /* 30 */ "\xC2\xB1",          /* U+00B1 plus-minus */
+    /* 31 */ "\xC2\xBD",          /* U+00BD one half */
+    /* 32 */ "\xC2\xBD",
+    /* 33 */ "M",
+    /* 34 */ "\\",
+    /* 35 */ "#",
+    /* 36 */ "!", "\xE2\x80\xA6", "=",   /* U+2026 ellipsis */
+};
+
+static const key_entry_t FR_AFNOR_EXTRA[] = {
+    /* Caps Lock on the accented letters of the number row. */
+    { 0x1E,   L_CAPS,        "\xC3\x80" },      /* U+00C0 A-grave */
+    { 0x1F,   L_CAPS,        CH_E_ACU },
+    { 0x20,   L_CAPS,        "\xC3\x88" },      /* U+00C8 E-grave */
+    { 0x21,   L_CAPS,        "\xC3\x8A" },      /* U+00CA E-circumflex */
+    /* Number row */
+    { 0x35,   L_ALTGR,       DK_BREVE },        /* @ key */
+    { 0x1E,   L_ALTGR,       CH_SECT },
+    { 0x1E,   L_ALTGR_SHIFT, "\xC3\x80" },
+    { 0x1F,   L_ALTGR,       DK_ACUTE },
+    { 0x1F,   L_ALTGR_SHIFT, CH_E_ACU },
+    { 0x20,   L_ALTGR,       DK_GRAVE },
+    { 0x20,   L_ALTGR_SHIFT, "\xC3\x88" },
+    { 0x21,   L_ALTGR,       "&" },
+    { 0x21,   L_ALTGR_SHIFT, "\xC3\x8A" },
+    { 0x22,   L_ALTGR,       "[" },
+    { 0x22,   L_ALTGR_SHIFT, DK_DACUTE },
+    { 0x23,   L_ALTGR,       "]" },
+    { 0x24,   L_ALTGR,       DK_MACRON },
+    { 0x24,   L_LVL5,        "\xE2\x80\x9A" },  /* U+201A low single quote */
+    { 0x24,   L_LVL6,        "\xE2\x80\xBA" },  /* U+203A single right guillemet */
+    { 0x25,   L_ALTGR,       "_" },
+    { 0x25,   L_ALTGR_SHIFT, "\xE2\x80\x94" },  /* U+2014 em dash */
+    { 0x25,   L_LVL5,        "\xE2\x80\x98" },  /* U+2018 */
+    { 0x25,   L_LVL6,        "\xE2\x80\xB9" },  /* U+2039 single left guillemet */
+    { 0x26,   L_ALTGR,       "\xE2\x80\x9C" },  /* U+201C left double quote */
+    { 0x26,   L_ALTGR_SHIFT, "\xE2\x80\xB9" },
+    { 0x26,   L_LVL5,        "\xE2\x80\x9E" },  /* U+201E low double quote */
+    { 0x26,   L_LVL6,        CH_RAQUO },
+    { 0x27,   L_ALTGR,       "\xE2\x80\x9D" },  /* U+201D right double quote */
+    { 0x27,   L_ALTGR_SHIFT, "\xE2\x80\xBA" },
+    { 0x27,   L_LVL5,        "\xE2\x80\x9C" },
+    { 0x27,   L_LVL6,        CH_LAQUO },
+    { 0x2D,   L_ALTGR,       CH_DEG },          /* ' key */
+    { 0x2D,   L_ALTGR_SHIFT, DK_RING },
+    { 0x2D,   L_LVL5,        "\xE2\x80\x99" },  /* U+2019 */
+    { 0x2E,   L_ALTGR,       DK_CARON },        /* dead circumflex */
+    /* Top row */
+    { 0x14,   L_ALTGR,       "\xC3\xA6" },      /* a: U+00E6 ae */
+    { 0x14,   L_ALTGR_SHIFT, "\xC3\x86" },      /* U+00C6 AE */
+    { 0x14,   L_LVL5,        CH_ORDF },
+    { 0x14,   L_LVL6,        CH_ORDF },
+    { 0x1A,   L_ALTGR,       CH_POUND },        /* z */
+    { 0x08,   L_ALTGR,       CH_EURO },         /* e */
+    { 0x08,   L_LVL5,        "\xC9\x99" },      /* U+0259 schwa */
+    { 0x08,   L_LVL6,        "\xC6\x8F" },      /* U+018F SCHWA */
+    { 0x15,   L_ALTGR,       "\xC2\xAE" },      /* r: U+00AE registered */
+    { 0x17,   L_ALTGR,       "{" },             /* t */
+    { 0x17,   L_ALTGR_SHIFT, "\xE2\x84\xA2" },  /* U+2122 trade mark */
+    { 0x17,   L_LVL5,        "\xC3\xBE" },      /* U+00FE thorn */
+    { 0x17,   L_LVL6,        "\xC3\x9E" },      /* U+00DE THORN */
+    { 0x1C,   L_ALTGR,       "}" },             /* y */
+    { 0x18,   L_ALTGR,       CH_u_GRV },        /* u */
+    { 0x18,   L_ALTGR_SHIFT, "\xC3\x99" },      /* U+00D9 U-grave */
+    { 0x0C,   L_ALTGR,       DK_DOT },          /* i */
+    { 0x0C,   L_ALTGR_SHIFT, DK_DOTBEL },
+    { 0x0C,   L_LVL5,        "\xC4\xB1" },      /* U+0131 dotless i */
+    { 0x0C,   L_LVL6,        "\xC4\xB0" },      /* U+0130 I with dot above */
+    { 0x12,   L_ALTGR,       "\xC5\x93" },      /* o: U+0153 oe */
+    { 0x12,   L_ALTGR_SHIFT, "\xC5\x92" },      /* U+0152 OE */
+    { 0x12,   L_LVL5,        CH_ORDM },
+    { 0x12,   L_LVL6,        CH_ORDM },
+    { 0x13,   L_ALTGR,       "%" },             /* p */
+    { 0x13,   L_ALTGR_SHIFT, "\xE2\x80\xB0" },  /* U+2030 per mille */
+    { 0x2F,   L_ALTGR,       "\xE2\x88\x92" },  /* - key: U+2212 minus */
+    { 0x2F,   L_ALTGR_SHIFT, "\xE2\x80\x91" },  /* U+2011 non-breaking hyphen */
+    { 0x30,   L_ALTGR,       "\xE2\x80\xA0" },  /* + key: U+2020 dagger */
+    { 0x30,   L_ALTGR_SHIFT, "\xE2\x80\xA1" },  /* U+2021 double dagger */
+    /* Home row */
+    { 0x04,   L_ALTGR,       "\xCE\xB8" },      /* q: U+03B8 theta */
+    { 0x04,   L_ALTGR_SHIFT, "\xCE\x98" },      /* U+0398 THETA */
+    { 0x16,   L_ALTGR,       "\xC3\x9F" },      /* s: U+00DF sharp s */
+    { 0x16,   L_ALTGR_SHIFT, "\xE1\xBA\x9E" },  /* U+1E9E capital sharp s */
+    { 0x16,   L_LVL5,        "\xC5\xBF" },      /* U+017F long s */
+    { 0x16,   L_LVL6,        "S" },
+    { 0x07,   L_ALTGR,       "$" },             /* d */
+    { 0x07,   L_LVL5,        "\xC3\xB0" },      /* U+00F0 eth */
+    { 0x07,   L_LVL6,        "\xC3\x90" },      /* U+00D0 ETH */
+    { 0x09,   L_ALTGR,       DK_CURR },         /* f */
+    { 0x0A,   L_ALTGR,       DK_GREEK },        /* g */
+    { 0x0A,   L_LVL5,        "\xC5\x8B" },      /* U+014B eng */
+    { 0x0A,   L_LVL6,        "\xC5\x8A" },      /* U+014A ENG */
+    { 0x0B,   L_ALTGR,       LV5_LATCH },       /* h */
+    { 0x0D,   L_LVL5,        "\xC4\xB3" },      /* j: U+0133 ij */
+    { 0x0D,   L_LVL6,        "\xC4\xB2" },      /* U+0132 IJ */
+    { 0x0E,   L_ALTGR,       DK_STROKE },       /* k */
+    { 0x0F,   L_ALTGR,       "|" },             /* l */
+    { 0x33,   L_ALTGR,       "\xE2\x88\x9E" },  /* m: U+221E infinity */
+    { 0x34,   L_ALTGR,       "\xC3\xB7" },      /* / key: U+00F7 division */
+    { 0x34,   L_ALTGR_SHIFT, "\xE2\x88\x9A" },  /* U+221A square root */
+    { 0x31,   L_ALTGR,       "\xC3\x97" },      /* * key: U+00D7 multiplication */
+    { 0x31,   L_ALTGR_SHIFT, "\xC2\xBC" },      /* U+00BC one quarter */
+    { 0x32,   L_ALTGR,       "\xC3\x97" },
+    { 0x32,   L_ALTGR_SHIFT, "\xC2\xBC" },
+    /* Bottom row */
+    { KC_ISO, L_NORMAL,      "<" },
+    { KC_ISO, L_SHIFT,       ">" },
+    { KC_ISO, L_ALTGR,       "\xE2\x89\xA4" },  /* U+2264 less or equal */
+    { KC_ISO, L_ALTGR_SHIFT, "\xE2\x89\xA5" },  /* U+2265 greater or equal */
+    { 0x1D,   L_ALTGR,       "\xCA\x92" },      /* w: U+0292 ezh */
+    { 0x1D,   L_ALTGR_SHIFT, "\xC6\xB7" },      /* U+01B7 EZH */
+    { 0x1B,   L_ALTGR,       "\xC2\xA9" },      /* x: U+00A9 copyright */
+    { 0x06,   L_ALTGR,       CH_c_CED },        /* c */
+    { 0x06,   L_ALTGR_SHIFT, CH_C_CED },
+    { 0x19,   L_ALTGR,       DK_CEDIL },        /* v */
+    { 0x19,   L_ALTGR_SHIFT, DK_OGONEK },
+    { 0x05,   L_ALTGR,       DK_STROKE },       /* b */
+    { 0x11,   L_ALTGR,       DK_TILDE },        /* n */
+    { 0x10,   L_ALTGR,       CH_IQUES },        /* . key */
+    { 0x36,   L_ALTGR,       CH_IEXCL },        /* , key */
+    { 0x36,   L_ALTGR_SHIFT, DK_COMMA },
+    { 0x37,   L_ALTGR,       CH_MIDDOT },       /* : key */
+    { 0x38,   L_ALTGR,       "\xE2\x89\x83" },  /* ; key: U+2243 asymptotically equal */
+    { 0x38,   L_ALTGR_SHIFT, "\xE2\x89\xA0" },  /* U+2260 not equal */
+    { 0x2C,   L_ALTGR,       CH_NBSP_AF },      /* Space: no-break space */
+    { 0x2C,   L_ALTGR_SHIFT, "\xE2\x80\xAF" },  /* U+202F narrow no-break space */
+    { 0, 0, NULL },
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_FR_AFNOR */
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_LINUX
+/* ------------------------------------------------------------------ */
+/* French (AZERTY), as on Linux                                       */
+/* ------------------------------------------------------------------ */
+/* The French layout of Ubuntu and other Linux systems: XKB "fr",
+ * variant "oss" ("French (alt.)", xkb-data 2.46), with nbsp(level3n)
+ * on the space bar. The letters and the unshifted / Shift layers are
+ * those of the classic AZERTY (FR), plus Shift + the key left of 1 =
+ * superscript 3. Unlike FR (the Windows layout) it has XKB's full AltGr
+ * and AltGr + Shift layers: oe and ae, the circumflex and diaeresis
+ * letters, French quotes, dashes, no-break spaces and dead keys. Caps
+ * Lock types the capitals of the accented letters on the number row
+ * and of u-grave, as libxkbcommon does (L_CAPS). XKB's arrows (AltGr +
+ * Shift + V, AltGr + B and Shift + B, AltGr + Shift + N), dot operator
+ * (AltGr + Shift + ;) and division slash (AltGr + Shift + :) are left
+ * out: the fonts do not have them, so those keys type as without
+ * AltGr. Pulls in the Latin Extended-A font subset. */
+static const char *const FR_LX_NORMAL[] = {
+    "q","b","c","d","e","f","g","h","i","j","k","l",  /* 04-0F */
+    ",","n","o","p","a","r","s","t","u","v","z","x",  /* 10-1B */
+    "y","w",                                          /* 1C-1D */
+    "&", CH_e_ACU, "\"", "'", "(", "-", CH_e_GRV, "_", CH_c_CED, CH_a_GRV,  /* 1E-27 */
+    NULL,NULL,NULL,NULL," ",                          /* 28-2C */
+    ")",                                              /* 2D */
+    "=",                                              /* 2E */
+    DK_CIRC,                                          /* 2F */
+    "$",                                              /* 30 */
+    "*",                                              /* 31 */
+    "*",                                              /* 32: ISO key left of Enter */
+    "m",                                              /* 33 */
+    CH_u_GRV,                                         /* 34 */
+    "\xC2\xB2",                                       /* 35: superscript 2 */
+    ";",":",                                          /* 36-37 */
+    "!",                                              /* 38 */
+};
+
+static const char *const FR_LX_SHIFT[] = {
+    "Q","B","C","D","E","F","G","H","I","J","K","L",
+    "?","N","O","P","A","R","S","T","U","V","Z","X",
+    "Y","W",
+    "1","2","3","4","5","6","7","8","9","0",          /* 1E-27 */
+    NULL,NULL,NULL,NULL," ",
+    CH_DEG,                                           /* 2D */
+    "+",                                              /* 2E */
+    DK_DIAER,                                         /* 2F */
+    CH_POUND,                                         /* 30 */
+    CH_MICRO,                                         /* 31 */
+    CH_MICRO,                                         /* 32 */
+    "M",                                              /* 33 */
+    "%",                                              /* 34 */
+    "\xC2\xB3",                                       /* 35: superscript 3 */
+    ".","/",                                          /* 36-37 */
+    CH_SECT,                                          /* 38 */
+};
+
+static const key_entry_t FR_LX_EXTRA[] = {
+    /* Caps Lock on the accented letters (libxkbcommon capitalises
+     * the unshifted letter). */
+    { 0x1F,   L_CAPS,        CH_E_ACU },
+    { 0x24,   L_CAPS,        "\xC3\x88" },      /* U+00C8 E-grave */
+    { 0x26,   L_CAPS,        CH_C_CED },
+    { 0x27,   L_CAPS,        "\xC3\x80" },      /* U+00C0 A-grave */
+    { 0x34,   L_CAPS,        "\xC3\x99" },      /* U+00D9 U-grave */
+    /* Number row: superscript 2 & e-acute " ' ( - e-grave _ c-cedilla a-grave ) = */
+    { 0x35,   L_ALTGR,       "\xC2\xB9" },      /* U+00B9 superscript 1 */
+    { 0x35,   L_ALTGR_SHIFT, DK_CEDIL },
+    { 0x1E,   L_ALTGR,       DK_CARON },
+    { 0x1E,   L_ALTGR_SHIFT, DK_OGONEK },
+    { 0x1F,   L_ALTGR,       "~" },
+    { 0x1F,   L_ALTGR_SHIFT, CH_E_ACU },
+    { 0x20,   L_ALTGR,       "#" },
+    { 0x20,   L_ALTGR_SHIFT, DK_BREVE },
+    { 0x21,   L_ALTGR,       "{" },
+    { 0x21,   L_ALTGR_SHIFT, "\xE2\x80\x94" },  /* U+2014 em dash */
+    { 0x22,   L_ALTGR,       "[" },
+    { 0x22,   L_ALTGR_SHIFT, "\xE2\x80\x93" },  /* U+2013 en dash */
+    { 0x23,   L_ALTGR,       "|" },
+    { 0x23,   L_ALTGR_SHIFT, "\xE2\x80\x91" },  /* U+2011 non-breaking hyphen */
+    { 0x24,   L_ALTGR,       "`" },
+    { 0x24,   L_ALTGR_SHIFT, "\xC3\x88" },      /* U+00C8 E-grave */
+    { 0x25,   L_ALTGR,       "\\" },
+    { 0x25,   L_ALTGR_SHIFT, "\xE2\x84\xA2" },  /* U+2122 trade mark */
+    { 0x26,   L_ALTGR,       "^" },
+    { 0x26,   L_ALTGR_SHIFT, CH_C_CED },
+    { 0x27,   L_ALTGR,       "@" },
+    { 0x27,   L_ALTGR_SHIFT, "\xC3\x80" },      /* U+00C0 A-grave */
+    { 0x2D,   L_ALTGR,       "]" },
+    { 0x2D,   L_ALTGR_SHIFT, "\xE2\x89\xA0" },  /* U+2260 not equal */
+    { 0x2E,   L_ALTGR,       "}" },
+    { 0x2E,   L_ALTGR_SHIFT, "\xC2\xB1" },      /* U+00B1 plus-minus */
+    /* Top row: a z e r t y u i o p ^ $ */
+    { 0x14,   L_ALTGR,       "\xC3\xA6" },      /* U+00E6 ae */
+    { 0x14,   L_ALTGR_SHIFT, "\xC3\x86" },      /* U+00C6 AE */
+    { 0x1A,   L_ALTGR,       "\xC3\xA2" },      /* U+00E2 a-circumflex */
+    { 0x1A,   L_ALTGR_SHIFT, "\xC3\x82" },      /* U+00C2 A-circumflex */
+    { 0x08,   L_ALTGR,       CH_EURO },
+    { 0x08,   L_ALTGR_SHIFT, CH_CENT },
+    { 0x15,   L_ALTGR,       "\xC3\xAA" },      /* U+00EA e-circumflex */
+    { 0x15,   L_ALTGR_SHIFT, "\xC3\x8A" },      /* U+00CA E-circumflex */
+    { 0x17,   L_ALTGR,       "\xC3\xBE" },      /* U+00FE thorn */
+    { 0x17,   L_ALTGR_SHIFT, "\xC3\x9E" },      /* U+00DE THORN */
+    { 0x1C,   L_ALTGR,       "\xC3\xBF" },      /* U+00FF y-diaeresis */
+    { 0x1C,   L_ALTGR_SHIFT, "\xC5\xB8" },      /* U+0178 Y-diaeresis */
+    { 0x18,   L_ALTGR,       "\xC3\xBB" },      /* U+00FB u-circumflex */
+    { 0x18,   L_ALTGR_SHIFT, "\xC3\x9B" },      /* U+00DB U-circumflex */
+    { 0x0C,   L_ALTGR,       "\xC3\xAE" },      /* U+00EE i-circumflex */
+    { 0x0C,   L_ALTGR_SHIFT, "\xC3\x8E" },      /* U+00CE I-circumflex */
+    { 0x12,   L_ALTGR,       "\xC5\x93" },      /* U+0153 oe */
+    { 0x12,   L_ALTGR_SHIFT, "\xC5\x92" },      /* U+0152 OE */
+    { 0x13,   L_ALTGR,       "\xC3\xB4" },      /* U+00F4 o-circumflex */
+    { 0x13,   L_ALTGR_SHIFT, "\xC3\x94" },      /* U+00D4 O-circumflex */
+    { 0x2F,   L_ALTGR,       DK_TILDE },
+    { 0x2F,   L_ALTGR_SHIFT, DK_RING },
+    { 0x30,   L_ALTGR,       "\xC3\xB8" },      /* U+00F8 o-stroke */
+    { 0x30,   L_ALTGR_SHIFT, "\xC3\x98" },      /* U+00D8 O-stroke */
+    /* Middle row: q s d f g h j k l m u-grave * */
+    { 0x04,   L_ALTGR,       "\xC3\xA4" },      /* U+00E4 a-diaeresis */
+    { 0x04,   L_ALTGR_SHIFT, "\xC3\x84" },      /* U+00C4 A-diaeresis */
+    { 0x16,   L_ALTGR,       "\xC3\x9F" },      /* U+00DF sharp s */
+    { 0x16,   L_ALTGR_SHIFT, "\xE2\x80\x9E" },  /* U+201E double low quote */
+    { 0x07,   L_ALTGR,       "\xC3\xAB" },      /* U+00EB e-diaeresis */
+    { 0x07,   L_ALTGR_SHIFT, "\xC3\x8B" },      /* U+00CB E-diaeresis */
+    { 0x09,   L_ALTGR,       "\xE2\x80\x98" },  /* U+2018 left single quote */
+    { 0x09,   L_ALTGR_SHIFT, "\xE2\x80\x9A" },  /* U+201A single low quote */
+    { 0x0A,   L_ALTGR,       "\xE2\x80\x99" },  /* U+2019 right single quote */
+    { 0x0A,   L_ALTGR_SHIFT, "\xC2\xA5" },      /* U+00A5 yen */
+    { 0x0B,   L_ALTGR,       "\xC3\xB0" },      /* U+00F0 eth */
+    { 0x0B,   L_ALTGR_SHIFT, "\xC3\x90" },      /* U+00D0 ETH */
+    { 0x0D,   L_ALTGR,       "\xC3\xBC" },      /* U+00FC u-diaeresis */
+    { 0x0D,   L_ALTGR_SHIFT, "\xC3\x9C" },      /* U+00DC U-diaeresis */
+    { 0x0E,   L_ALTGR,       "\xC3\xAF" },      /* U+00EF i-diaeresis */
+    { 0x0E,   L_ALTGR_SHIFT, "\xC3\x8F" },      /* U+00CF I-diaeresis */
+    { 0x0F,   L_ALTGR,       "\xC5\x80" },      /* U+0140 l with middle dot */
+    { 0x0F,   L_ALTGR_SHIFT, "\xC4\xBF" },      /* U+013F L with middle dot */
+    { 0x33,   L_ALTGR,       "\xC3\xB6" },      /* U+00F6 o-diaeresis */
+    { 0x33,   L_ALTGR_SHIFT, "\xC3\x96" },      /* U+00D6 O-diaeresis */
+    { 0x34,   L_ALTGR,       DK_ACUTE },
+    { 0x34,   L_ALTGR_SHIFT, "\xC3\x99" },      /* U+00D9 U-grave */
+    { 0x31,   L_ALTGR,       DK_GRAVE },
+    { 0x31,   L_ALTGR_SHIFT, DK_MACRON },
+    { 0x32,   L_ALTGR,       DK_GRAVE },
+    { 0x32,   L_ALTGR_SHIFT, DK_MACRON },
+    /* Bottom row: < w x c v b n , ; : ! */
+    { KC_ISO, L_NORMAL,      "<" },
+    { KC_ISO, L_SHIFT,       ">" },
+    { KC_ISO, L_ALTGR,       "\xE2\x89\xA4" },  /* U+2264 less or equal */
+    { KC_ISO, L_ALTGR_SHIFT, "\xE2\x89\xA5" },  /* U+2265 greater or equal */
+    { 0x1D,   L_ALTGR,       CH_LAQUO },
+    { 0x1D,   L_ALTGR_SHIFT, "\xE2\x80\x9C" },  /* U+201C left double quote */
+    { 0x1B,   L_ALTGR,       CH_RAQUO },
+    { 0x1B,   L_ALTGR_SHIFT, "\xE2\x80\x9D" },  /* U+201D right double quote */
+    { 0x06,   L_ALTGR,       "\xC2\xA9" },      /* U+00A9 copyright */
+    { 0x06,   L_ALTGR_SHIFT, "\xC2\xAE" },      /* U+00AE registered */
+    { 0x19,   L_ALTGR,       "\xE2\x80\xAF" },  /* U+202F narrow no-break space */
+    { 0x11,   L_ALTGR,       CH_NOT },
+    { 0x10,   L_ALTGR,       CH_IQUES },
+    { 0x10,   L_ALTGR_SHIFT, "\xE2\x80\xA6" },  /* U+2026 ellipsis */
+    { 0x36,   L_ALTGR,       "\xC3\x97" },      /* U+00D7 multiplication */
+    { 0x37,   L_ALTGR,       "\xC3\xB7" },      /* U+00F7 division */
+    { 0x38,   L_ALTGR,       CH_IEXCL },
+    { 0x38,   L_ALTGR_SHIFT, "\xE2\x88\x92" },  /* U+2212 minus */
+    /* Space: nbsp(level3n) */
+    { 0x2C,   L_ALTGR,       "\xC2\xA0" },      /* U+00A0 no-break space */
+    { 0x2C,   L_ALTGR_SHIFT, "\xE2\x80\xAF" },  /* U+202F narrow no-break space */
+    { 0, 0, NULL },
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_FR_LINUX */
+
+#if defined(CONFIG_KB_LAYOUT_ENABLE_CRH) || defined(CONFIG_KB_LAYOUT_ENABLE_CRH_B)
+/* ------------------------------------------------------------------ */
+/* Crimean Tatar, Latin (Ave Team)                                    */
+/* ------------------------------------------------------------------ */
+/* Ave Team's Crimean Tatar Roman layout (keyboard.aveteam.org/en/
+ * crh-more; sources, CC0: gitlab.com/aveteam/crimean-tatar-keyboard-
+ * layout-sources, Windows/Regular/CRH.klc and Version B/CRHB.klc).
+ * QWERTY letters with the Ukrainian (Windows) punctuation; the
+ * Crimean Tatar letters on the keys that are Cyrillic letters on the
+ * Ukrainian layout: g-breve / u-diaeresis on [ ], s-cedilla / i on
+ * ; ', o-diaeresis / c-cedilla on , . , a-circumflex left of 1 and
+ * n-tilde on the backslash key. The I key types dotless i (Shift: I);
+ * variant B (CRH-B) swaps it with the key right of S-cedilla (i,
+ * Shift: I-dot). AltGr + a / s / g / c / n / o / u / i types the
+ * letter with its diacritic; AltGr + Shift + 6 / 7 / 8 and AltGr +
+ * Shift + the a-circumflex key are dead breve, acute, comma below and
+ * circumflex (for the Romanian Crimean Tatar spelling). */
+#define CH_i_DOTLESS "\xC4\xB1"  /* U+0131 latin small letter dotless i */
+#define CH_I_DOT     "\xC4\xB0"  /* U+0130 latin capital letter i with dot above */
+#define CH_a_CIRC    "\xC3\xA2"  /* U+00E2 latin small letter a with circumflex */
+#define CH_A_CIRC    "\xC3\x82"  /* U+00C2 latin capital letter a with circumflex */
+#define CH_g_BREVE   "\xC4\x9F"  /* U+011F latin small letter g with breve */
+#define CH_G_BREVE   "\xC4\x9E"  /* U+011E latin capital letter g with breve */
+#define CH_s_CED     "\xC5\x9F"  /* U+015F latin small letter s with cedilla */
+#define CH_S_CED     "\xC5\x9E"  /* U+015E latin capital letter s with cedilla */
+#define CH_O_UML     "\xC3\x96"  /* U+00D6 latin capital letter o with diaeresis */
+#define CH_U_UML     "\xC3\x9C"  /* U+00DC latin capital letter u with diaeresis */
+
+/* Keycodes 0x04..0x1D with the I key (0x0C) given by the variant. */
+#define CRH_LETTERS(i_key) \
+    "a","b","c","d","e","f","g","h",i_key,"j","k","l", \
+    "m","n","o","p","q","r","s","t","u","v","w","x","y","z"
+#define CRH_LETTERS_UP(i_key) \
+    "A","B","C","D","E","F","G","H",i_key,"J","K","L", \
+    "M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"
+
+/* 0x1E..0x38 after the letters; quote_key is the key right of
+ * s-cedilla (0x34). */
+#define CRH_REST_NORMAL(quote_key) \
+    DIGITS, CTRL_KEYS, \
+    /* 2D */ "-", \
+    /* 2E */ "=", \
+    /* 2F */ CH_g_BREVE, \
+    /* 30 */ CH_u_UML, \
+    /* 31 */ CH_n_TIL, \
+    /* 32 */ CH_n_TIL, \
+    /* 33 */ CH_s_CED, \
+    /* 34 */ quote_key, \
+    /* 35 */ CH_a_CIRC, \
+    /* 36 */ CH_o_UML, \
+    /* 37 */ CH_c_CED, \
+    /* 38 */ "."
+#define CRH_REST_SHIFT(quote_key) \
+    "!","\x22","\xE2\x84\x96",";","%",":","?","*","(",")", \
+    CTRL_KEYS, \
+    /* 2D */ "_", \
+    /* 2E */ "+", \
+    /* 2F */ CH_G_BREVE, \
+    /* 30 */ CH_U_UML, \
+    /* 31 */ CH_N_TIL, \
+    /* 32 */ CH_N_TIL, \
+    /* 33 */ CH_S_CED, \
+    /* 34 */ quote_key, \
+    /* 35 */ CH_A_CIRC, \
+    /* 36 */ CH_O_UML, \
+    /* 37 */ CH_C_CED, \
+    /* 38 */ ","
+
+/* AltGr layers; i_lo / i_up are AltGr (+ Shift) on the I key. */
+#define CRH_EXTRA_ENTRIES(i_lo, i_up) \
+    { 0x1E,   L_ALTGR_SHIFT, "|" }, \
+    { 0x1F,   L_ALTGR_SHIFT, "@" }, \
+    { 0x20,   L_ALTGR_SHIFT, "#" }, \
+    { 0x21,   L_ALTGR,       "$" }, \
+    { 0x21,   L_ALTGR_SHIFT, CH_EURO }, \
+    { 0x23,   L_ALTGR_SHIFT, DK_BREVE }, \
+    { 0x24,   L_ALTGR_SHIFT, DK_ACUTE }, \
+    { 0x25,   L_ALTGR_SHIFT, DK_COMMA }, \
+    { 0x26,   L_ALTGR_SHIFT, "`" }, \
+    { 0x2D,   L_ALTGR,       "\xE2\x80\x93" },  /* U+2013 en dash */ \
+    { 0x2D,   L_ALTGR_SHIFT, "\xE2\x80\x94" },  /* U+2014 em dash */ \
+    { 0x2E,   L_ALTGR,       "{" }, \
+    { 0x2E,   L_ALTGR_SHIFT, "}" }, \
+    { 0x2F,   L_ALTGR,       "[" }, \
+    { 0x30,   L_ALTGR,       "]" }, \
+    { 0x31,   L_ALTGR,       "\\" }, \
+    { 0x31,   L_ALTGR_SHIFT, "/" }, \
+    { 0x32,   L_ALTGR,       "\\" }, \
+    { 0x32,   L_ALTGR_SHIFT, "/" }, \
+    { 0x34,   L_ALTGR,       "\xE2\x80\x99" },  /* U+2019 right single quotation mark */ \
+    { 0x34,   L_ALTGR_SHIFT, "'" }, \
+    { 0x35,   L_ALTGR,       "\xE2\x82\xB4" },  /* U+20B4 hryvnia sign */ \
+    { 0x35,   L_ALTGR_SHIFT, DK_CIRC }, \
+    { 0x38,   L_ALTGR,       "<" }, \
+    { 0x38,   L_ALTGR_SHIFT, ">" }, \
+    { 0x04,   L_ALTGR,       CH_a_CIRC }, \
+    { 0x04,   L_ALTGR_SHIFT, CH_A_CIRC }, \
+    { 0x06,   L_ALTGR,       CH_c_CED }, \
+    { 0x06,   L_ALTGR_SHIFT, CH_C_CED }, \
+    { 0x0A,   L_ALTGR,       CH_g_BREVE }, \
+    { 0x0A,   L_ALTGR_SHIFT, CH_G_BREVE }, \
+    { 0x0C,   L_ALTGR,       i_lo }, \
+    { 0x0C,   L_ALTGR_SHIFT, i_up }, \
+    { 0x11,   L_ALTGR,       CH_n_TIL }, \
+    { 0x11,   L_ALTGR_SHIFT, CH_N_TIL }, \
+    { 0x12,   L_ALTGR,       CH_o_UML }, \
+    { 0x12,   L_ALTGR_SHIFT, CH_O_UML }, \
+    { 0x16,   L_ALTGR,       CH_s_CED }, \
+    { 0x16,   L_ALTGR_SHIFT, CH_S_CED }, \
+    { 0x18,   L_ALTGR,       CH_u_UML }, \
+    { 0x18,   L_ALTGR_SHIFT, CH_U_UML }, \
+    { KC_ISO, L_NORMAL,      "\\" }, \
+    { KC_ISO, L_SHIFT,       "/" }, \
+    { 0, 0, NULL }
+#endif
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_CRH
+static const char *const CRH_NORMAL[] = {
+    CRH_LETTERS(CH_i_DOTLESS), CRH_REST_NORMAL("i"),
+};
+static const char *const CRH_SHIFT[] = {
+    CRH_LETTERS_UP("I"), CRH_REST_SHIFT(CH_I_DOT),
+};
+static const key_entry_t CRH_EXTRA[] = { CRH_EXTRA_ENTRIES("i", CH_I_DOT) };
+#endif
+
+#ifdef CONFIG_KB_LAYOUT_ENABLE_CRH_B
+static const char *const CRH_B_NORMAL[] = {
+    CRH_LETTERS("i"), CRH_REST_NORMAL(CH_i_DOTLESS),
+};
+static const char *const CRH_B_SHIFT[] = {
+    CRH_LETTERS_UP(CH_I_DOT), CRH_REST_SHIFT("I"),
+};
+static const key_entry_t CRH_B_EXTRA[] = { CRH_EXTRA_ENTRIES(CH_i_DOTLESS, "I") };
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Layout table structure                                             */
 /* ------------------------------------------------------------------ */
@@ -2679,15 +4879,63 @@ CHECK_TABLE(TR_NORMAL); CHECK_TABLE(TR_SHIFT);
 #ifdef CONFIG_KB_LAYOUT_ENABLE_FR_CA
 CHECK_TABLE(FR_CA_NORMAL); CHECK_TABLE(FR_CA_SHIFT);
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_CRH
+CHECK_TABLE(CRH_NORMAL); CHECK_TABLE(CRH_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_CRH_B
+CHECK_TABLE(CRH_B_NORMAL); CHECK_TABLE(CRH_B_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BR
+CHECK_TABLE(BR_NORMAL); CHECK_TABLE(BR_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_DVORAK
+CHECK_TABLE(DVORAK_NORMAL); CHECK_TABLE(DVORAK_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BEPO
+CHECK_TABLE(BEPO_NORMAL); CHECK_TABLE(BEPO_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_AFNOR
+CHECK_TABLE(FR_AFNOR_NORMAL); CHECK_TABLE(FR_AFNOR_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_LINUX
+CHECK_TABLE(FR_LX_NORMAL); CHECK_TABLE(FR_LX_SHIFT);
+#endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_KO
 CHECK_TABLE(KO_NORMAL); CHECK_TABLE(KO_SHIFT);
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_TA_IN
 CHECK_TABLE(TA_IN_NORMAL); CHECK_TABLE(TA_IN_SHIFT);
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_HI_IN
+CHECK_TABLE(HI_IN_NORMAL); CHECK_TABLE(HI_IN_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_MR_IN
+CHECK_TABLE(MR_IN_NORMAL); CHECK_TABLE(MR_IN_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_NE_TR
+CHECK_TABLE(NE_TR_NORMAL); CHECK_TABLE(NE_TR_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_NE_RO
+CHECK_TABLE(NE_RO_NORMAL); CHECK_TABLE(NE_RO_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_IN
+CHECK_TABLE(BN_IN_NORMAL); CHECK_TABLE(BN_IN_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_PR
+CHECK_TABLE(BN_PR_NORMAL); CHECK_TABLE(BN_PR_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_NJ
+CHECK_TABLE(BN_NJ_NORMAL); CHECK_TABLE(BN_NJ_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_IN
+CHECK_TABLE(TE_IN_NORMAL); CHECK_TABLE(TE_IN_SHIFT);
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_SA
+CHECK_TABLE(TE_SA_NORMAL); CHECK_TABLE(TE_SA_SHIFT);
+#endif
 
 /* The active set is a 32-bit mask (persisted in NVS). */
-static_assert(KB_LAYOUT_COUNT <= 32, "too many layouts for the active mask");
+static_assert(KB_LAYOUT_COUNT <= 64, "too many layouts for the active mask");
 
 /* In kb_layout_id_t order (C++ needs designators in order). */
 static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
@@ -2707,10 +4955,10 @@ static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
     [KB_LAYOUT_HE] = { HE_NORMAL, HE_SHIFT, NULL, "HE", "Hebrew", KB_IME_NONE, false },
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_DE_CH
-    [KB_LAYOUT_DE_CH] = { DE_CH_NORMAL, DE_CH_SHIFT, DE_CH_EXTRA, "DE-CH", "Swiss German", KB_IME_NONE, true },
+    [KB_LAYOUT_DE_CH] = { DE_CH_NORMAL, DE_CH_SHIFT, DE_CH_EXTRA, "DE-CH", "German (Switzerland)", KB_IME_NONE, true },
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_FR_CH
-    [KB_LAYOUT_FR_CH] = { FR_CH_NORMAL, FR_CH_SHIFT, FR_CH_EXTRA, "FR-CH", "Swiss French", KB_IME_NONE, true },
+    [KB_LAYOUT_FR_CH] = { FR_CH_NORMAL, FR_CH_SHIFT, FR_CH_EXTRA, "FR-CH", "French (Switzerland)", KB_IME_NONE, true },
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_IT
     [KB_LAYOUT_IT] = { IT_NORMAL, IT_SHIFT, IT_EXTRA, "IT", "Italian", KB_IME_NONE, true },
@@ -2755,7 +5003,13 @@ static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
     [KB_LAYOUT_TR] = { TR_NORMAL, TR_SHIFT, TR_EXTRA, "TR", "Turkish", KB_IME_NONE, true },
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_FR_CA
-    [KB_LAYOUT_FR_CA] = { FR_CA_NORMAL, FR_CA_SHIFT, FR_CA_EXTRA, "FR-CA", "Canadian French", KB_IME_NONE, true },
+    [KB_LAYOUT_FR_CA] = { FR_CA_NORMAL, FR_CA_SHIFT, FR_CA_EXTRA, "FR-CA", "French (Canada)", KB_IME_NONE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_CRH
+    [KB_LAYOUT_CRH] = { CRH_NORMAL, CRH_SHIFT, CRH_EXTRA, "CRH", "Crimean Tatar (Latin)", KB_IME_NONE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_CRH_B
+    [KB_LAYOUT_CRH_B] = { CRH_B_NORMAL, CRH_B_SHIFT, CRH_B_EXTRA, "CRH-B", "Crimean Tatar (Latin, variant B)", KB_IME_NONE, true },
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_VI
     [KB_LAYOUT_VI] = { US_NORMAL, US_SHIFT, NULL, "VI", "Vietnamese (Telex)", KB_IME_TELEX, true },
@@ -2781,6 +5035,57 @@ static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
 #ifdef CONFIG_KB_LAYOUT_ENABLE_TA_TV
     [KB_LAYOUT_TA_TV] = { US_NORMAL, US_SHIFT, NULL, "TA-TV", "Tamil Taravinyas", KB_IME_TARAVINYAS, true },
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_HI_IN
+    [KB_LAYOUT_HI_IN] = { HI_IN_NORMAL, HI_IN_SHIFT, HI_IN_EXTRA, "HI-IN", "Hindi InScript", KB_IME_NONE, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_MR_IN
+    [KB_LAYOUT_MR_IN] = { MR_IN_NORMAL, MR_IN_SHIFT, MR_IN_EXTRA, "MR-IN", "Marathi InScript", KB_IME_NONE, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_NE_TR
+    [KB_LAYOUT_NE_TR] = { NE_TR_NORMAL, NE_TR_SHIFT, NULL, "NE-TR", "Nepali Traditional", KB_IME_NONE, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_NE_RO
+    [KB_LAYOUT_NE_RO] = { NE_RO_NORMAL, NE_RO_SHIFT, NULL, "NE-RO", "Nepali Romanized", KB_IME_NONE, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_IN
+    [KB_LAYOUT_BN_IN] = { BN_IN_NORMAL, BN_IN_SHIFT, BN_IN_EXTRA, "BN-IN", "Bengali InScript", KB_IME_NONE, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_PR
+    [KB_LAYOUT_BN_PR] = { BN_PR_NORMAL, BN_PR_SHIFT, BN_PR_EXTRA, "BN-PR", "Bengali Probhat", KB_IME_NONE, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_NJ
+    [KB_LAYOUT_BN_NJ] = { BN_NJ_NORMAL, BN_NJ_SHIFT, BN_NJ_EXTRA, "BN-NJ", "Bengali National (Jatiya)", KB_IME_BENGALI_NJ, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BR
+    [KB_LAYOUT_BR] = { BR_NORMAL, BR_SHIFT, BR_EXTRA, "BR", "Portuguese (Brazil, ABNT2)", KB_IME_NONE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_IN
+    [KB_LAYOUT_TE_IN] = { TE_IN_NORMAL, TE_IN_SHIFT, TE_IN_EXTRA, "TE-IN", "Telugu InScript", KB_IME_NONE, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_SA
+    [KB_LAYOUT_TE_SA] = { TE_SA_NORMAL, TE_SA_SHIFT, TE_SA_EXTRA, "TE-SA", "Telugu Sarala", KB_IME_NONE, false },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_RTS
+    [KB_LAYOUT_TE_RTS] = { US_NORMAL, US_SHIFT, NULL, "TE-RT", "Telugu RTS (phonetic)", KB_IME_TELUGU_RTS, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_PO
+    [KB_LAYOUT_TE_PO] = { US_NORMAL, US_SHIFT, TE_ONEKEY_EXTRA, "TE-PO", "Telugu Pothana", KB_IME_TELUGU_POTHANA, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_AP
+    [KB_LAYOUT_TE_AP] = { US_NORMAL, US_SHIFT, TE_ONEKEY_EXTRA, "TE-AP", "Telugu Apple", KB_IME_TELUGU_APPLE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_DVORAK
+    [KB_LAYOUT_DVORAK] = { DVORAK_NORMAL, DVORAK_SHIFT, NULL, "DV", "English (Dvorak)", KB_IME_NONE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BEPO
+    [KB_LAYOUT_BEPO] = { BEPO_NORMAL, BEPO_SHIFT, BEPO_EXTRA, "BEPO", "French (B\xC3\x89PO)", KB_IME_NONE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_AFNOR
+    [KB_LAYOUT_FR_AFNOR] = { FR_AFNOR_NORMAL, FR_AFNOR_SHIFT, FR_AFNOR_EXTRA, "FR-AF", "French (AZERTY, AFNOR)", KB_IME_NONE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_LINUX
+    [KB_LAYOUT_FR_LINUX] = { FR_LX_NORMAL, FR_LX_SHIFT, FR_LX_EXTRA, "FR-LX", "French (AZERTY, Linux)", KB_IME_NONE, true },
+#endif
 };
 
 /* ------------------------------------------------------------------ */
@@ -2789,7 +5094,8 @@ static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
 
 /* Letters each accent combines with, and the code points they become
  * (Latin-1 or Latin Extended-A; the layouts with the accents beyond
- * Latin-1 pull in the Latin Extended-A font subset). */
+ * Latin-1 pull in the Latin Extended-A font subset; BEPO's dead keys
+ * also reach Greek, the Vietnamese letters and a few symbols). */
 typedef struct {
     const char *spacing;   /* the accent alone (DK_* without \x01) */
     const char *bases;     /* ASCII letters it combines with */
@@ -2819,8 +5125,8 @@ DK_TABLE(CEDIL, "cstgklnrCSTGKLNR",
 DK_TABLE(CARON, "cdenrstzlCDENRSTZL",
          0x10D,0x10F,0x11B,0x148,0x159,0x161,0x165,0x17E,0x13E,
          0x10C,0x10E,0x11A,0x147,0x158,0x160,0x164,0x17D,0x13D)
-DK_TABLE(BREVE, "aguAGU",
-         0x103,0x11F,0x16D, 0x102,0x11E,0x16C)
+DK_TABLE(BREVE, "aguiAGUI",
+         0x103,0x11F,0x16D,0x12D, 0x102,0x11E,0x16C,0x12C)
 DK_TABLE(DOT, "zecgIZECG",
          0x17C,0x117,0x10B,0x121, 0x130, 0x17B,0x116,0x10A,0x120)
 DK_TABLE(RING, "auAU",
@@ -2829,6 +5135,35 @@ DK_TABLE(OGONEK, "aeiuAEIU",
          0x105,0x119,0x12F,0x173, 0x104,0x118,0x12E,0x172)
 DK_TABLE(DACUTE, "ouOU",
          0x151,0x171, 0x150,0x170)
+DK_TABLE(COMMA, "stST",
+         0x219,0x21B, 0x218,0x21A)
+/* The dead keys below follow the X11 Compose table (en_US.UTF-8),
+ * keeping the results the fonts have. */
+DK_TABLE(MACRON, "aeiouAEIOU",
+         0x101,0x113,0x12B,0x14D,0x16B, 0x100,0x112,0x12A,0x14C,0x16A)
+DK_TABLE(STROKE, "odhltODHLT=",
+         0xF8,0x111,0x127,0x142,0x167, 0xD8,0x110,0x126,0x141,0x166, 0x2260)
+DK_TABLE(CURR, "celySd",
+         0xA2,0x20AC,0xA3,0xA5,0x24,0x20AB)
+DK_TABLE(HORN, "ouOU",
+         0x1A1,0x1B0, 0x1A0,0x1AF)
+DK_TABLE(HOOK, "aeiouyAEIOUY",
+         0x1EA3,0x1EBB,0x1EC9,0x1ECF,0x1EE7,0x1EF7,
+         0x1EA2,0x1EBA,0x1EC8,0x1ECE,0x1EE6,0x1EF6)
+DK_TABLE(DOTBEL, "aeiouybdhklmnrstvwzAEIOUYBDHKLMNRSTVWZ",
+         0x1EA1,0x1EB9,0x1ECB,0x1ECD,0x1EE5,0x1EF5,
+         0x1E05,0x1E0D,0x1E25,0x1E33,0x1E37,0x1E43,0x1E47,0x1E5B,0x1E63,
+         0x1E6D,0x1E7F,0x1E89,0x1E93,
+         0x1EA0,0x1EB8,0x1ECA,0x1ECC,0x1EE4,0x1EF4,
+         0x1E04,0x1E0C,0x1E24,0x1E32,0x1E36,0x1E42,0x1E46,0x1E5A,0x1E62,
+         0x1E6C,0x1E7E,0x1E88,0x1E92)
+DK_TABLE(GREEK, "abgdezhjiklmnxoprstufqywABGDEZHJIKLMNXOPRSTUFQYW",
+         0x3B1,0x3B2,0x3B3,0x3B4,0x3B5,0x3B6,0x3B7,0x3B8,0x3B9,0x3BA,0x3BB,
+         0x3BC,0x3BD,0x3BE,0x3BF,0x3C0,0x3C1,0x3C3,0x3C4,0x3C5,0x3C6,0x3C7,
+         0x3C8,0x3C9,
+         0x391,0x392,0x393,0x394,0x395,0x396,0x397,0x398,0x399,0x39A,0x39B,
+         0x39C,0x39D,0x39E,0x39F,0x3A0,0x3A1,0x3A3,0x3A4,0x3A5,0x3A6,0x3A7,
+         0x3A8,0x3A9)
 
 static const dead_key_t s_dead_keys[] = {
     { DK_GRAVE + 1,  GRAVE_BASES,  GRAVE_CPS },
@@ -2843,6 +5178,14 @@ static const dead_key_t s_dead_keys[] = {
     { DK_RING + 1,   RING_BASES,   RING_CPS },
     { DK_OGONEK + 1, OGONEK_BASES, OGONEK_CPS },
     { DK_DACUTE + 1, DACUTE_BASES, DACUTE_CPS },
+    { DK_COMMA + 1,  COMMA_BASES,  COMMA_CPS },
+    { DK_MACRON + 1, MACRON_BASES, MACRON_CPS },
+    { DK_STROKE + 1, STROKE_BASES, STROKE_CPS },
+    { DK_CURR + 1,   CURR_BASES,   CURR_CPS },
+    { DK_HORN + 1,   HORN_BASES,   HORN_CPS },
+    { DK_HOOK + 1,   HOOK_BASES,   HOOK_CPS },
+    { DK_DOTBEL + 1, DOTBEL_BASES, DOTBEL_CPS },
+    { DK_GREEK + 1,  GREEK_BASES,  GREEK_CPS },
 };
 
 /* ------------------------------------------------------------------ */
@@ -2851,6 +5194,10 @@ static const dead_key_t s_dead_keys[] = {
 
 /* Pending dead key (a DK_* entry), or NULL. */
 static const char *s_dead = NULL;
+
+/* Level-5 latch pressed (LV5_LATCH); the next key types its L_LVL5 /
+ * L_LVL6 output. */
+static bool s_lvl5 = false;
 
 extern "C" kb_layout_id_t kb_layout_get(void)
 {
@@ -2869,6 +5216,12 @@ extern "C" kb_ime_t kb_layout_ime(void)
     return s_layouts[s_layout].ime;
 }
 
+extern "C" kb_ime_t kb_layout_ime_of(kb_layout_id_t layout)
+{
+    if (layout >= KB_LAYOUT_COUNT) return KB_IME_NONE;
+    return s_layouts[layout].ime;
+}
+
 extern "C" const char *kb_layout_name(kb_layout_id_t layout)
 {
     if (layout >= KB_LAYOUT_COUNT) return "??";
@@ -2878,10 +5231,11 @@ extern "C" const char *kb_layout_name(kb_layout_id_t layout)
 extern "C" kb_layout_id_t kb_layout_next(void)
 {
     s_dead = NULL;
+    s_lvl5 = false;
     kb_layout_id_t next = s_layout;
     for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
         next = (kb_layout_id_t)((next + 1) % KB_LAYOUT_COUNT);
-        if (s_active_mask & (1u << next)) {
+        if (s_active_mask & (1ull << next)) {
             s_layout = next;
             break;
         }
@@ -2889,17 +5243,58 @@ extern "C" kb_layout_id_t kb_layout_next(void)
     return s_layout;
 }
 
+extern "C" bool kb_layout_select(kb_layout_id_t layout)
+{
+    if (layout >= KB_LAYOUT_COUNT) return false;
+    if (!(s_active_mask & (1ull << layout))) return false;
+    if (layout != s_layout) { s_dead = NULL; s_lvl5 = false; }
+    s_layout = layout;
+    return true;
+}
+
+static bool plain_latin(kb_layout_id_t id)
+{
+    return s_layouts[id].is_latin && s_layouts[id].ime == KB_IME_NONE;
+}
+
+extern "C" kb_layout_id_t kb_layout_force_latin(void)
+{
+    kb_layout_id_t prev = s_layout;
+    if (plain_latin(s_layout)) return prev;
+    s_dead = NULL;
+    s_lvl5 = false;
+    kb_layout_id_t id = s_layout;
+    for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
+        id = (kb_layout_id_t)((id + 1) % KB_LAYOUT_COUNT);
+        if ((s_active_mask & (1ull << id)) && plain_latin(id)) {
+            s_layout = id;
+            return prev;
+        }
+    }
+    s_layout = KB_LAYOUT_US;
+    return prev;
+}
+
+extern "C" void kb_layout_restore(kb_layout_id_t layout)
+{
+    if (layout >= KB_LAYOUT_COUNT) return;
+    if (layout != s_layout) { s_dead = NULL; s_lvl5 = false; }
+    s_layout = layout;
+    /* The active set may have changed meanwhile. */
+    if (!(s_active_mask & (1ull << s_layout))) kb_layout_next();
+}
+
 extern "C" bool kb_layout_is_active(kb_layout_id_t layout)
 {
     if (layout >= KB_LAYOUT_COUNT) return false;
-    return (s_active_mask & (1u << layout)) != 0;
+    return (s_active_mask & (1ull << layout)) != 0;
 }
 
 extern "C" int kb_layout_active_count(void)
 {
     int count = 0;
     for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
-        if (s_active_mask & (1u << i)) count++;
+        if (s_active_mask & (1ull << i)) count++;
     }
     return count;
 }
@@ -2907,7 +5302,7 @@ extern "C" int kb_layout_active_count(void)
 extern "C" bool kb_layout_set_active(kb_layout_id_t layout, bool active)
 {
     if (layout >= KB_LAYOUT_COUNT) return false;
-    uint32_t bit = 1u << layout;
+    uint64_t bit = 1ull << layout;
 
     if (active) {
         s_active_mask |= bit;
@@ -2927,20 +5322,20 @@ extern "C" bool kb_layout_set_active(kb_layout_id_t layout, bool active)
     return true;
 }
 
-extern "C" uint32_t kb_layout_get_active_mask(void)
+extern "C" uint64_t kb_layout_get_active_mask(void)
 {
     return s_active_mask;
 }
 
-extern "C" void kb_layout_set_active_mask(uint32_t mask)
+extern "C" void kb_layout_set_active_mask(uint64_t mask)
 {
-    mask &= (1u << KB_LAYOUT_COUNT) - 1;
+    mask &= KB_LAYOUT_COUNT >= 64 ? ~0ull : (1ull << KB_LAYOUT_COUNT) - 1;
     if (mask == 0) mask = default_active_mask();
     s_active_mask = mask;
 
-    if (!(s_active_mask & (1u << s_layout))) {
+    if (!(s_active_mask & (1ull << s_layout))) {
         for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
-            if (s_active_mask & (1u << i)) {
+            if (s_active_mask & (1ull << i)) {
                 s_layout = (kb_layout_id_t)i;
                 break;
             }
@@ -2993,6 +5388,33 @@ static bool is_upper_letter(const char *s)
     return false;
 }
 
+/* True if the UTF-8 string is a single lowercase letter that has a
+ * capital form, in the ranges is_upper_letter() knows. */
+static bool is_lower_letter(const char *s)
+{
+    if (!s) return false;
+    const uint8_t *u = (const uint8_t *)s;
+    uint32_t cp;
+    if (u[0] < 0x80) {
+        if (u[1]) return false;
+        cp = u[0];
+    } else if ((u[0] & 0xE0) == 0xC0 && (u[1] & 0xC0) == 0x80 && !u[2]) {
+        cp = ((uint32_t)(u[0] & 0x1F) << 6) | (u[1] & 0x3F);
+    } else {
+        return false;
+    }
+    if (cp >= 'a' && cp <= 'z') return true;
+    if (cp >= 0xDF && cp <= 0xFF && cp != 0xF7) return true;   /* Latin-1 */
+    if (cp >= 0x100 && cp <= 0x137) return (cp & 1);
+    if (cp >= 0x139 && cp <= 0x148) return !(cp & 1);
+    if (cp >= 0x14A && cp <= 0x177) return (cp & 1);
+    if (cp >= 0x179 && cp <= 0x17E) return !(cp & 1);
+    if (cp == 0x219 || cp == 0x21B) return true;               /* Romanian */
+    if (cp >= 0x430 && cp <= 0x45F) return true;               /* Cyrillic */
+    if (cp >= 0x460 && cp <= 0x4FF && (cp & 1)) return true;
+    return false;
+}
+
 /* Output of a key on one layer, or NULL. */
 static const char *key_lookup(const layout_table_t *lt, uint8_t keycode, int layer)
 {
@@ -3023,13 +5445,28 @@ static const char *apply_dead_key(const char *dk, const char *next)
     /* Space or the same dead key again: the accent alone. */
     if (strcmp(next, " ") == 0 || strcmp(next, dk) == 0) return spacing;
 
-    if (d && next[0] && !next[1]) {
-        const char *p = strchr(d->bases, next[0]);
+    /* Dotless i (Turkish, Crimean Tatar) takes the accents of i:
+     * acute + dotless i = i-acute, as on the Crimean Tatar layout. */
+    char base = (next[0] && !next[1]) ? next[0]
+              : (strcmp(next, "\xC4\xB1") == 0) ? 'i' : 0;
+
+    if (d && base) {
+        const char *p = strchr(d->bases, base);
         if (p) {
-            uint16_t cp = d->cps[p - d->bases];   /* < U+0800 */
-            buf[0] = (char)(0xC0 | (cp >> 6));
-            buf[1] = (char)(0x80 | (cp & 0x3F));
-            buf[2] = '\0';
+            uint16_t cp = d->cps[p - d->bases];
+            if (cp < 0x80) {
+                buf[0] = (char)cp;
+                buf[1] = '\0';
+            } else if (cp < 0x800) {
+                buf[0] = (char)(0xC0 | (cp >> 6));
+                buf[1] = (char)(0x80 | (cp & 0x3F));
+                buf[2] = '\0';
+            } else {
+                buf[0] = (char)(0xE0 | (cp >> 12));
+                buf[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                buf[2] = (char)(0x80 | (cp & 0x3F));
+                buf[3] = '\0';
+            }
             return buf;
         }
     }
@@ -3054,7 +5491,7 @@ extern "C" bool kb_layout_has_altgr(void)
 
 extern "C" bool kb_layout_dead_key_pending(void)
 {
-    return s_dead != NULL;
+    return s_dead != NULL || s_lvl5;
 }
 
 extern "C" const char *kb_layout_translate(uint8_t keycode, uint8_t modifier)
@@ -3067,10 +5504,32 @@ extern "C" const char *kb_layout_translate(uint8_t keycode, uint8_t modifier)
 
     const char *result = NULL;
 
-    if (altgr) {
-        /* Caps Lock applies to AltGr letters too (Polish AltGr + a). */
+    if (s_lvl5) {
+        /* The key after the level-5 latch; one without a level-5
+         * character types as usual. */
+        s_lvl5 = false;
         bool s = shift;
-        if (s_caps_lock && is_upper_letter(key_lookup(lt, keycode, L_ALTGR_SHIFT)))
+        if (s_caps_lock && is_upper_letter(key_lookup(lt, keycode, L_LVL6)))
+            s = !s;
+        if (s) result = key_lookup(lt, keycode, L_LVL6);
+        if (!result) result = key_lookup(lt, keycode, L_LVL5);
+        if (result) {
+            if (s_dead) {
+                const char *dk = s_dead;
+                s_dead = NULL;
+                return apply_dead_key(dk, result);
+            }
+            return result;
+        }
+    }
+
+    if (altgr) {
+        /* Caps Lock applies to AltGr letters too (Polish AltGr + a),
+         * but not to a key whose AltGr output is no letter (AFNOR:
+         * AltGr + a-grave is the section sign, AltGr + Shift A-grave). */
+        bool s = shift;
+        if (s_caps_lock && is_upper_letter(key_lookup(lt, keycode, L_ALTGR_SHIFT)) &&
+            is_lower_letter(key_lookup(lt, keycode, L_ALTGR)))
             s = !s;
         if (s) result = key_lookup(lt, keycode, L_ALTGR_SHIFT);
         if (!result) result = key_lookup(lt, keycode, L_ALTGR);
@@ -3082,6 +5541,10 @@ extern "C" const char *kb_layout_translate(uint8_t keycode, uint8_t modifier)
         result = key_lookup(lt, keycode, shift ? L_SHIFT : L_NORMAL);
     }
 
+    if (result && result[0] == '\x02') {
+        s_lvl5 = true;           /* a pending dead key waits on */
+        return NULL;
+    }
     if (s_dead) {
         const char *dk = s_dead;
         s_dead = NULL;

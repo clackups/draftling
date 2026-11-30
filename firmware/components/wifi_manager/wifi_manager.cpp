@@ -333,8 +333,8 @@ extern "C" bool wifi_manager_get_configured(char *ssid, size_t ssid_sz,
     if (!ssid || ssid_sz == 0 || !pass || pass_sz == 0) return false;
     char s[33] = "", p[65] = "";
     bool ok = load_configured(s, sizeof(s), p, sizeof(p), false);
-    strlcpy(ssid, ok ? s : "", ssid_sz);
-    strlcpy(pass, ok ? p : "", pass_sz);
+    snprintf(ssid, ssid_sz, "%s", ok ? s : "");
+    snprintf(pass, pass_sz, "%s", ok ? p : "");
     memset(p, 0, sizeof(p));
     return ok;
 }
@@ -543,6 +543,7 @@ extern "C" esp_err_t wifi_manager_scan(wifi_scan_result_t *results, int max_resu
         results[n].ssid[sizeof(results[n].ssid) - 1] = '\0';
         results[n].rssi = records[i].rssi;
         results[n].open = (records[i].authmode == WIFI_AUTH_OPEN);
+        results[n].known = false;
         n++;
     }
     free(records);
@@ -575,6 +576,7 @@ extern "C" esp_err_t wifi_manager_save_to_file(const char *ssid, const char *pas
 extern "C" wifi_state_t wifi_manager_get_state(void) { return s_state; }
 extern "C" bool wifi_manager_last_failure_was_auth(void) { return s_auth_failed; }
 extern "C" bool wifi_manager_is_connected(void) { return s_state == WIFI_STATE_CONNECTED; }
+extern "C" bool wifi_manager_network_up(void) { return wifi_manager_is_connected(); }
 extern "C" void wifi_manager_set_callback(wifi_state_callback_t cb) { s_callback = cb; }
 extern "C" const char *wifi_manager_get_ip(void) { return s_ip_str; }
 extern "C" const char *wifi_manager_get_ssid(void) { return s_ssid; }

@@ -23,12 +23,30 @@
 #include <driver/spi_common.h>
 #include <driver/spi_master.h>
 #include <driver/gpio.h>
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+#include <esp_partition.h>
+#include <wear_levelling.h>
+#endif
 
 #include "sd_card.h"
 
 static const char *TAG = "SDCard";
 static sdmmc_card_t *s_card = NULL;
 static char s_mount[32] = "";
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+/* Internal-flash storage (CONFIG_DRAFTLING_STORAGE_FLASH): a FAT file
+ * system on wear levelling in a data/fat partition, mounted at the
+ * same path as a card would be. s_card stays NULL then. */
+static wl_handle_t s_wl = WL_INVALID_HANDLE;
+static char s_flash_label[17] = "";
+static size_t s_flash_size = 0;
+static bool flash_mounted(void) { return s_wl != WL_INVALID_HANDLE; }
+#else
+static bool flash_mounted(void) { return false; }
+#endif
+
+/* A file system is mounted at s_mount: a card or the flash partition. */
+static bool mounted(void) { return s_card != NULL || flash_mounted(); }
 static int  s_spi_host  = -1;     /* set when mounted via SPI, otherwise -1 */
 static bool s_spi_bus_owned = false;
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPDIY)
@@ -430,8 +448,86 @@ extern "C" esp_err_t sd_card_init_spi(int spi_host, int miso, int mosi, int sck,
     return ESP_OK;
 }
 
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+/* Mount settings of the flash partition (mount and format). Clusters
+ * of one flash sector (allocation_unit_size 0 = CONFIG_WL_SECTOR_SIZE,
+ * 4 KB): a Git repository is mostly small files, and on a 1 MB volume
+ * 16 KB clusters would leave room for only about 60 of them. */
+static esp_vfs_fat_mount_config_t flash_mount_cfg(void)
+{
+    esp_vfs_fat_mount_config_t cfg = {};
+    cfg.format_if_mount_failed = true;  /* first boot: blank partition */
+    cfg.max_files              = 10;
+    cfg.allocation_unit_size   = 0;
+    return cfg;
+}
+#endif
+
+extern "C" esp_err_t sd_card_init_flash(const char *partition_label,
+                                        const char *mount_point)
+{
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+    if (mounted()) return ESP_ERR_INVALID_STATE;
+    strncpy(s_mount, mount_point, sizeof(s_mount) - 1);
+    snprintf(s_flash_label, sizeof(s_flash_label), "%s", partition_label);
+
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, s_flash_label);
+    if (!part) {
+        ESP_LOGE(TAG, "No data/fat partition \"%s\" in the partition table",
+                 s_flash_label);
+        return ESP_ERR_NOT_FOUND;
+    }
+    s_flash_size = part->size;
+
+    esp_vfs_fat_mount_config_t cfg = flash_mount_cfg();
+    wl_handle_t wl = WL_INVALID_HANDLE;
+    esp_err_t ret = esp_vfs_fat_spiflash_mount_rw_wl(s_mount, s_flash_label,
+                                                     &cfg, &wl);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Flash storage mount failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    s_wl = wl;
+    ESP_LOGI(TAG, "Flash storage \"%s\" (%u KB at 0x%lx) mounted at %s",
+             s_flash_label, (unsigned)(part->size / 1024),
+             (unsigned long)part->address, s_mount);
+    recover_interrupted_writes();
+    return ESP_OK;
+#else
+    (void)partition_label; (void)mount_point;
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+extern "C" bool sd_card_is_mounted(void)
+{
+    return mounted();
+}
+
+extern "C" bool sd_card_is_internal_flash(void)
+{
+    return flash_mounted();
+}
+
+extern "C" size_t sd_card_flash_partition_size(void)
+{
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+    return flash_mounted() ? s_flash_size : 0;
+#else
+    return 0;
+#endif
+}
+
 extern "C" esp_err_t sd_card_deinit(void)
 {
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+    if (flash_mounted()) {
+        esp_err_t fret = esp_vfs_fat_spiflash_unmount_rw_wl(s_mount, s_wl);
+        s_wl = WL_INVALID_HANDLE;
+        return fret;
+    }
+#endif
     if (!s_card) return ESP_ERR_INVALID_STATE;
     esp_err_t ret;
     if (s_spi_host >= 0) {
@@ -458,6 +554,19 @@ extern "C" esp_err_t sd_card_deinit(void)
 
 extern "C" esp_err_t sd_card_format(void)
 {
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+    if (flash_mounted()) {
+        /* Formats the mounted volume in place; it stays mounted. */
+        esp_vfs_fat_mount_config_t fcfg = flash_mount_cfg();
+        ESP_LOGW(TAG, "Formatting flash storage \"%s\" at %s",
+                 s_flash_label, s_mount);
+        esp_err_t fret = esp_vfs_fat_spiflash_format_cfg_rw_wl(s_mount,
+                                                               s_flash_label, &fcfg);
+        if (fret != ESP_OK)
+            ESP_LOGE(TAG, "Format failed: %s", esp_err_to_name(fret));
+        return fret;
+    }
+#endif
     if (!s_card) return ESP_ERR_INVALID_STATE;
     /* Same settings as the mount. esp_vfs_fat_sdcard_format_cfg()
      * unmounts the FAT volume, re-creates it and mounts it again at
@@ -482,6 +591,7 @@ extern "C" esp_err_t sd_card_format(void)
 
 extern "C" bool sd_card_is_ready(void)
 {
+    if (flash_mounted()) return true;
     return s_card != NULL && sdmmc_get_status(s_card) == ESP_OK;
 }
 
@@ -492,7 +602,7 @@ extern "C" sdmmc_card_t *sd_card_get_handle(void)
 
 extern "C" esp_err_t sd_card_get_fs_space(uint64_t *total_bytes, uint64_t *free_bytes)
 {
-    if (!s_card) return ESP_ERR_INVALID_STATE;
+    if (!mounted()) return ESP_ERR_INVALID_STATE;
     return esp_vfs_fat_info(s_mount, total_bytes, free_bytes);
 }
 
@@ -503,16 +613,24 @@ extern "C" const char *sd_card_get_mount_point(void)
 
 extern "C" esp_err_t sd_card_read_file(const char *path, char **out_buf, size_t *out_len)
 {
-    if (!s_card) return ESP_ERR_INVALID_STATE;
+    if (!mounted()) return ESP_ERR_INVALID_STATE;
     FILE *f = fopen(path, "rb");
     if (!f) { ESP_LOGE(TAG, "Open failed: %s", path); return ESP_ERR_NOT_FOUND; }
 
     long sz = -1;
     if (fseek(f, 0, SEEK_END) == 0) sz = ftell(f);
-    if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return ESP_FAIL; }
+    if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        ESP_LOGE(TAG, "Seek failed: %s", path);
+        fclose(f);
+        return ESP_FAIL;
+    }
 
     char *buf = (char *)malloc(sz + 1);
-    if (!buf) { fclose(f); return ESP_ERR_NO_MEM; }
+    if (!buf) {
+        ESP_LOGE(TAG, "Read %s: no memory for %ld bytes", path, sz);
+        fclose(f);
+        return ESP_ERR_NO_MEM;
+    }
 
     size_t rd = fread(buf, 1, sz, f);
     bool err = ferror(f);
@@ -540,7 +658,7 @@ extern "C" esp_err_t sd_card_write_file_parts(const char *path,
                                               const char *a, size_t alen,
                                               const char *b, size_t blen)
 {
-    if (!s_card) return ESP_ERR_INVALID_STATE;
+    if (!mounted()) return ESP_ERR_INVALID_STATE;
 
     /* Atomic write: stream the new contents into a hidden temporary
      * next to the target (".<basename>.dtmp", skipped by the file
@@ -628,15 +746,24 @@ extern "C" bool sd_card_file_exists(const char *path)
 
 extern "C" esp_err_t sd_card_delete_file(const char *path)
 {
-    return (remove(path) == 0) ? ESP_OK : ESP_FAIL;
+    if (remove(path) == 0) return ESP_OK;
+    /* A missing file is a normal outcome for callers that clean up
+     * optional files (metadata sidecars); anything else is worth a
+     * line in the log. */
+    if (errno != ENOENT)
+        ESP_LOGW(TAG, "Delete %s failed: %s", path, strerror(errno));
+    return ESP_FAIL;
 }
 
 extern "C" esp_err_t sd_card_mkdir(const char *path)
 {
-    /* Create parent directories as needed */
+    /* Create parent directories as needed. A path that does not fit is
+     * refused: a truncated copy would create a different directory. */
     char tmp[256];
-    strncpy(tmp, path, sizeof(tmp) - 1);
-    tmp[sizeof(tmp) - 1] = '\0';
+    if (snprintf(tmp, sizeof(tmp), "%s", path) >= (int)sizeof(tmp)) {
+        ESP_LOGE(TAG, "mkdir: path too long: %s", path);
+        return ESP_ERR_INVALID_SIZE;
+    }
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
@@ -644,7 +771,9 @@ extern "C" esp_err_t sd_card_mkdir(const char *path)
             *p = '/';
         }
     }
-    return (mkdir(tmp, 0755) == 0 || errno == EEXIST) ? ESP_OK : ESP_FAIL;
+    if (mkdir(tmp, 0755) == 0 || errno == EEXIST) return ESP_OK;
+    ESP_LOGE(TAG, "mkdir %s failed: %s", tmp, strerror(errno));
+    return ESP_FAIL;
 }
 
 /* qsort() comparator: directories first, then files; both groups
@@ -665,7 +794,10 @@ extern "C" esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **o
     *out = NULL;
     *count = 0;
     DIR *dir = opendir(path);
-    if (!dir) return ESP_FAIL;
+    if (!dir) {
+        ESP_LOGE(TAG, "list_dir %s: %s", path, strerror(errno));
+        return ESP_FAIL;
+    }
     sd_card_file_entry_t *v = NULL;
     int n = 0, cap = 0;
     esp_err_t ret = ESP_OK;
@@ -683,7 +815,7 @@ extern "C" esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **o
             cap = nc;
         }
         sd_card_file_entry_t *e = &v[n];
-        strlcpy(e->name, ent->d_name, sizeof(e->name));
+        snprintf(e->name, sizeof(e->name), "%s", ent->d_name);
         e->is_dir = (ent->d_type == DT_DIR);
 
         char full[512];
@@ -709,15 +841,11 @@ extern "C" void sd_card_free_list(sd_card_file_entry_t *list)
     if (list) heap_caps_free(list);
 }
 
-extern "C" long sd_card_file_size(const char *path)
-{
-    struct stat st;
-    return (stat(path, &st) == 0) ? st.st_size : -1;
-}
-
 extern "C" esp_err_t sd_card_rename(const char *old_path, const char *new_path)
 {
-    return (rename(old_path, new_path) == 0) ? ESP_OK : ESP_FAIL;
+    if (rename(old_path, new_path) == 0) return ESP_OK;
+    ESP_LOGE(TAG, "Rename %s -> %s failed: %s", old_path, new_path, strerror(errno));
+    return ESP_FAIL;
 }
 
 extern "C" bool sd_card_is_dir(const char *path)
@@ -728,12 +856,22 @@ extern "C" bool sd_card_is_dir(const char *path)
 
 extern "C" esp_err_t sd_card_copy_file(const char *src, const char *dst)
 {
-    if (!s_card) return ESP_ERR_INVALID_STATE;
-    if (sd_card_file_exists(dst)) return ESP_ERR_INVALID_STATE;
+    if (!mounted()) return ESP_ERR_INVALID_STATE;
+    if (sd_card_file_exists(dst)) {
+        ESP_LOGW(TAG, "Copy: %s already exists", dst);
+        return ESP_ERR_INVALID_STATE;
+    }
     FILE *in = fopen(src, "rb");
-    if (!in) return ESP_FAIL;
+    if (!in) {
+        ESP_LOGE(TAG, "Copy: cannot open %s: %s", src, strerror(errno));
+        return ESP_FAIL;
+    }
     FILE *out = fopen(dst, "wb");
-    if (!out) { fclose(in); return ESP_FAIL; }
+    if (!out) {
+        ESP_LOGE(TAG, "Copy: cannot create %s: %s", dst, strerror(errno));
+        fclose(in);
+        return ESP_FAIL;
+    }
     const size_t CHUNK = 4096;
     char *buf = (char *)malloc(CHUNK);
     esp_err_t ret = buf ? ESP_OK : ESP_ERR_NO_MEM;
@@ -744,9 +882,14 @@ extern "C" esp_err_t sd_card_copy_file(const char *src, const char *dst)
     }
     free(buf);
     fclose(in);
-    if (ret == ESP_OK) fsync(fileno(out));
-    fclose(out);
-    if (ret != ESP_OK) remove(dst);
+    /* The last cluster reaches the card on fsync / fclose: a failure
+     * there means the copy is incomplete. */
+    if (ret == ESP_OK && fsync(fileno(out)) != 0) ret = ESP_FAIL;
+    if (fclose(out) != 0 && ret == ESP_OK) ret = ESP_FAIL;
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Copy %s -> %s failed: %s", src, dst, esp_err_to_name(ret));
+        remove(dst);
+    }
     return ret;
 }
 
@@ -755,14 +898,23 @@ extern "C" esp_err_t sd_card_copy_file(const char *src, const char *dst)
 extern "C" esp_err_t sd_card_remove_tree(const char *path)
 {
     DIR *dir = opendir(path);
-    if (!dir) return ESP_FAIL;
+    if (!dir) {
+        ESP_LOGW(TAG, "remove_tree: cannot open %s: %s", path, strerror(errno));
+        return ESP_FAIL;
+    }
     esp_err_t ret = ESP_OK;
     char *full = (char *)malloc(512);
     if (!full) { closedir(dir); return ESP_ERR_NO_MEM; }
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL) {
         if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
-        snprintf(full, 512, "%s/%s", path, ent->d_name);
+        /* A truncated path would name a different file: skip it (the
+         * folder then stays, and the caller hears about it). */
+        if (snprintf(full, 512, "%s/%s", path, ent->d_name) >= 512) {
+            ESP_LOGW(TAG, "remove_tree: path too long under %s", path);
+            ret = ESP_FAIL;
+            continue;
+        }
         bool is_dir = (ent->d_type == DT_DIR);
         if (is_dir) {
             if (sd_card_remove_tree(full) != ESP_OK) ret = ESP_FAIL;

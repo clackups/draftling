@@ -1,5 +1,10 @@
 # Draftling: building the firmware
 
+This page covers the ESP32 firmware. The native Linux program is built
+with `make` in `linux/` (with its own requirements, Debian package and
+Flatpak targets and an "all languages" pack); see
+[linux/README.md](linux/README.md).
+
 ### Configuring enabled keyboard layouts
 
 The set of compiled-in keyboard layouts follows the language pack (see
@@ -12,6 +17,15 @@ saves flash space.
 
 Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/)
 v6.1 or later.
+
+The libraries the firmware downloads (LVGL, epdiy, TinyUSB, the USB
+host drivers, the M5Stack Tab5 BSP and everything it uses) have exact
+versions in the `idf_component.yml` files, so every build uses the
+same ones. `dependencies.lock` and `managed_components/` are generated
+and not in git. A build directory from before the versions were pinned
+may still hold other versions: if a build fails in LVGL or another
+downloaded library, delete `firmware/dependencies.lock` and
+`firmware/managed_components/` and build again.
 
 All firmware sources and build files live under [`firmware/`](firmware),
 which ships a [`CMakePresets.json`](firmware/CMakePresets.json) with one
@@ -30,7 +44,7 @@ idf.py --preset waveshare_rlcd42 -p /dev/ttyACM0 flash
 
 Available preset names: `waveshare_rlcd42`, `m5stack_papers3`,
 `lilygo_t5_epd_s3_pro`, `lilygo_t5_epd_s3_pro_h752`,
-`waveshare_touch_lcd_349`, `m5stack_tab5`, `jc3248w535`,
+`waveshare_touch_lcd_349`, `m5stack_tab5`, `guition_jc3248w535`,
 `sunton_8048s070`, `sunton_8048s043`, `elecrow_crowpanel_50`,
 `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_touch_lcd_7`,
 `freenove_fnk0104a`, `freenove_fnk0104b`, `freenove_fnk0104s`,
@@ -73,14 +87,17 @@ variable:
 
 | Pack | Layouts | Image size (RLCD-4.2) |
 |------|---------|-----------------------|
-| `default` | US-English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese, Spanish, United Kingdom, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish, Canadian French | 2.3 MB |
+| `default` | US-English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese, Spanish, United Kingdom, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish, Canadian French, Crimean Tatar (Latin, two variants) | 2.3 MB |
 | `vietnamese` | US-English, Vietnamese (Telex) | 2.3 MB |
 | `korean` | US-English, Korean (2-set Hangul) | 3.1 MB |
 | `japanese` | US-English, Japanese (romaji -> kana -> kanji) | 4.2 MB |
 | `chinese` | US-English, Simplified Chinese (pinyin) | 3.9 MB |
-| `tamil` | US-English, Tamil 99, Tamil Typewriter, Tamil InScript, Taravinyas | 2.6 MB |
+| `indic` | US-English, Hindi and Marathi InScript, Nepali Traditional and Romanized (Devanagari), Bengali InScript, Probhat and National (Jatiya), Telugu InScript, Sarala, RTS, Pothana and Apple, Tamil 99, Tamil Typewriter, Tamil InScript, Taravinyas | 3.6 MB |
 
-Every pack fits every board, including the 8 MB-flash ones.
+Every pack fits every board with 8 MB of flash or more. On the 4 MB-flash
+boards (Elecrow CrowPanel 5.0", Guition JC4827W543C) only the default,
+Vietnamese and Korean packs fit; the build refuses the Indic pack there
+(the Japanese and Chinese ones fail on the image size).
 
 ```bash
 cd firmware

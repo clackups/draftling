@@ -25,6 +25,7 @@ extern "C" {
 #define IME_KEY_PAGEDOWN  0x4E
 #define IME_KEY_KP_ENTER  0x58
 #define IME_MOD_SHIFT     0x22
+#define IME_MOD_RALT      0x40
 
 /* ---- Host access ---- */
 size_t ime_peek(char *buf, size_t max);
@@ -59,7 +60,6 @@ uint32_t utf8_decode(const char *s, size_t len, size_t *n);
 size_t utf8_encode(uint32_t cp, char *out);
 /* Byte length of the last code point of s[0..len). */
 size_t utf8_last_len(const char *s, size_t len);
-bool is_wide_cp(uint32_t cp);
 
 /* ---- Candidate list ---- */
 #define IME_CAND_MAX     64
@@ -80,7 +80,8 @@ typedef struct {
 void cands_clear(ime_cands_t *cl);
 /* Append unless already present. Returns false when full. */
 bool cands_add(ime_cands_t *cl, const char *text, size_t len, uint8_t span);
-/* Split into pages fitting `cells` with the prefix shown first. */
+/* Split into pages that fit g_status_cells with the prefix (of
+ * prefix_cells) shown first. */
 void cands_paginate(ime_cands_t *cl, int prefix_cells);
 int  cands_page_of(const ime_cands_t *cl, int idx);
 /* Format "prefix 1.xx 2.yy ..." for the page holding sel into out. */
@@ -119,6 +120,10 @@ extern const ime_engine_t ime_pinyin_engine;
 extern const ime_engine_t ime_tamil99_engine;
 extern const ime_engine_t ime_tamil_tw_engine;
 extern const ime_engine_t ime_taravinyas_engine;
+extern const ime_engine_t ime_bengali_nj_engine;
+extern const ime_engine_t ime_telugu_rts_engine;
+extern const ime_engine_t ime_telugu_pothana_engine;
+extern const ime_engine_t ime_telugu_apple_engine;
 
 extern ime_dict_t g_ja_dict;
 extern ime_dict_t g_zh_dict;

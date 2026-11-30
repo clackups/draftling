@@ -82,6 +82,12 @@ typedef enum {
 #ifdef CONFIG_KB_LAYOUT_ENABLE_FR_CA
     KB_LAYOUT_FR_CA,
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_CRH
+    KB_LAYOUT_CRH,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_CRH_B
+    KB_LAYOUT_CRH_B,
+#endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_VI
     KB_LAYOUT_VI,
 #endif
@@ -106,13 +112,67 @@ typedef enum {
 #ifdef CONFIG_KB_LAYOUT_ENABLE_TA_TV
     KB_LAYOUT_TA_TV,
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_HI_IN
+    KB_LAYOUT_HI_IN,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_MR_IN
+    KB_LAYOUT_MR_IN,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_NE_TR
+    KB_LAYOUT_NE_TR,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_NE_RO
+    KB_LAYOUT_NE_RO,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_IN
+    KB_LAYOUT_BN_IN,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_PR
+    KB_LAYOUT_BN_PR,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BN_NJ
+    KB_LAYOUT_BN_NJ,
+#endif
+    /* New layouts go last, so the bits of the layouts above keep their
+     * positions in the persisted masks of the "all" and Indic packs. */
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BR
+    KB_LAYOUT_BR,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_IN
+    KB_LAYOUT_TE_IN,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_SA
+    KB_LAYOUT_TE_SA,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_RTS
+    KB_LAYOUT_TE_RTS,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_PO
+    KB_LAYOUT_TE_PO,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_TE_AP
+    KB_LAYOUT_TE_AP,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_DVORAK
+    KB_LAYOUT_DVORAK,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BEPO
+    KB_LAYOUT_BEPO,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_AFNOR
+    KB_LAYOUT_FR_AFNOR,
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_FR_LINUX
+    KB_LAYOUT_FR_LINUX,
+#endif
     KB_LAYOUT_COUNT,
 } kb_layout_id_t;
 
 /* Input method attached to a layout. Layouts with an input method
  * produce keystrokes that the editor hands to the `ime` component,
  * which composes them into the final text (Vietnamese tone marks,
- * Hangul syllables, kana / kanji, hanzi, Tamil syllables). */
+ * Hangul syllables, kana / kanji, hanzi, Tamil syllables, Bengali
+ * independent vowels, Telugu transliteration and vowel signs). */
 typedef enum {
     KB_IME_NONE = 0,
     KB_IME_TELEX,      /* Vietnamese Telex */
@@ -122,10 +182,17 @@ typedef enum {
     KB_IME_TAMIL99,    /* Tamil 99 (auto pulli, vowel joins consonant) */
     KB_IME_TAMIL_TW,   /* Tamil Typewriter (visual-order glyph keys) */
     KB_IME_TARAVINYAS, /* Tamil Taravinyas (place + manner of articulation) */
+    KB_IME_BENGALI_NJ, /* Bengali National (Jatiya): automatic vowel forming */
+    KB_IME_TELUGU_RTS, /* Telugu RTS: Latin words transliterated as typed */
+    KB_IME_TELUGU_POTHANA, /* Telugu Pothana: one key per letter */
+    KB_IME_TELUGU_APPLE,   /* Telugu Apple: one key per letter */
 } kb_ime_t;
 
 /* Input method of the active layout (KB_IME_NONE for plain layouts). */
 kb_ime_t kb_layout_ime(void);
+
+/* Input method of the given layout (KB_IME_NONE for plain layouts). */
+kb_ime_t kb_layout_ime_of(kb_layout_id_t layout);
 
 /* Returns the UTF-8 string for a given HID keycode + modifier.
  * The returned pointer is valid until the next call.
@@ -176,6 +243,23 @@ const char *kb_layout_long_name(kb_layout_id_t layout);
  * return its id. Layouts excluded from the active set are skipped. */
 kb_layout_id_t kb_layout_next(void);
 
+/* Make a layout the current one (e.g. the one saved before a restart).
+ * Refuses (returns false, no change) a layout that is not compiled in
+ * or not in the active set. */
+bool kb_layout_select(kb_layout_id_t layout);
+
+/* Switch to a Latin layout for typing a file or project name, so the
+ * name is not written in another script: the current layout if it is
+ * Latin, else the first active Latin layout after it in Ctrl+L order,
+ * else US even when US is not in the active set. Layouts that go
+ * through an input method (VI, JA, Telugu RTS, ...) do not count as
+ * Latin here. Returns the layout that was current before, to be given
+ * back with kb_layout_restore(). */
+kb_layout_id_t kb_layout_force_latin(void);
+
+/* Return to a layout saved by kb_layout_force_latin(). */
+void kb_layout_restore(kb_layout_id_t layout);
+
 /* True when the active layout produces right-to-left script (Hebrew) */
 bool kb_layout_is_rtl(void);
 
@@ -219,13 +303,14 @@ int kb_layout_active_count(void);
  * switches immediately to the next active layout. */
 bool kb_layout_set_active(kb_layout_id_t layout, bool active);
 
-/* Bitmask of the active set (bit N = layout id N), for persistence. */
-uint32_t kb_layout_get_active_mask(void);
+/* Bitmask of the active set (bit N = layout id N), for persistence.
+ * 64 bits: the "all" language pack (Linux) has more than 32 layouts. */
+uint64_t kb_layout_get_active_mask(void);
 
 /* Restores an active-set bitmask (e.g. loaded from NVS). Bits for
  * layouts that are not compiled in are ignored. If the result would
  * be empty, falls back to the built-in default set. */
-void kb_layout_set_active_mask(uint32_t mask);
+void kb_layout_set_active_mask(uint64_t mask);
 
 #ifdef __cplusplus
 }

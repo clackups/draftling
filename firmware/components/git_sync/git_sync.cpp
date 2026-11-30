@@ -62,6 +62,7 @@ typedef struct {
     char local_path[160];      /* project folder, e.g. "/sdcard/MyDrafts" */
     bool configured;
     bool bad_branch;           /* branch= is not a valid branch name */
+    bool too_long;             /* repo_url= or path= does not fit */
 } git_cfg_t;
 
 /* Configuration of the project being synced. Written only by
@@ -78,6 +79,16 @@ static bool s_time_synced = false;
 /* ---- sync task stack (SPIRAM) ------------------------------------- */
 
 #define GIT_SYNC_STACK_SIZE (24 * 1024)
+/* The worker's stack is in PSRAM, except with the documents in internal
+ * flash (CONFIG_DRAFTLING_STORAGE_FLASH): every flash read or write
+ * turns the cache off, and with it the PSRAM, so a task doing file I/O
+ * there must run on an internal-RAM stack (ESP-IDF asserts
+ * esp_task_stack_is_sane_cache_disabled() otherwise). */
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+#define GIT_SYNC_STACK_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+#else
+#define GIT_SYNC_STACK_CAPS MALLOC_CAP_SPIRAM
+#endif
 static StackType_t *s_stack_buf = NULL;
 static StaticTask_t s_task_tcb;
 /* One long-lived worker runs every sync: its static stack and TCB are
@@ -91,7 +102,7 @@ static volatile git_sync_direction_t s_req_dir = GIT_SYNC_BOTH;
 
 static void set_error(const char *msg)
 {
-    strlcpy(s_last_error, msg, sizeof(s_last_error));
+    snprintf(s_last_error, sizeof(s_last_error), "%.*s", (int)sizeof(s_last_error) - 1, msg);
     s_state = GIT_SYNC_ERROR;
     if (s_callback) s_callback(GIT_SYNC_ERROR, msg);
 }
@@ -121,7 +132,7 @@ static void remote_host_of(const char *url, char *out, size_t osz)
         const char *colon = (const char *)memchr(p, ':', n);
         if (colon) n = (size_t)(colon - p);
     }
-    if (n == 0) { strlcpy(out, "server", osz); return; }
+    if (n == 0) { snprintf(out, osz, "%s", "server"); return; }
     if (n >= osz) n = osz - 1;
     memcpy(out, p, n);
     out[n] = '\0';
@@ -139,7 +150,7 @@ static void repo_name_of(const char *url, char *out, size_t osz)
     size_t n = strcspn(p, "?#");
     while (n && p[n - 1] == '/') n--;
     if (n >= 4 && strncmp(p + n - 4, ".git", 4) == 0) n -= 4;
-    if (n == 0) { strlcpy(out, "(server root)", osz); return; }
+    if (n == 0) { snprintf(out, osz, "%s", "(server root)"); return; }
     if (n >= osz) n = osz - 1;
     memcpy(out, p, n);
     out[n] = '\0';
@@ -246,12 +257,14 @@ static bool synced_entry(const git_tree_entry *e)
     return type == 0100000 && is_doc(e->name) && fat_name_ok(e->name);
 }
 
-/* "<dir>/<name>" without tripping -Wformat-truncation. */
+/* "<dir>/<name>"; empty when it does not fit, so that no file of a
+ * shortened name is touched. */
 static void joinp(char *out, size_t osz, const char *dir, const char *name)
 {
-    strlcpy(out, dir, osz);
-    strlcat(out, "/", osz);
-    strlcat(out, name, osz);
+    if (snprintf(out, osz, "%s/%s", dir, name) >= (int)osz) {
+        ESP_LOGE(TAG, "path too long: %s/%s", dir, name);
+        out[0] = '\0';
+    }
 }
 
 /* Whether the working dir holds any document. */
@@ -483,12 +496,16 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
     memset(&remote, 0, sizeof(remote));
     {
         char url[400];
-        strlcpy(url, s_cfg.repo_url, sizeof(url));
+        snprintf(url, sizeof(url), "%s", s_cfg.repo_url);
         size_t n = strlen(url);
         while (n > 1 && url[n - 1] == '/') url[--n] = '\0';
         if (n < 4 || strcmp(url + n - 4, ".git") != 0)
-            strlcat(url, ".git", sizeof(url));
-        strlcpy(remote.base_url, url, sizeof(remote.base_url));
+            snprintf(url + n, sizeof(url) - n, ".git");
+        if (snprintf(remote.base_url, sizeof(remote.base_url), "%s", url)
+                >= (int)sizeof(remote.base_url)) {
+            set_error("Repository URL too long");
+            return ESP_FAIL;
+        }
 
         if (s_cfg.token[0]) {
             const char *user = s_cfg.username[0] ? s_cfg.username : "x-access-token";
@@ -501,7 +518,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
                                       (const unsigned char *)raw, (size_t)rl) == 0) {
                 b64[bl] = '\0';
                 memcpy(remote.auth_basic, "Basic ", 6);
-                strlcpy(remote.auth_basic + 6, (char *)b64, sizeof(remote.auth_basic) - 6);
+                snprintf(remote.auth_basic + 6, sizeof(remote.auth_basic) - 6, "%s", (char *)b64);
             }
         }
     }
@@ -865,7 +882,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
 
 static void run_sync(git_sync_direction_t dir)
 {
-    if (!wifi_manager_is_connected()) {
+    if (!wifi_manager_network_up()) {
         set_error("WiFi not connected");
         return;
     }
@@ -932,18 +949,35 @@ static void trim(char *s)
         s[--n] = '\0';
 }
 
+/* Copy a git.cfg value; false when it does not fit. A cut value (a
+ * long token, for one) would fail later in a way that is hard to trace
+ * back here, so say which key was cut -- never the value, which may be
+ * a secret. */
+static bool cfg_set(char *dst, size_t sz, const char *key, const char *val)
+{
+    if (snprintf(dst, sz, "%s", val) < (int)sz) return true;
+    ESP_LOGW(TAG, "git.cfg: %s is too long (%u bytes, at most %u)",
+             key, (unsigned)strlen(val), (unsigned)(sz - 1));
+    return false;
+}
+
 static void parse_config(git_cfg_t *c, const char *data, const char *dir)
 {
     memset(c, 0, sizeof(*c));
-    strlcpy(c->branch, "main", sizeof(c->branch));
-    strlcpy(c->local_path, dir, sizeof(c->local_path));
-
+    snprintf(c->branch, sizeof(c->branch), "%s", "main");
+    snprintf(c->local_path, sizeof(c->local_path), "%s", dir);
+    /* A cut repository URL, branch or path names a different place on
+     * the server: never sync with one. */
     const char *p = data;
     while (*p) {
         const char *nl = strchr(p, '\n');
         size_t linelen = nl ? (size_t)(nl - p) : strlen(p);
         char line[400];
-        if (linelen >= sizeof(line)) linelen = sizeof(line) - 1;
+        if (linelen >= sizeof(line)) {
+            ESP_LOGW(TAG, "git.cfg: line of %u bytes truncated to %u",
+                     (unsigned)linelen, (unsigned)(sizeof(line) - 1));
+            linelen = sizeof(line) - 1;
+        }
         memcpy(line, p, linelen);
         line[linelen] = '\0';
         p = nl ? nl + 1 : p + strlen(p);
@@ -956,14 +990,15 @@ static void parse_config(git_cfg_t *c, const char *data, const char *dir)
         trim(key);
         trim(val);
 
-        if (!strcmp(key, "repo_url"))          strlcpy(c->repo_url, val, sizeof(c->repo_url));
-        else if (!strcmp(key, "branch"))       strlcpy(c->branch, val, sizeof(c->branch));
-        else if (!strcmp(key, "token"))        strlcpy(c->token, val, sizeof(c->token));
-        else if (!strcmp(key, "username"))     strlcpy(c->username, val, sizeof(c->username));
-        else if (!strcmp(key, "author_name"))  strlcpy(c->author_name, val, sizeof(c->author_name));
-        else if (!strcmp(key, "author_email")) strlcpy(c->author_email, val, sizeof(c->author_email));
+#define CFG_SET(field) cfg_set(c->field, sizeof(c->field), key, val)
+        if (!strcmp(key, "repo_url"))          c->too_long |= !CFG_SET(repo_url);
+        else if (!strcmp(key, "branch"))       c->bad_branch |= !CFG_SET(branch);
+        else if (!strcmp(key, "token"))        CFG_SET(token);
+        else if (!strcmp(key, "username"))     CFG_SET(username);
+        else if (!strcmp(key, "author_name"))  CFG_SET(author_name);
+        else if (!strcmp(key, "author_email")) CFG_SET(author_email);
         else if (!strcmp(key, "path")) {
-            strlcpy(c->remote_path, val, sizeof(c->remote_path));
+            c->too_long |= !CFG_SET(remote_path);
             /* normalise: no leading '/', exactly one trailing '/' */
             char *q = c->remote_path;
             while (*q == '/') memmove(q, q + 1, strlen(q));
@@ -976,11 +1011,12 @@ static void parse_config(git_cfg_t *c, const char *data, const char *dir)
         }
     }
 
-    if (c->branch[0] == '\0') strlcpy(c->branch, "main", sizeof(c->branch));
+#undef CFG_SET
+    if (c->branch[0] == '\0') snprintf(c->branch, sizeof(c->branch), "%s", "main");
     /* The branch name becomes a path under .git/refs: refuse one that
      * is not a valid name (and would reach elsewhere). */
-    c->bad_branch = !git_branch_name_ok(c->branch);
-    c->configured = (c->repo_url[0] != '\0') && !c->bad_branch;
+    if (!git_branch_name_ok(c->branch)) c->bad_branch = true;
+    c->configured = (c->repo_url[0] != '\0') && !c->bad_branch && !c->too_long;
 }
 
 /* "<dir>/git.cfg" */
@@ -1046,7 +1082,7 @@ static bool normalise_site(const char *in, char *out, size_t out_sz)
     while (*in == ' ' || *in == '\t') in++;
     if (!strncasecmp(in, "https://", 8)) in += 8;
     else if (!strncasecmp(in, "http://", 7)) in += 7;
-    strlcpy(out, in, out_sz);
+    snprintf(out, out_sz, "%s", in);
     size_t n = strlen(out);
     while (n && (out[n - 1] == '/' || out[n - 1] == ' ' || out[n - 1] == '\t'))
         out[--n] = '\0';
@@ -1082,7 +1118,7 @@ static esp_err_t draftbox_connect(const char *dir, const char *site, const char 
     }
     pw[8] = '\0';
 
-    if (!wifi_manager_is_connected()) {
+    if (!wifi_manager_network_up()) {
         snprintf(msg, msg_len, "connect WiFi first");
         return ESP_ERR_INVALID_STATE;
     }
@@ -1202,7 +1238,9 @@ extern "C" esp_err_t git_sync_start(const char *project_dir, git_sync_direction_
     if (s_draftbox_busy) { set_error("Draftbox connection in progress"); return ESP_ERR_INVALID_STATE; }
     if (!project_dir || !project_dir[0]) { set_error("No project selected"); return ESP_ERR_INVALID_ARG; }
     if (!load_config(&s_cfg, project_dir)) {
-        set_error(s_cfg.bad_branch ? "Invalid branch name in git.cfg" : "Not configured");
+        set_error(s_cfg.bad_branch ? "Invalid branch name in git.cfg"
+                  : s_cfg.too_long ? "Repository URL or path in git.cfg too long"
+                  : "Not configured");
         return ESP_ERR_INVALID_STATE;
     }
     ESP_LOGI(TAG, "Sync %s: %s branch=%s path=%s", project_dir, s_cfg.repo_url,
@@ -1212,7 +1250,7 @@ extern "C" esp_err_t git_sync_start(const char *project_dir, git_sync_direction_
 
     if (!s_worker) {
         if (!s_stack_buf) {
-            s_stack_buf = (StackType_t *)heap_caps_malloc(GIT_SYNC_STACK_SIZE, MALLOC_CAP_SPIRAM);
+            s_stack_buf = (StackType_t *)heap_caps_malloc(GIT_SYNC_STACK_SIZE, GIT_SYNC_STACK_CAPS);
             if (!s_stack_buf) { set_error("Failed to alloc sync stack"); return ESP_ERR_NO_MEM; }
         }
         s_worker = xTaskCreateStaticPinnedToCore(
@@ -1435,7 +1473,7 @@ extern "C" bool git_sync_get_remote(const char *project_dir, char *host, size_t 
     if (ok) {
         remote_host_of(c->repo_url, host, host_sz);
         repo_name_of(c->repo_url, repo, repo_sz);
-        strlcpy(branch, c->branch, branch_sz);
+        snprintf(branch, branch_sz, "%s", c->branch);
     }
     memset(c, 0, sizeof(*c));
     free(c);

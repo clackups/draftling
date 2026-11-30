@@ -44,9 +44,11 @@ dependencies:
   ## (ESP32-C5) builds skip it. display_epdiy.cpp is wrapped in
   ## `#if CONFIG_DRAFTLING_DISPLAY_EPDIY` so skipping the dep on
   ## non-epdiy targets is sufficient.
+  ## Pinned to the commit of the 2.1.3 tag, so a moved tag cannot change
+  ## the build (every dependency version is exact: see BUILDING.md).
   vroland/epdiy:
     git: "https://github.com/vroland/epdiy.git"
-    version: "2.1.3"
+    version: "7c3078092479d9eabcf1dadcd928b5f3e446284e"
     rules:
       - if: "target == esp32s3"
     require: public
@@ -62,7 +64,85 @@ dependencies:
   ## touchscreen component the same way as on the LilyGO T5).
   ## See https://components.espressif.com/components/espressif/m5stack_tab5
   espressif/m5stack_tab5:
-    version: "^1.2.0~1"
+    version: "1.3.4"
     rules:
       - if: "target == esp32p4"
     require: public
+  ## The BSP's own dependencies, at the versions it resolved to, so they
+  ## do not move either.
+  espressif/bmi270:
+    version: "1.1.0"
+    rules:
+      - if: "target == esp32p4"
+  espressif/cmake_utilities:
+    version: "0.5.3"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_cam_sensor:
+    version: "2.7.0"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_codec_dev:
+    version: "1.5.11"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_h264:
+    version: "1.4.1"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_io_expander:
+    version: "1.2.1"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_io_expander_pi4ioe5v6408:
+    version: "1.0.1"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_ipa:
+    version: "2.5.0"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lcd_ili9881c:
+    version: "1.1.0"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lcd_st7123:
+    version: "1.0.2"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lcd_touch:
+    version: "1.2.1"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lcd_touch_gt911:
+    version: "1.2.1"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lcd_touch_st7123:
+    version: "1.0.2"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_lvgl_port:
+    version: "2.9.2"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_sccb_intf:
+    version: "1.0.0"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_video:
+    version: "2.6.0"
+    rules:
+      - if: "target == esp32p4"
+  espressif/i2c_bus:
+    version: "1.5.2"
+    rules:
+      - if: "target == esp32p4"
+  espressif/sensor_hub:
+    version: "0.1.5"
+    rules:
+      - if: "target == esp32p4"
+  espressif/usb_host_uvc:
+    version: "2.6.0"
+    rules:
+      - if: "target == esp32p4"

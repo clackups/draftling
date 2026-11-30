@@ -1,4 +1,7 @@
 dependencies:
   idf:
     version: ">=6.1.0"
-  lvgl/lvgl: "^9.2"
+  ## Exact, like every dependency (BUILDING.md): 9.6 or later is needed
+  ## anyway -- lv_wrap_spaces.c and lv_rtl_line_width.c in the display
+  ## component use lv_text_get_line_width(), new in 9.6.
+  lvgl/lvgl: "9.6.0~1"

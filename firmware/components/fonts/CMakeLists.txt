@@ -37,9 +37,10 @@ if(CONFIG_KB_LAYOUT_ENABLE_HE)
 endif()
 
 # Latin-extension subset (Vietnamese letters, curly quotes, dashes) for
-# the Vietnamese, Korean, Japanese and Chinese language packs.
+# the Vietnamese, Korean, Japanese and Chinese language packs and the
+# BEPO layout's dead hook / horn / dot below.
 set(latinx_enabled FALSE)
-if(CONFIG_KB_LAYOUT_ENABLE_VI OR CONFIG_DRAFTLING_HAS_CJK)
+if(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
     set(latinx_enabled TRUE)
 endif()
 set(font_slots_gb 11 14 16 18 22 26 30 34)
@@ -83,6 +84,37 @@ if(CONFIG_DRAFTLING_HAS_TAMIL)
             list(APPEND embed_files "tamil/tamil_lowres_${n}.bin")
         endforeach()
     endif()
+endif()
+
+# Devanagari, Bengali and Telugu (see deva/LICENSE.txt,
+# beng/LICENSE.txt, telu/LICENSE.txt):
+# shaped by HarfBuzz with the layout tables in <script>_layout.ttf,
+# drawn by indic_font.c from the glyph bitmaps of the font set the
+# board renders with.
+set(indic_scripts)
+if(CONFIG_DRAFTLING_HAS_DEVANAGARI)
+    list(APPEND indic_scripts deva)
+endif()
+if(CONFIG_DRAFTLING_HAS_BENGALI)
+    list(APPEND indic_scripts beng)
+endif()
+if(CONFIG_DRAFTLING_HAS_TELUGU)
+    list(APPEND indic_scripts telu)
+endif()
+if(CONFIG_DRAFTLING_HAS_INDIC_SHAPING)
+    list(APPEND srcs "indic_font.c")
+    foreach(sc ${indic_scripts})
+        list(APPEND embed_files "${sc}/${sc}_layout.ttf")
+        if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
+            foreach(n ${font_slots_hack})
+                list(APPEND embed_files "${sc}/${sc}_hires_${n}.bin")
+            endforeach()
+        else()
+            foreach(n ${font_slots_gb})
+                list(APPEND embed_files "${sc}/${sc}_lowres_${n}.bin")
+            endforeach()
+        endif()
+    endforeach()
 endif()
 
 if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
@@ -142,5 +174,11 @@ idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "include"
     EMBED_FILES ${embed_files}
-    PRIV_REQUIRES lvgl__lvgl
+    PRIV_REQUIRES lvgl__lvgl kb_layout
 )
+
+# Kconfig-conditional requirement: HarfBuzz is an empty component
+# unless Devanagari, Bengali or Telugu is enabled.
+if(CONFIG_DRAFTLING_HAS_INDIC_SHAPING)
+    idf_component_optional_requires(PRIVATE harfbuzz)
+endif()

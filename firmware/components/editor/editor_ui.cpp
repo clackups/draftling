@@ -4,9 +4,12 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cmath>
+#include <sys/stat.h>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <esp_app_desc.h>
+#include <ctype.h>
 #include <esp_mac.h>
 #include <esp_chip_info.h>
 #include <esp_flash.h>
@@ -27,6 +30,8 @@
 #include "md_parser.h"
 #include "editor_format.h"
 #include "projects.h"
+#include "epub.h"
+#include "book_image.h"
 #include "ble_keyboard.h"
 #if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
 #include "usb_kbd.h"
@@ -38,15 +43,21 @@
 #include "usb_msc.h"
 #endif
 #include "kb_layout.h"
+#include "cjk_width.h"
 #if defined(CONFIG_KB_LAYOUT_ENABLE_VI) || defined(CONFIG_KB_LAYOUT_ENABLE_KO) || \
     defined(CONFIG_KB_LAYOUT_ENABLE_JA) || defined(CONFIG_KB_LAYOUT_ENABLE_ZH) || \
     defined(CONFIG_KB_LAYOUT_ENABLE_TA99) || defined(CONFIG_KB_LAYOUT_ENABLE_TA_TW) || \
-    defined(CONFIG_KB_LAYOUT_ENABLE_TA_TV)
+    defined(CONFIG_KB_LAYOUT_ENABLE_TA_TV) || defined(CONFIG_KB_LAYOUT_ENABLE_BN_NJ) || \
+    defined(CONFIG_KB_LAYOUT_ENABLE_TE_RTS) || defined(CONFIG_KB_LAYOUT_ENABLE_TE_PO) || \
+    defined(CONFIG_KB_LAYOUT_ENABLE_TE_AP)
 #define DRAFTLING_HAS_IME 1
 #include "ime.h"
 #endif
 #ifdef CONFIG_DRAFTLING_HAS_TAMIL
 #include "tamil_font.h"
+#endif
+#ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
+#include "indic_font.h"
 #endif
 #include "wifi_manager.h"
 #include "git_sync.h"
@@ -54,6 +65,16 @@
 #include "kermit.h"
 #endif
 #include "sd_card.h"
+
+/* What the documents are kept on, in user-visible text: a MicroSD card
+ * or, with CONFIG_DRAFTLING_STORAGE_FLASH, a partition of the internal
+ * flash (mounted at the same path, see sd_card_init_flash()). */
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+#define STORAGE_NAME  "internal storage"
+#else
+#define STORAGE_NAME  "SD card"
+#endif
+
 #include "lvgl_port.h"
 #include "display.h"
 #include "display_margins.h"
@@ -63,6 +84,9 @@
 #include "standby.h"
 #include "lowres.h"
 #include "battery.h"
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+#include "fw_update.h"
+#endif
 #include "wifi_icon.h"
 #include "freertos/task.h"
 
@@ -86,10 +110,10 @@
  * defined on non-HIDPI boards, for the 22 px body size's H1).
  * Status bars always use FONT_11 regardless of the body font setting.
  */
-/* The Tamil pack renders with copies of the fonts whose lines are
- * about 30 % taller (lowres.c / hires.c, TAMIL_LINE_EXTRA), so the
- * Tamil letters can be drawn larger. */
-#ifdef CONFIG_DRAFTLING_HAS_TAMIL
+/* The Indic pack renders with copies of the fonts whose lines are
+ * about 30 % taller (lowres.c / hires.c, tall_lines.h), so the Tamil,
+ * Devanagari, Bengali and Telugu letters can be drawn larger. */
+#ifdef CONFIG_DRAFTLING_TALL_LINES
 #define SLOT_FONT(f) ((const lv_font_t *)&f##_tall)
 #else
 #define SLOT_FONT(f) (&f)
@@ -117,6 +141,71 @@
 
 static const char *TAG = "EditorUI";
 
+/* A web page dims what it shows rather than a backlight. */
+#if defined(CONFIG_DRAFTLING_WEB_PAGE)
+#define BACKLIGHT_LABEL "Brightness"
+#else
+#define BACKLIGHT_LABEL "Backlight"
+#endif
+
+/* Mac / iOS key names (the web client on such a device): the Ctrl+ and
+ * Alt+ of every hint, help row and menu label become Cmd+ and Opt+
+ * (the page treats Command as Ctrl, and Option is Alt). Applied where
+ * UI text reaches LVGL -- lv_label_set_text() and lv_list_add_button()
+ * below -- except the document's own lines, which are set with
+ * (lv_label_set_text)() to bypass it. */
+#if defined(CONFIG_DRAFTLING_WEB_PAGE)
+static bool s_mac_key_names;
+
+extern "C" void editor_ui_set_mac_key_names(bool on)
+{
+    s_mac_key_names = on;
+}
+
+/* Command + these never reach a web page on a Mac (macOS or the browser
+ * quits, closes, hides, minimizes, opens a window or tab, switches
+ * apps): their hints keep Ctrl+, since Control works as Ctrl too. */
+static bool mac_reserved_cmd(const char *k)
+{
+    static const char *const RESERVED[] = { "Q", "W", "M", "H", "N", "T", "Tab", "Space" };
+    for (const char *r : RESERVED) {
+        size_t n = strlen(r);
+        if (!strncmp(k, r, n) && !isalnum((unsigned char)k[n])) return true;
+    }
+    return false;
+}
+
+static const char *mac_key_names(const char *s)
+{
+    if (!s_mac_key_names || !s || (!strstr(s, "Ctrl+") && !strstr(s, "Alt+")))
+        return s;
+    static std::string bufs[4];   /* a few calls' results alive at once */
+    static unsigned bi;
+    std::string &o = bufs[bi++ & 3];
+    o.clear();
+    for (const char *p = s; *p;) {
+        if (!strncmp(p, "Ctrl+", 5) && !mac_reserved_cmd(p + 5)) {
+            o += "Cmd+";
+            p += 5;
+        } else if (!strncmp(p, "Alt+", 4) && (p == s || !isalpha((unsigned char)p[-1]))) {
+            o += "Opt+";
+            p += 4;
+        } else {
+            o += *p++;
+        }
+    }
+    return o.c_str();
+}
+#define lv_label_set_text(obj, text) lv_label_set_text((obj), mac_key_names(text))
+#define lv_list_add_button(list, icon, text) \
+    lv_list_add_button((list), (icon), mac_key_names(text))
+#else
+extern "C" void editor_ui_set_mac_key_names(bool on)
+{
+    (void)on;
+}
+#endif
+
 /* Layout constants -- account for display rotation. The editor and
  * LVGL canvas render 1:1 at the panel resolution (no framebuffer
  * upscaling; high-density boards use a larger font instead), minus
@@ -135,6 +224,14 @@ static const char *TAG = "EditorUI";
  * turn does not matter here). display_orientation_is_portrait() is
  * frozen for the session (see display_orientation.h), so SCR_W / SCR_H
  * stay constant until the next restart, exactly like the margins. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+/* A window that can be resized (the Linux application): the LVGL
+ * display has the current canvas size (already divided by the 2x
+ * scale), which the LVGL port changes before editor_ui_relayout().
+ * No margins, orientation or base rotation apply. */
+#define SCR_W        ((int)lv_display_get_horizontal_resolution(NULL))
+#define SCR_H        ((int)lv_display_get_vertical_resolution(NULL))
+#else
 #if CONFIG_DRAFTLING_DISPLAY_ROTATE_ANGLE == 90 || CONFIG_DRAFTLING_DISPLAY_ROTATE_ANGLE == 270
 static inline bool scr_axes_swapped(void) { return !display_orientation_is_portrait(); }
 #else
@@ -151,24 +248,77 @@ static inline bool scr_axes_swapped(void) { return display_orientation_is_portra
     ? (CONFIG_DRAFTLING_DISPLAY_WIDTH  - display_margin_left() - display_margin_right()) \
     : (CONFIG_DRAFTLING_DISPLAY_HEIGHT - display_margin_top()  - display_margin_bottom())) \
     / display_scale_factor())
+#endif
+/* Split panes top / bottom instead of left / right: on a portrait
+ * screen, so the split follows the long axis. */
+static inline bool split_top_bottom(void)
+{
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+    return SCR_H > SCR_W;
+#else
+    return display_orientation_is_portrait();
+#endif
+}
+/* Width the editor and file browser screens lay out in: the screen
+ * minus the strip on the right edge that holds the Ctrl+T writing
+ * timer's progress line while a timer runs (s_ptimer_strip, 0
+ * otherwise; see "Writing timer" below). */
+static int s_ptimer_strip = 0;
+#define CONTENT_W    (SCR_W - s_ptimer_strip)
 /* Header / status bar heights. These bars always use FONT_11, so on
  * high-density boards (which render 1:1 with the taller Hack font
  * instead of the old 2x upscale) they must be twice as tall to fit the
  * larger glyphs -- this reproduces the physical bar height users saw
  * when these boards still upscaled a FONT_11 (Greybeard 11 px) bar 2x. */
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-#define HEADER_H     32
-#define STATUS_H     32
-#define EDITOR_Y     HEADER_H
-#define EDITOR_H     (SCR_H - HEADER_H - STATUS_H)
-#define LIST_PANEL_H (SCR_H - HEADER_H)  /* height for list panels below header */
+#define BASE_HEADER_H 32
+#define BASE_STATUS_H 32
 #else
-#define HEADER_H     16
-#define STATUS_H     16
-#define EDITOR_Y     HEADER_H
-#define EDITOR_H     (SCR_H - HEADER_H - STATUS_H)
-#define LIST_PANEL_H (SCR_H - HEADER_H)  /* height for list panels below header */
+#define BASE_HEADER_H 16
+#define BASE_STATUS_H 16
 #endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
+/* Rounded screen corners (Settings -> Display -> "Rounded screen
+ * corners"): the bars grow to cover the rounded corners (all four, or
+ * the ones the web client reports, editor_ui_set_screen_corners()),
+ * so the text area below / above them keeps the full width, and their
+ * text moves in from the corners. Set by corners_compute() before
+ * build_screens(). */
+static int s_hdr_h = BASE_HEADER_H;   /* title bar height */
+static int s_sta_h = BASE_STATUS_H;   /* status bar height */
+static int s_hdr_in_l, s_hdr_in_r;    /* title bar text: room left at its ends */
+static int s_sta_in_l, s_sta_in_r;    /* status bar text: room left at its ends */
+static int s_top_clear, s_bot_clear;  /* corner bands kept while the bars are hidden */
+#define HEADER_H     s_hdr_h
+#define STATUS_H     s_sta_h
+#define HDR_IN_L     s_hdr_in_l
+#define HDR_IN_R     s_hdr_in_r
+#define STA_IN_L     s_sta_in_l
+#define STA_IN_R     s_sta_in_r
+#define TOP_CLEAR    s_top_clear
+#define BOT_CLEAR    s_bot_clear
+#else
+#define HEADER_H     BASE_HEADER_H
+#define STATUS_H     BASE_STATUS_H
+#define HDR_IN_L     0
+#define HDR_IN_R     0
+#define STA_IN_L     0
+#define STA_IN_R     0
+#define TOP_CLEAR    0
+#define BOT_CLEAR    0
+#endif
+#define LIST_PANEL_H (SCR_H - HEADER_H)  /* height for list panels below header */
+/* Top of the title bar's text: the bottom of a taller bar, where the
+ * rounded corners take the least room. */
+#define HDR_TEXT_Y   (HEADER_H - BASE_HEADER_H)
+/* The editor body sits between the bars, or fills the screen while
+ * they are hidden (Settings -> Editor -> "Hide status bars while
+ * typing", s_bars_hidden), less the bands rounded corners take.
+ * bars_relayout() shifts each pane's view by whole pixels
+ * (pane_t::top_px / lead_px) so the text stays put. */
+#define EDITOR_Y     (s_bars_hidden ? TOP_CLEAR : HEADER_H)
+#define EDITOR_H     (s_bars_hidden ? (SCR_H - TOP_CLEAR - BOT_CLEAR) \
+                                    : (SCR_H - HEADER_H - STATUS_H))
 
 /* ---- Base font size setting ----
  * The user can pick 11, 14, 16, 18, or 22 px as the editor body font.
@@ -192,6 +342,7 @@ static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "11 px", "14 px", "16 p
 #define NVS_NS_EDITOR   "editor"
 #define NVS_KEY_FONTSZ  "fontsz"
 #define NVS_KEY_SPLIT   "split"
+#define NVS_KEY_LAST_BOOK "lastbook"   /* book being read at sleep, see editor_ui_save_session() */
 
 /* Current body font size in pixels (default 11) */
 static int s_font_size = 11;
@@ -230,6 +381,7 @@ static int s_char_w       = 6;
 
 /* Forward declaration (defined below) */
 static int char_width_for_font(const lv_font_t *font);
+static int status_avail_width(void);
 static int utf8_cells_in_bytes(const char *text, size_t byte_len);
 static size_t utf8_bytes_for_cells(const char *text, size_t byte_len, int cells);
 static size_t utf8_byte_of_char(const char *s, size_t len, int n);
@@ -514,23 +666,38 @@ static const int BACKLIGHT_OPTIONS[] = {
     ((int)(sizeof(BACKLIGHT_OPTIONS) / sizeof(BACKLIGHT_OPTIONS[0])))
 
 #define NVS_KEY_BACKLIGHT "backlight"
-/* Default to 50 % when available, else the lowest still-allowed
- * step (set per board via CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT). */
-#if CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT <= 50
-static int s_backlight_pct = 50;
+/* Default CONFIG_DRAFTLING_BACKLIGHT_DEFAULT_PCT (50 % on most
+ * boards), but never below the lowest still-allowed step (set per
+ * board via CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT). */
+#if CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT <= CONFIG_DRAFTLING_BACKLIGHT_DEFAULT_PCT
+static int s_backlight_pct = CONFIG_DRAFTLING_BACKLIGHT_DEFAULT_PCT;
 #else
 static int s_backlight_pct = CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT;
 #endif
 
+/* Backends with no level of their own to report (every device). The
+ * Linux program's display backend overrides it. */
+extern "C" __attribute__((weak)) int display_get_backlight(void)
+{
+    return -1;
+}
+
 static void load_backlight_from_nvs(void)
 {
     nvs_handle_t h;
+    bool saved = false;
     if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
         uint8_t v = 0;
         if (nvs_get_u8(h, NVS_KEY_BACKLIGHT, &v) == ESP_OK && v <= 100) {
             s_backlight_pct = v;
+            saved = true;
         }
         nvs_close(h);
+    }
+    /* Never set: keep the level the hardware has now, if it says. */
+    if (!saved) {
+        int cur = display_get_backlight();
+        if (cur >= 0 && cur <= 100) s_backlight_pct = cur;
     }
     /* Clamp a stale NVS value (e.g. one persisted before the min was
      * raised) to the lowest still-allowed option. */
@@ -554,14 +721,45 @@ static int find_backlight_option(int pct)
     for (int i = 0; i < BACKLIGHT_OPTION_COUNT; i++) {
         if (BACKLIGHT_OPTIONS[i] == pct) return i;
     }
-    /* Unknown value: prefer 50 % if it is still in the cycle,
-     * otherwise the first option. */
+    /* A level between the steps (the hardware's own, see
+     * load_backlight_from_nvs()): the step below it, so the next
+     * step up is the one above it. */
+    int best = 0;
     for (int i = 0; i < BACKLIGHT_OPTION_COUNT; i++) {
-        if (BACKLIGHT_OPTIONS[i] == 50) return i;
+        if (BACKLIGHT_OPTIONS[i] < pct) best = i;
     }
-    return 0;
+    return best;
 }
 #endif  /* CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT */
+
+/* Host desktop clipboard: nothing on a device. The Linux program and
+ * the web client override both (linux/src/clipboard_linux.c). */
+extern "C" __attribute__((weak)) void editor_host_clipboard_set(const char *text, size_t len)
+{
+    (void)text;
+    (void)len;
+}
+
+extern "C" __attribute__((weak)) bool editor_host_clipboard_request(void)
+{
+    return false;
+}
+
+/* A Ctrl+V waiting for the host clipboard's text: keys typed meanwhile
+ * stay queued (key_drain_cb()), so they land after the pasted text. */
+#define HOST_PASTE_TIMEOUT_MS 3000
+static bool     s_host_paste_pending;
+static uint32_t s_host_paste_start;
+
+/* Offer what Ctrl+C / Ctrl+X just put on the clipboard to the host
+ * (NULL when it went to the SD card file: the host then lets go of its
+ * clipboard, so Ctrl+V uses the editor's own). */
+static void host_clipboard_export(void)
+{
+    size_t len = 0;
+    const char *text = editor_clipboard_data(&len);
+    editor_host_clipboard_set(text, len);
+}
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_CAN_ROTATE)
 /* ---- Runtime 180-degree display flip ----
@@ -693,6 +891,39 @@ static void save_name_suggest_to_nvs(void)
     }
 }
 
+/* ---- Cursor position on opening a document ----
+ * F1 -> Settings -> Editor, persisted in NVS: where the last session
+ * left it (the default), where it was at the last save, or the end of
+ * the document. Applied by the engine (editor_set_open_position()). */
+#define NVS_KEY_OPEN_POS "openpos"
+static editor_open_pos_t s_open_pos = EDITOR_OPEN_POS_LAST;
+static const char *const OPEN_POS_LABELS[] = {
+    "where I left it", "where I last saved", "end of document",
+};
+#define OPEN_POS_COUNT 3
+
+static void load_open_pos_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_OPEN_POS, &v) == ESP_OK && v < OPEN_POS_COUNT)
+            s_open_pos = (editor_open_pos_t)v;
+        nvs_close(h);
+    }
+    editor_set_open_position(s_open_pos);
+}
+
+static void save_open_pos_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_OPEN_POS, (uint8_t)s_open_pos);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 /* ---- Active language layouts ----
  * Toggled from the F1 -> Settings menu and persisted in NVS. Selects
  * which of the compiled-in keyboard layouts (see kb_layout.h) Ctrl+L /
@@ -712,8 +943,11 @@ static void save_name_suggest_to_nvs(void)
 #define NVS_KEY_ACTIVE_LAYOUTS "actlay_ja"
 #elif defined(CONFIG_DRAFTLING_LANG_PACK_CHINESE)
 #define NVS_KEY_ACTIVE_LAYOUTS "actlay_zh"
-#elif defined(CONFIG_DRAFTLING_LANG_PACK_TAMIL)
-#define NVS_KEY_ACTIVE_LAYOUTS "actlay_ta"
+#elif defined(CONFIG_DRAFTLING_LANG_PACK_INDIC)
+#define NVS_KEY_ACTIVE_LAYOUTS "actlay_in"
+#elif defined(CONFIG_DRAFTLING_LANG_PACK_ALL)
+#define NVS_KEY_ACTIVE_LAYOUTS "actlay_all"
+#define NVS_ACTIVE_LAYOUTS_U64 1   /* more than 32 layouts */
 #else
 #define NVS_KEY_ACTIVE_LAYOUTS "actlayouts"
 #endif
@@ -722,10 +956,19 @@ static void load_active_layouts_from_nvs(void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+#if defined(NVS_ACTIVE_LAYOUTS_U64)
+        uint64_t v = 0;
+        if (nvs_get_u64(h, NVS_KEY_ACTIVE_LAYOUTS, &v) == ESP_OK) {
+            kb_layout_set_active_mask(v);
+        }
+#else
+        /* The other packs have at most 32 layouts: the key keeps the
+         * 32-bit value it always had. */
         uint32_t v = 0;
         if (nvs_get_u32(h, NVS_KEY_ACTIVE_LAYOUTS, &v) == ESP_OK) {
             kb_layout_set_active_mask(v);
         }
+#endif
         nvs_close(h);
     }
 }
@@ -734,8 +977,51 @@ static void save_active_layouts_to_nvs(void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u32(h, NVS_KEY_ACTIVE_LAYOUTS, kb_layout_get_active_mask());
+#if defined(NVS_ACTIVE_LAYOUTS_U64)
+        nvs_set_u64(h, NVS_KEY_ACTIVE_LAYOUTS, kb_layout_get_active_mask());
+#else
+        nvs_set_u32(h, NVS_KEY_ACTIVE_LAYOUTS, (uint32_t)kb_layout_get_active_mask());
+#endif
         nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+/* The layout selected with Ctrl+L / Win+Space / F1 -> Keyboard, kept
+ * across restarts and deep sleep. Stored by its short name, not its id:
+ * the ids follow the compiled-in layouts and differ between language
+ * packs. */
+#define NVS_KEY_CUR_LAYOUT "curlayout"
+
+static void load_current_layout_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) != ESP_OK) return;
+    char name[16];
+    size_t len = sizeof(name);
+    if (nvs_get_str(h, NVS_KEY_CUR_LAYOUT, name, &len) == ESP_OK) {
+        for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
+            if (strcmp(kb_layout_name((kb_layout_id_t)i), name) == 0) {
+                kb_layout_select((kb_layout_id_t)i);
+                break;
+            }
+        }
+    }
+    nvs_close(h);
+}
+
+/* Call after anything that may change the current layout; writes only
+ * when it differs from what was saved last. */
+static void save_current_layout_to_nvs(void)
+{
+    static kb_layout_id_t s_saved = KB_LAYOUT_COUNT;
+    kb_layout_id_t cur = kb_layout_get();
+    if (cur == s_saved) return;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_str(h, NVS_KEY_CUR_LAYOUT, kb_layout_name(cur)) == ESP_OK &&
+            nvs_commit(h) == ESP_OK)
+            s_saved = cur;
         nvs_close(h);
     }
 }
@@ -877,7 +1163,7 @@ static void save_font_size_to_nvs(void)
  * real global here. */
 static lv_obj_t *s_scr       = NULL;
 static lv_obj_t *s_lbl_title = NULL;
-#define TITLE_W (SCR_W - 4)   /* title label width, set in build_screens() */
+#define TITLE_W (CONTENT_W - 4 - HDR_IN_L - HDR_IN_R)   /* title label width, set in build_screens() */
 static lv_obj_t *s_lbl_status= NULL;
 static lv_obj_t *s_scr_browser = NULL;
 static lv_obj_t *s_list_files  = NULL;
@@ -930,6 +1216,8 @@ enum menu_item_t {
     MENU_ITEM_CONN_MENU,
     MENU_ITEM_SYSTEM_MENU,
     MENU_ITEM_SLEEP,
+    MENU_ITEM_BOOKS,         /* "Open a book..." */
+    MENU_ITEM_QUIT,          /* CONFIG_DRAFTLING_HAS_QUIT */
     MENU_ITEM_HELP,
     MENU_ITEM_CLOSE,         /* the top level's counterpart of "Back" */
     /* Sync */
@@ -950,6 +1238,9 @@ enum menu_item_t {
     MENU_ITEM_HWINFO,
     MENU_ITEM_USB_MSC,       /* CONFIG_DRAFTLING_HAS_USB_MSC */
     MENU_ITEM_FORMAT_SD,
+    MENU_ITEM_ROOT_DOCS,     /* only when documents lie in the root */
+    MENU_ITEM_FW_UPDATE,     /* CONFIG_DRAFTLING_HAS_FW_UPDATE, spare OTA slot */
+    MENU_ITEM_FW_UPDATE_NET, /* the same, over WiFi */
     /* Every level below the top one ends with it */
     MENU_ITEM_BACK,
 };
@@ -979,6 +1270,20 @@ typedef enum {
     FMT_STEP_CONFIRM2,   /* second confirmation */
 } fmt_step_t;
 static fmt_step_t s_fmt_step     = FMT_STEP_NONE;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+/* "Update firmware from SD card" confirmation, rendered into
+ * s_menu_list like the Format picker (see open_fwu_picker()). */
+static bool s_fwu_open = false;
+static void open_fwu_picker(void);
+/* Over WiFi: waiting for the connection, then for the update server
+ * (the menu shows it; Esc gives up). */
+static bool s_fwu_after_wifi = false;
+static bool s_fwu_checking = false;
+static void open_fwu_net(void);
+/* Shown once, the next time the file browser shows (see
+ * check_project_setup()): the outcome of an update before this boot. */
+static char s_fwu_notice[160];
+#endif
 static int        s_fmt_sel      = 0;
 static int        s_fmt_sel_prev = -1;
 static bool       s_fmt_keep_wifi = false;
@@ -1018,6 +1323,10 @@ static const char *usb_msc_mode_name(usb_msc_mode_t mode)
  * pulled out mid-session can still be switched back off. */
 static bool usbmsc_item_disabled(void)
 {
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+    /* usb_msc exposes a card's sectors; there is no card. */
+    return true;
+#endif
     return usb_msc_get_mode() == USB_MSC_MODE_OFF && !sd_card_is_ready();
 }
 #endif
@@ -1039,6 +1348,58 @@ static bool s_msg_kermit             = false;
  * tap) asks for the name of a new project to move them to, Esc powers
  * the device off (deep sleep); it asks again on the next start. */
 static bool s_msg_migrate            = false;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+/* "Choose files..." button of the "Files outside projects" pop-up. */
+static lv_obj_t *s_msg_choose_btn    = NULL;
+#endif
+/* "Files outside projects" list (see open_rootdocs_picker()). */
+static bool               s_rootdocs_open = false;
+static bool               s_rootdocs_from_popup = false;
+static project_root_doc_t *s_rootdocs = NULL;   /* PSRAM, PROJECT_ROOT_DOCS_MAX */
+static int                s_rootdocs_n = 0;      /* rows stored, <= PROJECT_ROOT_DOCS_MAX */
+static int                s_rootdocs_total = 0;  /* documents found, may be more */
+static int                s_rootdocs_sel = 0;
+static int                s_rootdocs_sel_prev = 0;
+static void rootdocs_free(void)
+{
+    heap_caps_free(s_rootdocs);
+    s_rootdocs = NULL;
+    s_rootdocs_n = s_rootdocs_total = 0;
+}
+
+
+
+/* ---- Books (EPUB), see editor_path_is_book() ----
+ *
+ * The book browser (F1 -> "Open a book...", B in the file browser)
+ * lists every folder of the card -- projects or not -- and the .epub
+ * files, in s_menu_list; the contents list (C while reading) lists the
+ * chapters of the book being read. */
+static bool                  s_books_open = false;
+static char                  s_books_dir[256] = "";   /* below the mount point, "" = root */
+static sd_card_file_entry_t *s_books_list = NULL;
+static int                   s_books_count = 0;
+static int                  *s_books_rows = NULL;     /* entry per row, -1 = ".." */
+static int                   s_books_nrows = 0;
+static int                   s_books_sel = 0, s_books_sel_prev = 0;
+static bool                  s_books_from_menu = false;    /* else B in a file browser */
+static bool                  s_books_from_inpane = false;  /* B in the split's selector */
+static bool                  s_toc_open = false;
+static int                   s_toc_sel = 0, s_toc_sel_prev = 0;
+#define TOC_MAX_ROWS   512    /* chapters listed */
+#define BOOKS_MAX_ROWS 512    /* entries of a folder listed */
+
+static bool open_path_in_editor(const char *path);
+
+static void books_free(void)
+{
+    sd_card_free_list(s_books_list);
+    s_books_list = NULL;
+    s_books_count = 0;
+    free(s_books_rows);
+    s_books_rows = NULL;
+    s_books_nrows = 0;
+}
 /* The pop-up says the SD card is missing. It cannot be closed: the user
  * inserts a card, then Enter (or a tap) restarts the device. */
 static bool s_msg_restart            = false;
@@ -1147,6 +1508,32 @@ typedef enum {
 } save_mode_t;
 static save_mode_t s_save_mode = SAVE_MODE_SAVE_AS;
 #define s_save_is_rename (s_save_mode == SAVE_MODE_RENAME)
+
+/* A name typed in another script (Cyrillic, Hebrew, Devanagari, ...)
+ * travels badly between file systems and Git hosts, so the name prompt
+ * switches to a Latin layout while it is open (kb_layout_force_latin())
+ * and gives the previous one back when it closes. The switch is not
+ * saved to NVS. */
+static bool s_save_layout_forced = false;
+static kb_layout_id_t s_save_prev_layout;
+
+static void update_title_bar(void);
+
+static void save_prompt_force_latin(void)
+{
+    if (s_save_layout_forced) return;
+    s_save_prev_layout = kb_layout_force_latin();
+    s_save_layout_forced = true;
+    update_title_bar();
+}
+
+static void save_prompt_restore_layout(void)
+{
+    if (!s_save_layout_forced) return;
+    s_save_layout_forced = false;
+    kb_layout_restore(s_save_prev_layout);
+    update_title_bar();
+}
 static char      s_rename_src[512] = "";
 /* Return to the in-pane (split) selector rather than the full-screen
  * browser after a project prompt raised from it. */
@@ -1201,6 +1588,9 @@ static bool      s_wifi_pw_open     = false;
 static char      s_wifi_pw_ssid[33] = "";     /* SSID this password is for */
 static char      s_wifi_pw_buf[65]  = "";     /* matches wifi_config_t.sta.password size */
 static int       s_wifi_pw_pos      = 0;      /* byte cursor into s_wifi_pw_buf */
+/* A network whose saved password (wifi_scan_result_t::known) was
+ * refused: the next pick of it asks for the password. */
+static char      s_wifi_known_refused[33] = "";
 
 /* ---- "Connect a Draftbox repository" prompt ----
  * F1 menu row MENU_ITEM_DRAFTBOX. A two-step single-line prompt on the
@@ -1282,6 +1672,7 @@ static int       s_search_match_end   = -1;
 typedef enum {
     EXIT_PURPOSE_BROWSER,   /* Esc: leave the editor for the file browser */
     EXIT_PURPOSE_SLEEP,     /* Ctrl+P / "Sleep now": enter deep sleep */
+    EXIT_PURPOSE_QUIT,      /* "Quit Draftling" (CONFIG_DRAFTLING_HAS_QUIT) */
 } exit_purpose_t;
 
 static lv_obj_t *s_exit_panel    = NULL;
@@ -1307,6 +1698,14 @@ static const char *const SLEEP_OPT_LABELS[EXIT_OPT_COUNT] = {
     "Sleep without saving",
     "Cancel (keep editing)",
 };
+
+#if defined(CONFIG_DRAFTLING_HAS_QUIT)
+static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
+    "Save and quit",
+    "Quit without saving",
+    "Cancel (keep editing)",
+};
+#endif
 
 /* ---- New-document format picker ----
  * Ctrl+N (and N in the file browser) asks which format the new
@@ -1424,6 +1823,429 @@ static lv_timer_t *s_batt_timer     = NULL;
  * image (see wifi_icon.c). */
 static lv_obj_t *s_img_wifi    = NULL;  /* editor screen */
 static lv_obj_t *s_img_br_wifi = NULL;  /* file browser screen */
+
+/* ---- Hide status bars while typing ----
+ * Toggled from F1 -> Settings -> Editor and persisted in NVS; on by
+ * default. While on, the editor screen's title bar and status bar
+ * (labels, separator rules, battery and WiFi icon) disappear at the
+ * first key the editor handles and come back once no key has been
+ * pressed for s_bars_idle_s seconds. A status message (Saved, Git
+ * progress, input-method candidates, ...) brings them back at once.
+ * The text area keeps its size, so nothing reflows when the bars
+ * come and go. The bars are made transparent rather than flagged
+ * hidden, because other code already toggles LV_OBJ_FLAG_HIDDEN on
+ * the status label and the WiFi icon. */
+#define NVS_KEY_HIDE_BARS   "hidebars"
+#define NVS_KEY_BARS_IDLE   "barsidle"
+static bool     s_hide_bars   = true;
+static uint16_t s_bars_idle_s = 30;
+static const uint16_t BARS_IDLE_OPTIONS[] = { 15, 30, 60, 120 };
+#define BARS_IDLE_OPTION_COUNT 4
+static bool        s_bars_hidden = false;   /* bars currently hidden */
+static lv_timer_t *s_bars_timer  = NULL;    /* idle timer, paused when unused */
+static lv_obj_t   *s_editor_hline = NULL;   /* title bar separator rule */
+static lv_obj_t   *s_editor_sline = NULL;   /* status bar separator rule */
+static lv_obj_t   *s_br_sline = NULL;       /* file browser status bar rule */
+
+static int find_bars_idle_option(uint16_t s)
+{
+    for (int i = 0; i < BARS_IDLE_OPTION_COUNT; i++)
+        if (BARS_IDLE_OPTIONS[i] == s) return i;
+    return 1;   /* 30 s */
+}
+
+static void bars_relayout(void);
+static int sprint_title_words(void);
+
+/* The active layout that shows its input method's text in the status
+ * bar (ime_uses_status(): Japanese, Chinese, Taravinyas, Telugu RTS),
+ * or KB_LAYOUT_COUNT when none of the active layouts does. */
+static kb_layout_id_t status_ime_layout(void)
+{
+#ifdef DRAFTLING_HAS_IME
+    for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
+        kb_layout_id_t id = (kb_layout_id_t)i;
+        if (kb_layout_is_active(id) && ime_uses_status(kb_layout_ime_of(id))) return id;
+    }
+#endif
+    return KB_LAYOUT_COUNT;
+}
+
+/* The bars stay while the title bar shows the writing sprint's word
+ * count (Ctrl+T, "Show word count"), and while one of the active
+ * layouts types through the status bar (its candidates or the letters
+ * being composed must stay visible). */
+static bool bars_may_hide(void)
+{
+    /* The bars carry the book's title, chapter and progress. */
+    if (editor_is_read_only()) return false;
+    return s_hide_bars && sprint_title_words() < 0 &&
+           status_ime_layout() == KB_LAYOUT_COUNT;
+}
+
+static void bars_set_hidden(bool hidden)
+{
+    s_bars_hidden = hidden;
+    lv_opa_t opa = hidden ? LV_OPA_TRANSP : LV_OPA_COVER;
+    lv_obj_t *objs[] = {
+        s_lbl_title, s_lbl_status, s_img_wifi,
+#if defined(CONFIG_DRAFTLING_HAS_BATTERY)
+        s_lbl_dev_batt,
+#endif
+    };
+    for (size_t i = 0; i < sizeof(objs) / sizeof(objs[0]); i++) {
+        if (objs[i]) lv_obj_set_style_opa(objs[i], opa, 0);
+    }
+    /* The rules are plain (clickable) objects lying over the expanded
+     * text area: hide them outright so they do not swallow taps. */
+    lv_obj_t *rules[] = { s_editor_hline, s_editor_sline };
+    for (size_t i = 0; i < 2; i++) {
+        if (!rules[i]) continue;
+        if (hidden) lv_obj_add_flag(rules[i], LV_OBJ_FLAG_HIDDEN);
+        else        lv_obj_remove_flag(rules[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    bars_relayout();
+}
+
+/* Set by bars_typing_begin() while a key is being handled: the bars
+ * are hidden after the key unless the key posted a status message. */
+static bool s_bars_hide_pending = false;
+
+/* A keyboard layout switch flashes the bars, so the new layout tag in
+ * the title bar can be seen: bars_flash_request() during the key makes
+ * bars_typing_end() show them for BARS_FLASH_MS, then hide them again
+ * (the idle countdown keeps running meanwhile). */
+#define BARS_FLASH_MS 500
+static bool        s_bars_flash_req   = false;
+static lv_timer_t *s_bars_flash_timer = NULL;   /* paused when unused */
+
+static void bars_flash_request(void)
+{
+    /* The title bar shows the layout tag only with several active. */
+    if (kb_layout_active_count() > 1) s_bars_flash_req = true;
+}
+
+static void bars_flash_stop(void)
+{
+    s_bars_flash_req = false;
+    if (s_bars_flash_timer) lv_timer_pause(s_bars_flash_timer);
+}
+
+static void bars_flash_timer_cb(lv_timer_t *timer)
+{
+    lv_timer_pause(timer);
+    if (!bars_may_hide() || s_bars_hidden) return;
+    bars_set_hidden(true);
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    /* Refresh the whole changed area, not a typing clip. */
+    display_set_partial_clip(0, 0, 0, 0);
+#endif
+}
+
+/* Show the bars and stop the idle timer (status message, idle
+ * timeout, setting switched off). */
+static void bars_show(void)
+{
+    s_bars_hide_pending = false;
+    bars_flash_stop();
+    if (s_bars_timer) lv_timer_pause(s_bars_timer);
+    if (s_bars_hidden) bars_set_hidden(false);
+}
+
+static void bars_idle_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    bars_show();
+}
+
+/* A key reached the editor: schedule hiding the bars for when the key
+ * is done (bars_typing_end()). */
+static void bars_typing_begin(void)
+{
+    s_bars_hide_pending = bars_may_hide();
+}
+
+/* After the key: hide the bars unless the key posted a status message,
+ * and restart the idle countdown. Returns true when the bars changed
+ * from shown to hidden. */
+static bool bars_typing_end(void)
+{
+    bool flash = s_bars_flash_req;
+    bars_flash_stop();
+    if (!s_bars_hide_pending) return false;
+    s_bars_hide_pending = false;
+    uint32_t ms = (uint32_t)s_bars_idle_s * 1000U;
+    if (!s_bars_timer) {
+        s_bars_timer = lv_timer_create(bars_idle_timer_cb, ms, NULL);
+        if (!s_bars_timer) return false;
+    } else {
+        lv_timer_set_period(s_bars_timer, ms);
+    }
+    lv_timer_reset(s_bars_timer);
+    lv_timer_resume(s_bars_timer);
+    if (flash) {
+        if (!s_bars_flash_timer) {
+            s_bars_flash_timer = lv_timer_create(bars_flash_timer_cb,
+                                                 BARS_FLASH_MS, NULL);
+        }
+        if (s_bars_flash_timer) {
+            lv_timer_reset(s_bars_flash_timer);
+            lv_timer_resume(s_bars_flash_timer);
+            if (!s_bars_hidden) return false;
+            bars_set_hidden(false);
+            return true;
+        }
+    }
+    if (s_bars_hidden) return false;
+    bars_set_hidden(true);
+    return true;
+}
+
+static void load_hide_bars_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 1;
+        if (nvs_get_u8(h, NVS_KEY_HIDE_BARS, &v) == ESP_OK) {
+            s_hide_bars = (v != 0);
+        }
+        uint16_t s = 30;
+        if (nvs_get_u16(h, NVS_KEY_BARS_IDLE, &s) == ESP_OK) {
+            s_bars_idle_s = BARS_IDLE_OPTIONS[find_bars_idle_option(s)];
+        }
+        nvs_close(h);
+    }
+}
+
+static void save_hide_bars_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_HIDE_BARS, s_hide_bars ? 1 : 0);
+        nvs_set_u16(h, NVS_KEY_BARS_IDLE, s_bars_idle_s);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE)
+#if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+#error "DRAFTLING_DISPLAY_HOST_ROTATE needs DRAFTLING_DISPLAY_RESIZABLE"
+#endif
+/* ---- Orientation turned by the host ----
+ * The web client's page turns its whole screen a quarter turn when the
+ * user wants landscape on a portrait screen (or the other way round),
+ * and half a turn for Rotate 180; the editor only sees a window of a
+ * new size. Settings -> Display, applied at once. */
+#define NVS_KEY_HOST_ORIENT "horient"
+#define NVS_KEY_HOST_ROT180 "hrot180"
+static uint8_t s_host_orient;     /* EDITOR_ORIENT_* */
+static bool    s_host_rot180;
+
+static const char *host_orient_name(int o)
+{
+    switch (o) {
+    case EDITOR_ORIENT_LANDSCAPE: return "landscape";
+    case EDITOR_ORIENT_PORTRAIT:  return "portrait";
+    default:                      return "as the screen";
+    }
+}
+
+static void load_host_rotation_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_HOST_ORIENT, &v) == ESP_OK && v <= EDITOR_ORIENT_PORTRAIT)
+            s_host_orient = v;
+        if (nvs_get_u8(h, NVS_KEY_HOST_ROT180, &v) == ESP_OK)
+            s_host_rot180 = v != 0;
+        nvs_close(h);
+    }
+}
+
+static void save_host_rotation_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_HOST_ORIENT, s_host_orient);
+        nvs_set_u8(h, NVS_KEY_HOST_ROT180, s_host_rot180 ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+extern "C" __attribute__((weak)) void editor_host_rotation_changed(int orient, bool rotate180)
+{
+    (void)orient;
+    (void)rotate180;
+}
+#endif  /* CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE */
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS) && !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+#error "DRAFTLING_DISPLAY_HOST_CORNERS needs DRAFTLING_DISPLAY_RESIZABLE (editor_ui_can_relayout())"
+#endif
+/* ---- Rounded screen corners ----
+ * A screen with rounded corners (a phone, a window, a panel behind a
+ * bezel with rounded cut-outs) cuts into the title and status bars.
+ * The user picks the corner radius (Settings -> Display -> "Rounded
+ * screen corners"). With DRAFTLING_DISPLAY_HOST_CORNERS (the web
+ * client) the host says which corners of the canvas are corners of
+ * the screen and how many canvas pixels a unit is (CSS pixels in a
+ * browser, editor_ui_set_screen_corners()); otherwise all four corners
+ * are rounded and the unit is a panel pixel. The bars then grow to
+ * cover those corners, so every row of the text area keeps the full
+ * width, and the bar text moves in from the corners. Color builds
+ * apply a change at once by rebuilding the screens (as for a theme);
+ * the others after a restart (s_corner_pending). */
+#define NVS_KEY_CORNERS "corners"
+static const uint8_t CORNER_OPTIONS[] = { 0, 4, 8, 12, 16, 24, 32, 40, 48, 56, 64 };
+#define CORNER_OPTION_COUNT ((int)(sizeof(CORNER_OPTIONS) / sizeof(CORNER_OPTIONS[0])))
+/* A text row may lose this many pixels at its ends to a corner: the
+ * text area starts where the corner takes no more. */
+#define CORNER_SLACK 2
+static uint8_t  s_corner_size;            /* the setting in use, 0 = off */
+static uint8_t  s_corner_pending;         /* the saved setting (after a restart) */
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
+static unsigned s_corner_mask;            /* EDITOR_CORNER_* from the host */
+#else
+static unsigned s_corner_mask = EDITOR_CORNER_TOP_LEFT | EDITOR_CORNER_TOP_RIGHT |
+                                EDITOR_CORNER_BOTTOM_LEFT | EDITOR_CORNER_BOTTOM_RIGHT;
+#endif
+static int      s_corner_milli = 1000;    /* canvas pixels per unit x 1000 */
+
+static int find_corner_option(int v)
+{
+    for (int i = 0; i < CORNER_OPTION_COUNT; i++) {
+        if (CORNER_OPTIONS[i] == v) return i;
+    }
+    return 0;
+}
+
+static void load_corners_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_CORNERS, &v) == ESP_OK)
+            s_corner_size = CORNER_OPTIONS[find_corner_option(v)];
+        nvs_close(h);
+    }
+    s_corner_pending = s_corner_size;
+}
+
+static void save_corners_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_CORNERS, s_corner_pending);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+/* Pixels a corner of radius r takes from a row y pixels from its edge. */
+static int corner_clip(int r, int y)
+{
+    if (r <= 0 || y >= r) return 0;
+    double d = (double)(r - (y < 0 ? 0 : y));
+    return (int)ceil((double)r - sqrt((double)r * r - d * d));
+}
+
+/* Rows from the edge until a corner of radius r takes at most
+ * CORNER_SLACK pixels from a row. */
+static int corner_band(int r)
+{
+    if (r <= CORNER_SLACK) return 0;
+    const double sl = CORNER_SLACK;
+    return (int)ceil((double)r - sqrt(2.0 * r * sl - sl * sl));
+}
+
+/* Bar heights, insets and bands for the current setting and host
+ * geometry. */
+static void corners_compute(void)
+{
+    int r = 0;
+    if (s_corner_size && s_corner_mask) {
+        r = (int)((long)s_corner_size * s_corner_milli / 1000 / display_scale_factor());
+    }
+    const int r_tl = (s_corner_mask & EDITOR_CORNER_TOP_LEFT)     ? r : 0;
+    const int r_tr = (s_corner_mask & EDITOR_CORNER_TOP_RIGHT)    ? r : 0;
+    const int r_bl = (s_corner_mask & EDITOR_CORNER_BOTTOM_LEFT)  ? r : 0;
+    const int r_br = (s_corner_mask & EDITOR_CORNER_BOTTOM_RIGHT) ? r : 0;
+
+    s_top_clear = std::max(corner_band(r_tl), corner_band(r_tr));
+    s_bot_clear = std::max(corner_band(r_bl), corner_band(r_br));
+    s_hdr_h = std::max(BASE_HEADER_H, s_top_clear);
+    s_sta_h = std::max(BASE_STATUS_H, s_bot_clear);
+
+    /* The title text sits at the bottom of its bar (HDR_TEXT_Y), the
+     * status text at the top of its own, two pixels below the rule. */
+    const int hdr_text_top = s_hdr_h - BASE_HEADER_H;
+    s_hdr_in_l = corner_clip(r_tl, hdr_text_top);
+    s_hdr_in_r = corner_clip(r_tr, hdr_text_top);
+    const int sta_text_bottom = s_sta_h - 2 - (int)lv_font_get_line_height(FONT_11);
+    s_sta_in_l = corner_clip(r_bl, sta_text_bottom);
+    s_sta_in_r = corner_clip(r_br, sta_text_bottom);
+}
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+/* Lay the screens out again when the corner geometry changed. False
+ * while a dialog is open (nothing changed then; ask again later). */
+static bool corners_apply(void)
+{
+    const int old[] = { s_hdr_h, s_sta_h, s_hdr_in_l, s_hdr_in_r,
+                        s_sta_in_l, s_sta_in_r, s_top_clear, s_bot_clear };
+    corners_compute();
+    const int now[] = { s_hdr_h, s_sta_h, s_hdr_in_l, s_hdr_in_r,
+                        s_sta_in_l, s_sta_in_r, s_top_clear, s_bot_clear };
+    if (memcmp(old, now, sizeof(old)) == 0 || !s_scr) return true;
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+    if (!editor_ui_can_relayout()) {
+        s_hdr_h = old[0]; s_sta_h = old[1];
+        s_hdr_in_l = old[2]; s_hdr_in_r = old[3];
+        s_sta_in_l = old[4]; s_sta_in_r = old[5];
+        s_top_clear = old[6]; s_bot_clear = old[7];
+        return false;
+    }
+#endif
+    /* Without DRAFTLING_DISPLAY_RESIZABLE only Settings changes the
+     * geometry, where a rebuild is as safe as for a theme change. */
+    rebuild_screens_for_theme();
+#ifdef DRAFTLING_HAS_IME
+    ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));
+#endif
+    return true;
+}
+#endif /* CONFIG_DRAFTLING_DISPLAY_COLOR */
+
+/* A header label that has no width of its own: keep it clear of the
+ * right-hand corner. */
+static void corner_fit_header(lv_obj_t *lbl)
+{
+    lv_obj_set_width(lbl, SCR_W - 4 - HDR_IN_L - HDR_IN_R);
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_CLIP);
+}
+
+/* The host's side of the setting: nothing by default (the web client
+ * fits its own key bar to the corners, web_client/src/io_web.c). */
+extern "C" __attribute__((weak)) void editor_host_corners_changed(int size)
+{
+    (void)size;
+}
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
+extern "C" bool editor_ui_set_screen_corners(unsigned mask, int px_per_unit_milli)
+{
+    s_corner_mask = mask;
+    s_corner_milli = px_per_unit_milli > 0 ? px_per_unit_milli : 1000;
+    return corners_apply();
+}
+#endif
+#else
+#define corner_fit_header(lbl) ((void)(lbl))
+#endif /* CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS */
 
 /* ---- Key-event input queue ----
  * The BLE callback runs on the HID host task and must not block on the
@@ -1556,6 +2378,9 @@ typedef struct {
     size_t  raw_len;                /* raw line length in bytes */
     uint8_t bullet_level;           /* list nesting, picks the bullet shape */
     bool    hr;                     /* draw a horizontal rule */
+    /* A book's picture drawn over the (empty) rows of the label; the
+     * line view holds a reference (book_image_acquire()). */
+    book_image_t *img = NULL;
 } line_view_t;
 
 #define EDITOR_MAX_PANES 2
@@ -1613,6 +2438,19 @@ typedef struct {
     int           top_px;
     int           top_px_line;
     editor_doc_t *top_px_doc;
+    /* top_px was set by bars_relayout() to keep the text in place when
+     * the status bars hid / showed: it need not be a whole number of
+     * visual rows, so refresh_active_pane() leaves it alone. */
+    bool          top_px_free;
+
+    /* Blank pixels above the scroll line, under the same validity rule
+     * as top_px (lead_line / lead_doc). Set by bars_relayout() when the
+     * status bars hide with the document's first line at the top: no
+     * text above to fill the title bar's place, so the text starts
+     * lower instead of moving up. */
+    int           lead_px;
+    int           lead_line;
+    editor_doc_t *lead_doc;
 
     /* The format's scan state (Markdown code fence, Fountain element)
      * after lines 0..scan_ck_line-1 of scan_ck_doc, so a refresh does
@@ -1682,7 +2520,22 @@ static void pane_set_top_px(int px)
     s_rp->top_px      = px > 0 ? px : 0;
     s_rp->top_px_line = editor_get_scroll_line();
     s_rp->top_px_doc  = s_rp->doc;
+    s_rp->top_px_free = false;
 }
+
+/* Current pane's blank lead above the scroll line (pane_t::lead_px);
+ * 0 once the scroll line or document has changed. */
+static int pane_lead_px(void)
+{
+    if (s_rp->lead_px <= 0) return 0;
+    if (s_rp->lead_doc != s_rp->doc ||
+        s_rp->lead_line != editor_get_scroll_line()) return 0;
+    return s_rp->lead_px;
+}
+
+/* Set while bars_relayout() renders a pane only to measure a line:
+ * refresh_active_pane() then does not scroll to the cursor. */
+static bool s_no_autoscroll = false;
 
 /* Split layout: single pane, or a two-pane split along the display's
  * long axis with the first pane occupying 1/2, 2/3 or 1/3 of it.
@@ -1918,7 +2771,7 @@ static void recalc_pane_geometry(void)
 {
     if (s_pane_count <= 1) {
         s_panes[0].x = 0;
-        s_panes[0].w = SCR_W;
+        s_panes[0].w = CONTENT_W;
         s_panes[0].y = EDITOR_Y;
         s_panes[0].h = EDITOR_H;
         s_panes[1].x = 0;
@@ -1928,25 +2781,25 @@ static void recalc_pane_geometry(void)
         return;
     }
 
-    if (display_orientation_is_portrait()) {
+    if (split_top_bottom()) {
         /* Top / bottom split: vary y + height, full width. */
         int total = EDITOR_H - 1;     /* 1 px reserved for the divider */
         int top_h;
         split_first_fraction(total, &top_h);
         int bot_h = total - top_h;
         s_panes[0].x = 0;
-        s_panes[0].w = SCR_W;
+        s_panes[0].w = CONTENT_W;
         s_panes[0].y = EDITOR_Y;
         s_panes[0].h = top_h;
         s_panes[1].x = 0;
-        s_panes[1].w = SCR_W;
+        s_panes[1].w = CONTENT_W;
         s_panes[1].y = EDITOR_Y + top_h + 1;
         s_panes[1].h = bot_h;
         return;
     }
 
     /* Left / right split: vary x + width, full height. */
-    int total = SCR_W - 1;            /* 1 px reserved for the divider */
+    int total = CONTENT_W - 1;            /* 1 px reserved for the divider */
     int left_w;
     split_first_fraction(total, &left_w);
     int right_w = total - left_w;
@@ -1980,10 +2833,10 @@ static void layout_panes(void)
     }
     if (s_pane_divider) {
         if (s_pane_count > 1) {
-            if (display_orientation_is_portrait()) {
+            if (split_top_bottom()) {
                 /* Horizontal rule between the top and bottom panes. */
                 lv_obj_set_pos(s_pane_divider, 0, s_panes[0].y + s_panes[0].h);
-                lv_obj_set_size(s_pane_divider, SCR_W, 1);
+                lv_obj_set_size(s_pane_divider, CONTENT_W, 1);
             } else {
                 /* Vertical rule between the left and right panes. */
                 lv_obj_set_pos(s_pane_divider, s_panes[0].x + s_panes[0].w, EDITOR_Y);
@@ -2218,6 +3071,10 @@ static void update_wifi_icons(void)
     }
 }
 
+/* Writing sprint word count for the title bar (Ctrl+T, "Show word
+ * count"): -1 when not shown. Defined with the writing timer. */
+static int sprint_title_words(void);
+
 static void update_title_bar(void)
 {
     const char *path = editor_get_file_path();
@@ -2248,6 +3105,11 @@ static void update_title_bar(void)
     if (kb_layout_get_caps_lock()) {
         strncat(layout_tag, "  CAPS", sizeof(layout_tag) - strlen(layout_tag) - 1);
     }
+    /* Words written since the writing sprint started (Ctrl+T). */
+    char words_tag[24] = "";
+    int sprint_words = sprint_title_words();
+    if (sprint_words >= 0)
+        snprintf(words_tag, sizeof(words_tag), "  %d words", sprint_words);
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
     /* On e-paper boards the cursor moves on every keystroke, so the
      * column counter is omitted to avoid dirtying the title bar on
@@ -2255,15 +3117,25 @@ static void update_title_bar(void)
      * cursor moves to a different line, so the s_prev_title cache
      * below collapses no-op redraws back to a single update. */
     char tail[96];
-    snprintf(tail, sizeof(tail), "%s  L %d/%d%s",
+    snprintf(tail, sizeof(tail), "%s  L %d/%d%s%s",
              editor_is_modified() ? " *" : "",
-             line + 1, total_lines, layout_tag);
+             line + 1, total_lines, layout_tag, words_tag);
 #else
     char tail[96];
-    snprintf(tail, sizeof(tail), "%s  L %d/%d C:%d%s",
+    snprintf(tail, sizeof(tail), "%s  L %d/%d C:%d%s%s",
              editor_is_modified() ? " *" : "",
-             line + 1, total_lines, col + 1, layout_tag);
+             line + 1, total_lines, col + 1, layout_tag, words_tag);
 #endif
+    /* A book: its title, the chapter and how far into it the top of
+     * the page is -- no line / column, layout or Caps Lock tags. */
+    if (editor_is_read_only()) {
+        if (editor_book_title()) name = editor_book_title();
+        size_t off = 0, ll = 0, len = editor_get_length();
+        editor_get_line_off(editor_get_scroll_line(), &ll, &off);
+        int pct = len ? (int)((uint64_t)off * 100 / len) : 0;
+        snprintf(tail, sizeof(tail), "  Ch %d/%d  %d%%",
+                 editor_book_chapter() + 1, editor_book_chapter_count(), pct);
+    }
 
     /* A long file name would push the counters off the line (the label
      * used to wrap it over the header rule). The title font is
@@ -2341,21 +3213,6 @@ static int char_width_for_font(const lv_font_t *font)
 #endif
 }
 
-/* True for code points drawn two monospace cells wide (CJK, Hangul,
- * kana, fullwidth forms; see components/fonts/cjk_font.c). */
-static bool cp_is_wide(uint32_t cp)
-{
-    return (cp >= 0x2E80 && cp <= 0x2FDF) ||
-           (cp >= 0x3000 && cp <= 0x33FF) ||
-           (cp >= 0x3400 && cp <= 0x4DBF) ||
-           (cp >= 0x4E00 && cp <= 0x9FFF) ||
-           (cp >= 0xAC00 && cp <= 0xD7A3) ||
-           (cp >= 0xF900 && cp <= 0xFAFF) ||
-           (cp >= 0xFE30 && cp <= 0xFE4F) ||
-           (cp >= 0xFF01 && cp <= 0xFF60) ||
-           (cp >= 0xFFE0 && cp <= 0xFFE6);
-}
-
 static uint32_t utf8_decode(const char *s, size_t len, size_t *i);
 
 /* Cells of cp between prev and next: two for the wide ones (CJK); a
@@ -2371,7 +3228,11 @@ static int cp_cells(uint32_t prev, uint32_t cp, uint32_t next)
     (void)prev;
     (void)next;
 #endif
-    return cp_is_wide(cp) ? 2 : 1;
+#ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
+    int d = indic_cp_cells(cp);
+    if (d >= 0) return d;
+#endif
+    return cjk_cp_is_wide(cp) ? 2 : 1;
 }
 
 /* Monospace cells taken by the first byte_len bytes of text: one per
@@ -2547,6 +3408,47 @@ static void build_line_view(const editor_format_t *fmt, const char *lt, size_t l
         size_t start = b;
         uint32_t cp = utf8_decode(lt, ll, &b);
         if (hide[start]) continue;
+#ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
+        /* A run of Devanagari, Bengali or Telugu is shaped by HarfBuzz into the
+         * private-use code points of its glyphs (indic_font.h), each
+         * mapped to the first byte of the characters it shows. A run is
+         * one script; the joiners and dandas go with any. */
+        indic_script_t sc = indic_script(cp);
+        if (sc != INDIC_NONE) {
+            size_t end = b;
+            while (end < ll && !hide[end]) {
+                size_t nx = end;
+                indic_script_t s2 = indic_script(utf8_decode(lt, ll, &nx));
+                if (s2 == INDIC_NONE) break;
+                if (s2 != INDIC_ANY) {
+                    if (sc == INDIC_ANY) sc = s2;
+                    else if (s2 != sc) break;
+                }
+                end = nx;
+            }
+            static std::vector<indic_glyph_t> dg;
+            dg.resize((end - start) * 2 + 8);
+            size_t n = indic_shape(sc, lt + start, end - start, dg.data(), dg.size());
+            for (size_t k = 0; k < n; k++) {
+                uint32_t c = dg[k].code;      /* planes 15 / 16: 4 bytes */
+                char u[4] = {
+                    (char)(0xF0 | (c >> 18)), (char)(0x80 | ((c >> 12) & 0x3F)),
+                    (char)(0x80 | ((c >> 6) & 0x3F)), (char)(0x80 | (c & 0x3F)),
+                };
+                text.append(u, 4);
+                size_t r = start + dg[k].cluster;
+                v->d2r.push_back((uint32_t)r);
+                v->flags.push_back(rflags[r < ll ? r : start]);
+            }
+            if (n > 0) {
+#ifdef CONFIG_DRAFTLING_HAS_TAMIL
+                prev_cp = 0;
+#endif
+                b = end;
+                continue;
+            }
+        }
+#endif
 #ifdef CONFIG_DRAFTLING_HAS_TAMIL
         /* The k-ssa and sri ligatures span more code points than the
          * font sees: show each as its private-use code point, mapped
@@ -2650,13 +3552,14 @@ static uint32_t deco_draw_cp(uint32_t cp, uint32_t next)
 #endif
 }
 
-/* True when the cursor sits inside a Tamil syllable -- between a
- * consonant and the vowel sign drawn with it -- or inside a k-ssa /
- * sri ligature, where it would be shown at the same spot as after
- * it. Left / Right step over such positions. */
+/* True when the cursor sits inside a Tamil, Devanagari, Bengali or
+ * Telugu syllable -- between a consonant and the vowel sign or other mark
+ * drawn with it, inside a conjunct, or inside a k-ssa / sri ligature --
+ * where it would be shown at the same spot as after it. Left / Right
+ * step over such positions. */
 static bool cursor_mid_cluster(void)
 {
-#ifdef CONFIG_DRAFTLING_HAS_TAMIL
+#if defined(CONFIG_DRAFTLING_HAS_TAMIL) || defined(CONFIG_DRAFTLING_HAS_INDIC_SHAPING)
     char buf[24];
     size_t n = editor_peek_before(buf, 12);
     size_t c = editor_get_cursor();
@@ -2666,16 +3569,25 @@ static bool cursor_mid_cluster(void)
         if (ch == '\0' || ch == '\n') break;
         buf[total++] = ch;
     }
-    /* A mark right after the cursor, a base right before it. */
-    if (n > 0 && total > n) {
-        size_t i = n;
-        uint32_t next = utf8_decode(buf, total, &i);
+    /* The code points right before and after the cursor. */
+    uint32_t prev = 0, next = 0;
+    if (n > 0) {
         size_t st = n;
         while (st > 0 && ((unsigned char)buf[st - 1] & 0xC0) == 0x80) st--;
         if (st > 0) st--;
         size_t j = st;
-        if (tamil_is_mark(next) && tamil_is_base(utf8_decode(buf, n, &j))) return true;
+        prev = utf8_decode(buf, n, &j);
     }
+    if (total > n) {
+        size_t i = n;
+        next = utf8_decode(buf, total, &i);
+    }
+#ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
+    if (indic_mid_cluster(prev, next)) return true;
+#endif
+#ifdef CONFIG_DRAFTLING_HAS_TAMIL
+    /* A mark right after the cursor, a base right before it. */
+    if (tamil_is_mark(next) && tamil_is_base(prev)) return true;
     /* A ligature that starts before the cursor and ends after it. */
     for (size_t p = 0; p < n; p++) {
         if (((unsigned char)buf[p] & 0xC0) == 0x80) continue;
@@ -2683,6 +3595,7 @@ static bool cursor_mid_cluster(void)
         size_t L = tamil_ligature(buf + p, total - p, &lig);
         if (L && p + L > n) return true;
     }
+#endif
     return false;
 #else
     return false;
@@ -2857,12 +3770,25 @@ static void line_deco_ext_size_cb(lv_event_t *e)
 static void line_deco_draw_cb(lv_event_t *e)
 {
     const line_view_t *v = (const line_view_t *)lv_event_get_user_data(e);
-    if (!v || (!v->hr && v->segs.empty())) return;
+    if (!v || (!v->hr && v->segs.empty() && !v->img)) return;
     lv_obj_t *label = lv_event_get_target_obj(e);
     lv_layer_t *layer = lv_event_get_layer(e);
 
     lv_area_t ca;
     lv_obj_get_content_coords(label, &ca);
+
+    /* A book's picture, centred over the label's empty rows. */
+    if (const lv_image_dsc_t *d = book_image_dsc(v->img)) {
+        lv_draw_image_dsc_t id;
+        lv_draw_image_dsc_init(&id);
+        id.src = d;
+        int32_t w = (int32_t)d->header.w, h = (int32_t)d->header.h;
+        int32_t x = ca.x1 + (lv_area_get_width(&ca) - w) / 2;
+        if (x < ca.x1) x = ca.x1;
+        lv_area_t a = { x, ca.y1, x + w - 1, ca.y1 + h - 1 };
+        lv_draw_image(layer, &id, &a);
+        return;
+    }
     const lv_font_t *font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
     int32_t lh  = lv_font_get_line_height(font);
     int32_t asc = lh - font->base_line;
@@ -2893,7 +3819,7 @@ static void line_deco_draw_cb(lv_event_t *e)
     ld.opa  = LV_OPA_COVER;
 
     /* x-height centre (roughly), used by strikethrough and bullets. The
-     * Tamil pack's tall fonts point at their base font (user_data),
+     * Indic pack's tall fonts point at their base font (user_data),
      * whose ascent is that of the letters, not of the taller line. */
     int32_t asc_txt = asc;
     if (font->user_data) {
@@ -3014,8 +3940,68 @@ static void line_deco_draw_cb(lv_event_t *e)
  * the cursor (draw_cursor is true only for the focused pane). The
  * shared title / battery widgets are refreshed once by the
  * editor_ui_refresh() wrapper, not here. */
+/* A book line "![alt](path)" (written by the EPUB converter): true with
+ * the path in the archive and the alt text. */
+static bool book_image_line(const char *lt, size_t ll, std::string &path, std::string &alt)
+{
+    if (ll < 5 || lt[0] != '!' || lt[1] != '[' || lt[ll - 1] != ')') return false;
+    for (size_t i = 2; i + 1 < ll; i++) {
+        if (lt[i] == ']' && lt[i + 1] == '(') {
+            alt.assign(lt + 2, i - 2);
+            path.assign(lt + i + 2, ll - i - 3);
+            return !path.empty();
+        }
+    }
+    return false;
+}
+
+/* The display of a book's image line: as many empty rows as the
+ * picture is tall (it is drawn over them, line_deco_draw_cb()), or,
+ * when it cannot be shown, its alt text. */
+static void book_image_view(const char *lt, size_t ll, std::string &text, line_view_t *v)
+{
+    std::string path, alt;
+    if (!book_image_line(lt, ll, path, alt)) return;
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+    const bool mono = false;
+#else
+    const bool mono = true;
+#endif
+    book_image_t *img = book_image_acquire(editor_get_file_path(), path.c_str(),
+                                           s_rp->w - 4, s_rp->h, mono);
+    const lv_image_dsc_t *d = book_image_dsc(img);
+    if (d) {
+        int lh = lv_font_get_line_height(body_font());
+        int rows = ((int)d->header.h + lh - 1) / lh;
+        if (rows < 1) rows = 1;
+        text.assign((size_t)(rows - 1), '\n');
+    } else {
+        text = alt.empty() ? "[image]" : "[image: " + alt + "]";
+    }
+    v->img = img;
+    v->hr = false;
+    v->bullet_level = 0;
+    v->flags.assign(text.size(), 0);
+    v->d2r.assign(text.size() + 1, 0);
+    v->d2r.back() = (uint32_t)ll;
+    v->raw_len = ll;
+}
+
+/* Give back a line view's picture (slot hidden or reused). */
+static void view_drop_image(line_view_t *v)
+{
+    book_image_release(v->img);
+    v->img = NULL;
+}
+
 static void refresh_active_pane(bool draw_cursor)
 {
+    /* A book is read, not edited: no cursor, every line shown without
+     * its Markdown markers (no "revealed" cursor line), and the view
+     * is moved by book_view_*(), never pulled to the cursor. */
+    const bool book = editor_is_read_only();
+    if (book) draw_cursor = false;
+
     /* Show logo when no file is loaded and buffer is empty */
     size_t text_len = editor_get_length();
     bool show_logo = (editor_get_file_path() == NULL && text_len == 0);
@@ -3133,7 +4119,7 @@ static void refresh_active_pane(bool draw_cursor)
         /* running y position in editor content area; the scroll line
          * may start above the pane top (see pane_t::top_px) */
         int top_px = pane_top_px();
-        int y_pos = -top_px;
+        int y_pos = pane_lead_px() - top_px;
         int first_h = 0;     /* rendered height of the scroll line */
         int first_pitch = LINE_H; /* its visual row pitch */
         cur_y = -1;
@@ -3182,6 +4168,7 @@ static void refresh_active_pane(bool draw_cursor)
                  * the full re-render path with a clean baseline. */
                 s_prev_line_visible[i]      = false;
                 s_prev_line_was_selected[i] = false;
+                view_drop_image(&s_rp->view[i]);
                 continue;
             }
 
@@ -3200,6 +4187,8 @@ static void refresh_active_pane(bool draw_cursor)
             bool reveal = draw_cursor && line_idx == cur_line;
             long cur_b = reveal ? (long)utf8_byte_of_char(lt, ll, cur_col) : -1;
             build_line_view(fmt, lt, ll, &mi, reveal, cur_b, tmp, &view_tmp);
+            view_tmp.img = NULL;
+            if (book) book_image_view(lt, ll, tmp, &view_tmp);
             line_view_t *view = &s_rp->view[i];
 
             /* Determine whether this line intersects the active
@@ -3235,7 +4224,16 @@ static void refresh_active_pane(bool draw_cursor)
                             s_prev_line_text[i] == tmp &&
                             view->flags == view_tmp.flags &&
                             view->hr == view_tmp.hr &&
-                            view->bullet_level == view_tmp.bullet_level;
+                            view->bullet_level == view_tmp.bullet_level &&
+                            view->img == view_tmp.img;
+            /* The view keeps one reference to its picture. */
+            if (view->img != view_tmp.img) {
+                view_drop_image(view);
+                view->img = view_tmp.img;
+            } else if (view_tmp.img) {
+                book_image_release(view_tmp.img);
+            }
+            view_tmp.img = NULL;
 
             int line_h;
             int rendered_h;
@@ -3290,7 +4288,7 @@ static void refresh_active_pane(bool draw_cursor)
                 lv_label_set_text_selection_end(s_line_labels[i],
                                                 LV_LABEL_TEXT_SELECTION_OFF);
                 lv_label_set_text_static(s_line_labels[i], "");
-                lv_label_set_text(s_line_labels[i], tmp.c_str());
+                (lv_label_set_text)(s_line_labels[i], tmp.c_str());
                 lv_obj_set_pos(s_line_labels[i], 2, y_pos);
 
                 /* Get the font for this line to compute correct line height */
@@ -3389,6 +4387,11 @@ static void refresh_active_pane(bool draw_cursor)
                 lv_point_t lpos;
                 lv_label_get_letter_pos(s_line_labels[i],
                                         (uint32_t)col_in_display, &lpos);
+                /* The space a row breaks at may hang past the right
+                 * edge (see lv_wrap_spaces.c); keep the cursor after it
+                 * at the edge instead of off screen. */
+                int32_t cw = lv_obj_get_content_width(s_line_labels[i]);
+                if (cw > 2 && lpos.x > cw - 2) lpos.x = cw - 2;
                 lv_point_t cofs = label_content_offset(s_line_labels[i]);
                 cur_x = 2 + cofs.x + lpos.x;
                 cur_y = y_pos + cofs.y + lpos.y;
@@ -3433,6 +4436,7 @@ static void refresh_active_pane(bool draw_cursor)
          * Clamped to cur_line so the jump cannot scroll past the very
          * line it is trying to bring into view. Use cur_y + cur_h to
          * ensure the full cursor row is visible. */
+        if (s_no_autoscroll || book) break;
         if (scroll < cur_line &&
             (!cur_rendered || cur_y + cur_h > s_rp->h)) {
             int new_scroll = scroll + scroll_jump_step();
@@ -3449,6 +4453,7 @@ static void refresh_active_pane(bool draw_cursor)
          * the edge it crossed, like the line-granular jumps above,
          * and top_px is kept a whole number of visual rows so no row
          * is cut at the top edge. */
+        bool top_free = s_rp->top_px_free && top_px > 0;
         if (cur_line == scroll && cur_rendered && !s_touch_panning &&
             (cur_y < 0 || cur_y + cur_h > s_rp->h)) {
             int step_px = scroll_jump_step() * first_pitch;
@@ -3464,7 +4469,8 @@ static void refresh_active_pane(bool draw_cursor)
                 pane_set_top_px(new_top);
                 continue;
             }
-        } else if (top_px > 0 && top_px > first_h - first_pitch) {
+        } else if (top_px > 0 && top_px > first_h - first_pitch &&
+                   !(top_free && top_px < first_h)) {
             /* The scroll line shrank (text deleted) below the hidden
              * part: keep at least its last row on screen. */
             pane_set_top_px(first_h - first_pitch);
@@ -3674,6 +4680,74 @@ static bool ui_point_to_offset(int x, int y, size_t *out_off)
  * any non-vertical key. */
 static int s_visual_goal_x = -1;
 
+/* Home / End: the start or end of the visual row the cursor is on (a
+ * soft-wrapped paragraph has several). The row is found in the
+ * cursor line's rendered label: rows hold contiguous runs of display
+ * characters (bidi reorders within a row only), so the y of
+ * lv_label_get_letter_pos() never decreases with the index and the
+ * row's first character and the next row's first one are found by
+ * binary search. End stops before the next row's first character
+ * (on the space the row wraps at), since an offset at the very start
+ * of the next row is drawn there; on the paragraph's last row it goes
+ * to the end of the paragraph. Without a rendered cursor line it
+ * falls back to the paragraph start / end. */
+static void editor_ui_move_row_edge(bool to_end)
+{
+    int cur_line, cur_col;
+    editor_get_cursor_pos(&cur_line, &cur_col);
+    (void)cur_col;
+    int slot = cur_line - editor_get_scroll_line();
+    lv_obj_t *lbl = (s_cursor && s_cursor_on_screen && slot >= 0 &&
+                     slot < MAX_LINE_LABELS && s_prev_line_visible[slot])
+                    ? s_line_labels[slot] : NULL;
+    size_t ll = 0, line_off = 0;
+    if (!lbl || !editor_get_line_off(cur_line, &ll, &line_off)) {
+        if (to_end) editor_move_end(); else editor_move_home();
+        return;
+    }
+    const line_view_t *v = &s_rp->view[slot];
+    const char *txt = lv_label_get_text(lbl);
+    int n = 0;                       /* characters (UTF-8) */
+    for (const char *q = txt; q && *q; q++)
+        if (((unsigned char)*q & 0xC0) != 0x80) n++;
+    size_t raw = editor_get_cursor() - line_off;
+    if (raw > ll) raw = ll;
+    int d = view_raw_to_disp(v, raw);
+    if (d < 0) d = 0;
+    if (d > n) d = n;
+
+    lv_point_t p;
+    lv_label_get_letter_pos(lbl, (uint32_t)d, &p);
+    int row_y = p.y;
+    int target;
+    if (!to_end) {
+        int lo = 0, hi = d;          /* first index on this row */
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            lv_label_get_letter_pos(lbl, (uint32_t)mid, &p);
+            if (p.y < row_y) lo = mid + 1; else hi = mid;
+        }
+        target = lo;
+    } else {
+        int lo = d, hi = n;          /* first index on a later row */
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            lv_label_get_letter_pos(lbl, (uint32_t)mid, &p);
+            if (p.y > row_y) hi = mid; else lo = mid + 1;
+        }
+        lv_label_get_letter_pos(lbl, (uint32_t)lo, &p);
+        target = (lo >= n && p.y <= row_y) ? n : lo - 1;
+        if (target < d) target = d;
+    }
+    size_t traw = (target >= n) ? ll : view_disp_to_raw(v, target);
+    if (traw > ll) traw = ll;
+    editor_set_cursor(line_off + traw);
+    /* Never inside a cluster (Tamil, Indic). */
+    for (int k = 0; k < 4 && cursor_mid_cluster(); k++) {
+        if (to_end) editor_move_left(); else editor_move_right();
+    }
+}
+
 static void editor_ui_move_visual(int direction)
 {
     /* direction: -1 = up, +1 = down */
@@ -3835,6 +4909,9 @@ static void settings_activate_item(int idx);
 /* Defined with the exit/sleep overlay code further down; the F1 menu's
  * "Sleep now" item (menu_activate_item) needs it before that point. */
 static void show_sleep_prompt(void);
+#if defined(CONFIG_DRAFTLING_HAS_QUIT)
+static void show_leave_prompt(exit_purpose_t purpose);
+#endif
 static void show_help(help_origin_t origin);
 static void show_hwinfo(help_origin_t origin);
 
@@ -4253,11 +5330,13 @@ static void ble_prompt_off_btn_cb(lv_event_t *e)
  * scanning for a new keyboard, allowing the user to pair with a
  * different (or freshly reset) keyboard without needing a physical
  * keyboard to navigate the settings menu. */
+#if !defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
 static void ble_prompt_forget_btn_cb(lv_event_t *e)
 {
     (void)e;
     ble_keyboard_forget_all();
 }
+#endif
 
 #endif /* CONFIG_DRAFTLING_TOUCHSCREEN */
 
@@ -4280,7 +5359,7 @@ static bool browser_at_root(void) { return s_cur_project[0] == '\0'; }
  * ... when that one exists. */
 static void default_project_name(char *out, size_t n)
 {
-    strlcpy(out, PROJECT_DEFAULT_NAME, n);
+    snprintf(out, n, "%s", PROJECT_DEFAULT_NAME);
     for (int i = 2; i < 100 && project_exists(out); i++)
         snprintf(out, n, "%s%d", PROJECT_DEFAULT_NAME, i);
 }
@@ -4295,6 +5374,20 @@ static const sd_card_file_entry_t *browser_selected_entry(void)
     int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
     if (idx < 0 || idx >= s_browser_count) return NULL;
     return &s_browser_entries[idx];
+}
+
+/* Folder the browser lists: the card root or the project shown. */
+static void browser_dir(char *out, size_t n)
+{
+    if (browser_at_root()) snprintf(out, n, "%s", sd_card_get_mount_point());
+    else project_dir(s_cur_project, out, n);
+}
+
+/* The highlighted row is a book (.epub file). */
+static const sd_card_file_entry_t *browser_selected_book(void)
+{
+    const sd_card_file_entry_t *e = browser_selected_entry();
+    return (e && !e->is_dir && editor_path_is_book(e->name)) ? e : NULL;
 }
 
 /* Project of a document's file, if it lies in one. */
@@ -4313,18 +5406,16 @@ static bool context_project(char *out, size_t n)
     if (s_editor_screen_active && !s_inpane_browser_open) {
         if (doc_project(s_panes[s_focus].doc, out, n)) return true;
     } else if (!browser_at_root()) {
-        strlcpy(out, s_cur_project, n);
+        snprintf(out, n, "%s", s_cur_project);
         return true;
     } else {
         const sd_card_file_entry_t *e = browser_selected_entry();
-        if (e && e->is_dir) {
-            strlcpy(out, e->name, n);
-            return true;
-        }
+        if (e && e->is_dir)
+            return snprintf(out, n, "%s", e->name) < (int)n;
         return false;
     }
     if (s_last_project[0] && project_exists(s_last_project)) {
-        strlcpy(out, s_last_project, n);
+        snprintf(out, n, "%s", s_last_project);
         return true;
     }
     return false;
@@ -4334,8 +5425,8 @@ static bool context_project(char *out, size_t n)
 static bool new_doc_dir(char *out, size_t n)
 {
     project_name_t p;
-    if (!browser_at_root() && project_exists(s_cur_project)) strlcpy(p, s_cur_project, sizeof(p));
-    else if (s_last_project[0] && project_exists(s_last_project)) strlcpy(p, s_last_project, sizeof(p));
+    if (!browser_at_root() && project_exists(s_cur_project)) snprintf(p, sizeof(p), "%s", s_cur_project);
+    else if (s_last_project[0] && project_exists(s_last_project)) snprintf(p, sizeof(p), "%s", s_last_project);
     else return false;
     project_dir(p, out, n);
     return true;
@@ -4410,8 +5501,8 @@ static void refresh_file_list(const char *select_name = NULL)
         if (cur_btn) {
             int cur_idx = (int)(intptr_t)lv_obj_get_user_data(cur_btn);
             if (cur_idx >= 0 && cur_idx < s_browser_count) {
-                strlcpy(remembered_name, s_browser_entries[cur_idx].name,
-                        sizeof(remembered_name));
+                snprintf(remembered_name, sizeof(remembered_name), "%s",
+                         s_browser_entries[cur_idx].name);
             }
         }
     }
@@ -4419,7 +5510,7 @@ static void refresh_file_list(const char *select_name = NULL)
     /* A project that went away (renamed or deleted elsewhere) drops
      * the browser back to the list of projects. */
     if (!browser_at_root() && !project_exists(s_cur_project)) {
-        strlcpy(remembered_name, s_cur_project, sizeof(remembered_name));
+        snprintf(remembered_name, sizeof(remembered_name), "%s", s_cur_project);
         s_cur_project[0] = '\0';
     }
 
@@ -4427,20 +5518,28 @@ static void refresh_file_list(const char *select_name = NULL)
     s_browser_entries = NULL;
     s_browser_count = 0;
     char dir[64];
-    if (browser_at_root()) strlcpy(dir, sd_card_get_mount_point(), sizeof(dir));
+    if (browser_at_root()) snprintf(dir, sizeof(dir), "%s", sd_card_get_mount_point());
     else project_dir(s_cur_project, dir, sizeof(dir));
     if (sd_card_list_dir(dir, &s_browser_entries, &s_browser_count) != ESP_OK) {
         s_browser_entries = NULL;
         s_browser_count = 0;
-        if (sd_card_get_handle()) editor_ui_set_status("Cannot read the SD card folder");
+        if (sd_card_is_mounted()) editor_ui_set_status("Cannot read the " STORAGE_NAME " folder");
     }
     if (browser_at_root()) {
         /* The list of projects: the folders in the SD card root with a
-         * valid project name (as project_list() picks them). */
+         * valid project name (as project_list() picks them), then the
+         * books (.epub) in the root. */
         int n = 0;
         for (int i = 0; i < s_browser_count; i++) {
-            if (!s_browser_entries[i].is_dir ||
-                project_name_problem(s_browser_entries[i].name)) continue;
+            const sd_card_file_entry_t &e = s_browser_entries[i];
+            bool keep = e.is_dir ? !project_name_problem(e.name)
+                                 : editor_path_is_book(e.name);
+            if (!keep) continue;
+            if (!e.is_dir) {
+                if (n != i) s_browser_entries[n] = s_browser_entries[i];
+                n++;
+                continue;
+            }
             if (n != i) s_browser_entries[n] = s_browser_entries[i];
             s_browser_entries[n].size = 0;
             n++;
@@ -4454,9 +5553,10 @@ static void refresh_file_list(const char *select_name = NULL)
     int row = 0;
     for (int i = 0; i < s_browser_count; i++) {
         const char *name = s_browser_entries[i].name;
-        /* In a project only its documents are listed. */
+        /* In a project only its documents and books are listed. */
         bool show = browser_at_root() ? true
-                  : (!s_browser_entries[i].is_dir && editor_path_format(name, NULL));
+                  : (!s_browser_entries[i].is_dir &&
+                     (editor_path_format(name, NULL) || editor_path_is_book(name)));
         if (show) {
             char label[sizeof(s_browser_entries[0].name) + 8];
             if (s_browser_entries[i].is_dir)
@@ -4524,8 +5624,8 @@ static void show_name_prompt(save_mode_t mode, const char *hdr, const char *init
  * selected file) highlighted. */
 static void browser_enter_project(const char *name, const char *select = NULL)
 {
-    strlcpy(s_cur_project, name, sizeof(s_cur_project));
-    strlcpy(s_last_project, name, sizeof(s_last_project));
+    snprintf(s_cur_project, sizeof(s_cur_project), "%s", name);
+    snprintf(s_last_project, sizeof(s_last_project), "%s", name);
     projects_set_last(name);
     char last[256] = "";
     if (!select) {
@@ -4551,7 +5651,7 @@ static void browser_go_up(void)
     if (browser_at_root()) return;
     browser_remember_selection();
     project_name_t old;
-    strlcpy(old, s_cur_project, sizeof(old));
+    snprintf(old, sizeof(old), "%s", s_cur_project);
     s_cur_project[0] = '\0';
     refresh_file_list(old);
     restore_default_status();
@@ -4564,32 +5664,60 @@ static void browser_go_up(void)
 static void check_project_setup(void)
 {
     if (s_save_open || s_msg_open || s_menu_open || s_setup_busy) return;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_notice[0]) {
+        show_msg_popup("Update firmware", s_fwu_notice, false);
+        s_fwu_notice[0] = '\0';
+        return;
+    }
+#endif
     if (sd_handed_off_msg()) return;
     if (!sd_card_is_ready()) {
         if (s_setup_dismissed) return;
         s_setup_dismissed = true;
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+        show_msg_popup("No internal storage",
+                       "The internal storage cannot be mounted.\n"
+                       "Restart the device.", false);
+#else
         show_msg_popup("No SD card",
                        "The SD card is missing or cannot be read.\n"
                        "Insert a MicroSD card and restart the device.", false);
+#endif
         s_msg_restart = true;
         lv_label_set_text(s_msg_hint_lbl, "Enter: restart");
         return;
     }
     if (s_setup_dismissed) return;
+    /* Only the documents still to be moved are asked about; those the
+     * user chose to keep in the root (F1 -> System & Storage -> "Files
+     * outside projects...") are left alone. */
     const int SHOW = 6;
-    project_file_name_t names[SHOW];
-    int ndocs = project_root_doc_names(names, SHOW);
+    project_root_doc_t *docs = (project_root_doc_t *)heap_caps_malloc(
+        PROJECT_ROOT_DOCS_MAX * sizeof(project_root_doc_t), MALLOC_CAP_SPIRAM);
+    int total = 0, ndocs = 0;
+    int stored = docs ? project_root_docs(docs, PROJECT_ROOT_DOCS_MAX, &total, &ndocs) : -1;
+    if (stored < 0) {
+        ESP_LOGW(TAG, "Cannot list the documents outside projects");
+        ndocs = 0;
+    }
     if (ndocs > 0) {
         std::string text = ndocs == 1 ? "This file does not belong to any project:\n"
                                       : "These files do not belong to any project:\n";
-        for (int i = 0; i < ndocs && i < SHOW; i++) {
+        int shown = 0;
+        for (int i = 0; i < stored && shown < SHOW; i++) {
+            if (docs[i].ignored) continue;
+            /* only shown: a long name is cut short */
+            char name[64];
+            snprintf(name, sizeof(name), "%.63s", docs[i].name);
             text += "  ";
-            text += names[i];
+            text += name;
             text += '\n';
+            shown++;
         }
-        if (ndocs > SHOW) {
+        if (ndocs > shown) {
             char more[48];
-            snprintf(more, sizeof(more), "  ...and %d more\n", ndocs - SHOW);
+            snprintf(more, sizeof(more), "  ...and %d more\n", ndocs - shown);
             text += more;
         }
         bool have_projects = project_any();
@@ -4604,18 +5732,66 @@ static void check_project_setup(void)
                 ? " Their Git sync settings (git.cfg) and history go with them, "
                   "unless the project has its own."
                 : " Their Git sync settings (git.cfg) and history go with them.";
-        show_msg_popup("Files outside projects", text.c_str(), false);
+        if (total > ndocs)
+            text += "\nThe files you chose to keep outside projects stay.";
+        heap_caps_free(docs);
         s_msg_migrate = true;
+        show_msg_popup("Files outside projects", text.c_str(), false);
         lv_label_set_text(s_msg_hint_lbl, have_projects
-                              ? "Enter: move to a project  Esc: power off"
-                              : "Enter: move to a new project  Esc: power off");
+                              ? "Enter: move  I: choose files  Esc: power off"
+                              : "Enter: new project  I: choose files  Esc: power off");
         return;
     }
+    heap_caps_free(docs);
     if (!project_any()) {
         show_name_prompt(SAVE_MODE_PROJECT_FIRST, "Create a project (Enter):",
                          PROJECT_DEFAULT_NAME);
         set_status_with_timeout("Files are kept in projects. Name the first one", 0);
     }
+}
+
+/* Open again, once per start, the book that was being read when the
+ * device went to sleep (editor_ui_save_session()). Not while a start-up
+ * dialog (missing card, files outside projects, first project) is up. */
+static bool s_resume_checked = false;
+
+static void resume_book_once(void)
+{
+    if (s_resume_checked) return;
+    s_resume_checked = true;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) != ESP_OK) return;
+    char path[256];
+    size_t len = sizeof(path);
+    esp_err_t err = nvs_get_str(h, NVS_KEY_LAST_BOOK, path, &len);
+    /* One-shot: the next sleep writes it again if a book is open. */
+    if (err == ESP_OK) {
+        nvs_erase_key(h, NVS_KEY_LAST_BOOK);
+        nvs_commit(h);
+    }
+    nvs_close(h);
+    if (err != ESP_OK) return;
+    if (s_msg_open || s_save_open || s_menu_open || sd_handed_off_msg() ||
+        !sd_card_is_ready() || !editor_path_is_book(path) || !sd_card_file_exists(path))
+        return;
+    ESP_LOGI(TAG, "Reopening the book being read: %s", path);
+    open_path_in_editor(path);
+}
+
+extern "C" void editor_ui_save_session(void)
+{
+    const char *book = NULL;
+    if (s_editor_screen_active && !s_inpane_browser_open &&
+        s_focus >= 0 && s_focus < s_pane_count) {
+        editor_doc_t *d = s_panes[s_focus].doc;
+        if (editor_doc_is_read_only(d)) book = editor_doc_get_path(d);
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) != ESP_OK) return;
+    if (book) nvs_set_str(h, NVS_KEY_LAST_BOOK, book);
+    else nvs_erase_key(h, NVS_KEY_LAST_BOOK);
+    nvs_commit(h);
+    nvs_close(h);
 }
 
 extern "C" void editor_ui_show_file_browser(void)
@@ -4628,7 +5804,7 @@ extern "C" void editor_ui_show_file_browser(void)
         s_browser_started = true;
         projects_get_last(s_last_project, sizeof(s_last_project));
         if (s_last_project[0] && project_exists(s_last_project)) {
-            strlcpy(s_cur_project, s_last_project, sizeof(s_cur_project));
+            snprintf(s_cur_project, sizeof(s_cur_project), "%s", s_last_project);
             project_get_last_file(s_cur_project, select, sizeof(select));
         } else {
             s_last_project[0] = '\0';
@@ -4654,6 +5830,7 @@ extern "C" void editor_ui_show_file_browser(void)
         }
         show_inpane_browser();
         check_project_setup();
+        resume_book_once();
         return;
     }
 
@@ -4666,14 +5843,22 @@ extern "C" void editor_ui_show_file_browser(void)
      * close it now (historical behavior; the buffer is reloaded
      * from disk when a file is picked). */
     {
-        /* Back in the project of the document being closed. */
+        /* Back in the project of the document being closed; a book in
+         * the root folder is shown in the list of projects. A book in
+         * any other folder leaves the browser where it was. */
         const char *ap = editor_get_file_path();
         project_name_t dp;
+        const char *mp = sd_card_get_mount_point();
+        size_t ml = strlen(mp);
         if (ap && project_of_path(ap, dp, sizeof(dp))) {
-            strlcpy(s_cur_project, dp, sizeof(s_cur_project));
-            strlcpy(s_last_project, dp, sizeof(s_last_project));
-            strlcpy(select, strrchr(ap, '/') + 1, sizeof(select));
+            snprintf(s_cur_project, sizeof(s_cur_project), "%s", dp);
+            snprintf(s_last_project, sizeof(s_last_project), "%s", dp);
+            snprintf(select, sizeof(select), "%s", strrchr(ap, '/') + 1);
             project_set_last_file(dp, select);
+        } else if (ap && editor_path_is_book(ap) && !strncmp(ap, mp, ml) &&
+                   ap[ml] == '/' && !strchr(ap + ml + 1, '/')) {
+            s_cur_project[0] = '\0';
+            snprintf(select, sizeof(select), "%s", ap + ml + 1);
         }
     }
     editor_close_file();
@@ -4710,6 +5895,7 @@ extern "C" void editor_ui_show_file_browser(void)
 #endif
     lv_scr_load(s_scr_browser);
     check_project_setup();
+    resume_book_once();
 }
 
 extern "C" void editor_ui_show_editor(void)
@@ -4754,7 +5940,7 @@ static int status_avail_width(void)
     /* No battery; only the wifi icon at SCR_W-15. */
     right_reserved = 15 + 2;
 #endif
-    int avail = SCR_W - 2 /* left margin */ - right_reserved;
+    int avail = CONTENT_W - 2 /* left margin */ - right_reserved - STA_IN_L - STA_IN_R;
     if (avail < 0) avail = 0;
     return avail;
 }
@@ -4783,6 +5969,23 @@ static void update_status_visibility(void)
  * place so the auto-clear timer and the initial label setup agree. */
 static void editor_default_status(char *buf, size_t n)
 {
+    pane_bind_focus();
+    if (editor_is_read_only()) {
+        /* The chapter's name, then the reader's keys. */
+        static const char *const book_hints[] = {
+            "PgDn/PgUp:Page N/P:Chapter C:Contents Esc:Close",
+            "N/P:Chapter C:Contents Esc:Close",
+            "C:Contents Esc:Close",
+            "",
+        };
+        int ch = editor_book_chapter();
+        const char *t = editor_book_chapter_title(ch);
+        char prefix[96];
+        if (t) snprintf(prefix, sizeof(prefix), "%.60s | ", t);
+        else snprintf(prefix, sizeof(prefix), "Chapter %d | ", ch + 1);
+        fit_status_text(buf, n, prefix, book_hints, 4);
+        return;
+    }
     static const char *const hints[] = {
         "F1:Menu Ctrl+S:Save Ctrl+L:Layout Ctrl+G:Git Esc:Files",
         "F1:Menu Ctrl+S:Save Ctrl+G:Git Esc:Files",
@@ -4791,7 +5994,7 @@ static void editor_default_status(char *buf, size_t n)
     };
     project_name_t p = "";
     if (!doc_project(s_panes[s_focus].doc, p, sizeof(p)) && s_last_project[0])
-        strlcpy(p, s_last_project, sizeof(p));
+        snprintf(p, sizeof(p), "%s", s_last_project);
     char prefix[PROJECT_NAME_MAX + 4] = "";
     if (p[0]) snprintf(prefix, sizeof(prefix), "%s | ", p);
     fit_status_text(buf, n, prefix, hints, 4);
@@ -4850,6 +6053,7 @@ static void set_status_with_timeout(const char *msg, uint32_t timeout_ms)
     if (s_lbl_status) lv_label_set_text(s_lbl_status, msg);
     if (s_lbl_br_status) lv_label_set_text(s_lbl_br_status, msg);
     update_status_visibility();
+    bars_show();
     if (s_status_clear_timer) {
         lv_timer_delete(s_status_clear_timer);
         s_status_clear_timer = NULL;
@@ -4933,7 +6137,11 @@ extern "C" void editor_ui_set_ble_prompt_text(const char *text)
      * only shows once a keyboard is connected. */
     if (!sd_handed_off_msg() && !sd_card_is_ready()) {
         std::string t(text);
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+        t += "\n\nThe internal storage cannot be mounted.\nRestart the device.";
+#else
         t += "\n\nNo SD card found.\nInsert a MicroSD card and restart the device.";
+#endif
         lv_label_set_text(s_ble_prompt_lbl, t.c_str());
         return;
     }
@@ -5024,6 +6232,8 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_CONN_MENU:   return 'c';  /* "Connectivity..." */
     case MENU_ITEM_SYSTEM_MENU: return 't';  /* "System & Storage..." */
     case MENU_ITEM_HELP:        return 'h';  /* "Help (F10)" */
+    case MENU_ITEM_BOOKS:       return 'b';  /* "Open a book..." */
+    case MENU_ITEM_QUIT:        return 'q';  /* "Quit Draftling" */
     case MENU_ITEM_GIT_SYNC:    return 's';  /* "Synchronize: ..." */
     case MENU_ITEM_DRAFTBOX:    return 'c';  /* "Connect a Draftbox repository..." */
     case MENU_ITEM_KERMIT:      return 'b';  /* "Sync via browser..." */
@@ -5036,6 +6246,9 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_HWINFO:      return 'i';  /* "Hardware information" */
     case MENU_ITEM_USB_MSC:     return 'u';  /* "SD card via USB: ..." */
     case MENU_ITEM_FORMAT_SD:   return 'f';  /* "Format SD card..." */
+    case MENU_ITEM_ROOT_DOCS:   return 'o';  /* "Files outside projects..." */
+    case MENU_ITEM_FW_UPDATE:   return 'w';  /* "Update firmware from SD card..." */
+    case MENU_ITEM_FW_UPDATE_NET: return 'v'; /* "Update firmware over WiFi..." */
     default:                    return 0;
     }
 }
@@ -5176,9 +6389,18 @@ static void refresh_menu_items(void)
             menu_add(MENU_ITEM_KB_LAYOUT, buf);
         }
         menu_add(MENU_ITEM_SYNC_MENU, "Sync...");
+#if !(defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED) && defined(CONFIG_DRAFTLING_NO_BLUETOOTH))
+        /* Nothing to show without WiFi control and Bluetooth (the
+         * Flatpak). */
         menu_add(MENU_ITEM_CONN_MENU, "Connectivity...");
+#endif
         menu_add(MENU_ITEM_SYSTEM_MENU, "System & Storage...");
+        if (sd_card_is_mounted() && !sd_handed_off_msg())
+            menu_add(MENU_ITEM_BOOKS, "Open a book...");
         menu_add(MENU_ITEM_SLEEP, "Sleep now");
+#if defined(CONFIG_DRAFTLING_HAS_QUIT)
+        menu_add(MENU_ITEM_QUIT, "Quit Draftling");
+#endif
         menu_add(MENU_ITEM_HELP, "Help (F10)");
         menu_add(MENU_ITEM_CLOSE, "Close menu (Esc / F1)");
         break;
@@ -5215,8 +6437,16 @@ static void refresh_menu_items(void)
         break;
 
     case MENU_LVL_CONN:
+#if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+        /* The host's network (the Flatpak): nothing to control. */
         menu_add(MENU_ITEM_WIFI_MENU, "WiFi...");
+#endif
+#if !defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
+        /* Without a BLE keyboard host (keyboards connected natively:
+         * USB, the Linux program's own keyboard) there is nothing to
+         * show or scan for. */
         menu_add(MENU_ITEM_BLE_MENU, "Bluetooth...");
+#endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
 
@@ -5263,7 +6493,11 @@ static void refresh_menu_items(void)
          * commit_usb_msc_pending_mode(). See usbmsc_item_disabled() for
          * when it is disabled instead. */
         if (usbmsc_item_disabled()) {
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+            snprintf(buf, sizeof(buf), "SD card via USB: (no SD card, internal storage)");
+#else
             snprintf(buf, sizeof(buf), "SD card via USB: (no SD card)");
+#endif
         } else {
             snprintf(buf, sizeof(buf), "SD card via USB: %s  (Enter to change)",
                      usb_msc_mode_name(s_usbmsc_pending_mode));
@@ -5271,8 +6505,21 @@ static void refresh_menu_items(void)
         menu_add(MENU_ITEM_USB_MSC, buf);
 #endif
         menu_add(MENU_ITEM_FORMAT_SD,
-                 sd_card_get_handle() ? "Format SD card..."
-                                      : "Format SD card... (no SD card)");
+                 sd_card_is_mounted() ? "Format " STORAGE_NAME "..."
+                                      : "Format " STORAGE_NAME "... (no " STORAGE_NAME ")");
+        if (sd_card_is_mounted() && !sd_handed_off_msg()) {
+            int total = 0;
+            if (project_root_docs(NULL, 0, &total, NULL) >= 0 && total > 0)
+                menu_add(MENU_ITEM_ROOT_DOCS, "Files outside projects...");
+        }
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_OFFER)
+        if (fw_update_supported()) {
+            menu_add(MENU_ITEM_FW_UPDATE, "Update firmware from " STORAGE_NAME "...");
+#if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+            menu_add(MENU_ITEM_FW_UPDATE_NET, "Update firmware over WiFi...");
+#endif
+        }
+#endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
     }
@@ -5347,8 +6594,19 @@ static void show_menu(void)
     s_dbx_open = false;
     if (s_dbx_panel) lv_obj_add_flag(s_dbx_panel, LV_OBJ_FLAG_HIDDEN);
     s_fmt_step = FMT_STEP_NONE;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    s_fwu_open = false;
+    s_fwu_checking = false;
+    s_fwu_after_wifi = false;
+#endif
     s_xfer_open = false;
     s_xfer_migrate = false;
+    s_rootdocs_open = false;
+    s_rootdocs_from_popup = false;
+    rootdocs_free();
+    s_books_open = false;
+    s_toc_open = false;
+    books_free();
 #if defined(CONFIG_DRAFTLING_HAS_KERMIT)
     s_kermit_picker_open = false;
 #endif
@@ -5482,6 +6740,9 @@ enum settings_item_t {
     SET_ITEM_FONTSZ,
     SET_ITEM_APPEND_ONLY,
     SET_ITEM_NAME_SUGGEST,
+    SET_ITEM_OPEN_POS,
+    SET_ITEM_HIDE_BARS,
+    SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
     /* Display */
     SET_ITEM_BACKLIGHT,      /* HAS_BACKLIGHT && !BACKLIGHT_BINARY */
     SET_ITEM_THEME,          /* DISPLAY_COLOR */
@@ -5490,6 +6751,9 @@ enum settings_item_t {
     SET_ITEM_UPSIDE_DOWN,    /* otherwise: the same turn, after a restart */
     SET_ITEM_INVERT,         /* DISPLAY_CAN_INVERT */
     SET_ITEM_SCALE2X,
+    SET_ITEM_CORNERS,        /* DISPLAY_ROUND_CORNERS */
+    SET_ITEM_HOST_ORIENT,    /* DISPLAY_HOST_ROTATE: the host turns the screen */
+    SET_ITEM_HOST_ROTATE,
     SET_ITEM_MARGINS_MENU,
     /* Display -> Screen margins */
     SET_ITEM_MARGIN_LEFT,
@@ -5580,12 +6844,31 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Suggest character names: %s",
                  s_name_suggest ? "on" : "off");
         settings_add(SET_ITEM_NAME_SUGGEST, buf);
+        /* Where the cursor is when a document is opened */
+        snprintf(buf, sizeof(buf), "Cursor on opening: %s",
+                 OPEN_POS_LABELS[s_open_pos]);
+        settings_add(SET_ITEM_OPEN_POS, buf);
+        /* Hide the title / status bars while typing */
+        if (s_hide_bars && status_ime_layout() != KB_LAYOUT_COUNT) {
+            /* On, but kept off by a layout that types in the status bar. */
+            snprintf(buf, sizeof(buf), "Hide status bars while typing: on (not with %s)",
+                     kb_layout_name(status_ime_layout()));
+        } else {
+            snprintf(buf, sizeof(buf), "Hide status bars while typing: %s",
+                     s_hide_bars ? "on" : "off");
+        }
+        settings_add(SET_ITEM_HIDE_BARS, buf);
+        if (s_hide_bars) {
+            snprintf(buf, sizeof(buf), "Show status bars after idle: %us",
+                     (unsigned)s_bars_idle_s);
+            settings_add(SET_ITEM_BARS_IDLE, buf);
+        }
         break;
 
     case SET_LVL_DISPLAY:
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
         /* Backlight brightness (LCD boards with a controllable backlight) */
-        snprintf(buf, sizeof(buf), "Backlight: %d%%", s_backlight_pct);
+        snprintf(buf, sizeof(buf), BACKLIGHT_LABEL ": %d%%", s_backlight_pct);
         settings_add(SET_ITEM_BACKLIGHT, buf);
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
@@ -5594,13 +6877,25 @@ static void refresh_settings_items(void)
                  COLOR_THEMES[s_theme_idx].name);
         settings_add(SET_ITEM_THEME, buf);
 #endif
+#if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
         /* Display orientation -- landscape (default) or portrait (the
          * whole UI turned another 90 degrees). Frozen for the session
-         * like the margins, so it only takes effect on a restart. */
+         * like the margins, so it only takes effect on a restart. A
+         * resizable window has neither (nor margins, below): its shape
+         * is the window's. */
         snprintf(buf, sizeof(buf), "Orientation: %s (restart to apply)",
                  s_pending_portrait ? "Portrait" : "Landscape");
         settings_add(SET_ITEM_ORIENTATION, buf);
-#if defined(CONFIG_DRAFTLING_DISPLAY_CAN_ROTATE)
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE)
+        /* The host turns the window's contents: applied at once. */
+        snprintf(buf, sizeof(buf), "Orientation: %s", host_orient_name(s_host_orient));
+        settings_add(SET_ITEM_HOST_ORIENT, buf);
+        snprintf(buf, sizeof(buf), "Rotate 180: %s", s_host_rot180 ? "on" : "off");
+        settings_add(SET_ITEM_HOST_ROTATE, buf);
+#elif defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+        /* (no Rotate 180) */
+#elif defined(CONFIG_DRAFTLING_DISPLAY_CAN_ROTATE)
         /* Runtime 180-degree display flip, applied at once */
         snprintf(buf, sizeof(buf), "Rotate 180: %s",
                  s_rotate180 ? "on" : "off");
@@ -5624,7 +6919,28 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "2x scale (large view): %s (restart to apply)",
                  s_pending_scale2x ? "on" : "off");
         settings_add(SET_ITEM_SCALE2X, buf);
+#if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
+        /* Rounded screen corners: the bars cover the corners. Applied
+         * at once on color builds, after a restart elsewhere. */
+        {
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_CORNERS)
+            const char *note = " (full screen)";
+#elif defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+            const char *note = "";
+#else
+            const char *note = " (restart to apply)";
+#endif
+            if (s_corner_pending)
+                snprintf(buf, sizeof(buf), "Rounded screen corners: %u%s",
+                         (unsigned)s_corner_pending, note);
+            else
+                snprintf(buf, sizeof(buf), "Rounded screen corners: off%s", note);
+            settings_add(SET_ITEM_CORNERS, buf);
+        }
+#endif
+#if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
         settings_add(SET_ITEM_MARGINS_MENU, "Screen margins...");
+#endif
         break;
 
     case SET_LVL_MARGINS:
@@ -5753,15 +7069,45 @@ static void close_theme_picker(void)
  * and persisted on the spot) rather than picking one value and
  * confirming -- there is no "cancel", since each toggle already is
  * the final state. */
+/* Row order: US-English first, then the others by their long name, so
+ * the layouts of one language (French AZERTY, AFNOR, BEPO) are next to
+ * each other. The layout ids, and so the saved active-layout mask, keep
+ * their order. */
+static kb_layout_id_t s_layouts_order[KB_LAYOUT_COUNT];
+
+static int layouts_order_cmp(const void *a, const void *b)
+{
+    kb_layout_id_t x = *(const kb_layout_id_t *)a;
+    kb_layout_id_t y = *(const kb_layout_id_t *)b;
+    if (x == KB_LAYOUT_US) return y == KB_LAYOUT_US ? 0 : -1;
+    if (y == KB_LAYOUT_US) return 1;
+    int c = strcasecmp(kb_layout_long_name(x), kb_layout_long_name(y));
+    return c ? c : (int)x - (int)y;
+}
+
+static void layouts_picker_sort(void)
+{
+    for (int i = 0; i < KB_LAYOUT_COUNT; i++)
+        s_layouts_order[i] = (kb_layout_id_t)i;
+    qsort(s_layouts_order, KB_LAYOUT_COUNT, sizeof(s_layouts_order[0]),
+          layouts_order_cmp);
+}
+
+static void layouts_picker_row_text(kb_layout_id_t id, char *buf,
+                                    size_t sz)
+{
+    snprintf(buf, sz, "[%s] %-6s %s",
+             kb_layout_is_active(id) ? "x" : " ",
+             kb_layout_name(id), kb_layout_long_name(id));
+}
+
 static void refresh_layouts_picker_items(void)
 {
     lv_obj_clean(s_settings_list);
+    layouts_picker_sort();
     char buf[80];
     for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
-        kb_layout_id_t id = (kb_layout_id_t)i;
-        snprintf(buf, sizeof(buf), "[%s] %-6s %s",
-                 kb_layout_is_active(id) ? "x" : " ",
-                 kb_layout_name(id), kb_layout_long_name(id));
+        layouts_picker_row_text(s_layouts_order[i], buf, sizeof(buf));
         lv_list_add_btn(s_settings_list, NULL, buf);
     }
     lv_list_add_btn(s_settings_list, NULL, "  Done (Esc)");
@@ -5776,6 +7122,24 @@ static void update_layouts_picker_highlight(void)
     update_list_highlight(s_settings_list, s_layouts_picker_sel,
                           s_layouts_picker_sel_prev);
     s_layouts_picker_sel_prev = s_layouts_picker_sel;
+}
+
+/* Re-label one row after a toggle. Rebuilding the whole list would
+ * reset its scroll offset, and scrolling the highlighted row back into
+ * view then moved the list under the user's eyes. */
+static void update_layouts_picker_row(int row)
+{
+    kb_layout_id_t id = s_layouts_order[row];
+    lv_obj_t *btn = lv_obj_get_child(s_settings_list, (int32_t)row);
+    lv_obj_t *lbl = btn ? lv_obj_get_child_by_type(btn, 0, &lv_label_class)
+                        : NULL;
+    if (!lbl) {
+        refresh_layouts_picker_items();
+        return;
+    }
+    char buf[80];
+    layouts_picker_row_text(id, buf, sizeof(buf));
+    lv_label_set_text(lbl, buf);
 }
 
 static void close_layouts_picker(void)
@@ -5996,6 +7360,28 @@ static bool settings_cycle_item(int row, int dir)
         save_name_suggest_to_nvs();
         refresh_settings_items();
         return true;
+    } else if (idx == SET_ITEM_OPEN_POS) {
+        int oi = ((int)s_open_pos + dir + OPEN_POS_COUNT) % OPEN_POS_COUNT;
+        s_open_pos = (editor_open_pos_t)oi;
+        save_open_pos_to_nvs();
+        editor_set_open_position(s_open_pos);
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_HIDE_BARS) {
+        /* Only two states, so either direction toggles it. Switching
+         * it off brings hidden bars back at once. */
+        s_hide_bars = !s_hide_bars;
+        save_hide_bars_to_nvs();
+        if (!s_hide_bars) bars_show();
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_BARS_IDLE) {
+        int oi = find_bars_idle_option(s_bars_idle_s);
+        oi = (oi + dir + BARS_IDLE_OPTION_COUNT) % BARS_IDLE_OPTION_COUNT;
+        s_bars_idle_s = BARS_IDLE_OPTIONS[oi];
+        save_hide_bars_to_nvs();
+        refresh_settings_items();
+        return true;
     } else if (idx == SET_ITEM_ORIENTATION) {
         /* Landscape <-> portrait. Only two states, so either direction
          * toggles. Persisted to NVS for the next boot; the LVGL
@@ -6018,6 +7404,39 @@ static bool settings_cycle_item(int row, int dir)
         display_flip_set_upside_down(s_pending_upside_down);
         s_restart_needed = true;
         refresh_settings_items();
+        return true;
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE)
+    } else if (idx == SET_ITEM_HOST_ORIENT || idx == SET_ITEM_HOST_ROTATE) {
+        /* The host turns its screen and reports the new size; the
+         * screens are laid out again then (Settings stays open). */
+        if (idx == SET_ITEM_HOST_ORIENT)
+            s_host_orient = (uint8_t)((s_host_orient + dir + 3) % 3);
+        else
+            s_host_rot180 = !s_host_rot180;
+        save_host_rotation_to_nvs();
+        editor_host_rotation_changed(s_host_orient, s_host_rot180);
+        refresh_settings_items();
+        return true;
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
+    } else if (idx == SET_ITEM_CORNERS) {
+        /* Off, then growing radii. Color builds apply it at once (the
+         * screens are rebuilt, Settings stays where it is); the others
+         * keep the bars laid out for the session and restart. */
+        int oi = find_corner_option(s_corner_pending);
+        oi = (oi + dir + CORNER_OPTION_COUNT) % CORNER_OPTION_COUNT;
+        s_corner_pending = CORNER_OPTIONS[oi];
+        save_corners_to_nvs();
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+        s_corner_size = s_corner_pending;
+        editor_host_corners_changed(s_corner_size);
+        refresh_settings_items();
+        corners_apply();
+#else
+        if (s_corner_pending != s_corner_size) s_restart_needed = true;
+        refresh_settings_items();
+#endif
         return true;
 #endif
     } else if (idx == SET_ITEM_SCALE2X) {
@@ -6227,13 +7646,18 @@ static void handle_settings_key(const kb_event_t *ev)
              * text field on this screen for Space to type into. */
             if (s_layouts_picker_sel >= 0 &&
                 s_layouts_picker_sel < KB_LAYOUT_COUNT) {
-                kb_layout_id_t id = (kb_layout_id_t)s_layouts_picker_sel;
+                kb_layout_id_t id = s_layouts_order[s_layouts_picker_sel];
                 /* kb_layout_set_active() silently refuses to remove the
                  * last active layout, so the checklist can never be
                  * emptied out from under the user. */
                 if (kb_layout_set_active(id, !kb_layout_is_active(id))) {
                     save_active_layouts_to_nvs();
-                    refresh_layouts_picker_items();
+                    /* Removing the current layout switches to the next. */
+                    save_current_layout_to_nvs();
+                    /* A layout that types in the status bar keeps the
+                     * bars on screen. */
+                    if (!bars_may_hide()) bars_show();
+                    update_layouts_picker_row(s_layouts_picker_sel);
                 }
             } else {
                 /* Done row */
@@ -6460,6 +7884,12 @@ static void show_msg_popup(const char *title, const char *text, bool busy)
     else      lv_obj_remove_flag(s_msg_hint_lbl, LV_OBJ_FLAG_HIDDEN);
     s_msg_busy = busy;
     s_msg_open = true;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    if (s_msg_choose_btn) {
+        if (s_msg_migrate) lv_obj_remove_flag(s_msg_choose_btn, LV_OBJ_FLAG_HIDDEN);
+        else               lv_obj_add_flag(s_msg_choose_btn, LV_OBJ_FLAG_HIDDEN);
+    }
+#endif
     lv_obj_set_parent(s_msg_panel, lv_scr_act());
     lv_obj_remove_flag(s_msg_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_msg_panel);
@@ -6476,6 +7906,9 @@ static void close_msg_popup(void)
         s_msg_migrate = false;
         lv_label_set_text(s_msg_hint_lbl, "Enter / Esc: close");
     }
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    if (s_msg_choose_btn) lv_obj_add_flag(s_msg_choose_btn, LV_OBJ_FLAG_HIDDEN);
+#endif
     if (s_msg_panel) lv_obj_add_flag(s_msg_panel, LV_OBJ_FLAG_HIDDEN);
 #if defined(CONFIG_DRAFTLING_HAS_KERMIT)
     if (s_msg_kermit) {
@@ -6493,8 +7926,17 @@ static void show_name_prompt(save_mode_t mode, const char *hdr, const char *init
 static void default_project_name(char *out, size_t n);
 
 /* "Files outside projects" pop-up: Enter asks for the new project's
- * name; Esc powers off (deep sleep), the files stay where they are. */
+ * name; Esc powers off (deep sleep), the files stay where they are;
+ * I (or the "Choose files..." button) opens the list where files can be
+ * kept outside projects. */
 static void show_migrate_picker(void);
+static void open_rootdocs_picker(bool from_popup);
+
+static void migrate_popup_choose(void)
+{
+    close_msg_popup();
+    open_rootdocs_picker(true);
+}
 
 static void migrate_popup_accept(void)
 {
@@ -6527,8 +7969,13 @@ static void handle_msg_popup_key(const kb_event_t *ev)
 #endif
     if (s_msg_busy) return;
     if (s_msg_migrate) {
+        bool plain = !(ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL |
+                                       KB_MOD_LALT | KB_MOD_RALT |
+                                       KB_MOD_LGUI | KB_MOD_RGUI));
         if (ev->keycode == KB_KEY_ENTER) migrate_popup_accept();
         else if (ev->keycode == KB_KEY_ESCAPE) migrate_popup_power_off();
+        else if (plain && kb_layout_shortcut_char(ev->keycode) == 'i')
+            migrate_popup_choose();
         return;
     }
     if (s_msg_restart) {
@@ -6559,6 +8006,12 @@ static void msg_popup_touch_cb(lv_event_t *e)
         return;
     }
     if (!s_msg_busy) close_msg_popup();
+}
+
+static void msg_choose_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_msg_migrate) migrate_popup_choose();
 }
 #endif
 
@@ -6703,8 +8156,8 @@ static void handle_dbx_prompt_key(const kb_event_t *ev)
             if (strlen(s_dbx_otp) != 8) return; /* keep editing */
             char site[sizeof(s_dbx_site)];
             char otp[sizeof(s_dbx_otp)];
-            strlcpy(site, dbx_site(), sizeof(site));
-            strlcpy(otp, s_dbx_otp, sizeof(otp));
+            snprintf(site, sizeof(site), "%s", dbx_site());
+            snprintf(otp, sizeof(otp), "%s", s_dbx_otp);
             close_dbx_prompt();
             /* The menu stays open underneath; the pop-up shows the
              * progress and then the result. */
@@ -6763,9 +8216,12 @@ static void refresh_wifi_scan_picker_items(void)
             lv_list_add_btn(s_menu_list, NULL, "No networks found");
         }
         for (int i = 0; i < s_wifi_scan_count; i++) {
+            /* [saved]: the system has the password, picking the network
+             * connects without asking (see wifi_scan_picker_activate()). */
+            const wifi_scan_result_t *ap = &s_wifi_scan_results[i];
+            bool saved = ap->known && strcmp(ap->ssid, s_wifi_known_refused) != 0;
             snprintf(buf, sizeof(buf), "%s%.32s",
-                     s_wifi_scan_results[i].open ? "" : "[locked] ",
-                     s_wifi_scan_results[i].ssid);
+                     saved ? "[saved] " : ap->open ? "" : "[locked] ", ap->ssid);
             lv_list_add_btn(s_menu_list, NULL, buf);
         }
         lv_list_add_btn(s_menu_list, NULL, "Rescan");
@@ -6823,11 +8279,16 @@ static void wifi_scan_picker_activate(int idx)
     if (idx < 0 || idx >= s_wifi_scan_count) return; /* also covers the "No networks found" row */
 
     const wifi_scan_result_t *ap = &s_wifi_scan_results[idx];
-    if (ap->open) {
+    /* A network the system already has the password for (the Linux
+     * program: a NetworkManager profile) connects without asking,
+     * unless that password was just refused. */
+    bool known = ap->known && strcmp(ap->ssid, s_wifi_known_refused) != 0;
+    if (ap->open || known) {
         s_wifi_scan_picker_open = false;
         close_menu();
         wifi_connect_picked_async(ap->ssid, "");
     } else {
+        if (strcmp(ap->ssid, s_wifi_known_refused) == 0) s_wifi_known_refused[0] = '\0';
         show_wifi_password_prompt(ap->ssid);
     }
 }
@@ -7022,7 +8483,7 @@ static void kermit_start(void)
         return;
     }
     if (!sd_card_is_ready()) {
-        editor_ui_set_status("Sync via browser: no SD card");
+        editor_ui_set_status("Sync via browser: no " STORAGE_NAME);
         return;
     }
     if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
@@ -7137,6 +8598,405 @@ static void kermit_picker_activate(int idx)
 }
 #endif /* CONFIG_DRAFTLING_HAS_KERMIT */
 
+/* ---- "Files outside projects" list ----
+ *
+ * One row per root document (projects.h, project_root_docs()), Enter
+ * toggles between moving it into a project and keeping it in the root
+ * (project_root_doc_set_ignored()); the last row is "Done". Rendered
+ * into s_menu_list. Opened from F1 -> System & Storage (returns there)
+ * or from the "Files outside projects" pop-up (returns to the browser,
+ * which shows the pop-up again while files are left to move). */
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+static list_touch_ctx_t   s_rootdocs_touch_ctx;
+#endif
+static void rootdocs_picker_activate(int idx);
+static void xfer_return(void);
+
+static bool rootdocs_load(void)
+{
+    if (!s_rootdocs)
+        s_rootdocs = (project_root_doc_t *)heap_caps_malloc(
+            PROJECT_ROOT_DOCS_MAX * sizeof(project_root_doc_t), MALLOC_CAP_SPIRAM);
+    int n = s_rootdocs ? project_root_docs(s_rootdocs, PROJECT_ROOT_DOCS_MAX,
+                                           &s_rootdocs_total, NULL)
+                       : -1;
+    if (n < 0) {
+        rootdocs_free();
+        return false;
+    }
+    s_rootdocs_n = n;   /* rows; never more than the array holds */
+    return true;
+}
+
+static void refresh_rootdocs_picker_items(void)
+{
+    char buf[96];
+    if (s_rootdocs_total > s_rootdocs_n)
+        snprintf(buf, sizeof(buf), "Enter: keep outside projects or move (first %d of %d)",
+                 s_rootdocs_n, s_rootdocs_total);
+    else
+        snprintf(buf, sizeof(buf), "Enter: keep outside projects or move");
+    lv_label_set_text(s_lbl_menu_hdr, buf);
+    lv_obj_clean(s_menu_list);
+    for (int i = 0; i < s_rootdocs_n; i++) {
+        snprintf(buf, sizeof(buf), "%s %.70s", s_rootdocs[i].ignored ? "[keep]" : "[move]",
+                 s_rootdocs[i].name);
+        lv_list_add_btn(s_menu_list, NULL, buf);
+    }
+    lv_list_add_btn(s_menu_list, NULL, "Done");
+    if (s_rootdocs_sel > s_rootdocs_n) s_rootdocs_sel = s_rootdocs_n;
+    apply_list_selection_styles(s_menu_list, s_rootdocs_sel);
+    s_rootdocs_sel_prev = s_rootdocs_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_rootdocs_touch_ctx.p_sel      = &s_rootdocs_sel;
+    s_rootdocs_touch_ctx.p_sel_prev = &s_rootdocs_sel_prev;
+    s_rootdocs_touch_ctx.activate   = rootdocs_picker_activate;
+    list_touch_attach(s_menu_list, &s_rootdocs_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
+/* For the EPUB converter: can the body font chain draw cp? Every slot
+ * chains the same subsets, so one font answers for all. */
+static bool book_font_has_glyph(uint32_t cp)
+{
+    lv_font_glyph_dsc_t d;
+    return lv_font_get_glyph_dsc(FONT_14, &d, cp, 0);
+}
+
+/* ---- Book browser and contents list (see s_books_open) ---- */
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+static list_touch_ctx_t s_books_touch_ctx;
+static list_touch_ctx_t s_toc_touch_ctx;
+#endif
+static void books_activate(int idx);
+static void toc_activate(int idx);
+static void book_show_chapter(int chapter, bool at_end);
+
+/* List s_books_dir: ".." (below the root), the folders, the books. */
+static bool books_load(void)
+{
+    books_free();
+    char dir[320];
+    snprintf(dir, sizeof(dir), "%s%s%s", sd_card_get_mount_point(),
+             s_books_dir[0] ? "/" : "", s_books_dir);
+    if (sd_card_list_dir(dir, &s_books_list, &s_books_count) != ESP_OK) {
+        s_books_list = NULL;
+        s_books_count = 0;
+        return false;
+    }
+    s_books_rows = (int *)malloc((size_t)(s_books_count + 1) * sizeof(int));
+    if (!s_books_rows) { books_free(); return false; }
+    if (s_books_dir[0]) s_books_rows[s_books_nrows++] = -1;
+    /* sd_card_list_dir() puts the folders first. */
+    for (int i = 0; i < s_books_count && s_books_nrows < BOOKS_MAX_ROWS; i++) {
+        const sd_card_file_entry_t &e = s_books_list[i];
+        if (e.is_dir ? !strcasecmp(e.name, "System Volume Information")
+                     : !editor_path_is_book(e.name)) continue;
+        s_books_rows[s_books_nrows++] = i;
+    }
+    return true;
+}
+
+static void refresh_books_items(void)
+{
+    char buf[300];
+    snprintf(buf, sizeof(buf), "Open a book: /%.200s", s_books_dir);
+    lv_label_set_text(s_lbl_menu_hdr, buf);
+    lv_obj_clean(s_menu_list);
+    for (int r = 0; r < s_books_nrows; r++) {
+        int i = s_books_rows[r];
+        if (i < 0) snprintf(buf, sizeof(buf), "../  (up)");
+        else if (s_books_list[i].is_dir) snprintf(buf, sizeof(buf), "%.255s/", s_books_list[i].name);
+        else snprintf(buf, sizeof(buf), "  %.255s", s_books_list[i].name);
+        lv_list_add_btn(s_menu_list, NULL, buf);
+    }
+    if (s_books_nrows == 0) lv_list_add_btn(s_menu_list, NULL, "(no books or folders here)");
+    if (s_books_sel >= s_books_nrows) s_books_sel = s_books_nrows ? s_books_nrows - 1 : 0;
+    apply_list_selection_styles(s_menu_list, s_books_sel);
+    s_books_sel_prev = s_books_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_books_touch_ctx.p_sel      = &s_books_sel;
+    s_books_touch_ctx.p_sel_prev = &s_books_sel_prev;
+    s_books_touch_ctx.activate   = books_activate;
+    list_touch_attach(s_menu_list, &s_books_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
+static void close_rootdocs_picker(void)
+{
+    s_rootdocs_open = false;
+    rootdocs_free();
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    if (s_rootdocs_from_popup) {
+        s_rootdocs_from_popup = false;
+        s_menu_open = false;
+        xfer_return();   /* the browser checks the card layout again */
+    } else {
+        refresh_menu_items();
+    }
+}
+
+static void rootdocs_picker_activate(int idx)
+{
+    if (idx < 0 || idx >= s_rootdocs_n) {   /* "Done" */
+        close_rootdocs_picker();
+        return;
+    }
+    project_root_doc_t *d = &s_rootdocs[idx];
+    if (project_root_doc_set_ignored(d->name, !d->ignored) != ESP_OK) {
+        editor_ui_set_status("Cannot save the choice");
+        return;
+    }
+    d->ignored = !d->ignored;
+    refresh_rootdocs_picker_items();
+}
+
+static void open_rootdocs_picker(bool from_popup)
+{
+    if (from_popup) {
+        s_xfer_from_inpane = s_inpane_browser_open;
+        if (s_inpane_browser_open) close_inpane_browser();
+        show_menu();   /* clears the picker state: load after it */
+    }
+    if (!rootdocs_load()) {
+        editor_ui_set_status("Cannot read the files outside projects");
+        if (from_popup) {
+            s_setup_dismissed = true;   /* do not ask again this boot */
+            close_menu();
+        }
+        return;
+    }
+    s_rootdocs_from_popup = from_popup;
+    s_rootdocs_open = true;
+    s_rootdocs_sel = 0;
+    refresh_rootdocs_picker_items();
+}
+
+/* Into a sub-folder (name) or up (NULL); the folder left is selected
+ * on the way up. */
+static void books_enter(const char *name)
+{
+    char left[256] = "";
+    if (name) {
+        size_t n = strlen(s_books_dir);
+        if (n + 1 + strlen(name) >= sizeof(s_books_dir)) {
+            editor_ui_set_status("Folder path too long");
+            return;
+        }
+        snprintf(s_books_dir + n, sizeof(s_books_dir) - n, "%s%s", n ? "/" : "", name);
+    } else {
+        char *slash = strrchr(s_books_dir, '/');
+        snprintf(left, sizeof(left), "%s", slash ? slash + 1 : s_books_dir);
+        if (slash) *slash = '\0';
+        else s_books_dir[0] = '\0';
+    }
+    if (!books_load()) {
+        /* The folder went away: start again from the root. */
+        s_books_dir[0] = '\0';
+        if (!books_load()) {
+            editor_ui_set_status("Cannot read the " STORAGE_NAME);
+            return;
+        }
+    }
+    s_books_sel = 0;
+    for (int r = 0; left[0] && r < s_books_nrows; r++) {
+        int i = s_books_rows[r];
+        if (i >= 0 && s_books_list[i].is_dir && !strcmp(s_books_list[i].name, left)) {
+            s_books_sel = r;
+            break;
+        }
+    }
+    refresh_books_items();
+}
+
+static void open_books_picker(void)
+{
+    if (const char *busy = sd_handed_off_msg()) {
+        editor_ui_set_status(busy);
+        return;
+    }
+    /* The book replaces the focused pane's document. */
+    if (s_editor_screen_active && editor_doc_is_modified(s_panes[s_focus].doc)) {
+        if (s_menu_open) close_menu();
+        editor_ui_set_status("Save the document first (Ctrl+S)");
+        return;
+    }
+    s_books_from_menu = s_menu_open;
+    s_books_from_inpane = !s_menu_open && s_inpane_browser_open;
+    if (!s_menu_open) {
+        if (s_inpane_browser_open) close_inpane_browser();
+        show_menu();
+    }
+    if (!books_load()) {
+        s_books_dir[0] = '\0';
+        if (!books_load()) {
+            editor_ui_set_status("Cannot read the " STORAGE_NAME);
+            return;
+        }
+    }
+    s_books_open = true;
+    s_books_sel = 0;
+    refresh_books_items();
+}
+
+/* Esc: back to the F1 menu, or to the file browser B was pressed in. */
+static void close_books_picker(void)
+{
+    s_books_open = false;
+    books_free();
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    if (s_books_from_menu) {
+        refresh_menu_items();
+        return;
+    }
+    s_menu_open = false;
+    if (s_books_from_inpane) {
+        editor_ui_show_editor();
+        show_inpane_browser();
+    } else {
+        editor_ui_show_file_browser();
+    }
+}
+
+static void books_activate(int r)
+{
+    if (r < 0 || r >= s_books_nrows) return;
+    int i = s_books_rows[r];
+    if (i < 0) { books_enter(NULL); return; }
+    if (s_books_list[i].is_dir) { books_enter(s_books_list[i].name); return; }
+    char path[600];   /* mount point + folder (255) + name (255) */
+    snprintf(path, sizeof(path), "%s%s%s/%s", sd_card_get_mount_point(),
+             s_books_dir[0] ? "/" : "", s_books_dir, s_books_list[i].name);
+    s_books_open = false;
+    books_free();
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    s_menu_open = false;
+    if (s_editor_screen_active) {
+        /* The focused document is replaced: keep its position. */
+        pane_bind_focus();
+        editor_save_meta();
+    }
+    if (!open_path_in_editor(path)) {
+        /* Back where the menu was opened from, with the reason. */
+        char why[96];
+        snprintf(why, sizeof(why), "%s", editor_book_error());
+        close_menu();
+        editor_ui_set_status(why);
+    }
+}
+
+static void handle_books_key(const kb_event_t *ev)
+{
+    switch (ev->keycode) {
+    case KB_KEY_UP:
+        if (s_books_sel > 0) s_books_sel--;
+        break;
+    case KB_KEY_DOWN:
+        if (s_books_sel + 1 < s_books_nrows) s_books_sel++;
+        break;
+    case KB_KEY_ENTER:
+        books_activate(s_books_sel);
+        return;
+    case KB_KEY_BACKSPACE:
+        if (s_books_dir[0]) books_enter(NULL);
+        return;
+    case KB_KEY_ESCAPE:
+        close_books_picker();
+        return;
+    default:
+        return;
+    }
+    update_list_highlight(s_menu_list, s_books_sel, s_books_sel_prev);
+    s_books_sel_prev = s_books_sel;
+}
+
+static void refresh_toc_items(void)
+{
+    char buf[160];
+    const char *title = editor_book_title();
+    snprintf(buf, sizeof(buf), "Contents: %.100s", title ? title : "book");
+    lv_label_set_text(s_lbl_menu_hdr, buf);
+    lv_obj_clean(s_menu_list);
+    int n = editor_book_chapter_count();
+    if (n > TOC_MAX_ROWS) n = TOC_MAX_ROWS;
+    for (int i = 0; i < n; i++) {
+        const char *t = editor_book_chapter_title(i);
+        if (t) snprintf(buf, sizeof(buf), "%d. %.120s", i + 1, t);
+        else snprintf(buf, sizeof(buf), "%d. (untitled section)", i + 1);
+        lv_list_add_btn(s_menu_list, NULL, buf);
+    }
+    apply_list_selection_styles(s_menu_list, s_toc_sel);
+    s_toc_sel_prev = s_toc_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_toc_touch_ctx.p_sel      = &s_toc_sel;
+    s_toc_touch_ctx.p_sel_prev = &s_toc_sel_prev;
+    s_toc_touch_ctx.activate   = toc_activate;
+    list_touch_attach(s_menu_list, &s_toc_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
+/* C while reading: the chapters, the current one highlighted. */
+static void open_toc_picker(void)
+{
+    int n = editor_book_chapter_count();
+    if (n <= 0) return;
+    show_menu();
+    s_toc_open = true;
+    s_toc_sel = editor_book_chapter();
+    if (s_toc_sel < 0) s_toc_sel = 0;
+    if (s_toc_sel >= TOC_MAX_ROWS) s_toc_sel = TOC_MAX_ROWS - 1;
+    refresh_toc_items();
+}
+
+static void close_toc_picker(void)
+{
+    s_toc_open = false;
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    close_menu();   /* back to the book */
+}
+
+static void toc_activate(int idx)
+{
+    close_toc_picker();
+    pane_bind_focus();
+    if (idx >= 0 && idx < editor_book_chapter_count() && idx != editor_book_chapter())
+        book_show_chapter(idx, false);
+}
+
+static void handle_toc_key(const kb_event_t *ev)
+{
+    int last = editor_book_chapter_count();
+    if (last > TOC_MAX_ROWS) last = TOC_MAX_ROWS;
+    last--;
+    switch (ev->keycode) {
+    case KB_KEY_UP:
+        if (s_toc_sel > 0) s_toc_sel--;
+        break;
+    case KB_KEY_DOWN:
+        if (s_toc_sel < last) s_toc_sel++;
+        break;
+    case KB_KEY_PAGEUP:
+        s_toc_sel = s_toc_sel > 10 ? s_toc_sel - 10 : 0;
+        break;
+    case KB_KEY_PAGEDOWN:
+        s_toc_sel = s_toc_sel + 10 < last ? s_toc_sel + 10 : last;
+        break;
+    case KB_KEY_ENTER:
+        toc_activate(s_toc_sel);
+        return;
+    case KB_KEY_ESCAPE:
+        close_toc_picker();
+        return;
+    default:
+        return;
+    }
+    update_list_highlight(s_menu_list, s_toc_sel, s_toc_sel_prev);
+    s_toc_sel_prev = s_toc_sel;
+}
+
 /* ---- "Format SD card" picker (see fmt_step_t) ---- */
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
 static list_touch_ctx_t s_fmt_touch_ctx;
@@ -7150,7 +9010,7 @@ static void refresh_fmt_picker_items(void)
     switch (s_fmt_step) {
     case FMT_STEP_WIFI:
         lv_label_set_text(s_lbl_menu_hdr,
-                          "Format SD card: keep the WiFi settings?");
+                          "Format " STORAGE_NAME ": keep the WiFi settings?");
         snprintf(buf, sizeof(buf), "Keep WiFi settings (%s)", s_fmt_ssid);
         lv_list_add_btn(s_menu_list, NULL, buf);
         lv_list_add_btn(s_menu_list, NULL, "Erase WiFi settings");
@@ -7158,18 +9018,22 @@ static void refresh_fmt_picker_items(void)
         break;
     case FMT_STEP_CONFIRM1:
         lv_label_set_text(s_lbl_menu_hdr,
-                          "Format SD card: ALL files will be erased");
+                          "Format " STORAGE_NAME ": ALL files will be erased");
         lv_list_add_btn(s_menu_list, NULL, "Cancel");
-        lv_list_add_btn(s_menu_list, NULL, "Erase all files on the SD card");
+        lv_list_add_btn(s_menu_list, NULL, "Erase all files on the " STORAGE_NAME);
         break;
     case FMT_STEP_CONFIRM2:
         lv_label_set_text(s_lbl_menu_hdr,
-                          "Really format the SD card? Cannot be undone.");
+                          "Really format the " STORAGE_NAME "? Cannot be undone.");
         lv_list_add_btn(s_menu_list, NULL, "Cancel");
+#if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+        lv_list_add_btn(s_menu_list, NULL, "Yes, format now");
+#else
         lv_list_add_btn(s_menu_list, NULL,
                         s_fmt_keep_wifi
                             ? "Yes, format now (keep WiFi settings)"
                             : "Yes, format now (erase WiFi settings)");
+#endif
         break;
     default:
         return;
@@ -7212,9 +9076,9 @@ static const char *fmt_blocked_reason(void)
 {
     const char *busy = sd_handed_off_msg();
     if (busy) return busy;
-    if (!sd_card_get_handle()) return "Format SD card: no SD card";
+    if (!sd_card_is_mounted()) return "Format " STORAGE_NAME ": no " STORAGE_NAME;
     if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
-        return "Format SD card: wait for Git sync to finish";
+        return "Format " STORAGE_NAME ": wait for Git sync to finish";
     return NULL;
 }
 
@@ -7236,6 +9100,11 @@ static void fmt_task(void *arg)
     esp_err_t ret = sd_card_format();
     if (ret == ESP_OK) {
         const char *wifi_msg;
+#if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+        if (true) {
+            wifi_msg = "";   /* no WiFi settings of our own */
+        } else
+#endif
         if (a->keep_wifi) {
             wifi_msg = (wifi_manager_save_to_file(a->ssid, a->pass) == ESP_OK)
                 ? "The WiFi settings were written to the new wifi.cfg."
@@ -7247,12 +9116,13 @@ static void fmt_task(void *arg)
                 : "Could not erase the WiFi settings from the device memory.";
         }
         snprintf(text, sizeof(text),
-                 "The SD card is formatted.\n%s\n"
-                 "The device will restart in a few seconds.", wifi_msg);
+                 "The " STORAGE_NAME " is formatted.\n%s%s"
+                 "The device will restart in a few seconds.", wifi_msg,
+                 wifi_msg[0] ? "\n" : "");
     } else {
         snprintf(text, sizeof(text),
                  "Formatting failed: %s.\nRestart the device before "
-                 "using the SD card again.", esp_err_to_name(ret));
+                 "using the " STORAGE_NAME " again.", esp_err_to_name(ret));
     }
     memset(a, 0, sizeof(*a));
     free(a);
@@ -7260,7 +9130,7 @@ static void fmt_task(void *arg)
     draftling_lvgl_port_lock(-1);
     /* On success the device restarts on its own: show it as busy, so
      * there is no "press Enter" hint and keys are ignored. */
-    show_msg_popup("Format SD card", text, ret == ESP_OK);
+    show_msg_popup("Format " STORAGE_NAME, text, ret == ESP_OK);
     draftling_lvgl_port_unlock();
 
     if (ret == ESP_OK) {
@@ -7281,12 +9151,12 @@ static void fmt_start(void)
     fmt_args_t *a = (fmt_args_t *)calloc(1, sizeof(fmt_args_t));
     if (!a) {
         close_fmt_picker();
-        editor_ui_set_status("Format SD card: out of memory");
+        editor_ui_set_status("Format " STORAGE_NAME ": out of memory");
         return;
     }
     a->keep_wifi = s_fmt_keep_wifi;
-    strlcpy(a->ssid, s_fmt_ssid, sizeof(a->ssid));
-    strlcpy(a->pass, s_fmt_pass, sizeof(a->pass));
+    snprintf(a->ssid, sizeof(a->ssid), "%s", s_fmt_ssid);
+    snprintf(a->pass, sizeof(a->pass), "%s", s_fmt_pass);
     close_fmt_picker();
 
     /* The files are about to disappear: drop unsaved edits so no
@@ -7294,15 +9164,21 @@ static void fmt_start(void)
      * standby from sleeping in the middle of the format. */
     editor_discard_all_changes();
     standby_reset_timer();
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+    show_msg_popup("Format " STORAGE_NAME,
+                   "Formatting the internal storage...\n"
+                   "Do not switch the device off.", true);
+#else
     show_msg_popup("Format SD card",
                    "Formatting the SD card...\n"
                    "Do not remove the card or switch the device off.", true);
+#endif
 
     if (xTaskCreatePinnedToCore(fmt_task, "sd_format", 6 * 1024, a, 3,
                                 NULL, 0) != pdPASS) {
         memset(a, 0, sizeof(*a));
         free(a);
-        show_msg_popup("Format SD card",
+        show_msg_popup("Format " STORAGE_NAME,
                        "Formatting failed: could not start the task.", false);
     }
 }
@@ -7337,10 +9213,367 @@ static void open_fmt_picker(void)
         return;
     }
     s_fmt_keep_wifi = false;
+#if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+    bool have_wifi = false;
+#else
     bool have_wifi = wifi_manager_get_configured(s_fmt_ssid, sizeof(s_fmt_ssid),
                                                  s_fmt_pass, sizeof(s_fmt_pass));
+#endif
     fmt_set_step(have_wifi ? FMT_STEP_WIFI : FMT_STEP_CONFIRM1);
 }
+
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+/* ---- "Update firmware from SD card" (components/fw_update) ----
+ *
+ * The row is offered when the partition table has a spare OTA slot.
+ * It looks for an image of this board at the root of the card
+ * (fw_update_find()), asks Install / Cancel with the two versions in
+ * the header, saves every open document and runs fw_update_install()
+ * on a task with an internal-RAM stack, showing the progress in the
+ * busy message pop-up, then restarts. */
+static fw_update_image_t s_fwu_img;
+static bool s_fwu_net = false;   /* s_fwu_img is a URL (over WiFi) */
+static int s_fwu_sel = 0, s_fwu_sel_prev = -1;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+static list_touch_ctx_t s_fwu_touch_ctx;
+#endif
+static void fwu_picker_activate(int idx);
+
+static void refresh_fwu_picker_items(void)
+{
+    char hdr[160];
+    lv_obj_clean(s_menu_list);
+    const char *own = esp_app_get_description()->version;
+    if (strcmp(s_fwu_img.version, own) == 0)
+        snprintf(hdr, sizeof(hdr), "Draftling %s (%s) is installed already. Install it again?",
+                 s_fwu_img.version, s_fwu_img.pack);
+    else
+        snprintf(hdr, sizeof(hdr), "Install Draftling %s (%s)? Now: %s",
+                 s_fwu_img.version, s_fwu_img.pack, own);
+    lv_label_set_text(s_lbl_menu_hdr, hdr);
+    lv_list_add_btn(s_menu_list, NULL, "Cancel");
+    lv_list_add_btn(s_menu_list, NULL, "Install and restart");
+    apply_list_selection_styles(s_menu_list, s_fwu_sel);
+    s_fwu_sel_prev = s_fwu_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_fwu_touch_ctx.p_sel      = &s_fwu_sel;
+    s_fwu_touch_ctx.p_sel_prev = &s_fwu_sel_prev;
+    s_fwu_touch_ctx.activate   = fwu_picker_activate;
+    list_touch_attach(s_menu_list, &s_fwu_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
+static void close_fwu_picker(void)
+{
+    s_fwu_open = false;
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    refresh_menu_items();
+}
+
+/* Why the firmware cannot be updated right now, or NULL. need_card:
+ * the image is on the card (not needed over WiFi). */
+static const char *fwu_blocked_reason(bool need_card)
+{
+    const char *busy = sd_handed_off_msg();
+    if (busy) return busy;
+    if (need_card && !sd_card_is_mounted()) return "Update firmware: no " STORAGE_NAME;
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
+        return "Update firmware: wait for Git sync to finish";
+    int pct = battery_read_percent();
+    if (pct >= 0 && pct < 20 && battery_read_charging() != 1)
+        return "Update firmware: battery low, charge the device first";
+    return NULL;
+}
+
+static void fwu_untitled_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && !editor_doc_get_path(doc))
+        *(bool *)ctx = true;
+}
+
+static void fwu_save_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc) &&
+        editor_doc_save(doc) != ESP_OK)
+        *(bool *)ctx = true;
+}
+
+static void fwu_progress_cb(int percent, void *ctx)
+{
+    int *last = (int *)ctx;
+    /* Every 10 %: an e-paper refresh per step is slow enough. */
+    if (percent / 10 == *last / 10 && percent != 100) return;
+    *last = percent;
+    if (!draftling_lvgl_port_lock(200)) return;
+    char text[200];
+    snprintf(text, sizeof(text),
+             "%s Draftling %s: %d%%\n%s",
+             s_fwu_net ? "Downloading and installing" : "Installing",
+             s_fwu_img.version, percent,
+             s_fwu_net ? "Do not switch the device off."
+                       : "Do not remove the " STORAGE_NAME " or switch the device off.");
+    lv_label_set_text(s_msg_text_lbl, text);
+    draftling_lvgl_port_unlock();
+}
+
+static void fwu_task(void *arg)
+{
+    (void)arg;
+    int last = -10;
+    const char *why = NULL;
+    esp_err_t err = s_fwu_net
+        ? fw_update_net_install(&s_fwu_img, fwu_progress_cb, &last, &why)
+        : fw_update_install(&s_fwu_img, fwu_progress_cb, &last, &why);
+    char text[200];
+    if (err == ESP_OK) {
+        snprintf(text, sizeof(text),
+                 "Draftling %s is installed.\nThe device restarts now.",
+                 s_fwu_img.version);
+    } else {
+        snprintf(text, sizeof(text),
+                 "The update failed: %s.\nThe current firmware stays.",
+                 why ? why : esp_err_to_name(err));
+    }
+    draftling_lvgl_port_lock(-1);
+    show_msg_popup("Update firmware", text, err == ESP_OK);
+    if (err != ESP_OK) standby_set_inhibit(false);
+    draftling_lvgl_port_unlock();
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        esp_restart();
+    }
+    vTaskDelete(NULL);
+}
+
+static void fwu_start(void)
+{
+    const char *why = fwu_blocked_reason(!s_fwu_net);
+    if (!why) {
+        bool untitled = false;
+        editor_doc_foreach(fwu_untitled_cb, &untitled);
+        if (untitled) why = "Update firmware: save or discard the new document first";
+    }
+    if (!why) {
+        bool failed = false;
+        editor_doc_foreach(fwu_save_cb, &failed);
+        if (failed) why = "Update firmware: could not save an open document";
+    }
+    close_fwu_picker();
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    standby_set_inhibit(true);
+    char text[200];
+    snprintf(text, sizeof(text), "%s Draftling %s...\n%s",
+             s_fwu_net ? "Downloading and installing" : "Installing",
+             s_fwu_img.version,
+             s_fwu_net ? "Do not switch the device off."
+                       : "Do not remove the " STORAGE_NAME " or switch the device off.");
+    show_msg_popup("Update firmware", text, true);
+    /* Default stack caps: internal RAM, as flash writes need; TLS needs
+     * the larger stack over WiFi. */
+    if (xTaskCreatePinnedToCore(fwu_task, "fw_update", (s_fwu_net ? 12 : 6) * 1024, NULL, 3,
+                                NULL, 0) != pdPASS) {
+        standby_set_inhibit(false);
+        show_msg_popup("Update firmware",
+                       "The update failed: could not start the task.", false);
+    }
+}
+
+static void fwu_picker_activate(int idx)
+{
+    if (idx == 1) fwu_start();
+    else          close_fwu_picker();
+}
+
+static void handle_fwu_picker_key(const kb_event_t *ev)
+{
+    switch (ev->keycode) {
+    case KB_KEY_UP:
+        if (s_fwu_sel > 0) s_fwu_sel--;
+        update_list_highlight(s_menu_list, s_fwu_sel, s_fwu_sel_prev);
+        s_fwu_sel_prev = s_fwu_sel;
+        break;
+    case KB_KEY_DOWN:
+        if (s_fwu_sel < 1) s_fwu_sel++;
+        update_list_highlight(s_menu_list, s_fwu_sel, s_fwu_sel_prev);
+        s_fwu_sel_prev = s_fwu_sel;
+        break;
+    case KB_KEY_ENTER:
+        fwu_picker_activate(s_fwu_sel);
+        break;
+    case KB_KEY_ESCAPE:
+        close_fwu_picker();
+        break;
+    default:
+        break;
+    }
+}
+
+/* Entry point from the F1 menu row. */
+static void open_fwu_picker(void)
+{
+    s_fwu_net = false;
+    const char *why = fwu_blocked_reason(true);
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    const char *missing = NULL;
+    if (fw_update_find(sd_card_get_mount_point(), &s_fwu_img, &missing) != ESP_OK) {
+        char text[300];
+        snprintf(text, sizeof(text),
+                 "%c%s.\nCopy the firmware image of this device "
+                 "(draftling-%s.bin, from flasher.draftling.art) to the "
+                 "top folder of the " STORAGE_NAME ".",
+                 toupper((unsigned char)missing[0]), missing + 1,
+                 fw_update_board_id());
+        close_menu();
+        show_msg_popup("Update firmware", text, false);
+        return;
+    }
+    s_fwu_open = true;
+    s_fwu_sel = 0;   /* Cancel */
+    refresh_fwu_picker_items();
+}
+
+/* Host name of the update server, for the messages. */
+static const char *fwu_server_name(void)
+{
+    static char host[64];
+    const char *u = CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL;
+    const char *p = strstr(u, "://");
+    p = p ? p + 3 : u;
+    size_t n = strcspn(p, "/:");
+    snprintf(host, sizeof(host), "%.*s", (int)n, p);
+    return host;
+}
+
+typedef struct {
+    esp_err_t         err;
+    const char       *why;
+    fw_update_image_t img;
+} fwu_check_result_t;
+
+/* LVGL task: the update server's answer. */
+static void fwu_check_done(void *arg)
+{
+    fwu_check_result_t *r = (fwu_check_result_t *)arg;
+    if (s_fwu_checking && s_menu_open) {
+        s_fwu_checking = false;
+        if (r->err == ESP_OK) {
+            s_fwu_img = r->img;
+            s_fwu_net = true;
+            s_fwu_open = true;
+            s_fwu_sel = 0;   /* Cancel */
+            refresh_fwu_picker_items();
+        } else {
+            char text[240];
+            const char *why = r->why ? r->why : esp_err_to_name(r->err);
+            snprintf(text, sizeof(text), "%c%s.\n(%s, board %s)",
+                     toupper((unsigned char)why[0]), why + 1,
+                     fwu_server_name(), fw_update_board_id());
+            close_menu();
+            show_msg_popup("Update firmware", text, false);
+        }
+    }
+    free(r);
+}
+
+static void fwu_check_task(void *arg)
+{
+    (void)arg;
+    fwu_check_result_t *r = (fwu_check_result_t *)calloc(1, sizeof(*r));
+    if (r) {
+        r->err = fw_update_net_find(&r->img, &r->why);
+        draftling_lvgl_port_lock(-1);
+        lv_async_call(fwu_check_done, r);
+        draftling_lvgl_port_unlock();
+    }
+    vTaskDelete(NULL);
+}
+
+static void fwu_start_check(void)
+{
+    char hdr[128];
+    snprintf(hdr, sizeof(hdr), "Update firmware: asking %s... (Esc: cancel)",
+             fwu_server_name());
+    lv_label_set_text(s_lbl_menu_hdr, hdr);
+    s_fwu_checking = true;
+    /* Internal-RAM stack for TLS (the default caps). */
+    if (xTaskCreatePinnedToCore(fwu_check_task, "fw_check", 10 * 1024, NULL, 3,
+                                NULL, 0) != pdPASS) {
+        s_fwu_checking = false;
+        lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+        editor_ui_set_status("Update firmware: could not start the task");
+    }
+}
+
+/* Entry point from the F1 menu row "Update firmware over WiFi...". */
+static void open_fwu_net(void)
+{
+    const char *why = fwu_blocked_reason(false);
+    if (why) {
+        editor_ui_set_status(why);
+        return;
+    }
+    if (!wifi_manager_network_up()) {
+        s_fwu_after_wifi = true;
+        s_fwu_checking = true;   /* the menu waits, Esc gives up */
+        /* The network Ctrl+W would join; an attempt already running
+         * names its own. */
+        char ssid[33] = "";
+        bool connecting = (wifi_manager_get_state() == WIFI_STATE_CONNECTING);
+        const char *cur = wifi_manager_get_ssid();
+        if (connecting && cur && cur[0])
+            snprintf(ssid, sizeof(ssid), "%s", cur);
+        else
+            wifi_manager_get_configured_ssid(ssid, sizeof(ssid));
+        char hdr[128];
+        if (ssid[0])
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", ssid);
+        else
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi... (Esc: cancel)");
+        lv_label_set_text(s_lbl_menu_hdr, hdr);
+        if (!connecting) wifi_connect_async();
+        return;
+    }
+    fwu_start_check();
+}
+
+/* Outcome of the WiFi connection the update waits for (LVGL lock
+ * held); reason explains a failure. */
+static void fwu_wifi_done(bool connected, const char *reason)
+{
+    if (!s_fwu_after_wifi) return;
+    s_fwu_after_wifi = false;
+    if (!s_fwu_checking || !s_menu_open) return;
+    if (connected) {
+        fwu_start_check();
+        return;
+    }
+    s_fwu_checking = false;
+    close_menu();
+    show_msg_popup("Update firmware", reason ? reason : "WiFi did not connect.", false);
+}
+
+extern "C" void editor_ui_firmware_update_notice(bool rolled_back, const char *ver)
+{
+    const char *own = esp_app_get_description()->version;
+    if (rolled_back)
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling %s did not start, so the previous firmware "
+                 "(%s) was restored.", ver ? ver : "?", own);
+    else if (ver && ver[0] && strcmp(ver, own) != 0)
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling was updated from %s to %s.", ver, own);
+    else
+        snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+                 "Draftling %s was installed.", own);
+}
+#endif
 
 static void save_modified_doc_cb(editor_doc_t *doc, void *ctx);
 
@@ -7365,12 +9598,12 @@ static void sync_project(const char *p, bool connect_wifi)
         editor_ui_set_status(sbuf);
         return;
     }
-    if (!wifi_manager_is_connected()) {
+    if (!wifi_manager_network_up()) {
         if (!connect_wifi) {
             editor_ui_set_status("Git: connect WiFi first (F1)");
             return;
         }
-        strlcpy(s_sync_after_wifi, p, sizeof(s_sync_after_wifi));
+        snprintf(s_sync_after_wifi, sizeof(s_sync_after_wifi), "%s", p);
         /* An attempt already running reports to wifi_state_cb() too. */
         if (wifi_manager_get_state() != WIFI_STATE_CONNECTING) {
             editor_ui_set_status("WiFi: connecting...");
@@ -7397,7 +9630,7 @@ static void sync_wifi_done(bool connected)
 {
     if (!s_sync_after_wifi[0]) return;
     project_name_t p;
-    strlcpy(p, s_sync_after_wifi, sizeof(p));
+    snprintf(p, sizeof(p), "%s", s_sync_after_wifi);
     s_sync_after_wifi[0] = '\0';
     if (!connected) return;
     if (const char *busy = sd_handed_off_msg()) {
@@ -7515,7 +9748,7 @@ static void menu_activate_item(int row)
             editor_ui_set_status(busy);
             break;
         }
-        if (wifi_manager_is_connected()) {
+        if (wifi_manager_network_up()) {
             show_dbx_prompt(false);
         } else {
             /* Connect first, the same way as Ctrl+W, unless an attempt
@@ -7527,12 +9760,17 @@ static void menu_activate_item(int row)
         break;
     case MENU_ITEM_KB_LAYOUT:
         kb_layout_next();
+        save_current_layout_to_nvs();
         refresh_menu_items();
         break;
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
     case MENU_ITEM_USB_MSC:
         if (usbmsc_item_disabled()) {
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+            editor_ui_set_status("SD card via USB: not with internal storage");
+#else
             editor_ui_set_status("SD card via USB: insert an SD card first");
+#endif
             break;
         }
         /* Open the picker sub-list. Up/Down to navigate, Enter to
@@ -7556,6 +9794,20 @@ static void menu_activate_item(int row)
     case MENU_ITEM_FORMAT_SD:
         open_fmt_picker();
         break;
+    case MENU_ITEM_ROOT_DOCS:
+        open_rootdocs_picker(false);
+        break;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    case MENU_ITEM_FW_UPDATE:
+        open_fwu_picker();
+        break;
+    case MENU_ITEM_FW_UPDATE_NET:
+        open_fwu_net();
+        break;
+#endif
+    case MENU_ITEM_BOOKS:
+        open_books_picker();
+        break;
     case MENU_ITEM_HWINFO:
         s_menu_open = false;
         show_hwinfo(s_editor_screen_active ? HELP_FROM_EDITOR : HELP_FROM_BROWSER);
@@ -7577,6 +9829,19 @@ static void menu_activate_item(int row)
             standby_enter_sleep();
         }
         break;
+#if defined(CONFIG_DRAFTLING_HAS_QUIT)
+    case MENU_ITEM_QUIT:
+        /* As "Sleep now": ask about unsaved changes in the editor;
+         * otherwise quit (the pre-sleep hook saves every titled
+         * document). */
+        close_menu();
+        if (s_editor_screen_active && editor_is_modified()) {
+            show_leave_prompt(EXIT_PURPOSE_QUIT);
+        } else {
+            standby_quit();
+        }
+        break;
+#endif
     default:
         break;
     }
@@ -7619,6 +9884,44 @@ static void handle_menu_key(const kb_event_t *ev)
         return;
     }
 
+    if (s_rootdocs_open) {
+        switch (ev->keycode) {
+        case KB_KEY_UP:
+            if (s_rootdocs_sel > 0) s_rootdocs_sel--;
+            break;
+        case KB_KEY_DOWN:
+            if (s_rootdocs_sel < s_rootdocs_n) s_rootdocs_sel++;   /* n = "Done" */
+            break;
+        case KB_KEY_ENTER:
+            rootdocs_picker_activate(s_rootdocs_sel);
+            return;
+        case KB_KEY_ESCAPE:
+            close_rootdocs_picker();
+            return;
+        default:
+            return;
+        }
+        update_list_highlight(s_menu_list, s_rootdocs_sel, s_rootdocs_sel_prev);
+        s_rootdocs_sel_prev = s_rootdocs_sel;
+        return;
+    }
+
+    if (s_books_open) { handle_books_key(ev); return; }
+    if (s_toc_open) { handle_toc_key(ev); return; }
+
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_checking) {
+        if (ev->keycode == KB_KEY_ESCAPE) {
+            /* The check runs on; its result is dropped. */
+            s_fwu_checking = false;
+            s_fwu_after_wifi = false;
+            lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+            refresh_menu_items();
+        }
+        return;
+    }
+    if (s_fwu_open) { handle_fwu_picker_key(ev); return; }
+#endif
     if (s_fmt_step != FMT_STEP_NONE) {
         int last_row = (s_fmt_step == FMT_STEP_WIFI) ? 2 : 1;
         switch (ev->keycode) {
@@ -7742,6 +10045,10 @@ static void handle_menu_key(const kb_event_t *ev)
 static void help_row(std::string &out, int cols, int keycol,
                      const char *key, const char *desc)
 {
+#if defined(CONFIG_DRAFTLING_WEB_PAGE)
+    key = mac_key_names(key);   /* before the columns are measured */
+    desc = mac_key_names(desc);
+#endif
     int klen = (int)strlen(key);
     out += key;
     if (klen >= keycol) {
@@ -7791,16 +10098,38 @@ static void help_common_rows(std::string &out, int cols, int kc)
     help_row(out, cols, kc, "Ctrl+1", "Single pane");
     help_row(out, cols, kc, "Ctrl+2", "Split into two equal panes");
     help_row(out, cols, kc, "Ctrl+3", "Split with a wide first pane; again to make it narrow");
+    help_row(out, cols, kc, "Ctrl+4", "Swap the documents of the two panes (when split)");
     help_row(out, cols, kc, "Ctrl+G", "Git sync of the current project");
+#if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
     help_row(out, cols, kc, "Ctrl+W", "WiFi connect / disconnect");
+#endif
     help_row(out, cols, kc, "Ctrl+P", "Sleep");
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
+#if defined(CONFIG_DRAFTLING_WEB_PAGE)
+    help_row(out, cols, kc, "Ctrl+B", "Brightness");
+#else
     help_row(out, cols, kc, "Ctrl+B", "Backlight brightness");
+#endif
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
     help_row(out, cols, kc, "Ctrl+R", "Full screen refresh (clears ghosting)");
 #endif
     help_row(out, cols, kc, "Ctrl+Q", "Same as Esc, for keyboards without one");
+    help_row(out, cols, kc, "Ctrl+T", "Writing sprint: timer (15, 25, 50 min) or word goal, shown as a line on the right edge; optional word count in the top bar");
+}
+
+/* The book browser (B in the file browser, F1 -> "Open a book..."). */
+static void help_book_browser_rows(std::string &out, int cols, int kc)
+{
+    help_heading(out, "Book browser (B, F1 -> Open a book)");
+    help_row(out, cols, kc, "Up / Down", "Select a folder or a book; every folder of the card is shown, also those that are not projects");
+    help_row(out, cols, kc, "Enter", "Open the folder (\"../\" goes up) or read the book");
+    help_row(out, cols, kc, "Backspace", "Up one folder");
+    help_row(out, cols, kc, "Esc", "Close the book browser: back to the file browser, or to the menu it was opened from");
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    help_row(out, cols, kc, "Tap", "Select a row; tap it again to open it");
+#endif
+    help_row(out, cols, kc, "Note", "Not while the document in the editor has unsaved changes: the book replaces it");
 }
 
 static void build_help_text(std::string &out, help_origin_t origin, int cols)
@@ -7809,7 +10138,40 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
     if (kc < 11) kc = 11;
     if (kc > 16) kc = 16;
 
-    if (origin == HELP_FROM_EDITOR) {
+    pane_bind_focus();
+    if (origin == HELP_FROM_EDITOR && editor_is_read_only()) {
+        help_heading(out, "Reading a book");
+        help_row(out, cols, kc, "PgDn, Space, Right, Ctrl+Down", "Next page; on the last page of a chapter, the next chapter");
+        help_row(out, cols, kc, "PgUp, Shift+Space, Left, Ctrl+Up", "Previous page; on the first page of a chapter, the last page of the previous one");
+        help_row(out, cols, kc, "Down / Up", "Scroll one line of text");
+        help_row(out, cols, kc, "Home / End", "Start / last page of the chapter");
+        help_row(out, cols, kc, "N, Ctrl+PgDn", "Next chapter");
+        help_row(out, cols, kc, "P, Ctrl+PgUp", "Previous chapter");
+        help_row(out, cols, kc, "C", "Contents: the list of chapters (see below)");
+        help_row(out, cols, kc, "Ctrl+F", "Find in the chapter (Enter: next match, from the top again after the last; Esc: close)");
+        help_row(out, cols, kc, "Alt+I", "Book information: title, folder, size, chapters, the chapter being read");
+        help_row(out, cols, kc, "Ctrl+O", "Open another file or book");
+        help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split; each pane can show a book or a document)");
+        help_row(out, cols, kc, "Esc", "Close the book");
+        help_row(out, cols, kc, "Top bar", "The book's title, the chapter (N of M) and how far into it the page is");
+        help_row(out, cols, kc, "Bottom bar", "The chapter's name and these keys");
+        help_row(out, cols, kc, "Other keys", "Typing, Enter, Backspace, Delete, paste, replace and save do nothing: a book is read only, with no cursor");
+        help_row(out, cols, kc, "Position", "Kept when the book is closed, at every chapter change and before sleep; the book opens there next time");
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+        help_row(out, cols, kc, "Swipe up/down", "Scroll within the chapter (change chapter with N / P or the contents)");
+#endif
+
+        help_heading(out, "Contents (C)");
+        help_row(out, cols, kc, "Up / Down", "Select a chapter (the current one is selected first)");
+        help_row(out, cols, kc, "PgUp / PgDn", "Ten chapters up / down");
+        help_row(out, cols, kc, "Enter", "Go to the chapter");
+        help_row(out, cols, kc, "Esc", "Back to the book, where you were");
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+        help_row(out, cols, kc, "Tap", "Select a chapter; tap it again to go there");
+#endif
+        help_book_browser_rows(out, cols, kc);
+        help_common_rows(out, cols, kc);
+    } else if (origin == HELP_FROM_EDITOR) {
         help_heading(out, "Editor");
         help_row(out, cols, kc, "Esc", "Back to the file browser (asks to save changes)");
         help_row(out, cols, kc, "Ctrl+S", "Save / save as");
@@ -7820,9 +10182,13 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Shift+arrows", "Select text");
         help_row(out, cols, kc, "Ctrl+A", "Select all");
         help_row(out, cols, kc, "Ctrl+C / X / V", "Copy / cut / paste");
+        help_row(out, cols, kc, "Ctrl+Z", "Undo (the last 10 actions)");
+        help_row(out, cols, kc, "Ctrl+Y", "Redo (also Ctrl+Shift+Z)");
         help_row(out, cols, kc, "Ctrl+Left/Right", "Previous / next word");
-        help_row(out, cols, kc, "Home / End", "Start / end of line");
-        help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of document");
+        help_row(out, cols, kc, "Ctrl+Backspace", "Delete the word before the cursor");
+        help_row(out, cols, kc, "Ctrl+Delete", "Delete the word after the cursor");
+        help_row(out, cols, kc, "Home / End", "Start / end of the line on screen");
+        help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of paragraph");
         help_row(out, cols, kc, "PgUp / PgDn", "Page up / down");
         help_row(out, cols, kc, "Ctrl+Up/Down", "Page up / down, same as PgUp / PgDn");
         help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split)");
@@ -7844,6 +10210,8 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Del, Alt+D", "Delete the project (only when synchronized with Git)");
         help_row(out, cols, kc, "Alt+I", "Project information: files, size, Git status");
         help_row(out, cols, kc, "Ctrl+G", "Git sync of the selected project");
+        help_row(out, cols, kc, "Books", "Books (.epub) in the root folder are listed after the projects: Enter reads one; F2, Del, Alt+I rename, delete, describe it");
+        help_row(out, cols, kc, "B", "Book browser: books in any folder (see below)");
         if (origin == HELP_FROM_INPANE)
             help_row(out, cols, kc, "Ctrl+Tab", "Back to the editor, in the other pane");
 
@@ -7858,10 +10226,29 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Alt+C", "Copy the file to a project (also this one, under a new name)");
         help_row(out, cols, kc, "Alt+I", "File and project information: words, size, Git status");
         help_row(out, cols, kc, "Ctrl+G", "Git sync of this project");
+        help_row(out, cols, kc, "Books", "Books (.epub) are listed with the files: Enter reads one; F2 renames it, Del deletes it (no Git check), Alt+M / Alt+C move / copy it, Alt+I describes it");
+        help_row(out, cols, kc, "B", "Book browser: books in any folder (see below)");
         if (origin == HELP_FROM_INPANE)
             help_row(out, cols, kc, "Ctrl+Tab", "Switch to the other pane");
+        help_book_browser_rows(out, cols, kc);
         help_common_rows(out, cols, kc);
     }
+
+#if defined(CONFIG_DRAFTLING_WEB_PAGE)
+    /* Keys the web client's page handles itself (web_client/web/client.js). */
+    help_heading(out, "Web browser");
+    help_row(out, cols, kc, "F9", "Files: download a document or book, a project or everything (ZIP); upload documents and EPUB books into a project. Saves the open documents first");
+    help_row(out, cols, kc, "F11", "Full screen; in Chrome and Edge, hold Esc to leave it");
+    help_row(out, cols, kc, "Ctrl+C / X / V", "Copy / cut / paste with the system clipboard");
+    if (s_mac_key_names) {
+        help_row(out, cols, kc, "Cmd, Opt", "Command and Option, for Ctrl and Alt; Control works as Ctrl too");
+        help_row(out, cols, kc, "Ctrl+Q/W/M/H/N/T", "macOS and the browser keep these with Command: press Control");
+    } else {
+        help_row(out, cols, kc, "Command", "Works as Ctrl on a Mac");
+        help_row(out, cols, kc, "Ctrl+W/N/T/Tab", "Kept by the browser outside full screen: use full screen (or N in the file browser for a new file)");
+    }
+    help_row(out, cols, kc, "Storage", "Documents stay in this browser; Git sync or F9 keeps copies elsewhere");
+#endif
 }
 
 /* Text width of the help page in characters: the body width minus its
@@ -7956,7 +10343,8 @@ static void build_hwinfo_text(std::string &out, int cols)
         help_row(out, cols, kc, "PSRAM", "none");
     }
     /* The editor's gap buffer, sized by editor_init() from the PSRAM
-     * free at boot: the largest document that can be opened. */
+     * free at boot (with flash storage also capped by the volume size):
+     * the largest document that can be opened. */
     format_mem(buf, sizeof(buf), editor_get_max_doc_size());
     help_row(out, cols, kc, "Max file size", buf);
     uint32_t flash = 0;
@@ -7986,8 +10374,13 @@ static void build_hwinfo_text(std::string &out, int cols)
 #else
     help_row(out, cols, kc, "Touch", "none");
 #endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+    snprintf(buf, sizeof(buf), "%d x %d", (int)SCR_W * display_scale_factor(),
+             (int)SCR_H * display_scale_factor());
+#else
     snprintf(buf, sizeof(buf), "%d x %d", CONFIG_DRAFTLING_DISPLAY_WIDTH,
              CONFIG_DRAFTLING_DISPLAY_HEIGHT);
+#endif
     help_row(out, cols, kc, "Resolution", buf);
     snprintf(buf, sizeof(buf), "%d x %d%s", (int)SCR_W, (int)SCR_H,
              display_scale_factor() > 1 ? " (2x scale)" : "");
@@ -7998,6 +10391,24 @@ static void build_hwinfo_text(std::string &out, int cols)
     help_row(out, cols, kc, "Fonts", "low definition (Greybeard)");
 #endif
 
+#if defined(CONFIG_DRAFTLING_STORAGE_FLASH)
+    help_heading(out, "Storage");
+    if (!sd_card_is_internal_flash()) {
+        help_row(out, cols, kc, "Status", "not mounted");
+    } else {
+        help_row(out, cols, kc, "Type", "internal flash (FAT, wear levelling)");
+        format_size(buf, sizeof(buf), sd_card_flash_partition_size());
+        help_row(out, cols, kc, "Partition", buf);
+        uint64_t fs_total = 0, fs_free = 0;
+        if (sd_card_get_fs_space(&fs_total, &fs_free) == ESP_OK) {
+            char tot[24], fr[24];
+            format_size(tot, sizeof(tot), fs_total);
+            format_size(fr, sizeof(fr), fs_free);
+            snprintf(buf, sizeof(buf), "%s of %s", fr, tot);
+            help_row(out, cols, kc, "Free", buf);
+        }
+    }
+#else
     help_heading(out, "SD card");
     sdmmc_card_t *card = sd_card_get_handle();
     if (!card) {
@@ -8031,9 +10442,14 @@ static void build_hwinfo_text(std::string &out, int cols)
 #else
         const char *bus = "SPI";
 #endif
-        snprintf(buf, sizeof(buf), "%s, %d MHz", bus, card->real_freq_khz / 1000);
-        help_row(out, cols, kc, "Interface", buf);
+        /* No bus clock: not a card (the Linux application's data
+         * folder), so no interface row. */
+        if (card->real_freq_khz > 0) {
+            snprintf(buf, sizeof(buf), "%s, %d MHz", bus, card->real_freq_khz / 1000);
+            help_row(out, cols, kc, "Interface", buf);
+        }
     }
+#endif
 
     help_heading(out, "Keyboard");
     bool any_kbd = false;
@@ -8293,6 +10709,44 @@ static void build_projectinfo_text(std::string &out, int cols, const char *name)
 
 /* data/len is the content to compare with the server, or NULL to let
  * Git sync read the saved file itself. */
+/* Book information (Alt+I on a book): title, file, size, chapters and,
+ * when reading (chapter >= 0), the current chapter. */
+static void build_bookinfo_text(std::string &out, int cols, const char *path, int chapter)
+{
+    int kc = 11;
+    const char *slash = strrchr(path, '/');
+    const char *why = NULL;
+    epub_book_t *b = epub_open(path, &why);
+    help_heading(out, "Book");
+    help_row(out, cols, kc, "Title", (b && epub_title(b)) ? epub_title(b) : "(none)");
+    help_row(out, cols, kc, "File", slash ? slash + 1 : path);
+    const char *mp = sd_card_get_mount_point();
+    size_t ml = strlen(mp);
+    std::string folder = slash ? std::string(path, (size_t)(slash - path)) : std::string();
+    if (!strncmp(folder.c_str(), mp, ml)) folder.erase(0, ml);
+    help_row(out, cols, kc, "Folder", folder.empty() ? "/" : folder.c_str());
+    struct stat st;
+    char buf[64];
+    if (stat(path, &st) == 0) {
+        format_size(buf, sizeof(buf), (uint64_t)st.st_size);
+        help_row(out, cols, kc, "Size", buf);
+    }
+    if (!b) {
+        help_row(out, cols, kc, "Status", why ? why : "Cannot be read");
+        return;
+    }
+    snprintf(buf, sizeof(buf), "%d", epub_chapter_count(b));
+    help_row(out, cols, kc, "Chapters", buf);
+    if (chapter >= 0) {
+        const char *t = epub_chapter_title(b, chapter);
+        snprintf(buf, sizeof(buf), "%d of %d", chapter + 1, epub_chapter_count(b));
+        std::string cur = buf;
+        if (t) { cur += ": "; cur += t; }
+        help_row(out, cols, kc, "Reading", cur.c_str());
+    }
+    epub_close(b);
+}
+
 static void build_fileinfo_text(std::string &out, int cols, const char *name,
                                 const char *fmt_name, bool unsaved,
                                 const text_counts_t *tc,
@@ -8346,6 +10800,12 @@ static void show_editor_fileinfo(void)
     if (!s_scr_help) return;
     pane_bind_focus();
     const char *path = editor_get_file_path();
+    if (editor_is_read_only() && path) {
+        std::string text;
+        build_bookinfo_text(text, help_cols(), path, editor_book_chapter());
+        show_help_page(HELP_FROM_EDITOR, "Book information - Esc or Enter to close", text);
+        return;
+    }
     const char *name = "(untitled)";
     const char *git_name = NULL;
     project_name_t proj = "";
@@ -8377,6 +10837,15 @@ static void show_browser_fileinfo(void)
     if (!s_scr_help || !s_browser_list) return;
     help_origin_t origin = s_inpane_browser_open ? HELP_FROM_INPANE : HELP_FROM_BROWSER;
     const sd_card_file_entry_t *e = browser_selected_entry();
+    if (const sd_card_file_entry_t *bk = browser_selected_book()) {
+        char bdir[64], path[320];
+        browser_dir(bdir, sizeof(bdir));
+        snprintf(path, sizeof(path), "%s/%s", bdir, bk->name);
+        std::string text;
+        build_bookinfo_text(text, help_cols(), path, -1);
+        show_help_page(origin, "Book information - Esc or Enter to close", text);
+        return;
+    }
     if (browser_at_root()) {
         if (!e) return;
         std::string text;
@@ -8573,6 +11042,7 @@ static void show_save_prompt(void)
     }
     s_save_pos = (int)strlen(s_save_buf);
     s_save_open = true;
+    save_prompt_force_latin();
     s_save_mode = SAVE_MODE_SAVE_AS;
     lv_label_set_text(s_save_hdr_lbl, "Save as (Enter/Esc):");
     lv_obj_set_parent(s_save_panel, s_scr);
@@ -8586,9 +11056,10 @@ static void show_save_prompt(void)
 static void show_name_prompt(save_mode_t mode, const char *hdr, const char *initial)
 {
     if (!s_save_panel) return;
-    strlcpy(s_save_buf, initial ? initial : "", sizeof(s_save_buf));
+    snprintf(s_save_buf, sizeof(s_save_buf), "%s", initial ? initial : "");
     s_save_pos = (int)strlen(s_save_buf);
     s_save_open = true;
+    save_prompt_force_latin();
     s_save_mode = mode;
     s_save_from_inpane = s_inpane_browser_open;
     lv_label_set_text(s_save_hdr_lbl, hdr);
@@ -8612,8 +11083,15 @@ static void show_rename_prompt(void)
     if (!s_save_panel || !s_browser_list) return;
     const sd_card_file_entry_t *e = browser_selected_entry();
     if (!e) return;
+    if (const sd_card_file_entry_t *bk = browser_selected_book()) {
+        char bdir[64];
+        browser_dir(bdir, sizeof(bdir));
+        snprintf(s_rename_src, sizeof(s_rename_src), "%s/%s", bdir, bk->name);
+        show_name_prompt(SAVE_MODE_RENAME, "Rename to (Enter/Esc):", bk->name);
+        return;
+    }
     if (browser_at_root()) {
-        strlcpy(s_rename_src, e->name, sizeof(s_rename_src));
+        snprintf(s_rename_src, sizeof(s_rename_src), "%s", e->name);
         show_name_prompt(SAVE_MODE_PROJECT_RENAME, "Rename project to (Enter/Esc):", e->name);
         return;
     }
@@ -8628,6 +11106,7 @@ static void close_save_prompt(void)
 {
     s_save_open = false;
     lv_obj_add_flag(s_save_panel, LV_OBJ_FLAG_HIDDEN);
+    save_prompt_restore_layout();
 }
 
 static void rename_prompt_confirm(void)
@@ -8639,8 +11118,13 @@ static void rename_prompt_confirm(void)
         restore_default_status();
         return;
     }
-    if (!editor_path_format(s_save_buf, NULL)) {
-        /* Any other extension would hide the file from the browser. */
+    /* Any other extension would hide the file from the browser. */
+    if (editor_path_is_book(old_name)) {
+        if (!editor_path_is_book(s_save_buf)) {
+            editor_ui_set_status("Name must end in .epub");
+            return;
+        }
+    } else if (!editor_path_format(s_save_buf, NULL)) {
         editor_ui_set_status("Name must end in .md, .fountain or .txt");
         return;
     }
@@ -8799,10 +11283,10 @@ static void xfer_set_projects(const char *first, const char *exclude)
     s_xfer_projects = (project_name_t *)malloc((size_t)(n + 1) * sizeof(project_name_t));
     s_xfer_nprojects = 0;
     if (s_xfer_projects) {
-        if (first) strlcpy(s_xfer_projects[s_xfer_nprojects++], first, sizeof(project_name_t));
+        if (first) snprintf(s_xfer_projects[s_xfer_nprojects++], sizeof(project_name_t), "%s", first);
         for (int i = 0; i < n; i++) {
             if (exclude && strcmp(all[i], exclude) == 0) continue;
-            strlcpy(s_xfer_projects[s_xfer_nprojects++], all[i], sizeof(project_name_t));
+            snprintf(s_xfer_projects[s_xfer_nprojects++], sizeof(project_name_t), "%s", all[i]);
         }
     }
     free(all);
@@ -8838,8 +11322,8 @@ static void show_xfer_picker(bool copy)
     }
     s_xfer_copy = copy;
     s_xfer_from_inpane = s_inpane_browser_open;
-    strlcpy(s_xfer_src_project, s_cur_project, sizeof(s_xfer_src_project));
-    strlcpy(s_xfer_src_name, e->name, sizeof(s_xfer_src_name));
+    snprintf(s_xfer_src_project, sizeof(s_xfer_src_project), "%s", s_cur_project);
+    snprintf(s_xfer_src_name, sizeof(s_xfer_src_name), "%s", e->name);
     browser_remember_selection();
 
     xfer_set_projects(copy ? s_cur_project : NULL, s_cur_project);
@@ -8855,7 +11339,7 @@ static void xfer_picker_activate(int idx)
 {
     bool is_new = (idx >= s_xfer_nprojects);
     project_name_t dst = "";
-    if (!is_new) strlcpy(dst, s_xfer_projects[idx], sizeof(dst));
+    if (!is_new) snprintf(dst, sizeof(dst), "%s", s_xfer_projects[idx]);
     if (s_xfer_migrate) {
         s_xfer_migrate = false;
         s_setup_busy = true;
@@ -8881,7 +11365,7 @@ static void xfer_picker_activate(int idx)
         show_name_prompt(SAVE_MODE_XFER_PROJECT, hdr, def);
         return;
     }
-    strlcpy(s_xfer_dst_project, dst, sizeof(s_xfer_dst_project));
+    snprintf(s_xfer_dst_project, sizeof(s_xfer_dst_project), "%s", dst);
     char ddir[64], free_name[256];
     project_dir(dst, ddir, sizeof(ddir));
     if (!project_free_file_name(ddir, s_xfer_src_name, free_name, sizeof(free_name))) {
@@ -8965,7 +11449,7 @@ static bool project_name_ok_or_status(const char *name)
 static void project_prompt_confirm(void)
 {
     char name[sizeof(s_save_buf)];
-    strlcpy(name, s_save_buf, sizeof(name));
+    snprintf(name, sizeof(name), "%s", s_save_buf);
     char msg[128];
 
     switch (s_save_mode) {
@@ -9024,10 +11508,10 @@ static void project_prompt_confirm(void)
             return;
         }
         close_save_prompt();
-        if (strcmp(s_last_project, old) == 0) {
-            strlcpy(s_last_project, name, sizeof(s_last_project));
+        if (strcmp(s_last_project, old) == 0 &&
+            snprintf(s_last_project, sizeof(s_last_project), "%s", name)
+                < (int)sizeof(s_last_project))
             projects_set_last(name);
-        }
         refresh_file_list(name);
         name_prompt_return();
         snprintf(msg, sizeof(msg), "Renamed project to %.32s", name);
@@ -9092,7 +11576,7 @@ static void save_prompt_confirm(void)
     }
     if (!sd_card_is_ready() || !s_rename_src[0]) {
         close_save_prompt();
-        editor_ui_set_status("Save failed: SD card not ready");
+        editor_ui_set_status("Save failed: " STORAGE_NAME " not ready");
         return;
     }
     if (strchr(s_save_buf, '/')) {
@@ -9100,15 +11584,16 @@ static void save_prompt_confirm(void)
         return;
     }
     char path[512];
-    strlcpy(path, s_rename_src, sizeof(path));
-    strlcat(path, "/", sizeof(path));
-    strlcat(path, s_save_buf, sizeof(path));
+    if (snprintf(path, sizeof(path), "%s/%s", s_rename_src, s_save_buf) >= (int)sizeof(path)) {
+        editor_ui_set_status("Name too long");
+        return;
+    }
     esp_err_t err = editor_save_file_as(path);
     close_save_prompt();
     if (err == ESP_OK) {
         project_name_t pr;
         if (project_of_path(path, pr, sizeof(pr))) {
-            strlcpy(s_last_project, pr, sizeof(s_last_project));
+            snprintf(s_last_project, sizeof(s_last_project), "%s", pr);
             project_set_last_file(pr, s_save_buf);
         }
         char msg[80];
@@ -9123,14 +11608,18 @@ static void save_prompt_confirm(void)
 /* What may be typed into the save-as / rename / project name field. */
 static bool save_name_accept(const char *text, size_t cur_len)
 {
-    /* No path separators. */
-    if (text[0] == '/' || text[0] == '\\') return false;
     /* Project names: ASCII letters, digits, '-', '_', ' '. */
-    if (save_mode_is_project_name(s_save_mode) &&
-        (strlen(text) != 1 || !project_name_char_ok(text[0]) ||
-         cur_len + 1 > PROJECT_NAME_MAX))
-        return false;
-    return true;
+    if (save_mode_is_project_name(s_save_mode))
+        return strlen(text) == 1 && project_name_char_ok(text[0]) &&
+               cur_len + 1 <= PROJECT_NAME_MAX;
+    /* File names: printable ASCII only, without the characters that
+     * Windows / FAT, macOS or a shell refuse or treat specially, so the
+     * file moves to any computer and Git host unchanged. Accented and
+     * other non-ASCII letters are left out for the same reason. */
+    if (strlen(text) != 1) return false;
+    unsigned char c = (unsigned char)text[0];
+    if (c < 0x20 || c > 0x7E) return false;
+    return strchr("/\\:*?\"<>|&'$", c) == NULL;
 }
 
 static void handle_save_prompt_key(const kb_event_t *ev)
@@ -9257,6 +11746,658 @@ static void handle_newfmt_prompt_key(const kb_event_t *ev)
     }
 }
 
+/* ---- Writing timer and word goal (Ctrl+T) ----
+ *
+ * Ctrl+T in the editor or either file browser asks for an interval
+ * (15 / 25 / 50 minutes) or a word goal (a number of words the user
+ * types in, 1000 on a fresh install). The last choice -- the interval,
+ * the goal figure and which of the two -- is remembered in NVS and
+ * preselected next time. While a timer or a goal runs, a line on the
+ * right edge of the screen grows from the top and reaches the bottom
+ * when the time is up or the goal is reached; the editor and file
+ * browser screens shrink by its width (s_ptimer_strip, CONTENT_W) so
+ * the line never covers them. The line lives on lv_layer_top(), so it
+ * shows on every screen. At the end the line blinks for
+ * PTIMER_BLINK_MS, then the strip is given back. Idle sleep (the
+ * inactivity and no-keyboard timers) is held off meanwhile; Ctrl+P and
+ * the power buttons still put the device to sleep, which ends it.
+ *
+ * Word goal progress is the net number of words added to the open
+ * documents since the goal was set (wg_scan()): each document's word
+ * count (the Alt+I definition, counts_feed()) is taken when the goal
+ * starts or the document is first seen, and the difference to its
+ * current count is the progress; a document that is closed or
+ * replaced as a whole (editor_doc_epoch() changes: open, reload after
+ * a sync) keeps the words it contributed. Documents are recounted from
+ * the tick timer once typing pauses (WGOAL_PAUSE_MS), and every
+ * WGOAL_BUSY_MS during continuous typing on documents up to
+ * WGOAL_BUSY_MAX_LEN bytes. The same count runs during a timer, and
+ * with the "Show word count" checkbox (s_pt_show_words, NVS
+ * ptwcount) the title bar shows it after the layout tag for as long
+ * as the sprint lasts (sprint_title_words()); the bars are then not
+ * hidden while typing (bars_may_hide()). */
+#define NVS_KEY_PTIMER   "ptimer"
+#define NVS_KEY_PTKIND   "ptkind"
+#define NVS_KEY_WGOAL    "wgoal"
+#define NVS_KEY_PTWCOUNT "ptwcount"
+#define PTIMER_OPT_COUNT 3
+static const uint8_t PTIMER_OPTIONS[PTIMER_OPT_COUNT] = { 15, 25, 50 };
+#define PTIMER_ROW_WORDS  PTIMER_OPT_COUNT        /* "Word goal" row */
+#define PTIMER_ROW_WCOUNT (PTIMER_OPT_COUNT + 1)  /* "Show word count" */
+#define PTIMER_ROW_STOP   (PTIMER_OPT_COUNT + 2)  /* "Stop ..." row */
+#define PTIMER_ROW_MAX    (PTIMER_OPT_COUNT + 3)
+#define PTIMER_BLINK_MS  5000
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+/* Every change of the line is a panel refresh: grow it in steps of
+ * 30 s (2 % of a word goal) and blink slowly. */
+#define PTIMER_STEP_MS   30000
+#define WGOAL_STEPS      50
+#define PTIMER_BLINK_PERIOD_MS 1000
+#else
+#define PTIMER_STEP_MS   0
+#define WGOAL_STEPS      0
+#define PTIMER_BLINK_PERIOD_MS 500
+#endif
+#define PTIMER_TICK_MS   1000
+#define WGOAL_DEFAULT    1000
+#define WGOAL_MAX        999999
+#define WGOAL_DIGITS     6
+#define WGOAL_PAUSE_MS   2000
+#define WGOAL_BUSY_MS    15000
+#define WGOAL_BUSY_MAX_LEN (512u * 1024u)
+#define WGOAL_TRACK_MAX  4
+
+typedef enum { PTIMER_IDLE, PTIMER_RUNNING, PTIMER_BLINKING } ptimer_state_t;
+typedef enum { PT_KIND_TIMER = 0, PT_KIND_WORDS = 1 } pt_kind_t;
+
+static ptimer_state_t s_pt_state    = PTIMER_IDLE;
+static pt_kind_t      s_pt_kind     = PT_KIND_TIMER;  /* what runs */
+static pt_kind_t      s_pt_last_kind = PT_KIND_TIMER; /* last picked */
+static uint8_t        s_pt_minutes  = 25;     /* last interval picked */
+static uint32_t       s_pt_start_ms = 0;      /* lv_tick_get() at start */
+static uint32_t       s_pt_total_ms = 0;
+static uint32_t       s_pt_blink_start_ms = 0;
+static lv_timer_t    *s_pt_timer    = NULL;   /* tick / blink timer */
+static lv_obj_t      *s_pt_bar      = NULL;   /* the line, on lv_layer_top() */
+static int            s_pt_bar_h    = -1;     /* height last drawn */
+static bool           s_pt_bar_on   = true;   /* blink phase */
+static bool           s_pt_show_words = false; /* "Show word count" */
+static int            s_pt_title_words = -1;   /* count in the title bar */
+
+/* Word goal */
+static uint32_t s_wg_goal   = WGOAL_DEFAULT;  /* last goal picked */
+static uint32_t s_wg_target = 0;              /* goal of the running one */
+static int64_t  s_wg_frozen = 0;   /* net words of documents no longer open */
+typedef struct {
+    const editor_doc_t *doc;       /* NULL = free entry */
+    uint32_t epoch;
+    uint32_t gen_counted, gen_seen;
+    uint32_t seen_ms, count_ms;
+    uint32_t base, last;           /* words at start / at the last count */
+} wg_track_t;
+static wg_track_t s_wg_track[WGOAL_TRACK_MAX];
+
+/* Picker overlay (moved onto the active screen when shown). */
+static lv_obj_t *s_pt_panel = NULL;
+static lv_obj_t *s_pt_hdr_lbl = NULL;
+static lv_obj_t *s_pt_opt_lbl[PTIMER_ROW_MAX] = { NULL };
+static bool      s_pt_open = false;
+static int       s_pt_sel  = 1;
+static int       s_pt_rows = PTIMER_OPT_COUNT + 1;
+static char      s_wg_buf[WGOAL_DIGITS + 1] = "";   /* goal being typed */
+static bool      s_wg_fresh = true;  /* the next digit replaces the figure */
+
+static void load_ptimer_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_PTIMER, &v) == ESP_OK) {
+            for (int i = 0; i < PTIMER_OPT_COUNT; i++)
+                if (PTIMER_OPTIONS[i] == v) s_pt_minutes = v;
+        }
+        if (nvs_get_u8(h, NVS_KEY_PTKIND, &v) == ESP_OK)
+            s_pt_last_kind = (v == PT_KIND_WORDS) ? PT_KIND_WORDS : PT_KIND_TIMER;
+        uint32_t g = 0;
+        if (nvs_get_u32(h, NVS_KEY_WGOAL, &g) == ESP_OK && g >= 1 && g <= WGOAL_MAX)
+            s_wg_goal = g;
+        if (nvs_get_u8(h, NVS_KEY_PTWCOUNT, &v) == ESP_OK)
+            s_pt_show_words = (v != 0);
+        nvs_close(h);
+    }
+}
+
+static void save_ptimer_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_PTIMER, s_pt_minutes);
+        nvs_set_u8(h, NVS_KEY_PTKIND, (uint8_t)s_pt_last_kind);
+        nvs_set_u32(h, NVS_KEY_WGOAL, s_wg_goal);
+        nvs_set_u8(h, NVS_KEY_PTWCOUNT, s_pt_show_words ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+/* Width of the line: 2 px, 4 px on high-density panels, in panel
+ * pixels (the 2x scale setting doubles every LVGL pixel). */
+static int ptimer_strip_width(void)
+{
+#if defined(CONFIG_DRAFTLING_DISPLAY_HIDPI)
+    int w = 4;
+#else
+    int w = 2;
+#endif
+    w /= display_scale_factor();
+    return w < 1 ? 1 : w;
+}
+
+/* On e-paper a key handled in the same LVGL cycle may have set a
+ * one-shot partial-refresh clip for its own edit (ClipGuard), which
+ * would drop the line's change from the panel refresh. Refresh now,
+ * with the whole changed area. */
+static void ptimer_flush_now(void)
+{
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    display_set_partial_clip(0, 0, 0, 0);
+    lv_refr_now(NULL);
+#endif
+}
+
+/* Re-apply CONTENT_W to the editor and file browser screens after the
+ * strip appeared or went away, and re-wrap the editor text. */
+static void ptimer_relayout(void)
+{
+    if (!s_scr) return;
+    /* Editor screen bars */
+    if (s_lbl_title)    lv_obj_set_width(s_lbl_title, TITLE_W);
+    if (s_editor_hline) lv_obj_set_width(s_editor_hline, CONTENT_W);
+    if (s_editor_sline) lv_obj_set_width(s_editor_sline, CONTENT_W);
+    if (s_lbl_status) {
+        lv_obj_set_width(s_lbl_status, status_avail_width());
+        update_status_visibility();
+    }
+#if defined(CONFIG_DRAFTLING_HAS_BATTERY)
+    const int wifi_off = 95;
+#else
+    const int wifi_off = 15;
+#endif
+#if defined(DRAFTLING_HAS_BATT_INDICATOR)
+    if (s_lbl_dev_batt)    lv_obj_set_x(s_lbl_dev_batt, CONTENT_W - 80 - STA_IN_R);
+    if (s_lbl_br_dev_batt) lv_obj_set_x(s_lbl_br_dev_batt, CONTENT_W - 80 - STA_IN_R);
+#endif
+    if (s_img_wifi)    lv_obj_set_x(s_img_wifi, CONTENT_W - wifi_off - STA_IN_R);
+    if (s_img_br_wifi) lv_obj_set_x(s_img_br_wifi, CONTENT_W - wifi_off - STA_IN_R);
+    /* File browser screen */
+    if (s_list_files)    lv_obj_set_width(s_list_files, CONTENT_W);
+    if (s_br_sline)      lv_obj_set_width(s_br_sline, CONTENT_W);
+    if (s_lbl_br_status) lv_obj_set_width(s_lbl_br_status, CONTENT_W - 4 - STA_IN_L - STA_IN_R);
+
+    /* Editor panes: new widths, text re-wrapped. */
+    suggest_hide();
+    layout_panes();
+    if (s_inpane_browser_open && s_inpane_list && s_inpane_hdr) {
+        const pane_t *fp = &s_panes[s_focus];
+        lv_obj_set_width(s_inpane_hdr, (fp->w > 4) ? fp->w - 4 : fp->w);
+        lv_obj_set_width(s_inpane_list, fp->w);
+    }
+    invalidate_all_render_caches();
+    pane_bind_focus();
+    ensure_cursor_visible();
+    editor_ui_refresh();
+    update_title_bar();
+}
+
+/* ---- Word goal progress ---- */
+
+static uint32_t wg_count_words(const editor_doc_t *d)
+{
+    const char *a, *b;
+    size_t al, bl;
+    editor_doc_text_parts(d, &a, &al, &b, &bl);
+    text_counts_t tc;
+    counts_init(&tc);
+    counts_feed(&tc, a, al);
+    counts_feed(&tc, b, bl);
+    counts_finish(&tc);
+    return tc.words;
+}
+
+typedef struct {
+    bool seen[WGOAL_TRACK_MAX];
+    bool force;
+} wg_scan_ctx_t;
+
+static void wg_scan_doc(editor_doc_t *d, void *vctx)
+{
+    wg_scan_ctx_t *ctx = (wg_scan_ctx_t *)vctx;
+    uint32_t epoch = editor_doc_epoch(d);
+    uint32_t gen = editor_doc_generation(d);
+    uint32_t now = lv_tick_get();
+    for (int i = 0; i < WGOAL_TRACK_MAX; i++) {
+        wg_track_t *t = &s_wg_track[i];
+        if (t->doc != d || t->epoch != epoch) continue;
+        ctx->seen[i] = true;
+        if (gen == t->gen_counted) return;
+        bool count = ctx->force;
+        if (!count) {
+            if (gen != t->gen_seen) {          /* still typing */
+                t->gen_seen = gen;
+                t->seen_ms = now;
+            } else if ((uint32_t)(now - t->seen_ms) >= WGOAL_PAUSE_MS) {
+                count = true;                  /* typing paused */
+            }
+            if (!count && (uint32_t)(now - t->count_ms) >= WGOAL_BUSY_MS) {
+                const char *a, *b;
+                size_t al, bl;
+                count = editor_doc_text_parts(d, &a, &al, &b, &bl) <= WGOAL_BUSY_MAX_LEN;
+            }
+        }
+        if (count) {
+            t->last = wg_count_words(d);
+            t->gen_counted = t->gen_seen = gen;
+            t->count_ms = t->seen_ms = now;
+        }
+        return;
+    }
+    /* Not tracked yet (opened, or replaced as a whole, since the goal
+     * started): its current words are the baseline. */
+    for (int i = 0; i < WGOAL_TRACK_MAX; i++) {
+        wg_track_t *t = &s_wg_track[i];
+        if (t->doc || ctx->seen[i]) continue;
+        t->doc = d;
+        t->epoch = epoch;
+        t->base = t->last = wg_count_words(d);
+        t->gen_counted = t->gen_seen = gen;
+        t->count_ms = t->seen_ms = now;
+        ctx->seen[i] = true;
+        return;
+    }
+}
+
+/* Bring the per-document counts up to date (force: recount every
+ * changed document now) and drop the documents no longer open,
+ * keeping their words in s_wg_frozen. */
+static void wg_scan(bool force)
+{
+    wg_scan_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.force = force;
+    editor_doc_foreach(wg_scan_doc, &ctx);
+    for (int i = 0; i < WGOAL_TRACK_MAX; i++) {
+        wg_track_t *t = &s_wg_track[i];
+        if (!t->doc || ctx.seen[i]) continue;
+        s_wg_frozen += (int64_t)t->last - (int64_t)t->base;
+        t->doc = NULL;
+    }
+}
+
+static uint32_t wg_progress(void)
+{
+    int64_t p = s_wg_frozen;
+    for (int i = 0; i < WGOAL_TRACK_MAX; i++)
+        if (s_wg_track[i].doc)
+            p += (int64_t)s_wg_track[i].last - (int64_t)s_wg_track[i].base;
+    return p > 0 ? (uint32_t)p : 0;
+}
+
+static void wg_reset(void)
+{
+    memset(s_wg_track, 0, sizeof(s_wg_track));
+    s_wg_frozen = 0;
+}
+
+static int sprint_title_words(void)
+{
+    if (!s_pt_show_words || s_pt_state == PTIMER_IDLE) return -1;
+    uint32_t p = wg_progress();
+    return p > 999999u ? 999999 : (int)p;
+}
+
+/* Put the current sprint word count (or none) into the title bar. */
+static void ptimer_update_title(void)
+{
+    int w = sprint_title_words();
+    if (w == s_pt_title_words) return;
+    s_pt_title_words = w;
+    if (!s_lbl_title) return;
+    pane_bind_focus();
+    update_title_bar();
+    ptimer_flush_now();
+}
+
+/* Position and size the line for the current state. */
+static void ptimer_update_bar(void)
+{
+    if (!s_pt_bar) return;
+    if (s_pt_state == PTIMER_IDLE) {
+        lv_obj_add_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+        s_pt_bar_h = -1;
+        return;
+    }
+    int h = SCR_H;
+    if (s_pt_state == PTIMER_RUNNING && s_pt_kind == PT_KIND_TIMER) {
+        uint32_t el = lv_tick_elaps(s_pt_start_ms);
+        if (el > s_pt_total_ms) el = s_pt_total_ms;
+#if PTIMER_STEP_MS > 0
+        if (el < s_pt_total_ms) el -= el % PTIMER_STEP_MS;
+#endif
+        h = (int)((int64_t)SCR_H * el / s_pt_total_ms);
+    } else if (s_pt_state == PTIMER_RUNNING) {
+        uint32_t p = wg_progress();
+        if (p > s_wg_target) p = s_wg_target;
+#if WGOAL_STEPS > 0
+        if (p < s_wg_target)
+            p = (uint32_t)((uint64_t)p * WGOAL_STEPS / s_wg_target *
+                           s_wg_target / WGOAL_STEPS);
+#endif
+        h = (int)((int64_t)SCR_H * p / s_wg_target);
+    }
+    bool show = (s_pt_state == PTIMER_RUNNING) ? true : s_pt_bar_on;
+    bool hidden = lv_obj_has_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    if (h == s_pt_bar_h && show == !hidden) return;
+    s_pt_bar_h = h;
+    int sw = ptimer_strip_width();
+    lv_obj_set_pos(s_pt_bar, SCR_W - sw, 0);
+    lv_obj_set_size(s_pt_bar, sw, h > 0 ? h : 1);
+    if (show && h > 0) lv_obj_remove_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    else               lv_obj_add_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    ptimer_flush_now();
+}
+
+/* (Re)create the line on the top layer in the current theme; called
+ * by build_screens(), also after a color-theme change. */
+static void ptimer_build_bar(void)
+{
+    if (s_pt_bar) lv_obj_delete(s_pt_bar);
+    s_pt_bar = lv_obj_create(lv_layer_top());
+    lv_obj_set_style_bg_color(s_pt_bar, theme_fg(), 0);
+    lv_obj_set_style_bg_opa(s_pt_bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_pt_bar, 0, 0);
+    lv_obj_set_style_radius(s_pt_bar, 0, 0);
+    lv_obj_set_style_pad_all(s_pt_bar, 0, 0);
+    lv_obj_remove_flag(s_pt_bar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_pt_bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    s_pt_bar_h = -1;
+    ptimer_update_bar();
+}
+
+/* End the timer or word goal (after blinking, or "Stop ..."): hide
+ * the line, give the strip back to the editor and file browser, allow
+ * idle sleep again. */
+static void ptimer_stop(void)
+{
+    if (s_pt_state == PTIMER_IDLE) return;
+    s_pt_state = PTIMER_IDLE;
+    if (s_pt_timer) {
+        lv_timer_delete(s_pt_timer);
+        s_pt_timer = NULL;
+    }
+    wg_reset();
+    standby_set_idle_inhibit(false);
+    if (s_pt_bar) lv_obj_add_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    s_pt_bar_h = -1;
+    s_ptimer_strip = 0;
+    ptimer_relayout();
+    s_pt_title_words = -1;
+    ptimer_flush_now();
+}
+
+static void ptimer_begin_blink(void)
+{
+    s_pt_state = PTIMER_BLINKING;
+    s_pt_blink_start_ms = lv_tick_get();
+    s_pt_bar_on = true;
+    lv_timer_set_period(s_pt_timer, PTIMER_BLINK_PERIOD_MS);
+}
+
+static void ptimer_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_pt_state == PTIMER_RUNNING) {
+        wg_scan(false);
+        ptimer_update_title();
+        if (s_pt_kind == PT_KIND_TIMER) {
+            if (lv_tick_elaps(s_pt_start_ms) >= s_pt_total_ms)
+                ptimer_begin_blink();
+        } else {
+            uint32_t p = wg_progress();
+            if (p >= s_wg_target) {
+                char msg[48];
+                snprintf(msg, sizeof(msg), "Word goal reached: %u words",
+                         (unsigned)p);
+                editor_ui_set_status(msg);
+                ptimer_begin_blink();
+            }
+        }
+        ptimer_update_bar();
+        return;
+    }
+    if (s_pt_state == PTIMER_BLINKING) {
+        if (lv_tick_elaps(s_pt_blink_start_ms) >= PTIMER_BLINK_MS) {
+            ptimer_stop();
+            return;
+        }
+        s_pt_bar_on = !s_pt_bar_on;
+        ptimer_update_bar();
+    }
+}
+
+/* Start (or restart) a timer of value minutes, or a word goal of value
+ * words. Replaces whichever of the two was running. */
+static void ptimer_start(pt_kind_t kind, uint32_t value)
+{
+    bool had_strip = (s_ptimer_strip > 0);
+    s_pt_state    = PTIMER_RUNNING;
+    s_pt_kind     = kind;
+    s_pt_start_ms = lv_tick_get();
+    s_pt_bar_on   = true;
+    s_pt_bar_h    = -1;
+    wg_reset();
+    wg_scan(true);                /* the baselines */
+    if (kind == PT_KIND_TIMER) s_pt_total_ms = value * 60u * 1000u;
+    else                       s_wg_target = value;
+    if (s_pt_timer) lv_timer_set_period(s_pt_timer, PTIMER_TICK_MS);
+    else            s_pt_timer = lv_timer_create(ptimer_timer_cb, PTIMER_TICK_MS, NULL);
+    standby_set_idle_inhibit(true);
+    if (!had_strip) {
+        s_ptimer_strip = ptimer_strip_width();
+        ptimer_relayout();
+    }
+    char msg[48];
+    if (kind == PT_KIND_TIMER)
+        snprintf(msg, sizeof(msg), "Timer: %u minutes", (unsigned)value);
+    else
+        snprintf(msg, sizeof(msg), "Word goal: %u words", (unsigned)value);
+    editor_ui_set_status(msg);
+    s_pt_title_words = -2;        /* force the title update */
+    ptimer_update_title();
+    if (s_pt_show_words) bars_show();
+    ptimer_update_bar();
+}
+
+static void refresh_ptimer_prompt(void)
+{
+    if (!s_pt_panel) return;
+    if (s_pt_opt_lbl[PTIMER_ROW_WORDS]) {
+        bool editing = (s_pt_sel == PTIMER_ROW_WORDS);
+        lv_label_set_text_fmt(s_pt_opt_lbl[PTIMER_ROW_WORDS],
+                              editing ? "Word goal: %s_ words"
+                                      : "Word goal: %s words",
+                              s_wg_buf);
+    }
+    if (s_pt_opt_lbl[PTIMER_ROW_WCOUNT])
+        lv_label_set_text(s_pt_opt_lbl[PTIMER_ROW_WCOUNT],
+                          s_pt_show_words ? "[x] Show word count"
+                                          : "[ ] Show word count");
+    for (int i = 0; i < PTIMER_ROW_MAX; i++) {
+        if (!s_pt_opt_lbl[i]) continue;
+        if (i >= s_pt_rows) {
+            lv_obj_add_flag(s_pt_opt_lbl[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        lv_obj_remove_flag(s_pt_opt_lbl[i], LV_OBJ_FLAG_HIDDEN);
+        bool sel = (i == s_pt_sel);
+        lv_obj_set_style_bg_color(s_pt_opt_lbl[i], sel ? theme_fg() : theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_pt_opt_lbl[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_text_color(s_pt_opt_lbl[i], sel ? theme_bg() : theme_fg(), 0);
+    }
+}
+
+static void show_ptimer_prompt(void)
+{
+    if (!s_pt_panel) return;
+    s_pt_open = true;
+    s_pt_rows = (s_pt_state == PTIMER_IDLE) ? PTIMER_ROW_STOP : PTIMER_ROW_MAX;
+    s_pt_sel = 1;
+    for (int i = 0; i < PTIMER_OPT_COUNT; i++)
+        if (PTIMER_OPTIONS[i] == s_pt_minutes) s_pt_sel = i;
+    if (s_pt_last_kind == PT_KIND_WORDS) s_pt_sel = PTIMER_ROW_WORDS;
+    snprintf(s_wg_buf, sizeof(s_wg_buf), "%u", (unsigned)s_wg_goal);
+    s_wg_fresh = true;
+
+    char hdr[64];
+    if (s_pt_state == PTIMER_RUNNING && s_pt_kind == PT_KIND_TIMER) {
+        uint32_t el = lv_tick_elaps(s_pt_start_ms);
+        uint32_t left = (el < s_pt_total_ms) ? s_pt_total_ms - el : 0;
+        snprintf(hdr, sizeof(hdr), "Timer: %u min left (Enter/Esc):",
+                 (unsigned)((left + 59999) / 60000));
+    } else if (s_pt_state == PTIMER_RUNNING) {
+        wg_scan(true);
+        snprintf(hdr, sizeof(hdr), "Words: %u of %u (Enter/Esc):",
+                 (unsigned)wg_progress(), (unsigned)s_wg_target);
+    } else {
+        snprintf(hdr, sizeof(hdr), "Start a writing sprint (Enter/Esc):");
+    }
+    lv_label_set_text(s_pt_hdr_lbl, hdr);
+    if (s_pt_opt_lbl[PTIMER_ROW_STOP])
+        lv_label_set_text(s_pt_opt_lbl[PTIMER_ROW_STOP],
+                          s_pt_kind == PT_KIND_WORDS ? "Stop the word goal"
+                                                     : "Stop the timer");
+
+    int panel_h = overlay_row_y() + s_pt_rows * overlay_row_pitch() + 2 * OVERLAY_PAD;
+    lv_obj_set_size(s_pt_panel, CONTENT_W - 20, panel_h);
+    lv_obj_set_pos(s_pt_panel, 10, (SCR_H - panel_h) / 2);
+    lv_obj_set_parent(s_pt_panel, lv_scr_act());
+    lv_obj_remove_flag(s_pt_panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_pt_panel);
+    refresh_ptimer_prompt();
+}
+
+static void close_ptimer_prompt(void)
+{
+    s_pt_open = false;
+    if (s_pt_panel) lv_obj_add_flag(s_pt_panel, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void ptimer_prompt_activate(void)
+{
+    int sel = s_pt_sel;
+    if (sel == PTIMER_ROW_WCOUNT) {
+        /* A checkbox: toggle it and keep the prompt open. */
+        s_pt_show_words = !s_pt_show_words;
+        save_ptimer_to_nvs();
+        refresh_ptimer_prompt();
+        ptimer_update_title();
+        if (s_pt_show_words && s_pt_state != PTIMER_IDLE) bars_show();
+        return;
+    }
+    if (sel == PTIMER_ROW_WORDS) {
+        unsigned long v = strtoul(s_wg_buf, NULL, 10);
+        if (v < 1 || v > WGOAL_MAX) {
+            editor_ui_set_status("Word goal: type a number of words");
+            return;                    /* keep the prompt open */
+        }
+        close_ptimer_prompt();
+        s_wg_goal = (uint32_t)v;
+        s_pt_last_kind = PT_KIND_WORDS;
+        save_ptimer_to_nvs();
+        ptimer_start(PT_KIND_WORDS, s_wg_goal);
+        return;
+    }
+    close_ptimer_prompt();
+    if (sel == PTIMER_ROW_STOP) {
+        bool words = (s_pt_kind == PT_KIND_WORDS);
+        ptimer_stop();
+        editor_ui_set_status(words ? "Word goal stopped" : "Timer stopped");
+        return;
+    }
+    s_pt_minutes = PTIMER_OPTIONS[sel];
+    s_pt_last_kind = PT_KIND_TIMER;
+    save_ptimer_to_nvs();
+    ptimer_start(PT_KIND_TIMER, s_pt_minutes);
+}
+
+/* The digit a key types, from its HID usage (layout independent: the
+ * number row and the keypad), or 0. */
+static char ptimer_key_digit(const kb_event_t *ev)
+{
+    if (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL | KB_MOD_LALT |
+                        KB_MOD_RALT | KB_MOD_LGUI | KB_MOD_RGUI))
+        return 0;
+    uint8_t k = ev->keycode;
+    if (k >= 0x1E && k <= 0x26) return (char)('1' + (k - 0x1E));
+    if (k == 0x27) return '0';
+    if (k >= 0x59 && k <= 0x61) return (char)('1' + (k - 0x59));
+    if (k == 0x62) return '0';
+    return 0;
+}
+
+static void handle_ptimer_prompt_key(const kb_event_t *ev)
+{
+    char digit = ptimer_key_digit(ev);
+    if (digit) {
+        /* Typing a number edits the word goal, from any row. */
+        if (s_pt_sel != PTIMER_ROW_WORDS) {
+            s_pt_sel = PTIMER_ROW_WORDS;
+            s_wg_fresh = true;
+        }
+        if (s_wg_fresh) s_wg_buf[0] = '\0';
+        s_wg_fresh = false;
+        size_t n = strlen(s_wg_buf);
+        if (n == 1 && s_wg_buf[0] == '0') n = 0;   /* no leading zero */
+        if (n < WGOAL_DIGITS) {
+            s_wg_buf[n] = digit;
+            s_wg_buf[n + 1] = '\0';
+        }
+        refresh_ptimer_prompt();
+        return;
+    }
+    switch (ev->keycode) {
+    case KB_KEY_BACKSPACE:
+        if (s_pt_sel == PTIMER_ROW_WORDS) {
+            size_t n = strlen(s_wg_buf);
+            if (n) s_wg_buf[n - 1] = '\0';
+            s_wg_fresh = false;
+            refresh_ptimer_prompt();
+        }
+        return;
+    case KB_KEY_UP:
+        s_pt_sel = (s_pt_sel + s_pt_rows - 1) % s_pt_rows;
+        s_wg_fresh = true;
+        refresh_ptimer_prompt();
+        return;
+    case KB_KEY_DOWN:
+        s_pt_sel = (s_pt_sel + 1) % s_pt_rows;
+        s_wg_fresh = true;
+        refresh_ptimer_prompt();
+        return;
+    case KB_KEY_ENTER:
+        ptimer_prompt_activate();
+        return;
+    case KB_KEY_SPACE:
+        if (s_pt_sel == PTIMER_ROW_WCOUNT) ptimer_prompt_activate();
+        return;
+    case KB_KEY_ESCAPE:
+        close_ptimer_prompt();
+        return;
+    default:
+        break;
+    }
+}
+
 /* ---- Delete-file confirmation logic ---- */
 
 static void refresh_delete_prompt(void)
@@ -9336,7 +12477,7 @@ static void show_project_delete_prompt(const char *name)
         }
     }
     s_del_is_project = true;
-    strlcpy(s_del_path, dir, sizeof(s_del_path));
+    snprintf(s_del_path, sizeof(s_del_path), "%s", dir);
     remember_neighbour_row();
     char hdr[96];
     if (st.files > 0)
@@ -9353,6 +12494,18 @@ static void show_delete_prompt(void)
     if (!s_del_panel || !s_browser_list) return;
     const sd_card_file_entry_t *e = browser_selected_entry();
     if (!e) return;
+    if (const sd_card_file_entry_t *bk = browser_selected_book()) {
+        /* Books are never in Git: confirm and delete. */
+        char bdir[64];
+        browser_dir(bdir, sizeof(bdir));
+        s_del_is_project = false;
+        snprintf(s_del_path, sizeof(s_del_path), "%s/%s", bdir, bk->name);
+        remember_neighbour_row();
+        char hdr[96];
+        snprintf(hdr, sizeof(hdr), "Delete the book %.40s? (cannot be undone)", bk->name);
+        open_delete_panel(hdr);
+        return;
+    }
     if (browser_at_root()) {
         show_project_delete_prompt(e->name);
         return;
@@ -9402,7 +12555,10 @@ static void delete_prompt_activate(void)
     char msg[80];
     if (s_del_is_project) {
         project_name_t pname;
-        strlcpy(pname, name, sizeof(pname));
+        if (snprintf(pname, sizeof(pname), "%s", name) >= (int)sizeof(pname)) {
+            editor_ui_set_status("Project name too long");
+            return;
+        }
         if (editor_dir_has_open_doc(s_del_path)) {
             editor_ui_set_status("A file of this project is open -- close it first");
             return;
@@ -9492,15 +12648,19 @@ static void show_leave_prompt(exit_purpose_t purpose)
     s_exit_purpose = purpose;
     const char *const *labels =
         (purpose == EXIT_PURPOSE_SLEEP) ? SLEEP_OPT_LABELS : EXIT_OPT_LABELS;
+    const char *hdr = (purpose == EXIT_PURPOSE_SLEEP)
+                          ? "Unsaved changes -- sleep anyway?"
+                          : "Unsaved changes (Up/Down + Enter):";
+#if defined(CONFIG_DRAFTLING_HAS_QUIT)
+    if (purpose == EXIT_PURPOSE_QUIT) {
+        labels = QUIT_OPT_LABELS;
+        hdr = "Unsaved changes -- quit anyway?";
+    }
+#endif
     for (int i = 0; i < EXIT_OPT_COUNT; i++) {
         if (s_exit_opt_lbl[i]) lv_label_set_text(s_exit_opt_lbl[i], labels[i]);
     }
-    if (s_exit_hdr_lbl) {
-        lv_label_set_text(s_exit_hdr_lbl,
-                          (purpose == EXIT_PURPOSE_SLEEP)
-                              ? "Unsaved changes -- sleep anyway?"
-                              : "Unsaved changes (Up/Down + Enter):");
-    }
+    if (s_exit_hdr_lbl) lv_label_set_text(s_exit_hdr_lbl, hdr);
     s_exit_open = true;
     s_exit_sel  = EXIT_OPT_SAVE;
     lv_obj_remove_flag(s_exit_panel, LV_OBJ_FLAG_HIDDEN);
@@ -9514,6 +12674,12 @@ static void show_sleep_prompt(void) { show_leave_prompt(EXIT_PURPOSE_SLEEP); }
  * (saved, or reloaded from disk by the discard path). */
 static void leave_prompt_proceed(exit_purpose_t purpose)
 {
+#if defined(CONFIG_DRAFTLING_HAS_QUIT)
+    if (purpose == EXIT_PURPOSE_QUIT) {
+        standby_quit();
+        return;
+    }
+#endif
     if (purpose == EXIT_PURPOSE_SLEEP) {
         standby_enter_sleep();
         /* Only reached on CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF boards --
@@ -9550,7 +12716,7 @@ static void exit_prompt_activate(void)
         return;
     case EXIT_OPT_DISCARD:
         close_exit_prompt();
-        if (purpose == EXIT_PURPOSE_SLEEP) {
+        if (purpose == EXIT_PURPOSE_SLEEP || purpose == EXIT_PURPOSE_QUIT) {
             /* Really drop the edits: reload every modified document from
              * disk so the standby pre-sleep auto-save has nothing to
              * write. (The Esc/browser path keeps the in-memory edits --
@@ -9816,15 +12982,19 @@ struct typing_pre_state_t {
 };
 
 /* True for a line whose width the cell count does not give exactly:
- * Tamil, whose glyphs are proportional. The typing fast path is not
- * used on such lines (the whole line is refreshed). */
+ * Tamil, Devanagari, Bengali and Telugu, whose glyphs are proportional. The
+ * typing fast path is not used on such lines (the whole line is
+ * refreshed). */
 static bool line_has_proportional_text(const char *lt, size_t ll)
 {
-#ifdef CONFIG_DRAFTLING_HAS_TAMIL
-    /* U+0B80..U+0BFF is E0 AE xx / E0 AF xx in UTF-8. */
+#ifdef CONFIG_DRAFTLING_TALL_LINES
+    /* Devanagari U+0900..U+097F is E0 A4 xx / E0 A5 xx in UTF-8,
+     * Bengali U+0980..U+09FF E0 A6 xx / E0 A7 xx, Tamil U+0B80..U+0BFF
+     * E0 AE xx / E0 AF xx, Telugu U+0C00..U+0C7F E0 B0 xx / E0 B1 xx. */
     for (size_t i = 0; i + 1 < ll; i++) {
+        unsigned char c1 = (unsigned char)lt[i + 1];
         if ((unsigned char)lt[i] == 0xE0 &&
-            ((unsigned char)lt[i + 1] == 0xAE || (unsigned char)lt[i + 1] == 0xAF))
+            ((c1 >= 0xA4 && c1 <= 0xA7) || (c1 >= 0xAE && c1 <= 0xB1)))
             return true;
     }
 #else
@@ -10098,6 +13268,90 @@ static void editor_ui_apply_split_mode(split_mode_t mode)
     editor_ui_refresh();
 }
 
+/* Rendered height of line `line` of the bound pane's document: render
+ * the pane from that line (without scrolling to the cursor) and read
+ * the first slot. The caller restores the view and renders again. */
+static int bars_measure_line(int line)
+{
+    editor_set_scroll_line(line);
+    s_rp->top_px = 0;
+    s_rp->lead_px = 0;
+    s_no_autoscroll = true;
+    refresh_active_pane(false);
+    s_no_autoscroll = false;
+    return s_prev_line_h[0] > 0 ? s_prev_line_h[0] : LINE_H;
+}
+
+/* Move the bound pane's text down by delta pixels relative to the pane
+ * (up when negative), by whole pixels: lines above the scroll line
+ * come in when it moves down, rows go out above the top when it moves
+ * up. heights[] are the rendered heights of the lines from the scroll
+ * line on, as last drawn. */
+static void bars_shift_view(int delta, const int *heights, int n)
+{
+    int scroll = editor_get_scroll_line();
+    int off = pane_lead_px() - pane_top_px() + delta;  /* origin of the scroll line */
+    int lead = 0, top = 0;
+    if (off > 0) {
+        while (off > 0 && scroll > 0) {
+            scroll--;
+            off -= bars_measure_line(scroll);
+        }
+        if (off > 0) lead = off;
+        else         top = -off;
+    } else {
+        top = -off;
+        for (int i = 0; i < n && heights[i] > 0 && top >= heights[i]; i++) {
+            top -= heights[i];
+            scroll++;
+        }
+    }
+    editor_set_scroll_line(scroll);
+    s_rp->top_px      = top;
+    s_rp->top_px_line = scroll;
+    s_rp->top_px_doc  = s_rp->doc;
+    s_rp->top_px_free = true;
+    s_rp->lead_px     = lead;
+    s_rp->lead_line   = scroll;
+    s_rp->lead_doc    = s_rp->doc;
+}
+
+/* The bars were hidden or shown: resize the panes to the new editor
+ * body (EDITOR_Y / EDITOR_H), shift each pane's view so the text stays
+ * where it is on screen, and redraw. When the body shrinks, a cursor
+ * now below the last visible row is scrolled up to it
+ * (refresh_active_pane() adds more if wrapped lines still push it off
+ * the pane). */
+static void bars_relayout(void)
+{
+    if (!s_scr) return;
+    int old_y[EDITOR_MAX_PANES];
+    int heights[EDITOR_MAX_PANES][MAX_LINE_LABELS];
+    for (int p = 0; p < s_pane_count; p++) {
+        old_y[p] = s_panes[p].y;
+        for (int i = 0; i < MAX_LINE_LABELS; i++)
+            heights[p][i] = s_panes[p].prev_line_visible[i]
+                          ? s_panes[p].prev_line_h[i] : 0;
+    }
+    layout_panes();
+    for (int p = 0; p < s_pane_count; p++) {
+        pane_bind(p);
+        int delta = old_y[p] - s_panes[p].y;
+        if (delta != 0 && s_editor_screen_active)
+            bars_shift_view(delta, heights[p], MAX_LINE_LABELS);
+        invalidate_render_cache();
+        int cur_line, cur_col;
+        editor_get_cursor_pos(&cur_line, &cur_col);
+        (void)cur_col;
+        int scroll = editor_get_scroll_line();
+        if (cur_line >= scroll + VISIBLE_LINES) {
+            editor_set_scroll_line(cur_line - VISIBLE_LINES + 1);
+        }
+    }
+    pane_bind_focus();
+    editor_ui_refresh();
+}
+
 /* Ctrl+3: enter / cycle the asymmetric split. First press (from single
  * or equal split) makes the first pane 2/3; a subsequent Ctrl+3 toggles
  * the first pane between 2/3 and 1/3. (First pane = left in landscape,
@@ -10107,6 +13361,64 @@ static void editor_ui_cycle_wide_split(void)
     split_mode_t next = (s_split_mode == SPLIT_LEFT_2_3)
                             ? SPLIT_LEFT_1_3 : SPLIT_LEFT_2_3;
     editor_ui_apply_split_mode(next);
+}
+
+/* Ctrl+4: swap the documents of the two panes of a split -- each with
+ * its own view (cursor, scroll, selection) -- keeping the layout (a
+ * 2/3 pane stays 2/3). The keyboard focus moves with the document it
+ * was on. */
+static void editor_ui_swap_panes(void)
+{
+    if (s_pane_count < 2) {
+        editor_ui_set_status("Ctrl+4 swaps the panes of a split screen (Ctrl+2 / Ctrl+3)");
+        return;
+    }
+    /* The focused pane's live view is in its document: save it first. */
+    pane_bind_focus();
+    pane_capture_view(s_rp);
+    pane_t &a = s_panes[0], &b = s_panes[1];
+    std::swap(a.doc, b.doc);
+    std::swap(a.saved_cursor, b.saved_cursor);
+    std::swap(a.saved_scroll, b.saved_scroll);
+    std::swap(a.saved_sel_anchor, b.saved_sel_anchor);
+    std::swap(a.has_saved_view, b.has_saved_view);
+    std::swap(a.top_px, b.top_px);
+    std::swap(a.top_px_line, b.top_px_line);
+    std::swap(a.top_px_doc, b.top_px_doc);
+    std::swap(a.top_px_free, b.top_px_free);
+    std::swap(a.lead_px, b.lead_px);
+    std::swap(a.lead_line, b.lead_line);
+    std::swap(a.lead_doc, b.lead_doc);
+    /* The format scan caches belong to the document they were made for. */
+    std::swap(a.scan_ck_doc, b.scan_ck_doc);
+    std::swap(a.scan_ck_fmt, b.scan_ck_fmt);
+    std::swap(a.scan_ck_line, b.scan_ck_line);
+    std::swap(a.scan_ck_off, b.scan_ck_off);
+    std::swap(a.scan_ck_in_code, b.scan_ck_in_code);
+    std::swap(a.scan_ck_ftn, b.scan_ck_ftn);
+    std::swap(a.scan_tab, b.scan_tab);
+    std::swap(a.scan_tab_n, b.scan_tab_n);
+    std::swap(a.scan_tab_cap, b.scan_tab_cap);
+    std::swap(a.scan_tab_doc, b.scan_tab_doc);
+    std::swap(a.scan_tab_fmt, b.scan_tab_fmt);
+    /* The labels still show the other document. */
+    for (int p = 0; p < s_pane_count; p++) {
+        s_rp = &s_panes[p];
+        invalidate_render_cache();
+    }
+    /* Bind the new focused pane directly: pane_bind() would capture the
+     * live view into the wrong pane. */
+    s_focus = 1 - s_focus;
+    s_rp = &s_panes[s_focus];
+    if (s_rp->doc) {
+        editor_set_active(s_rp->doc);
+        if (s_rp->has_saved_view) pane_restore_view(s_rp);
+    }
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    epd_full_screen_repaint();
+#endif
+    editor_ui_refresh();
+    editor_ui_set_status("Panes swapped");
 }
 
 /* Ctrl+Tab: move keyboard focus to the other pane (only meaningful
@@ -10291,7 +13603,7 @@ static bool suggest_place(void)
     for (int i = 0; i < s_sugg.count; i++) lv_obj_set_width(s_sugg_lbl[i], inner_w);
     int w = inner_w + 2 * (pad + border);
     int h = s_sugg.count * lh + 2 * (pad + border);
-    if (w > SCR_W) w = SCR_W;
+    if (w > CONTENT_W) w = CONTENT_W;
 
     /* The typed text ends at the cursor; the list starts under its
      * first character. */
@@ -10314,7 +13626,7 @@ static bool suggest_place(void)
     int cy = s_rp->y + lv_obj_get_y(s_cursor);
     int ch = lv_obj_get_height(s_cursor);
     int x = cx - (tl ? utf8_cells_in_bytes(typed, tl) * cw : 0) - pad - border;
-    if (x + w > SCR_W) x = SCR_W - w;
+    if (x + w > CONTENT_W) x = CONTENT_W - w;
     if (x < 0) x = 0;
     int y = cy + ch + 1;
     if (y + h > s_rp->y + s_rp->h && cy - h - 1 >= 0) y = cy - h - 1;
@@ -10412,11 +13724,278 @@ static bool suggest_handle_key(const kb_event_t *ev)
 
 static void handle_editor_key_main(const kb_event_t *ev);
 
+/* Show another chapter of the book in the focused pane. */
+/* ---- The book view ----
+ *
+ * A book has no cursor (refresh_active_pane() neither draws it nor
+ * scrolls to it): the keys move the view itself, by pixels, through
+ * bars_shift_view() -- one text row, or a screen less one row -- and
+ * the top is then snapped to a row of its line, so no row is cut. */
+
+/* Render the bound pane as it stands, to read its layout. */
+static void book_render(void)
+{
+    refresh_active_pane(false);
+}
+
+/* Height of one text row of the line in render slot `slot`. */
+static int book_row_pitch(int slot)
+{
+    lv_obj_t *l = s_line_labels[slot];
+    const lv_font_t *f = l ? lv_obj_get_style_text_font(l, LV_PART_MAIN) : NULL;
+    int p = f ? (int)lv_font_get_line_height(f) +
+                (int)lv_obj_get_style_text_line_space(l, LV_PART_MAIN)
+              : LINE_H;
+    return p > 0 ? p : LINE_H;
+}
+
+static void book_set_view(int scroll, int top)
+{
+    editor_set_scroll_line(scroll < 0 ? 0 : scroll);
+    s_rp->top_px      = top > 0 ? top : 0;
+    s_rp->top_px_line = editor_get_scroll_line();
+    s_rp->top_px_doc  = s_rp->doc;
+    s_rp->top_px_free = true;
+    s_rp->lead_px     = 0;
+}
+
+/* Pixels of text below the bottom of the pane (a large number when the
+ * last line is not even laid out). Needs a fresh book_render(). */
+static int book_room_below(void)
+{
+    int last = editor_get_line_count() - 1, scroll = editor_get_scroll_line();
+    for (int i = 0; i < MAX_LINE_LABELS; i++) {
+        if (!s_prev_line_visible[i]) continue;
+        if (scroll + i == last) return s_prev_line_y[i] + s_prev_line_h[i] - s_rp->h;
+    }
+    return 1 << 20;
+}
+
+/* Snap the top of the view to a row of its first line: up (hide the
+ * part-shown row) or down (show it whole). */
+static void book_snap_top(bool up)
+{
+    book_render();
+    int top = pane_top_px();
+    if (top <= 0) return;
+    int pitch = book_row_pitch(0);
+    int snapped = up ? (top + pitch - 1) / pitch * pitch : top / pitch * pitch;
+    int scroll = editor_get_scroll_line();
+    if (snapped >= s_prev_line_h[0] && scroll + 1 < editor_get_line_count()) {
+        scroll++;
+        snapped = 0;
+    }
+    book_set_view(scroll, snapped);
+}
+
+/* Move the text up by dy pixels (forward; back when negative). False
+ * when the view is already at that end of the chapter. */
+static bool book_scroll(int dy, bool snap_up)
+{
+    book_render();
+    int scroll = editor_get_scroll_line(), top = pane_top_px();
+    if (dy < 0) {
+        if (scroll == 0 && top == 0) return false;
+        if (scroll == 0 && -dy > top) dy = -top;
+    } else {
+        int room = book_room_below();
+        if (room <= 0) return false;
+        if (dy > room) dy = room;
+    }
+    int heights[MAX_LINE_LABELS];
+    for (int i = 0; i < MAX_LINE_LABELS; i++)
+        heights[i] = s_prev_line_visible[i] ? s_prev_line_h[i] : 0;
+    bars_shift_view(-dy, heights, MAX_LINE_LABELS);
+    /* At the start of the chapter: no blank band above it. */
+    book_set_view(editor_get_scroll_line(), s_rp->lead_px > 0 ? 0 : s_rp->top_px);
+    book_snap_top(snap_up);
+    return true;
+}
+
+static void book_view_start(void)
+{
+    book_set_view(0, 0);
+}
+
+/* The last page: the last line's bottom at the bottom of the pane. */
+static void book_view_end(void)
+{
+    book_set_view(editor_get_line_count() - 1, 0);
+    book_render();
+    int heights[MAX_LINE_LABELS];
+    for (int i = 0; i < MAX_LINE_LABELS; i++)
+        heights[i] = s_prev_line_visible[i] ? s_prev_line_h[i] : 0;
+    int below = s_rp->h - (s_prev_line_visible[0] ? s_prev_line_h[0] : LINE_H);
+    if (below > 0) {
+        bars_shift_view(below, heights, MAX_LINE_LABELS);
+        book_set_view(editor_get_scroll_line(), s_rp->lead_px > 0 ? 0 : s_rp->top_px);
+        book_snap_top(true);
+    } else {
+        /* The last paragraph is taller than the pane: show its end. */
+        book_set_view(editor_get_scroll_line(), -below);
+        book_snap_top(true);
+    }
+}
+
+/* Redraw after the view moved. */
+static void book_view_changed(void)
+{
+    standby_reset_timer();
+    editor_ui_refresh();
+}
+
+/* Show another chapter of the book in the focused pane, from its start
+ * or (reading backwards) its last page. */
+static void book_show_chapter(int chapter, bool at_end)
+{
+    pane_bind_focus();
+    editor_doc_t *doc = editor_get_active();
+    if (editor_book_goto(chapter, at_end) != ESP_OK) {
+        editor_ui_set_status(editor_book_error());
+        return;
+    }
+    /* Every pane on this book adopts the new text's view. */
+    for (int i = 0; i < s_pane_count; i++)
+        if (s_panes[i].doc == doc && i != s_focus) s_panes[i].has_saved_view = false;
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    if (s_pane_count > 1) epd_full_screen_repaint();
+    else display_clear(0xFF);
+#endif
+    if (at_end) book_view_end();
+    else book_view_start();
+    pane_capture_view(s_rp);
+    book_view_changed();
+    char msg[160];
+    const char *t = editor_book_chapter_title(chapter);
+    snprintf(msg, sizeof(msg), "Chapter %d of %d%s%.100s", chapter + 1,
+             editor_book_chapter_count(), t ? ": " : "", t ? t : "");
+    set_status_with_timeout(msg, 4000);
+}
+
+/* Keys of the book reader (the focused document is a book). Returns
+ * true when the key was handled here; false lets the editor's own
+ * handling run for what a book allows (find, panes, menu, F-keys,
+ * Esc, Ctrl+O, ...). */
+static bool book_editor_key(const kb_event_t *ev, bool ctrl)
+{
+    bool alt = (ev->modifier & (KB_MOD_LALT | KB_MOD_RALT)) != 0;
+    bool gui = (ev->modifier & (KB_MOD_LGUI | KB_MOD_RGUI)) != 0;
+    bool shift = (ev->modifier & (KB_MOD_LSHIFT | KB_MOD_RSHIFT)) != 0;
+    bool plain = !ctrl && !alt && !gui;
+    char ch = kb_layout_shortcut_char(ev->keycode);
+    int cur = editor_book_chapter(), n = editor_book_chapter_count();
+    pane_bind_focus();
+    const int page = s_rp->h - LINE_H > LINE_H ? s_rp->h - LINE_H : LINE_H;
+
+    /* Page forward / back; at the end of a chapter on into the next one,
+     * at its start back to the last page of the previous one. */
+    int dir = 0;
+    if (!alt && !gui) {
+        switch (ev->keycode) {
+        case KB_KEY_PAGEDOWN: if (!ctrl) dir = 1; break;
+        case KB_KEY_PAGEUP:   if (!ctrl) dir = -1; break;
+        case KB_KEY_SPACE:    if (!ctrl) dir = shift ? -1 : 1; break;
+        case KB_KEY_RIGHT:    if (!ctrl && !shift) dir = 1; break;
+        case KB_KEY_LEFT:     if (!ctrl && !shift) dir = -1; break;
+        case KB_KEY_DOWN:     if (ctrl && !shift) dir = 1; break;
+        case KB_KEY_UP:       if (ctrl && !shift) dir = -1; break;
+        default: break;
+        }
+    }
+    if (dir) {
+        if (book_scroll(dir * page, false)) book_view_changed();
+        else if (dir > 0 && cur + 1 < n) book_show_chapter(cur + 1, false);
+        else if (dir < 0 && cur > 0) book_show_chapter(cur - 1, true);
+        else editor_ui_set_status(dir > 0 ? "The end of the book" : "The start of the book");
+        return true;
+    }
+    if (plain && !shift && (ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_UP)) {
+        bool down = ev->keycode == KB_KEY_DOWN;
+        if (book_scroll(down ? LINE_H : -LINE_H, down)) book_view_changed();
+        return true;
+    }
+    if (!alt && !gui && !shift && (ev->keycode == KB_KEY_HOME || ev->keycode == KB_KEY_END)) {
+        if (ev->keycode == KB_KEY_HOME) book_view_start();
+        else book_view_end();
+        book_view_changed();
+        return true;
+    }
+
+    bool next = (plain && !shift && ch == 'n') || (ctrl && ev->keycode == KB_KEY_PAGEDOWN);
+    bool prev = (plain && !shift && ch == 'p') || (ctrl && ev->keycode == KB_KEY_PAGEUP);
+    if (next) {
+        if (cur + 1 < n) book_show_chapter(cur + 1, false);
+        else editor_ui_set_status("This is the last chapter");
+        return true;
+    }
+    if (prev) {
+        if (cur > 0) book_show_chapter(cur - 1, false);
+        else editor_ui_set_status("This is the first chapter");
+        return true;
+    }
+    if (plain && !shift && ch == 'c') {
+        open_toc_picker();
+        return true;
+    }
+
+    /* What a book allows of the editor's keys. */
+    switch (ev->keycode) {
+    case KB_KEY_ESCAPE: case KB_KEYCODE_CAPS_LOCK:
+        return false;
+    case KB_KEY_TAB:
+        if (ctrl && !shift) return false;   /* Ctrl+Tab: the other pane */
+        break;
+    default:
+        if (ev->keycode >= KB_KEY_F1 && ev->keycode <= KB_KEY_F12) return false;
+        /* Ctrl shortcuts other than editing / selecting (find, open,
+         * panes, sleep, backlight, refresh, sync, ...); the engine
+         * refuses any edit that would get through anyway. */
+        if (ctrl && !alt && !(ch && strchr("vxhsac", ch))) return false;
+        break;
+    }
+    editor_ui_set_status("Reading a book: PgDn / PgUp page, N / P chapter, C contents, Esc close");
+    return true;
+}
+
 static void handle_editor_key(const kb_event_t *ev)
 {
     s_sugg_kept = false;
+    /* A status message the key posts keeps the bars shown
+     * (set_status_with_timeout() -> bars_show()). */
+    bars_typing_begin();
     handle_editor_key_main(ev);
     if (!s_sugg_kept) suggest_hide();
+    bool bars_changed = bars_typing_end();
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+    /* The typing fast path clips the next refresh to the cursor line,
+     * which would leave the bars on the glass. */
+    if (bars_changed) display_set_partial_clip(0, 0, 0, 0);
+#else
+    (void)bars_changed;
+#endif
+}
+
+/* A pause this long in typing ends the undo action (Ctrl+Z then takes
+ * back what was typed since). */
+#define UNDO_PAUSE_MS 2000
+
+/* Ctrl+Z / Ctrl+Y: undo or redo the focused document's last action. */
+static void editor_undo_redo(bool redo)
+{
+    if (s_append_only) {
+        editor_ui_set_status("Append-only: undo disabled");
+        return;
+    }
+    bool ok = redo ? editor_redo() : editor_undo();
+    if (ok) {
+        editor_ui_set_status(redo ? "Redo" : "Undo");
+    } else if (redo ? editor_can_redo() : editor_can_undo()) {
+        editor_ui_set_status("Buffer full -- cannot undo");
+    } else {
+        editor_ui_set_status(redo ? "Nothing to redo" : "Nothing to undo");
+    }
+    ensure_cursor_visible();
+    editor_ui_refresh();
 }
 
 static void handle_editor_key_main(const kb_event_t *ev)
@@ -10427,6 +14006,11 @@ static void handle_editor_key_main(const kb_event_t *ev)
     /* All editing acts on the focused pane's document; make sure the
      * engine's active doc and the widget aliases point at it. */
     pane_bind_focus();
+
+    /* After a pause the next edit starts a new undo action. */
+    static uint32_t s_last_key_tick;
+    if (lv_tick_elaps(s_last_key_tick) > UNDO_PAUSE_MS) editor_undo_seal();
+    s_last_key_tick = lv_tick_get();
 
     /* Set by the content-modifying key cases below. Pure cursor
      * navigation leaves this false so the post-key refresh repaints
@@ -10498,12 +14082,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
         return;
     }
 
+    /* A book is read, not edited. */
+    if (editor_is_read_only() && book_editor_key(ev, ctrl)) return;
+
     /* Win+Space cycles the keyboard layout, mirroring Ctrl+L. HID
      * keycode 0x2C is Space; the GUI ("Win"/"Cmd") modifier is
      * KB_MOD_LGUI / KB_MOD_RGUI. */
     if ((ev->modifier & (KB_MOD_LGUI | KB_MOD_RGUI)) &&
         ev->keycode == KB_KEY_SPACE) {
         kb_layout_next();
+        save_current_layout_to_nvs();
+        bars_flash_request();
         ensure_cursor_visible();
         editor_ui_refresh();
         return;
@@ -10534,8 +14123,34 @@ static void handle_editor_key_main(const kb_event_t *ev)
             editor_ui_cycle_wide_split();
             return;
         }
+        if (ev->keycode == 0x21) {            /* Ctrl+4: swap the panes */
+            editor_ui_swap_panes();
+            return;
+        }
         if (ev->keycode == KB_KEY_TAB) {      /* Ctrl+Tab: switch pane */
             editor_ui_focus_other_pane();
+            return;
+        }
+        if (ev->keycode == KB_KEY_BACKSPACE) { /* Ctrl+Backspace: delete word */
+            if (s_append_only) {
+                editor_ui_set_status("Append-only: deletion disabled");
+                return;
+            }
+            if (!editor_delete_selection()) editor_delete_word_back();
+            s_visual_goal_x = -1;
+            ensure_cursor_visible();
+            editor_ui_refresh();
+            return;
+        }
+        if (ev->keycode == KB_KEY_DELETE) {   /* Ctrl+Delete: delete word */
+            if (s_append_only) {
+                editor_ui_set_status("Append-only: deletion disabled");
+                return;
+            }
+            if (!editor_delete_selection()) editor_delete_word_forward();
+            s_visual_goal_x = -1;
+            ensure_cursor_visible();
+            editor_ui_refresh();
             return;
         }
         if (ev->keycode == KB_KEY_DOWN) {     /* Ctrl+Down: same as PgDn */
@@ -10563,6 +14178,13 @@ static void handle_editor_key_main(const kb_event_t *ev)
         }
 
         switch (ch) {
+        case 'z':
+            /* Ctrl+Z undo, Ctrl+Shift+Z redo. */
+            editor_undo_redo(shift);
+            return;
+        case 'y':
+            editor_undo_redo(true);
+            return;
         case 's':
             show_save_prompt();
             break;
@@ -10570,6 +14192,10 @@ static void handle_editor_key_main(const kb_event_t *ev)
             /* New empty document in the focused pane, in the format
              * picked from the overlay (see newfmt_prompt_activate()). */
             show_newfmt_prompt(NEWDOC_EDITOR);
+            return;
+        case 't':
+            /* Ctrl+T: start / stop the writing timer or word goal. */
+            show_ptimer_prompt();
             return;
         case 'o':
             /* Opening another file leaves the current document behind.
@@ -10584,9 +14210,10 @@ static void handle_editor_key_main(const kb_event_t *ev)
             }
             return;
         case 'c':
-            if (editor_copy())
+            if (editor_copy()) {
+                host_clipboard_export();
                 editor_ui_set_status("Copied");
-            else if (editor_selection_active())
+            } else if (editor_selection_active())
                 editor_ui_set_status("Copy failed: no memory or SD card");
             ensure_cursor_visible();
             editor_ui_refresh();
@@ -10596,9 +14223,10 @@ static void handle_editor_key_main(const kb_event_t *ev)
                 editor_ui_set_status("Append-only: deletion disabled");
                 return;
             }
-            if (editor_cut())
+            if (editor_cut()) {
+                host_clipboard_export();
                 editor_ui_set_status("Cut");
-            else if (editor_selection_active())
+            } else if (editor_selection_active())
                 editor_ui_set_status("Cut failed: no memory or SD card");
             ensure_cursor_visible();
             editor_ui_refresh();
@@ -10607,6 +14235,13 @@ static void handle_editor_key_main(const kb_event_t *ev)
             if (s_append_only && !cursor_at_doc_end()) {
                 editor_clear_selection();
                 editor_move_doc_end();
+            }
+            if (s_host_paste_pending) return;
+            if (editor_host_clipboard_request()) {
+                /* The text comes later: editor_ui_host_clipboard_text(). */
+                s_host_paste_pending = true;
+                s_host_paste_start = lv_tick_get();
+                return;
             }
             if (!editor_paste())
                 editor_ui_set_status("Buffer full -- paste truncated");
@@ -10629,6 +14264,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
             start_project_sync();
             break;
         case 'w':
+#if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+            break;   /* the host's network */
+#endif
             if (!wifi_manager_is_connected()) {
                 editor_ui_set_status("WiFi: connecting...");
                 wifi_connect_async();
@@ -10640,6 +14278,8 @@ static void handle_editor_key_main(const kb_event_t *ev)
         case 'l':
             /* Ctrl+L: cycle keyboard layout */
             kb_layout_next();
+            save_current_layout_to_nvs();
+            bars_flash_request();
             break;
         case 'm':
             /* Ctrl+M: menu, equivalent to F1 */
@@ -10667,7 +14307,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
             save_backlight_to_nvs();
             display_set_backlight(s_backlight_pct);
             char sbuf[32];
-            snprintf(sbuf, sizeof(sbuf), "Backlight: %d%%", s_backlight_pct);
+            snprintf(sbuf, sizeof(sbuf), BACKLIGHT_LABEL ": %d%%", s_backlight_pct);
             editor_ui_set_status(sbuf);
             return;
         }
@@ -10692,7 +14332,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #endif
         default: break;
         }
-        /* Ctrl+arrow / Ctrl+Home / Ctrl+End for word/doc movement.
+        /* Ctrl+arrow / Ctrl+Home / Ctrl+End for word / paragraph movement.
          * On RTL paragraphs the Left / Right arrows are swapped so
          * that the visual right arrow walks the cursor to the visual
          * right (which is the logical previous word in an RTL line). */
@@ -10711,15 +14351,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
             else editor_clear_selection();
             editor_move_word_right();
         }
+        /* Ctrl+Home / Ctrl+End: start / end of the paragraph (the
+         * logical line); plain Home / End work on the visual row. */
         if (ev->keycode == KB_KEY_HOME) {
             if (shift) editor_set_selection_anchor();
             else editor_clear_selection();
-            editor_move_doc_start();
+            editor_move_home();
         }
         if (ev->keycode == KB_KEY_END) {
             if (shift) editor_set_selection_anchor();
             else editor_clear_selection();
-            editor_move_doc_end();
+            editor_move_end();
         }
         ensure_cursor_visible();
         /* Ctrl word / document moves are pure navigation: repaint only
@@ -10768,9 +14410,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
      * right arrow always advances the cursor to the visual right.
      * In an RTL line that means moving logically backward, and vice
      * versa. The other cases (Up / Down / Home / End / etc.) are
-     * unaffected because Home / End already map to logical line
-     * boundaries which coincide with the correct visual edges in
-     * either direction. */
+     * unaffected: Home / End go to the first / last character of the
+     * row in logical order (editor_ui_move_row_edge()), the row's
+     * reading start / end in either direction. */
     int nav_kc = ev->keycode;
     if ((nav_kc == KB_KEY_LEFT || nav_kc == KB_KEY_RIGHT) &&
         cursor_line_is_rtl()) {
@@ -10806,12 +14448,12 @@ static void handle_editor_key_main(const kb_event_t *ev)
     case KB_KEY_HOME:
         if (shift) editor_set_selection_anchor();
         else editor_clear_selection();
-        editor_move_home();
+        editor_ui_move_row_edge(false);
         break;
     case KB_KEY_END:
         if (shift) editor_set_selection_anchor();
         else editor_clear_selection();
-        editor_move_end();
+        editor_ui_move_row_edge(true);
         break;
     case KB_KEY_PAGEUP:
         if (shift) editor_set_selection_anchor();
@@ -11051,20 +14693,35 @@ static void browser_activate_item(int row)
         /* The list of projects: open the project. */
         if (browser_at_root()) {
             project_name_t name;
-            strlcpy(name, s_browser_entries[idx].name, sizeof(name));
-            browser_enter_project(name);
+            if (snprintf(name, sizeof(name), "%s", s_browser_entries[idx].name)
+                    < (int)sizeof(name))
+                browser_enter_project(name);
         }
         return;
     }
-    if (browser_at_root()) return;
+    const char *name = s_browser_entries[idx].name;
+    bool book = editor_path_is_book(name);
+    /* The list of projects also lists the books in the root folder. */
+    if (browser_at_root() && !book) return;
 
     char dir[64];
-    project_dir(s_cur_project, dir, sizeof(dir));
+    if (browser_at_root()) snprintf(dir, sizeof(dir), "%s", sd_card_get_mount_point());
+    else project_dir(s_cur_project, dir, sizeof(dir));
     char path[512];
-    snprintf(path, sizeof(path), "%s/%s", dir, s_browser_entries[idx].name);
-    project_set_last_file(s_cur_project, s_browser_entries[idx].name);
-    strlcpy(s_last_project, s_cur_project, sizeof(s_last_project));
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    if (!browser_at_root()) {
+        project_set_last_file(s_cur_project, name);
+        snprintf(s_last_project, sizeof(s_last_project), "%s", s_cur_project);
+    }
+    open_path_in_editor(path);
+}
 
+/* Open path (a document or a book) in the editor: single pane, or the
+ * target / focused pane of a split. False (with a status message) if
+ * it cannot be opened; the browser stays. */
+static bool open_path_in_editor(const char *path)
+{
+    bool book = editor_path_is_book(path);
     if (s_pane_count <= 1) {
         editor_init();
         esp_err_t oerr = editor_open_file(path);
@@ -11078,11 +14735,11 @@ static void browser_activate_item(int row)
                      "File too large (limit %u KB)",
                      (unsigned)(editor_get_max_doc_size() / 1024));
             editor_ui_set_status(msg);
-            return;
+            return false;
         }
         if (oerr != ESP_OK) {
-            editor_ui_set_status("Open failed");
-            return;
+            editor_ui_set_status(book ? editor_book_error() : "Open failed");
+            return false;
         }
         /* Keep pane 0's document handle current (editor_open_file may
          * have acted on the active doc). */
@@ -11096,8 +14753,8 @@ static void browser_activate_item(int row)
                      ? s_open_target_pane : s_focus;
         editor_doc_t *d = open_into_pane(tp, path);
         if (!d) {
-            editor_ui_set_status("Open failed");
-            return;
+            editor_ui_set_status(book ? editor_book_error() : "Open failed");
+            return false;
         }
         s_focus = tp;
         pane_bind_focus();
@@ -11131,6 +14788,7 @@ static void browser_activate_item(int row)
      * mode. */
     close_inpane_browser();
     editor_ui_show_editor();
+    return true;
 }
 
 static void handle_browser_key(const kb_event_t *ev)
@@ -11191,6 +14849,10 @@ static void handle_browser_key(const kb_event_t *ev)
             if (s_pane_count > 1) editor_ui_show_editor();
             return;
         }
+        if (ev->keycode == 0x21) {            /* Ctrl+4: swap the panes */
+            editor_ui_swap_panes();       /* single pane here: explains */
+            return;
+        }
 
         if (ck == 'p') {
             /* Ctrl+P: deep sleep. No editor screen to prompt on here;
@@ -11207,7 +14869,15 @@ static void handle_browser_key(const kb_event_t *ev)
             show_menu();
             return;
         }
+        if (ck == 't') {
+            /* Ctrl+T: start / stop the writing timer or word goal. */
+            show_ptimer_prompt();
+            return;
+        }
         if (ck == 'w') {
+#if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
+            return;   /* the host's network */
+#endif
             if (!wifi_manager_is_connected()) {
                 editor_ui_set_status("WiFi: connecting...");
                 wifi_connect_async();
@@ -11227,7 +14897,7 @@ static void handle_browser_key(const kb_event_t *ev)
             save_backlight_to_nvs();
             display_set_backlight(s_backlight_pct);
             char sbuf[32];
-            snprintf(sbuf, sizeof(sbuf), "Backlight: %d%%", s_backlight_pct);
+            snprintf(sbuf, sizeof(sbuf), BACKLIGHT_LABEL ": %d%%", s_backlight_pct);
             editor_ui_set_status(sbuf);
             return;
         }
@@ -11275,6 +14945,11 @@ static void handle_browser_key(const kb_event_t *ev)
     if ((ch == 'm' || ch == 'c') && alt && !ctrl) {
         /* Alt+M / Alt+C: move / copy the selected file to a project. */
         show_xfer_picker(ch == 'c');
+        return;
+    }
+    if (ch == 'b' && !alt && !ctrl) {
+        /* B: the book browser, every folder of the card. */
+        open_books_picker();
         return;
     }
     if (ev->keycode == KB_KEY_BACKSPACE ||
@@ -11389,11 +15064,12 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
      * from here -- a split editor shows this overlay, not the
      * full-screen browser, on Esc. */
     if (ctrl && (ev->keycode == 0x1E || ev->keycode == 0x1F ||
-                 ev->keycode == 0x20)) {
+                 ev->keycode == 0x20 || ev->keycode == 0x21)) {
         close_inpane_browser();
         if      (ev->keycode == 0x1E) editor_ui_apply_split_mode(SPLIT_NONE);
         else if (ev->keycode == 0x1F) editor_ui_apply_split_mode(SPLIT_HALF);
-        else                          editor_ui_cycle_wide_split();
+        else if (ev->keycode == 0x20) editor_ui_cycle_wide_split();
+        else                          editor_ui_swap_panes();
         return;
     }
 
@@ -11450,6 +15126,8 @@ static void process_key_event(const kb_event_t *ev)
         handle_save_prompt_key(e);
     } else if (s_newfmt_open) {
         handle_newfmt_prompt_key(e);
+    } else if (s_pt_open) {
+        handle_ptimer_prompt_key(e);
     } else if (s_del_open) {
         handle_delete_prompt_key(e);
     } else if (s_exit_open) {
@@ -11548,6 +15226,12 @@ static void key_drain_cb(lv_timer_t *timer)
     poll_usb_msc_auto_off();
 #endif
 
+    if (s_host_paste_pending) {
+        if (lv_tick_elaps(s_host_paste_start) < HOST_PASTE_TIMEOUT_MS) return;
+        s_host_paste_pending = false;
+        editor_ui_set_status("Paste failed: the clipboard did not answer");
+    }
+
     int drained = 0;
     while (xQueueReceive(s_key_queue, &ev, 0) == pdTRUE) {
         process_key_event(&ev);
@@ -11577,6 +15261,22 @@ static void key_drain_cb(lv_timer_t *timer)
         display_set_partial_clip(0, 0, 0, 0);
     }
 #endif
+}
+
+extern "C" void editor_ui_host_clipboard_text(const char *text, size_t len)
+{
+    if (!s_host_paste_pending) return;   /* timed out already */
+    s_host_paste_pending = false;
+    if (!text) {
+        editor_ui_set_status("The clipboard holds no text");
+        return;
+    }
+    if (!s_scr || lv_screen_active() != s_scr) return;
+    pane_bind_focus();
+    if (!editor_paste_text(text, len))
+        editor_ui_set_status("Buffer full -- paste truncated");
+    ensure_cursor_visible();
+    editor_ui_refresh();
 }
 
 /* BLE callback: enqueue the event and return immediately.
@@ -11620,7 +15320,7 @@ extern "C" void editor_ui_handle_key(const void *event)
 static void key_repeat_cb(lv_timer_t *timer)
 {
     (void)timer;
-    if (!s_repeat_held) return;
+    if (!s_repeat_held || s_host_paste_pending) return;
 
     uint32_t now = xTaskGetTickCount();
     uint32_t elapsed = (now - s_repeat_start) * portTICK_PERIOD_MS;
@@ -11697,7 +15397,11 @@ static void apply_pending_sleep_request(void)
     if (s_exit_open) return;    /* already asking */
     /* Only the plain menu list is closed; a picker shown inside the
      * menu counts as an open dialog. */
-    bool menu_picker = s_wifi_scan_picker_open || s_fmt_step != FMT_STEP_NONE;
+    bool menu_picker = s_wifi_scan_picker_open || s_fmt_step != FMT_STEP_NONE ||
+                       s_rootdocs_open || s_books_open || s_toc_open;
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    menu_picker = menu_picker || s_fwu_open || s_fwu_checking;
+#endif
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
     menu_picker = menu_picker || s_usbmsc_picker_open;
 #endif
@@ -11891,6 +15595,7 @@ static void apply_pending_connect_state(void)
         s_layouts_picker_open = false;
         s_save_open = false;
         if (s_save_panel) lv_obj_add_flag(s_save_panel, LV_OBJ_FLAG_HIDDEN);
+        save_prompt_restore_layout();
         close_newfmt_prompt();
         close_delete_prompt();
         s_exit_open = false;
@@ -11963,23 +15668,40 @@ static void ble_status_text_cb(const char *text)
  * for them, and a dropped result would leave the scan picker on
  * "Scanning..." or the Draftbox prompt on its WiFi step for good --
  * e-paper flushes hold the lock longer than a short timeout. */
+/* The WiFi worker tasks below have 4 KB stacks; like wifi_state_cb(),
+ * they hand their results to the LVGL task with lv_async_call() instead
+ * of touching the UI themselves (status-bar text goes through the font
+ * chain and, with the Indic pack, HarfBuzz shaping). */
+
+/* UI side of a wifi_connect_task() failure (LVGL task, lock held). */
+static void wifi_connect_fail_apply(void *arg)
+{
+    bool not_found = (arg != NULL);
+    editor_ui_set_status(not_found ? "WiFi: no credentials found"
+                                   : "WiFi: busy, try again");
+    dbx_wifi_done(false, not_found
+        ? "No WiFi network is configured. Use F1 -> "
+          "Connectivity -> WiFi -> \"Choose network...\" first."
+        : "WiFi is busy, try again.");
+    sync_wifi_done(false);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    fwu_wifi_done(false, not_found
+        ? "No WiFi network is configured. Use F1 -> "
+          "Connectivity -> WiFi -> \"Choose network...\" first."
+        : "WiFi is busy, try again.");
+#endif
+}
+
 static void wifi_connect_task(void *arg)
 {
     (void)arg;
     esp_err_t ret = wifi_manager_connect();
     if (ret == ESP_ERR_NOT_FOUND || ret == ESP_ERR_INVALID_STATE) {
         /* No credentials, or another connect/scan is running -- the
-         * wifi_state callback will not fire, so update the status bar
-         * directly. */
+         * wifi_state callback will not fire, so report it here. */
         if (draftling_lvgl_port_lock(-1)) {
-            editor_ui_set_status(ret == ESP_ERR_NOT_FOUND
-                                     ? "WiFi: no credentials found"
-                                     : "WiFi: busy, try again");
-            dbx_wifi_done(false, ret == ESP_ERR_NOT_FOUND
-                ? "No WiFi network is configured. Use F1 -> "
-                  "Connectivity -> WiFi -> \"Choose network...\" first."
-                : "WiFi is busy, try again.");
-            sync_wifi_done(false);
+            lv_async_call(wifi_connect_fail_apply,
+                          ret == ESP_ERR_NOT_FOUND ? (void *)1 : NULL);
             draftling_lvgl_port_unlock();
         }
     }
@@ -11995,36 +15717,61 @@ static void wifi_connect_async(void)
         editor_ui_set_status("WiFi: failed to start task");
         dbx_wifi_done(false, "Failed to start the WiFi task.");
         sync_wifi_done(false);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(false, "Failed to start the WiFi task.");
+#endif
     }
 }
 
 /* ---- WiFi scan task ----
  * wifi_manager_scan() blocks for a few seconds; run it off the LVGL
  * task like wifi_connect_task() above. */
+typedef struct {
+    esp_err_t ret;
+    int count;
+    wifi_scan_result_t results[WIFI_SCAN_MAX_RESULTS];
+} wifi_scan_outcome_t;
+
+/* UI side of a finished scan (LVGL task, lock held). arg is a
+ * wifi_scan_outcome_t to free, or NULL when it could not be allocated
+ * (reported as a failed scan). */
+static void wifi_scan_apply(void *arg)
+{
+    wifi_scan_outcome_t *o = (wifi_scan_outcome_t *)arg;
+    esp_err_t ret = o ? o->ret : ESP_ERR_NO_MEM;
+    /* Only touch the UI if the picker is still what's on screen --
+     * the user may have backed out (Esc) while the scan was in
+     * flight. */
+    if (s_wifi_scan_picker_open) {
+        s_wifi_scan_in_progress = false;
+        s_wifi_scan_count = (ret == ESP_OK) ? o->count : 0;
+        if (ret == ESP_OK && o->count > 0) {
+            memcpy(s_wifi_scan_results, o->results,
+                   sizeof(o->results[0]) * (size_t)o->count);
+        }
+        s_wifi_scan_picker_sel = 0;
+        refresh_wifi_scan_picker_items();
+        if (ret != ESP_OK) {
+            editor_ui_set_status("WiFi: scan failed");
+        }
+    }
+    free(o);
+}
+
 static void wifi_scan_task(void *arg)
 {
     (void)arg;
-    wifi_scan_result_t results[WIFI_SCAN_MAX_RESULTS];
-    int count = 0;
-    esp_err_t ret = wifi_manager_scan(results, WIFI_SCAN_MAX_RESULTS, &count);
+    wifi_scan_outcome_t *o =
+        (wifi_scan_outcome_t *)calloc(1, sizeof(wifi_scan_outcome_t));
+    if (o) {
+        o->ret = wifi_manager_scan(o->results, WIFI_SCAN_MAX_RESULTS, &o->count);
+    }
 
     if (draftling_lvgl_port_lock(-1)) {
-        /* Only touch the UI if the picker is still what's on screen --
-         * the user may have backed out (Esc) while the scan was in
-         * flight. */
-        if (s_wifi_scan_picker_open) {
-            s_wifi_scan_in_progress = false;
-            s_wifi_scan_count = (ret == ESP_OK) ? count : 0;
-            if (ret == ESP_OK && count > 0) {
-                memcpy(s_wifi_scan_results, results, sizeof(results[0]) * (size_t)count);
-            }
-            s_wifi_scan_picker_sel = 0;
-            refresh_wifi_scan_picker_items();
-            if (ret != ESP_OK) {
-                editor_ui_set_status("WiFi: scan failed");
-            }
-        }
+        if (lv_async_call(wifi_scan_apply, o) != LV_RESULT_OK) free(o);
         draftling_lvgl_port_unlock();
+    } else {
+        free(o);
     }
     vTaskDelete(NULL);
 }
@@ -12053,15 +15800,39 @@ typedef struct {
     char password[65];
 } wifi_connect_args_t;
 
+/* UI side of a busy wifi_connect_picked_task() (LVGL task, lock held). */
+static void wifi_picked_busy_apply(void *)
+{
+    editor_ui_set_status("WiFi: busy, try again");
+}
+
+/* Runs on the LVGL task (lv_async_call); arg is a strdup()ed SSID. */
+static void wifi_known_refused_apply(void *arg)
+{
+    char *ssid = (char *)arg;
+    snprintf(s_wifi_known_refused, sizeof(s_wifi_known_refused), "%s", ssid);
+    free(ssid);
+}
+
 static void wifi_connect_picked_task(void *arg)
 {
     wifi_connect_args_t *args = (wifi_connect_args_t *)arg;
     esp_err_t ret = wifi_manager_connect_to(args->ssid, args->password, true);
     if (ret == ESP_OK) {
         wifi_manager_save_to_file(args->ssid, args->password);
+    } else if (ret != ESP_ERR_INVALID_STATE && !args->password[0] &&
+               wifi_manager_last_failure_was_auth()) {
+        /* A saved password (or none) was refused: ask next time. */
+        char *ssid = strdup(args->ssid);
+        if (ssid && draftling_lvgl_port_lock(-1)) {
+            lv_async_call(wifi_known_refused_apply, ssid);
+            draftling_lvgl_port_unlock();
+        } else {
+            free(ssid);
+        }
     } else if (ret == ESP_ERR_INVALID_STATE) {
         if (draftling_lvgl_port_lock(-1)) {
-            editor_ui_set_status("WiFi: busy, try again");
+            lv_async_call(wifi_picked_busy_apply, NULL);
             draftling_lvgl_port_unlock();
         }
     }
@@ -12108,7 +15879,7 @@ static void draftbox_connect_task(void *arg)
     esp_err_t ret = git_sync_draftbox_connect(args->dir, args->site, args->otp,
                                               msg, sizeof(msg));
     project_name_t project;
-    strlcpy(project, args->project, sizeof(project));
+    snprintf(project, sizeof(project), "%s", args->project);
     memset(args, 0, sizeof(*args));
     free(args);
 
@@ -12140,8 +15911,8 @@ static void draftbox_connect_async(const char *site, const char *otp)
         show_msg_popup("Draftbox", "Could not connect: out of memory.", false);
         return;
     }
-    strlcpy(args->site, site, sizeof(args->site));
-    strlcpy(args->otp, otp, sizeof(args->otp));
+    snprintf(args->site, sizeof(args->site), "%s", site);
+    snprintf(args->otp, sizeof(args->otp), "%s", otp);
     if (!context_project(args->project, sizeof(args->project))) {
         free(args);
         show_msg_popup("Draftbox", "Could not connect: select a project first.", false);
@@ -12161,16 +15932,60 @@ static void draftbox_connect_async(const char *site, const char *otp)
 }
 
 /* ---- WiFi state callback ----
- * Called from the WiFi manager (event handler context) when the
- * connection state changes.  Must take the LVGL lock before touching
- * any UI objects. */
+ * The WiFi manager calls wifi_state_cb() from the default event loop
+ * task ("sys_evt"), whose stack is only ESP_SYSTEM_EVENT_TASK_STACK_SIZE
+ * (2304 bytes). The handling below sets the status bar (text fitting
+ * and glyph lookups through the whole font chain, plus HarfBuzz shaping
+ * with the Indic pack), saves documents and starts a Git sync, which
+ * overflowed that stack (Seeed reTerminal Sticky, Indic pack, on
+ * "WiFi: connected"). So the callback only queues the state, and
+ * wifi_state_apply() runs on the LVGL task (8-12 KB stack, LVGL lock
+ * held). A FIFO keeps the order of states that arrive in quick
+ * succession (lv_async_call() timers created in one cycle would not
+ * run in creation order). */
+#define WIFI_STATE_Q_LEN 8
+static wifi_state_t s_wifi_state_q[WIFI_STATE_Q_LEN];
+static int  s_wifi_state_q_head = 0;   /* next to apply */
+static int  s_wifi_state_q_cnt  = 0;
+static bool s_wifi_state_q_armed = false;
+
+static void wifi_state_apply(wifi_state_t state);
+
+/* lv_async_call() handler (LVGL task, lock held). */
+static void wifi_state_drain(void *)
+{
+    s_wifi_state_q_armed = false;
+    while (s_wifi_state_q_cnt > 0) {
+        wifi_state_t st = s_wifi_state_q[s_wifi_state_q_head];
+        s_wifi_state_q_head = (s_wifi_state_q_head + 1) % WIFI_STATE_Q_LEN;
+        s_wifi_state_q_cnt--;
+        wifi_state_apply(st);
+    }
+}
+
 static void wifi_state_cb(wifi_state_t state)
 {
     /* Generous timeout: an e-paper full refresh can hold the LVGL lock
      * for over a second, and a dropped CONNECTING / ERROR update would
      * leave the user with no idea what the device is doing. */
     if (!draftling_lvgl_port_lock(2000)) return;
+    if (s_wifi_state_q_cnt == WIFI_STATE_Q_LEN) {
+        /* Full: drop the oldest; the newest state is what matters. */
+        s_wifi_state_q_head = (s_wifi_state_q_head + 1) % WIFI_STATE_Q_LEN;
+        s_wifi_state_q_cnt--;
+    }
+    s_wifi_state_q[(s_wifi_state_q_head + s_wifi_state_q_cnt) % WIFI_STATE_Q_LEN] = state;
+    s_wifi_state_q_cnt++;
+    if (!s_wifi_state_q_armed &&
+        lv_async_call(wifi_state_drain, NULL) == LV_RESULT_OK) {
+        s_wifi_state_q_armed = true;
+    }
+    draftling_lvgl_port_unlock();
+}
 
+/* The UI side of a WiFi state change (LVGL task, LVGL lock held). */
+static void wifi_state_apply(wifi_state_t state)
+{
     /* While a Git sync is running, do not overwrite the on-screen
      * progress messages with WiFi state notifications -- the user
      * would otherwise see "WiFi: SSID (IP)" flicker in between
@@ -12237,6 +16052,9 @@ static void wifi_state_cb(wifi_state_t state)
     if (state == WIFI_STATE_CONNECTED) {
         dbx_wifi_done(true, NULL);
         sync_wifi_done(true);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(true, NULL);
+#endif
     } else if (state == WIFI_STATE_ERROR) {
         sync_wifi_done(false);
         char reason[96];
@@ -12247,10 +16065,12 @@ static void wifi_state_cb(wifi_state_t state)
                  (ssid && ssid[0]) ? " for " : "",
                  (ssid && ssid[0]) ? ssid : "");
         dbx_wifi_done(false, reason);
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+        fwu_wifi_done(false, reason);
+#endif
     }
 
     update_wifi_icons();
-    draftling_lvgl_port_unlock();
 }
 
 /* ---- Git sync callback ----
@@ -12354,7 +16174,7 @@ static void build_screens(void)
 
     /* Title bar */
     s_lbl_title = lv_label_create(s_scr);
-    lv_obj_set_pos(s_lbl_title, 2, 0);
+    lv_obj_set_pos(s_lbl_title, 2 + HDR_IN_L, HDR_TEXT_Y);
     lv_obj_set_width(s_lbl_title, TITLE_W);
     lv_obj_set_style_text_font(s_lbl_title, FONT_11, 0);
     lv_obj_set_style_text_color(s_lbl_title, theme_fg(), 0);
@@ -12366,7 +16186,8 @@ static void build_screens(void)
 
     /* Header separator line */
     lv_obj_t *hline = lv_obj_create(s_scr);
-    lv_obj_set_size(hline, SCR_W, 1);
+    s_editor_hline = hline;
+    lv_obj_set_size(hline, CONTENT_W, 1);
     lv_obj_set_pos(hline, 0, HEADER_H - 1);
     lv_obj_set_style_bg_color(hline, theme_fg(), 0);
     lv_obj_set_style_bg_opa(hline, LV_OPA_COVER, 0);
@@ -12384,7 +16205,7 @@ static void build_screens(void)
 
         s_cont_edit = lv_obj_create(s_scr);
         lv_obj_set_pos(s_cont_edit, 0, EDITOR_Y);
-        lv_obj_set_size(s_cont_edit, SCR_W, EDITOR_H);
+        lv_obj_set_size(s_cont_edit, CONTENT_W, EDITOR_H);
         lv_obj_set_style_bg_opa(s_cont_edit, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(s_cont_edit, 0, 0);
         lv_obj_set_style_pad_all(s_cont_edit, 0, 0);
@@ -12407,7 +16228,7 @@ static void build_screens(void)
 
         /* "draftling" text label shown when no file is open */
         s_img_logo = lv_label_create(s_cont_edit);
-        lv_obj_set_width(s_img_logo, SCR_W);
+        lv_obj_set_width(s_img_logo, CONTENT_W);
         lv_obj_set_style_text_font(s_img_logo, FONT_18, 0);
         lv_obj_set_style_text_color(s_img_logo, lv_color_make(0x80, 0x80, 0x80), 0);
         lv_obj_set_style_text_align(s_img_logo, LV_TEXT_ALIGN_CENTER, 0);
@@ -12433,7 +16254,7 @@ static void build_screens(void)
      * placeholder values. */
     s_pane_divider = lv_obj_create(s_scr);
     lv_obj_set_size(s_pane_divider, 1, EDITOR_H);
-    lv_obj_set_pos(s_pane_divider, SCR_W / 2, EDITOR_Y);
+    lv_obj_set_pos(s_pane_divider, CONTENT_W / 2, EDITOR_Y);
     lv_obj_set_style_bg_color(s_pane_divider, theme_fg(), 0);
     lv_obj_set_style_bg_opa(s_pane_divider, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_pane_divider, 0, 0);
@@ -12447,7 +16268,8 @@ static void build_screens(void)
 
     /* Status bar */
     lv_obj_t *sline = lv_obj_create(s_scr);
-    lv_obj_set_size(sline, SCR_W, 1);
+    s_editor_sline = sline;
+    lv_obj_set_size(sline, CONTENT_W, 1);
     lv_obj_set_pos(sline, 0, SCR_H - STATUS_H);
     lv_obj_set_style_bg_color(sline, theme_fg(), 0);
     lv_obj_set_style_bg_opa(sline, LV_OPA_COVER, 0);
@@ -12456,7 +16278,7 @@ static void build_screens(void)
     lv_obj_set_style_pad_all(sline, 0, 0);
 
     s_lbl_status = lv_label_create(s_scr);
-    lv_obj_set_pos(s_lbl_status, 2, SCR_H - STATUS_H + 2);
+    lv_obj_set_pos(s_lbl_status, 2 + STA_IN_L, SCR_H - STATUS_H + 2);
     /* Width is constrained below (see status_avail_width()) so the
      * label never reaches the battery / wifi icon on the right and
      * never wraps to a second line (which would extend past SCR_H
@@ -12474,7 +16296,7 @@ static void build_screens(void)
     lv_obj_set_style_text_font(s_lbl_dev_batt, FONT_11, 0);
     lv_obj_set_style_text_color(s_lbl_dev_batt, theme_fg(), 0);
     lv_obj_set_style_text_align(s_lbl_dev_batt, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(s_lbl_dev_batt, SCR_W - 80, SCR_H - STATUS_H + 2);
+    lv_obj_set_pos(s_lbl_dev_batt, CONTENT_W - 80 - STA_IN_R, SCR_H - STATUS_H + 2);
     lv_obj_set_width(s_lbl_dev_batt, 78);
     lv_label_set_text(s_lbl_dev_batt, "");
 #define WIFI_ICON_RIGHT_OFFSET 95   /* leave room for battery on its left */
@@ -12488,7 +16310,7 @@ static void build_screens(void)
      * status bars exist; only the fixed horizontal position is set
      * here. */
     s_img_wifi = lv_image_create(s_scr);
-    lv_obj_set_x(s_img_wifi, SCR_W - WIFI_ICON_RIGHT_OFFSET);
+    lv_obj_set_x(s_img_wifi, CONTENT_W - WIFI_ICON_RIGHT_OFFSET - STA_IN_R);
     lv_obj_add_flag(s_img_wifi, LV_OBJ_FLAG_HIDDEN);
 #undef WIFI_ICON_RIGHT_OFFSET
 
@@ -12510,14 +16332,15 @@ static void build_screens(void)
     lv_obj_set_style_bg_color(s_scr_browser, theme_bg(), 0);
 
     lv_obj_t *br_title = lv_label_create(s_scr_browser);
-    lv_obj_set_pos(br_title, 2, 0);
+    lv_obj_set_pos(br_title, 2 + HDR_IN_L, HDR_TEXT_Y);
+    corner_fit_header(br_title);
     lv_obj_set_style_text_font(br_title, FONT_11, 0);
     lv_obj_set_style_text_color(br_title, theme_fg(), 0);
     lv_label_set_text(br_title, "File Browser - Up/Down, Enter to open, N for new");
 
     s_list_files = lv_list_create(s_scr_browser);
     lv_obj_set_pos(s_list_files, 0, HEADER_H);
-    lv_obj_set_size(s_list_files, SCR_W, LIST_PANEL_H - STATUS_H);
+    lv_obj_set_size(s_list_files, CONTENT_W, LIST_PANEL_H - STATUS_H);
     lv_obj_set_style_border_width(s_list_files, 0, 0);
     lv_obj_set_style_radius(s_list_files, 0, 0);
     lv_obj_set_style_pad_all(s_list_files, 0, 0);
@@ -12554,7 +16377,8 @@ static void build_screens(void)
     lv_obj_set_style_bg_opa(s_inpane_list, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_inpane_list, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *br_sline = lv_obj_create(s_scr_browser);
-    lv_obj_set_size(br_sline, SCR_W, 1);
+    s_br_sline = br_sline;
+    lv_obj_set_size(br_sline, CONTENT_W, 1);
     lv_obj_set_pos(br_sline, 0, SCR_H - STATUS_H);
     lv_obj_set_style_bg_color(br_sline, theme_fg(), 0);
     lv_obj_set_style_bg_opa(br_sline, LV_OPA_COVER, 0);
@@ -12563,8 +16387,8 @@ static void build_screens(void)
     lv_obj_set_style_pad_all(br_sline, 0, 0);
 
     s_lbl_br_status = lv_label_create(s_scr_browser);
-    lv_obj_set_pos(s_lbl_br_status, 2, SCR_H - STATUS_H + 2);
-    lv_obj_set_width(s_lbl_br_status, SCR_W - 4);
+    lv_obj_set_pos(s_lbl_br_status, 2 + STA_IN_L, SCR_H - STATUS_H + 2);
+    lv_obj_set_width(s_lbl_br_status, CONTENT_W - 4 - STA_IN_L - STA_IN_R);
     lv_obj_set_style_text_font(s_lbl_br_status, FONT_11, 0);
     lv_obj_set_style_text_color(s_lbl_br_status, theme_fg(), 0);
     lv_label_set_text(s_lbl_br_status, "F1:Menu  N:New  F2:Rename");
@@ -12575,7 +16399,7 @@ static void build_screens(void)
     lv_obj_set_style_text_font(s_lbl_br_dev_batt, FONT_11, 0);
     lv_obj_set_style_text_color(s_lbl_br_dev_batt, theme_fg(), 0);
     lv_obj_set_style_text_align(s_lbl_br_dev_batt, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(s_lbl_br_dev_batt, SCR_W - 80, SCR_H - STATUS_H + 2);
+    lv_obj_set_pos(s_lbl_br_dev_batt, CONTENT_W - 80 - STA_IN_R, SCR_H - STATUS_H + 2);
     lv_obj_set_width(s_lbl_br_dev_batt, 78);
     lv_label_set_text(s_lbl_br_dev_batt, "");
 
@@ -12595,7 +16419,7 @@ static void build_screens(void)
      * See the matching editor-screen icon above: update_wifi_icons()
      * picks the source image and vertical position. */
     s_img_br_wifi = lv_image_create(s_scr_browser);
-    lv_obj_set_x(s_img_br_wifi, SCR_W - WIFI_ICON_RIGHT_OFFSET);
+    lv_obj_set_x(s_img_br_wifi, CONTENT_W - WIFI_ICON_RIGHT_OFFSET - STA_IN_R);
     lv_obj_add_flag(s_img_br_wifi, LV_OBJ_FLAG_HIDDEN);
 #undef WIFI_ICON_RIGHT_OFFSET
 
@@ -12683,7 +16507,7 @@ static void build_screens(void)
     lv_obj_set_style_text_font(s_lbl_ble_dev_batt, FONT_11, 0);
     lv_obj_set_style_text_color(s_lbl_ble_dev_batt, theme_fg(), 0);
     lv_obj_set_style_text_align(s_lbl_ble_dev_batt, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(s_lbl_ble_dev_batt, SCR_W - 80, SCR_H - STATUS_H + 2);
+    lv_obj_set_pos(s_lbl_ble_dev_batt, SCR_W - 80 - STA_IN_R, SCR_H - STATUS_H + 2);
     lv_obj_set_width(s_lbl_ble_dev_batt, 78);
     lv_label_set_text(s_lbl_ble_dev_batt, "");
 #endif
@@ -12710,7 +16534,9 @@ static void build_screens(void)
     int ble_btn_room = (int)SCR_W - 8 - ble_btn_gap - 12 * ble_btn_cw;
     if (4 * ble_btn_pad > ble_btn_room) ble_btn_pad = ble_btn_room > 8 ? ble_btn_room / 4 : 2;
     const int ble_off_w  = 3 * ble_btn_cw + 2 * ble_btn_pad;  /* "Off"       */
+#if !defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
     const int ble_fgt_w  = 9 * ble_btn_cw + 2 * ble_btn_pad;  /* "Forget KB" */
+#endif
     {
         lv_obj_t *off_btn = lv_button_create(s_scr_ble_prompt);
         lv_obj_set_size(off_btn, ble_off_w, ble_btn_h);
@@ -12740,7 +16566,9 @@ static void build_screens(void)
     /* "Forget KB" button to the left of the "Off" button. Clears all
      * stored keyboard pairings and starts a fresh scan, allowing the
      * user to pair a different keyboard without needing a physical
-     * keyboard to navigate the settings menu. */
+     * keyboard to navigate the settings menu. Not without Bluetooth
+     * (e.g. a USB keyboard host build): there is nothing to forget. */
+#if !defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
     {
         lv_obj_t *fgt_btn = lv_button_create(s_scr_ble_prompt);
         lv_obj_set_size(fgt_btn, ble_fgt_w, ble_btn_h);
@@ -12764,6 +16592,7 @@ static void build_screens(void)
         lv_label_set_text(fgt_lbl, "Forget KB");
         lv_obj_center(fgt_lbl);
     }
+#endif /* !CONFIG_DRAFTLING_NO_BLUETOOTH */
 #endif
 
     /* Register BLE status callbacks */
@@ -12782,7 +16611,8 @@ static void build_screens(void)
     lv_obj_set_style_bg_color(s_scr_menu, theme_bg(), 0);
 
     s_lbl_menu_hdr = lv_label_create(s_scr_menu);
-    lv_obj_set_pos(s_lbl_menu_hdr, 2, 0);
+    lv_obj_set_pos(s_lbl_menu_hdr, 2 + HDR_IN_L, HDR_TEXT_Y);
+    corner_fit_header(s_lbl_menu_hdr);
     lv_obj_set_style_text_font(s_lbl_menu_hdr, FONT_11, 0);
     lv_obj_set_style_text_color(s_lbl_menu_hdr, theme_fg(), 0);
     lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
@@ -12804,8 +16634,8 @@ static void build_screens(void)
      * is embedded in the app image from CMakeLists.txt's PROJECT_VER
      * at build time. */
     lv_obj_t *menu_version_lbl = lv_label_create(s_scr_menu);
-    lv_obj_set_pos(menu_version_lbl, 2, SCR_H - STATUS_H + 2);
-    lv_obj_set_width(menu_version_lbl, SCR_W - 4);
+    lv_obj_set_pos(menu_version_lbl, 2 + STA_IN_L, SCR_H - STATUS_H + 2);
+    lv_obj_set_width(menu_version_lbl, SCR_W - 4 - STA_IN_L - STA_IN_R);
     lv_obj_set_style_text_font(menu_version_lbl, FONT_11, 0);
     lv_obj_set_style_text_color(menu_version_lbl, theme_fg(), 0);
     {
@@ -12820,8 +16650,8 @@ static void build_screens(void)
     lv_obj_set_style_bg_color(s_scr_help, theme_bg(), 0);
 
     s_lbl_help_hdr = lv_label_create(s_scr_help);
-    lv_obj_set_pos(s_lbl_help_hdr, 2, 0);
-    lv_obj_set_width(s_lbl_help_hdr, SCR_W - 4);
+    lv_obj_set_pos(s_lbl_help_hdr, 2 + HDR_IN_L, HDR_TEXT_Y);
+    lv_obj_set_width(s_lbl_help_hdr, SCR_W - 4 - HDR_IN_L - HDR_IN_R);
     lv_label_set_long_mode(s_lbl_help_hdr, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_font(s_lbl_help_hdr, FONT_11, 0);
     lv_obj_set_style_text_color(s_lbl_help_hdr, theme_fg(), 0);
@@ -12941,7 +16771,8 @@ static void build_screens(void)
     lv_obj_set_style_bg_color(s_scr_settings, theme_bg(), 0);
 
     s_lbl_settings_hdr = lv_label_create(s_scr_settings);
-    lv_obj_set_pos(s_lbl_settings_hdr, 2, 0);
+    lv_obj_set_pos(s_lbl_settings_hdr, 2 + HDR_IN_L, HDR_TEXT_Y);
+    corner_fit_header(s_lbl_settings_hdr);
     lv_obj_set_style_text_font(s_lbl_settings_hdr, FONT_11, 0);
     lv_obj_set_style_text_color(s_lbl_settings_hdr, theme_fg(), 0);
     lv_label_set_text(s_lbl_settings_hdr, settings_level_header(SET_LVL_ROOT));
@@ -13095,6 +16926,42 @@ static void build_screens(void)
         }
     }
 
+    /* ---- Writing-timer interval picker (Ctrl+T; sized and moved onto
+     * the active screen by show_ptimer_prompt()) ---- */
+    {
+        s_pt_open = false;
+        s_pt_panel = lv_obj_create(s_scr);
+        lv_obj_set_style_bg_color(s_pt_panel, theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_pt_panel, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(s_pt_panel, theme_fg(), 0);
+        lv_obj_set_style_border_width(s_pt_panel, 2, 0);
+        lv_obj_set_style_radius(s_pt_panel, 4, 0);
+        lv_obj_set_style_pad_all(s_pt_panel, OVERLAY_PAD, 0);
+        lv_obj_remove_flag(s_pt_panel, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(s_pt_panel, LV_OBJ_FLAG_HIDDEN);
+
+        s_pt_hdr_lbl = lv_label_create(s_pt_panel);
+        lv_obj_set_style_text_font(s_pt_hdr_lbl, FONT_11, 0);
+        lv_obj_set_style_text_color(s_pt_hdr_lbl, theme_fg(), 0);
+        lv_obj_set_pos(s_pt_hdr_lbl, 0, 0);
+
+        for (int i = 0; i < PTIMER_ROW_MAX; i++) {
+            s_pt_opt_lbl[i] = lv_label_create(s_pt_panel);
+            lv_obj_set_style_text_font(s_pt_opt_lbl[i], FONT_11, 0);
+            lv_obj_set_style_text_color(s_pt_opt_lbl[i], theme_fg(), 0);
+            lv_obj_set_width(s_pt_opt_lbl[i], SCR_W - 20 - 12 - 8);
+            lv_obj_set_style_pad_hor(s_pt_opt_lbl[i], 2, 0);
+            /* The word-goal and stop rows are labelled when shown. */
+            if (i < PTIMER_OPT_COUNT)
+                lv_label_set_text_fmt(s_pt_opt_lbl[i], "%u minutes",
+                                      (unsigned)PTIMER_OPTIONS[i]);
+            else
+                lv_label_set_text(s_pt_opt_lbl[i], "");
+            lv_obj_set_pos(s_pt_opt_lbl[i], 0,
+                           overlay_row_y() + i * overlay_row_pitch());
+        }
+    }
+
     /* ---- Name-suggestion drop-down (editor screen; laid out by
      * suggest_place()) ---- */
     {
@@ -13149,6 +17016,27 @@ static void build_screens(void)
         lv_obj_set_width(s_msg_text_lbl, LV_PCT(100));
         lv_label_set_long_mode(s_msg_text_lbl, LV_LABEL_LONG_WRAP);
         lv_label_set_text(s_msg_text_lbl, "");
+
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+        /* Shown only by the "Files outside projects" pop-up; a tap on
+         * the rest of the panel moves the files. */
+        s_msg_choose_btn = lv_button_create(s_msg_panel);
+        lv_obj_set_size(s_msg_choose_btn, LV_PCT(100), LINE_H + 6);
+        lv_obj_set_style_bg_color(s_msg_choose_btn, theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_msg_choose_btn, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(s_msg_choose_btn, theme_fg(), 0);
+        lv_obj_set_style_border_width(s_msg_choose_btn, 1, 0);
+        lv_obj_set_style_radius(s_msg_choose_btn, 4, 0);
+        lv_obj_set_style_shadow_width(s_msg_choose_btn, 0, 0);
+        lv_obj_set_style_pad_all(s_msg_choose_btn, 0, 0);
+        lv_obj_add_flag(s_msg_choose_btn, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_event_cb(s_msg_choose_btn, msg_choose_btn_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *choose_lbl = lv_label_create(s_msg_choose_btn);
+        lv_obj_set_style_text_font(choose_lbl, FONT_11, 0);
+        lv_obj_set_style_text_color(choose_lbl, theme_fg(), 0);
+        lv_label_set_text(choose_lbl, "Choose files...");
+        lv_obj_center(choose_lbl);
+#endif
 
         s_msg_hint_lbl = lv_label_create(s_msg_panel);
         lv_obj_set_style_text_font(s_msg_hint_lbl, FONT_11, 0);
@@ -13281,6 +17169,9 @@ static void build_screens(void)
      * them, including the BLE prompt screen loaded below. */
     battery_labels_repaint();
 
+    /* Writing-timer line on the top layer, in the current theme. */
+    ptimer_build_bar();
+
     /* Start on BLE prompt screen (transitions to file browser on connect) */
     lv_scr_load(s_scr_ble_prompt);
 }
@@ -13293,6 +17184,10 @@ static void build_screens(void)
 #if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 static void teardown_screens(void)
 {
+    /* The line views' pictures go back to the cache. */
+    for (int p = 0; p < EDITOR_MAX_PANES; p++)
+        for (int i = 0; i < MAX_LINE_LABELS; i++) view_drop_image(&s_panes[p].view[i]);
+
     /* Stop and forget the screen-bound timers first. */
 #if !defined(CONFIG_DRAFTLING_DISPLAY_EPD)
     if (s_blink_timer)     { lv_timer_delete(s_blink_timer);     s_blink_timer     = NULL; }
@@ -13322,6 +17217,11 @@ static void teardown_screens(void)
      * The per-pane widgets (container, cursor, logo, line label
      * pool) are cleared for every pane. */
     s_lbl_title = s_lbl_status = NULL;
+    s_editor_hline = s_editor_sline = NULL;
+    /* The rebuilt bars start out shown. */
+    s_bars_hidden = false;
+    if (s_bars_timer) lv_timer_pause(s_bars_timer);
+    bars_flash_stop();
     s_img_wifi = s_img_br_wifi = NULL;
     s_pane_divider = NULL;
     {
@@ -13352,10 +17252,22 @@ static void teardown_screens(void)
     s_wifi_pw_panel = s_wifi_pw_hdr_lbl = s_wifi_pw_name_lbl = s_wifi_pw_cur = NULL;
     s_dbx_panel = s_dbx_hdr_lbl = s_dbx_val_lbl = s_dbx_cur = NULL;
     s_msg_panel = s_msg_title_lbl = s_msg_text_lbl = s_msg_hint_lbl = NULL;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_msg_choose_btn = NULL;
+#endif
+    s_rootdocs_open = false;
+    s_rootdocs_from_popup = false;
+    rootdocs_free();
+    s_books_open = false;
+    s_toc_open = false;
+    books_free();
     s_exit_panel = s_exit_hdr_lbl = NULL;
     s_exit_opt_lbl[0] = s_exit_opt_lbl[1] = s_exit_opt_lbl[2] = NULL;
     s_newfmt_panel = NULL;
     s_newfmt_opt_lbl[0] = s_newfmt_opt_lbl[1] = s_newfmt_opt_lbl[2] = NULL;
+    s_pt_panel = s_pt_hdr_lbl = NULL;
+    for (int i = 0; i < PTIMER_ROW_MAX; i++) s_pt_opt_lbl[i] = NULL;
+    s_br_sline = NULL;
     s_del_panel = s_del_hdr_lbl = NULL;
     s_del_opt_lbl[0] = s_del_opt_lbl[1] = NULL;
     s_search_panel = s_search_hdr_lbl = NULL;
@@ -13388,6 +17300,7 @@ static void teardown_screens(void)
 #endif
     s_exit_open               = false;
     s_newfmt_open             = false;
+    s_pt_open                 = false;
     s_del_open                = false;
     s_search_open             = false;
     s_search_replace_mode     = false;
@@ -13457,6 +17370,63 @@ static void rebuild_screens_for_theme(void)
 }
 #endif
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+/* The window was resized: the LVGL port may change the canvas size
+ * only while nothing transient is on screen, since the relayout
+ * rebuilds every screen like a theme change (rebuild_screens_for_theme(),
+ * which closes overlays, pickers and pop-ups). Until then the port
+ * keeps the old size and asks again. */
+extern "C" bool editor_ui_can_relayout(void)
+{
+    if (!s_scr) return false;   /* before editor_ui_init() */
+#if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
+    if (s_fwu_open || s_fwu_checking) return false;
+#endif
+    if (s_restart_confirm_open || s_fmt_step != FMT_STEP_NONE || s_rootdocs_open ||
+        s_books_open || s_toc_open || s_factory_reset_confirm || s_theme_picker_open ||
+        s_layouts_picker_open || s_save_open || s_xfer_open ||
+        s_setup_busy || s_wifi_scan_picker_open ||
+        s_wifi_scan_in_progress || s_wifi_pw_open || s_dbx_open ||
+        s_msg_open || s_search_open || s_exit_open || s_newfmt_open ||
+        s_del_open || s_help_open || s_pt_open || s_sugg_open ||
+        s_inpane_browser_open || s_drag_active) {
+        return false;
+    }
+#if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
+    if (s_usbmsc_picker_open) return false;
+#endif
+#if defined(CONFIG_DRAFTLING_HAS_KERMIT)
+    if (s_kermit_picker_open) return false;
+#endif
+    if (s_passkey_panel && !lv_obj_has_flag(s_passkey_panel, LV_OBJ_FLAG_HIDDEN))
+        return false;
+    return true;
+}
+
+/* Files changed behind the editor's back (the web client's Files
+ * panel): see editor_ui.h. */
+extern "C" void editor_ui_files_changed(const char *path)
+{
+    if (path) editor_reload_path(path);
+    if (s_editor_screen_active) editor_ui_refresh();
+    if (lv_scr_act() == s_scr_browser) refresh_file_list();
+}
+
+/* Lay every screen out again for the LVGL display's new size (SCR_W /
+ * SCR_H read it). Call with the LVGL lock held, after
+ * lv_display_set_resolution(), and only when editor_ui_can_relayout()
+ * said yes. The documents, the browsed project and the settings stay;
+ * the F1 menu comes back at its top level. */
+extern "C" void editor_ui_relayout(void)
+{
+    if (!s_scr) return;
+    rebuild_screens_for_theme();
+#ifdef DRAFTLING_HAS_IME
+    ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));
+#endif
+}
+#endif
+
 extern "C" void editor_ui_init(void)
 {
     /* Chain optional font subsets (Cyrillic / Hebrew / Vietnamese /
@@ -13468,6 +17438,8 @@ extern "C" void editor_ui_init(void)
 #else
     lowres_init();
 #endif
+    /* Books: characters the fonts cannot draw become ASCII look-alikes. */
+    epub_set_glyph_check(book_font_has_glyph);
 #ifdef DRAFTLING_HAS_IME
     ime_init(&s_ime_host, ime_builtin_ja_dict(), ime_builtin_zh_dict());
     ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));
@@ -13482,8 +17454,21 @@ extern "C" void editor_ui_init(void)
     display_set_backlight(s_backlight_pct);
 #endif
     load_append_only_from_nvs();
+#if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
+    load_corners_from_nvs();
+    corners_compute();
+    editor_host_corners_changed(s_corner_size);
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE)
+    load_host_rotation_from_nvs();
+    editor_host_rotation_changed(s_host_orient, s_host_rot180);
+#endif
+    load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
+    load_open_pos_from_nvs();
+    load_hide_bars_from_nvs();
     load_active_layouts_from_nvs();
+    load_current_layout_from_nvs();
     load_margins_from_nvs();
     s_pending_portrait = display_orientation_get_pending_portrait();
     s_pending_upside_down = display_flip_get_pending_upside_down();

@@ -17,10 +17,11 @@
  *
  *   base --> hires_NN_ext (router)
  *        --> hires_hebrew_NN   --> hires_NN_he_next (router)   [Hebrew]
- *        --> hires_latina_NN   --> hires_NN_la_next (router)   [Latin Extended-A]
- *        --> hires_latinx_NN   --> hires_NN_lx_next (router)   [Vietnamese / CJK]
+ *        --> hires_latina_NN   --> hires_NN_la_next (router)   [Latin Extended-A, Greek, BEPO]
+ *        --> hires_latinx_NN   --> hires_NN_lx_next (router)   [Vietnamese / CJK / BEPO]
  *        --> CJK runtime font (cjk_font.c)                  [Korean / Japanese / Chinese]
  *        --> Tamil runtime font (tamil_font.c)              [Tamil]
+ *        --> Indic runtime font (indic_font.c)              [Devanagari / Bengali / Telugu]
  *        --> hires_cyrillic_NN                                [Ukrainian]
  *
  * Subsets that are not compiled in are skipped; the Cyrillic subset is
@@ -48,8 +49,14 @@
 #ifdef CONFIG_DRAFTLING_HAS_TAMIL
 #include "tamil_font.h"
 #endif
+#ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
+#include "indic_font.h"
+#endif
+#ifdef CONFIG_DRAFTLING_TALL_LINES
+#include "tall_lines.h"
+#endif
 
-#if defined(CONFIG_KB_LAYOUT_ENABLE_VI) || defined(CONFIG_DRAFTLING_HAS_CJK)
+#ifdef CONFIG_DRAFTLING_HAS_LATIN_EXT_X
 #define HAS_LATINX 1
 #endif
 
@@ -177,11 +184,11 @@ extern const lv_font_t hires_latinx_26;
 extern const lv_font_t hires_latinx_30;
 #endif
 
-#ifdef CONFIG_DRAFTLING_HAS_TAMIL
-/* Copies of the base fonts with taller lines (TAMIL_LINE_EXTRA), made
- * by hires_init(): the Tamil pack renders with them so that the
- * Tamil letters, whose loops and hooks need much more room above and
- * below their body than Latin letters, can be drawn larger. */
+#ifdef CONFIG_DRAFTLING_TALL_LINES
+/* Copies of the base fonts with taller lines (TALL_LINE_EXTRA), made
+ * by hires_init(): the Indic pack renders with them so that the
+ * Tamil, Devanagari, Bengali and Telugu letters, which need much more room
+ * above and below their body than Latin letters, can be drawn larger. */
 lv_font_t hires_9_tall;
 lv_font_t hires_11_tall;
 lv_font_t hires_14_tall;
@@ -205,7 +212,7 @@ typedef struct {
     const lv_font_t *latina;
     const lv_font_t *latinx;
     const lv_font_t *cyrillic;
-    lv_font_t *tall;            /* Tamil pack: the base with taller lines */
+    lv_font_t *tall;            /* Indic pack: the base with taller lines */
 } slot_chain_t;
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_HE
@@ -259,17 +266,24 @@ void hires_init(void)
                                          lv_font_get_glyph_width(c->base, 'M', 0));
         if (cjk) { tail->fallback = cjk; tail = cjk; }
 #endif
-#ifdef CONFIG_DRAFTLING_HAS_TAMIL
+#ifdef CONFIG_DRAFTLING_TALL_LINES
         /* The tall copy: the extra height goes partly below the
          * baseline, partly above the Latin letters. */
         int32_t lh = c->base->line_height;
         *c->tall = *c->base;
-        c->tall->line_height = lh + TAMIL_LINE_EXTRA(lh);
-        c->tall->base_line = c->base->base_line + TAMIL_BASE_EXTRA(lh);
+        c->tall->line_height = lh + TALL_LINE_EXTRA(lh);
+        c->tall->base_line = c->base->base_line + TALL_BASE_EXTRA(lh);
         c->tall->user_data = (void *)c->base;   /* for the editor's decorations */
+#endif
+#ifdef CONFIG_DRAFTLING_HAS_TAMIL
         lv_font_t *ta = tamil_font_create(c->tall->line_height,
                                           lv_font_get_glyph_width(c->base, 'M', 0));
         if (ta) { tail->fallback = ta; tail = ta; }
+#endif
+#ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
+        lv_font_t *dv = indic_font_create(c->tall->line_height,
+                                          lv_font_get_glyph_width(c->base, 'M', 0));
+        if (dv) { tail->fallback = dv; tail = dv; }
 #endif
         /* The Cyrillic subsets are generated without a fallback, so
          * they end the chain. */
