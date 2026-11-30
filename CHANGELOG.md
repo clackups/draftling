@@ -203,6 +203,13 @@ in the git log.
   The layout codes in the title bar are unchanged.
 ### Fixed
 
+- **Seeed Studio TRMNL 7.5" (OG) DIY Kit: blank screen**: the firmware
+  for this kit was the reTerminal E1001 firmware, but the kit's driver
+  board connects the screen to different pins, so nothing was ever
+  shown. It now has firmware of its own. The buttons D1 and D2 scroll
+  a screen up and down, D4 wakes the device, and the battery level is
+  shown.
+
 - **Word movement as on a desktop**: Ctrl+Left / Ctrl+Right (and
   Ctrl+Shift for selecting, Ctrl+Backspace, Ctrl+Delete) now stop
   where desktop text fields do: Ctrl+Right goes to the end of the next

@@ -305,14 +305,19 @@ a 7.5" e-paper terminal, 32 MB flash.
 ## Seeed Studio TRMNL 7.5" (OG) DIY Kit
 
 [Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html):
-the same 7.5" e-paper and buttons as the reTerminal E1001, 16 MB
-flash, no MicroSD slot. The `seeed_trmnl_75_og_diy` preset is the
-E1001 build with the documents kept in the internal flash (see
-"Boards without a MicroSD slot" below): 8 MB of document storage.
+a XIAO ESP32-S3 Plus on Seeed's XIAO ePaper driver board with the
+reTerminal E1001's 7.5" e-paper, 16 MB flash, no MicroSD slot. The
+documents are kept in the internal flash (see "Boards without a
+MicroSD slot" below): 8 MB of document storage.
 
-- Everything else as on the reTerminal E1001 above.
+- 7.5" 800x480 e-paper (UC8179), as on the reTerminal E1001.
+- No touch, no front-light.
+- Battery level.
+- Buttons D1 and D2 scroll a screen up / down (Page Up / Page Down);
+  D4 wakes the device and forgets the paired keyboards on a 2 s hold.
+- The console log is on the XIAO's USB-C port.
 - F1 -> System & Storage -> "Format internal storage..." erases the
-  documents; there is no SD card via USB.
+  documents; there is no SD card via USB or Sync via browser.
 
 
 ## Boards without a MicroSD slot
