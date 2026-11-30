@@ -142,6 +142,50 @@ int main() {
     editor_delete_word_back(); CHECK(text() == "");
     editor_delete_word_back(); CHECK(text() == "");
     CHECK(editor_undo()); CHECK(text() == "one two  \n th\xC3\xA9" && editor_get_cursor() == 15);
+    /* 15. Ctrl+Left / Right stop at word and punctuation runs, as in
+     * desktop text fields (issue 124) */
+    struct { const char *t; size_t from; bool right; size_t to; } mv[] = {
+        { "hello world",      0, true,  5 },
+        { "hello world",     11, false, 6 },
+        { "Hello! World!",    0, true,  5 },
+        { "Hello! World!",    5, true,  6 },
+        { "Hello! World!",    6, true, 12 },
+        { "Hello! World!",   13, false, 12 },
+        { "Hello! World!!!", 15, false, 12 },
+        { "Hello! World!!!", 12, false,  7 },
+        { "Hello! World!!!",  7, false,  5 },
+        { "foo_bar2 x",       0, true,  8 },
+        { "a-b",              0, true,  1 },
+        { "a-b",              1, true,  2 },
+        { "one\n  two",       3, true,  9 },
+        { "one\n  two",       6, false, 0 },
+        { "\xD1\x81\xD0\xBB\xD0\xBE\xD0\xB2\xD0\xBE, x", 0, true, 10 },
+    };
+    for (auto &m : mv) {
+        editor_new_file(); type(m.t); editor_set_cursor(m.from);
+        if (m.right) editor_move_word_right(); else editor_move_word_left();
+        if (editor_get_cursor() != m.to) {
+            printf("FAIL word %s [%s] from %zu: %zu, want %zu\n", m.right ? "right" : "left",
+                   m.t, m.from, editor_get_cursor(), m.to);
+            fails++;
+        }
+    }
+    /* 16. Ctrl+Backspace / Ctrl+Delete delete what the moves pass over,
+     * within the line */
+    editor_new_file(); type("Hello! World!!!");
+    editor_delete_word_back(); CHECK(text() == "Hello! World");
+    editor_delete_word_back(); CHECK(text() == "Hello! ");
+    editor_delete_word_back(); CHECK(text() == "Hello");
+    editor_new_file(); type("Hello! World\n  next"); editor_set_cursor(0);
+    editor_delete_word_forward(); CHECK(text() == "! World\n  next" && editor_get_cursor() == 0);
+    editor_delete_word_forward(); CHECK(text() == " World\n  next");
+    editor_delete_word_forward(); CHECK(text() == "\n  next");
+    editor_delete_word_forward(); CHECK(text() == "  next");
+    editor_delete_word_forward(); CHECK(text() == "");
+    editor_delete_word_forward(); CHECK(text() == "");
+    CHECK(editor_undo()); CHECK(text() == "Hello! World\n  next" && editor_get_cursor() == 0);
+    editor_new_file(); type("ab  \ncd"); editor_set_cursor(2);
+    editor_delete_word_forward(); CHECK(text() == "ab\ncd");
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;
 }

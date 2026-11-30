@@ -1960,29 +1960,60 @@ extern "C" void editor_move_doc_end(void)
     move_gap_to(content_len());
 }
 
-extern "C" void editor_move_word_left(void)
+/* Word movement and deletion follow desktop text fields (Chromium /
+ * GTK on Linux): letters, digits and '_' make words, any other
+ * printable ASCII character is punctuation, and a run of punctuation
+ * is a stop of its own ("Hello|! World" -> "Hello!| World"). Bytes
+ * from 0x80 up (letters of other scripts) count as word characters,
+ * so a class change always falls on a character boundary. */
+enum { WC_SPACE, WC_BREAK, WC_WORD, WC_PUNCT };
+
+static int word_class(char ch)
 {
-    if (s_gap_start == 0) return;
-    editor_move_left();
-    /* Skip whitespace */
-    while (s_gap_start > 0 && (s_buf[s_gap_start - 1] == ' ' || s_buf[s_gap_start - 1] == '\t'))
-        editor_move_left();
-    /* Skip word chars */
-    while (s_gap_start > 0 && s_buf[s_gap_start - 1] != ' ' &&
-           s_buf[s_gap_start - 1] != '\t' && s_buf[s_gap_start - 1] != '\n')
-        editor_move_left();
+    unsigned char c = (unsigned char)ch;
+    if (c == ' ' || c == '\t' || c == '\r') return WC_SPACE;
+    if (c == '\n') return WC_BREAK;
+    if (c >= 0x80 || c == '_' || (c >= '0' && c <= '9') ||
+        ((c | 0x20) >= 'a' && (c | 0x20) <= 'z')) return WC_WORD;
+    return WC_PUNCT;
 }
 
+/* Start of the run of word_class(s_buf[p - 1]) that ends at p (p is
+ * before the gap). */
+static size_t run_start(size_t p)
+{
+    int k = word_class(s_buf[p - 1]);
+    while (p > 0 && word_class(s_buf[p - 1]) == k) p--;
+    return p;
+}
+
+/* End of the run of word_class(s_buf[q]) that starts at q (q is after
+ * the gap). */
+static size_t run_end(size_t q)
+{
+    int k = word_class(s_buf[q]);
+    while (q < s_buf_size && word_class(s_buf[q]) == k) q++;
+    return q;
+}
+
+/* Ctrl+Left: over spaces and line breaks, then to the start of the
+ * word or punctuation run before them. */
+extern "C" void editor_move_word_left(void)
+{
+    size_t p = s_gap_start;
+    while (p > 0 && word_class(s_buf[p - 1]) <= WC_BREAK) p--;
+    if (p > 0) p = run_start(p);
+    move_gap_to(p);
+}
+
+/* Ctrl+Right: over spaces and line breaks, then to the end of the
+ * word or punctuation run after them. */
 extern "C" void editor_move_word_right(void)
 {
-    if (s_gap_end >= s_buf_size) return;
-    /* Skip word chars */
-    while (s_gap_end < s_buf_size && s_buf[s_gap_end] != ' ' &&
-           s_buf[s_gap_end] != '\t' && s_buf[s_gap_end] != '\n')
-        editor_move_right();
-    /* Skip whitespace */
-    while (s_gap_end < s_buf_size && (s_buf[s_gap_end] == ' ' || s_buf[s_gap_end] == '\t'))
-        editor_move_right();
+    size_t q = s_gap_end;
+    while (q < s_buf_size && word_class(s_buf[q]) <= WC_BREAK) q++;
+    if (q < s_buf_size) q = run_end(q);
+    move_gap_to(s_gap_start + (q - s_gap_end));
 }
 
 /* ---- Editing ---- */
@@ -2079,10 +2110,11 @@ extern "C" void editor_delete_back(void)
     undo_end();
 }
 
-/* Ctrl+Backspace: delete the spaces before the cursor and the word
- * before them (up to a space, a tab or the start of the line), or only
- * the line break when the cursor is at the start of a line. Recorded
- * like Backspace, so a run of both is undone as one action. */
+/* Ctrl+Backspace: delete the spaces before the cursor and the word or
+ * punctuation run before them (as Ctrl+Left moves, but not past the
+ * start of the line), or only the line break when the cursor is at the
+ * start of a line. Recorded like Backspace, so a run of both is undone
+ * as one action. */
 extern "C" void editor_delete_word_back(void)
 {
     if (READ_ONLY()) return;
@@ -2091,16 +2123,34 @@ extern "C" void editor_delete_word_back(void)
     if (s_buf[ns - 1] == '\n') {
         ns--;                     /* at the start of a line: the break only */
     } else {
-        while (ns > 0 && (s_buf[ns - 1] == ' ' || s_buf[ns - 1] == '\t'))
-            ns--;
-        while (ns > 0 && s_buf[ns - 1] != ' ' &&
-               s_buf[ns - 1] != '\t' && s_buf[ns - 1] != '\n')
-            ns--;
+        while (ns > 0 && word_class(s_buf[ns - 1]) == WC_SPACE) ns--;
+        if (ns > 0 && s_buf[ns - 1] != '\n') ns = run_start(ns);
     }
     undo_begin(UNDO_K_BACK, false);
     undo_rec_del(ns, s_gap_start - ns);
     remove_before_gap(ns);
     content_changed(ns);
+    undo_end();
+}
+
+/* Ctrl+Delete: the same forwards -- the spaces after the cursor and the
+ * word or punctuation run after them, or only the line break at the end
+ * of a line. Recorded like Delete. */
+extern "C" void editor_delete_word_forward(void)
+{
+    if (READ_ONLY()) return;
+    if (s_gap_end >= s_buf_size) return;
+    size_t ne = s_gap_end;
+    if (s_buf[ne] == '\n') {
+        ne++;                     /* at the end of a line: the break only */
+    } else {
+        while (ne < s_buf_size && word_class(s_buf[ne]) == WC_SPACE) ne++;
+        if (ne < s_buf_size && s_buf[ne] != '\n') ne = run_end(ne);
+    }
+    undo_begin(UNDO_K_FWD, false);
+    undo_rec_del(s_gap_start, ne - s_gap_end);
+    remove_after_gap(ne);
+    content_changed(s_gap_start);
     undo_end();
 }
 

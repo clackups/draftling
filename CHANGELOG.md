@@ -26,11 +26,12 @@ in the git log.
   Reloading the open document after a Git sync now keeps the cursor
   where it is.
 
-- **Ctrl+Backspace deletes a word**: in the editor, Ctrl+Backspace
-  deletes the word to the left of the cursor, together with the spaces
-  between it and the cursor (at the start of a line it joins the line
-  with the one above). With a selection it deletes the selection. Undo
-  brings the word back.
+- **Ctrl+Backspace and Ctrl+Delete delete a word**: in the editor,
+  Ctrl+Backspace deletes the word to the left of the cursor, together
+  with the spaces between it and the cursor, and Ctrl+Delete the word
+  to the right with the spaces before it (at the start or end of a line
+  they join the line with its neighbour). With a selection they delete
+  the selection. Undo brings the word back.
 
 - **Undo and redo**: Ctrl+Z takes back the last change in the editor,
   up to the last 10, and Ctrl+Y (or Ctrl+Shift+Z) puts it back. A
@@ -202,6 +203,13 @@ in the git log.
   The layout codes in the title bar are unchanged.
 ### Fixed
 
+- **Word movement as on a desktop**: Ctrl+Left / Ctrl+Right (and
+  Ctrl+Shift for selecting, Ctrl+Backspace, Ctrl+Delete) now stop
+  where desktop text fields do: Ctrl+Right goes to the end of the next
+  word instead of the start of the one after it, and punctuation is a
+  stop of its own, so in "Hello! World!" Ctrl+Right goes from the start
+  to "Hello", then past the "!", and Ctrl+Left from the end stops
+  before the last "!". Letters, digits and "_" make up words.
 - **Chinese and Japanese candidates no longer vanish**: on smaller
   screens the candidate list in the status bar could disappear while
   typing pinyin or kana -- for example after the eighth letter of

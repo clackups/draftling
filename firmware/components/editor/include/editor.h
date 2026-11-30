@@ -270,8 +270,10 @@ size_t editor_peek_before(char *out, size_t max);
 /* Replace the del bytes before the cursor with text (input methods). */
 bool editor_replace_before(size_t del, const char *text);
 void editor_delete_back(void);
-/* Delete the word (and the spaces after it) before the cursor. */
+/* Ctrl+Backspace / Ctrl+Delete: delete the spaces and the word (or
+ * punctuation run) before / after the cursor, within the line. */
 void editor_delete_word_back(void);
+void editor_delete_word_forward(void);
 void editor_delete_forward(void);
 
 void editor_set_cursor(size_t pos);
