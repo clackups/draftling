@@ -361,7 +361,7 @@ show their description, `[image: ...]`, instead.
 |-----|--------|
 | PgDn / Space / Right / Ctrl+Down | Next page; on the last page of a chapter, the next chapter |
 | PgUp / Shift+Space / Left / Ctrl+Up | Previous page; on the first page of a chapter, the last page of the previous one |
-| Down / Up | Scroll one line of text |
+| Down / Up | Scroll one line of text; past the end of a chapter, the next chapter; past its start, the last page of the previous one |
 | Home / End | Start / last page of the chapter |
 | N / Ctrl+PgDn | Next chapter |
 | P / Ctrl+PgUp | Previous chapter |

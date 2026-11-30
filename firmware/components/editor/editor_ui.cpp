@@ -10143,7 +10143,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_heading(out, "Reading a book");
         help_row(out, cols, kc, "PgDn, Space, Right, Ctrl+Down", "Next page; on the last page of a chapter, the next chapter");
         help_row(out, cols, kc, "PgUp, Shift+Space, Left, Ctrl+Up", "Previous page; on the first page of a chapter, the last page of the previous one");
-        help_row(out, cols, kc, "Down / Up", "Scroll one line of text");
+        help_row(out, cols, kc, "Down / Up", "Scroll one line of text, on into the next / previous chapter");
         help_row(out, cols, kc, "Home / End", "Start / last page of the chapter");
         help_row(out, cols, kc, "N, Ctrl+PgDn", "Next chapter");
         help_row(out, cols, kc, "P, Ctrl+PgUp", "Previous chapter");
@@ -13911,7 +13911,12 @@ static bool book_editor_key(const kb_event_t *ev, bool ctrl)
     }
     if (plain && !shift && (ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_UP)) {
         bool down = ev->keycode == KB_KEY_DOWN;
+        /* At the end of a chapter on into the next one, at its start
+         * back to the last page of the previous one, as the page keys. */
         if (book_scroll(down ? LINE_H : -LINE_H, down)) book_view_changed();
+        else if (down && cur + 1 < n) book_show_chapter(cur + 1, false);
+        else if (!down && cur > 0) book_show_chapter(cur - 1, true);
+        else editor_ui_set_status(down ? "The end of the book" : "The start of the book");
         return true;
     }
     if (!alt && !gui && !shift && (ev->keycode == KB_KEY_HOME || ev->keycode == KB_KEY_END)) {

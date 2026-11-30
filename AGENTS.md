@@ -1365,7 +1365,9 @@ The largest component. Contains:
   Right / Left / Ctrl+Down / Ctrl+Up a page (the pane less a row; past
   the last / first page the next chapter's start / the previous one's
   last page), Home / End the chapter's start / last page
-  (`book_view_start()` / `book_view_end()`); N / P and Ctrl+PgDn /
+  (`book_view_start()` / `book_view_end()`); Down / Up go on into the
+  next chapter's start / the previous one's last page like the page
+  keys; N / P and Ctrl+PgDn /
   PgUp change chapter (`book_show_chapter()`: every pane on the book
   adopts the new view, e-paper full refresh), C opens the contents
   picker (`s_toc_open`, `TOC_MAX_ROWS`). Editing and selecting keys

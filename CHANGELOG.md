@@ -185,6 +185,12 @@ in the git log.
 
 ### Changed
 
+- **Up / Down read through the whole book**: in the book reader, Down
+  at the end of a chapter now goes on to the start of the next one,
+  and Up at the start of a chapter back to the last page of the
+  previous one, as the page keys do. Before, they stopped at the
+  chapter's edge.
+
 - **Home / End on the line you see; Ctrl+Home / Ctrl+End on the
   paragraph**: in a paragraph that wraps over several lines, Home and
   End now go to the start or end of the line on screen, and Ctrl+Home
