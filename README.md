@@ -94,6 +94,10 @@ load the firmware quickly without having to compile it.
   its own documents and its own Git repository. See
   [Projects](#projects) below.
 
+- **Wi-Fi file manager**: browse and manage device files from a computer
+  or phone on the local network, including uploads and ZIP downloads.
+  See [docs/wifi-file-server.md](docs/wifi-file-server.md).
+
 - **EPUB reader**: `.epub` books can be read from any folder of the
   card, the root included, with the fonts of the firmware. See
   [Reading books](#reading-books-epub) below.

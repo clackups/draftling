@@ -1,0 +1,1501 @@
+#include "wifi_file_server.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <esp_err.h>
+#include <esp_http_server.h>
+#include <esp_log.h>
+#include <esp_random.h>
+#include <esp_timer.h>
+#include <mdns.h>
+#include <nvs.h>
+#include <nvs_flash.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/event_groups.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include "sd_card.h"
+#include "wifi_manager.h"
+
+extern const unsigned char _binary_www_index_html_start[];
+extern const unsigned char _binary_www_index_html_end[];
+
+static const char *TAG = "WiFiFileServer";
+
+static constexpr size_t PATH_MAX_LEN = 384;
+static constexpr size_t FULL_PATH_MAX = 512;
+static constexpr size_t QUERY_MAX_LEN = 1024;
+static constexpr size_t FORM_MAX_LEN = 8192;
+static constexpr size_t IO_CHUNK = 4096;
+static constexpr size_t WS_CHUNK_MAX = 16384;
+static constexpr int ZIP_MAX_ENTRIES = 256;
+static constexpr int ZIP_MAX_DEPTH = 16;
+static constexpr uint32_t WS_IDLE_TIMEOUT_MS = 120000;
+
+static constexpr EventBits_t EVENT_STOP = BIT0;
+static constexpr EventBits_t EVENT_RECONFIGURE = BIT1;
+
+typedef struct {
+    char name[PATH_MAX_LEN + 1];
+    uint32_t crc;
+    uint32_t size;
+    uint32_t offset;
+    bool directory;
+} zip_entry_t;
+
+typedef struct {
+    int fd;
+    FILE *file;
+    char destination[FULL_PATH_MAX];
+    char temporary[FULL_PATH_MAX];
+    uint64_t expected;
+    uint64_t received;
+    uint32_t last_activity;
+} ws_upload_t;
+
+static httpd_handle_t s_httpd;
+static bool s_mdns_started;
+static TaskHandle_t s_task;
+static EventGroupHandle_t s_events;
+static SemaphoreHandle_t s_ws_mutex;
+static volatile wifi_file_server_state_t s_state = WIFI_FILE_SERVER_STOPPED;
+static volatile wifi_file_server_mode_t s_mode = WIFI_FILE_SERVER_MODE_AP;
+static wifi_file_server_mode_t s_active_mode = WIFI_FILE_SERVER_MODE_AP;
+static char s_ip[20] = "";
+static char s_ssid[34] = "";
+static char s_error[96] = "";
+static char s_ap_password[64] = "";
+static bool s_ap_password_set;
+static ws_upload_t s_ws_uploads[4] = {};
+static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void stop_network(void);
+
+static void set_state(wifi_file_server_state_t state, const char *error = NULL)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    s_state = state;
+    if (error) {
+        snprintf(s_error, sizeof(s_error), "%s", error);
+    } else if (state != WIFI_FILE_SERVER_ERROR) {
+        s_error[0] = '\0';
+    }
+    portEXIT_CRITICAL(&s_state_mux);
+}
+
+static void set_network_info(const char *ip, const char *ssid,
+                             wifi_file_server_mode_t mode)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    snprintf(s_ip, sizeof(s_ip), "%s", ip ? ip : "");
+    snprintf(s_ssid, sizeof(s_ssid), "%s", ssid ? ssid : "");
+    s_active_mode = mode;
+    portEXIT_CRITICAL(&s_state_mux);
+}
+
+static void clear_network_info(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    s_ip[0] = '\0';
+    s_ssid[0] = '\0';
+    portEXIT_CRITICAL(&s_state_mux);
+}
+
+static bool copy_checked(char *out, size_t out_size, const char *value)
+{
+    if (!out || out_size == 0 || !value) return false;
+    size_t n = strlen(value);
+    if (n >= out_size) return false;
+    memcpy(out, value, n + 1);
+    return true;
+}
+
+static bool load_settings(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("websrv", NVS_READONLY, &handle);
+    wifi_file_server_mode_t mode = WIFI_FILE_SERVER_MODE_AP;
+    char password[sizeof(s_ap_password)] = "";
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        portENTER_CRITICAL(&s_state_mux);
+        s_mode = mode;
+        s_ap_password[0] = '\0';
+        s_ap_password_set = false;
+        portEXIT_CRITICAL(&s_state_mux);
+        return true;
+    }
+    if (err != ESP_OK) return false;
+
+    uint8_t saved_mode = 0;
+    err = nvs_get_u8(handle, "mode", &saved_mode);
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(handle);
+        return false;
+    }
+    mode = saved_mode == WIFI_FILE_SERVER_MODE_STA
+        ? WIFI_FILE_SERVER_MODE_STA : WIFI_FILE_SERVER_MODE_AP;
+    size_t password_size = sizeof(password);
+    err = nvs_get_str(handle, "appass", password, &password_size);
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(handle);
+        return false;
+    }
+    nvs_close(handle);
+    portENTER_CRITICAL(&s_state_mux);
+    s_mode = mode;
+    snprintf(s_ap_password, sizeof(s_ap_password), "%s", password);
+    s_ap_password_set = s_ap_password[0] != '\0';
+    portEXIT_CRITICAL(&s_state_mux);
+    memset(password, 0, sizeof(password));
+    return true;
+}
+
+static esp_err_t save_settings(wifi_file_server_mode_t mode, const char *password)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("websrv", NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(handle, "mode", (uint8_t)mode);
+    if (err == ESP_OK) err = nvs_set_str(handle, "appass", password);
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    return err;
+}
+
+static bool url_decode_range(const char *input, size_t length,
+                             char *out, size_t out_size, bool allow_newline = false)
+{
+    if (!input || !out || out_size == 0) return false;
+    size_t used = 0;
+    for (size_t i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)input[i];
+        if (c == '+') {
+            c = ' ';
+        } else if (c == '%') {
+            auto hex = [](char h) -> int {
+                if (h >= '0' && h <= '9') return h - '0';
+                if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+                if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+                return -1;
+            };
+            if (i + 2 >= length) return false;
+            int hi = hex(input[i + 1]), lo = hex(input[i + 2]);
+            if (hi < 0 || lo < 0) return false;
+            c = (unsigned char)((hi << 4) | lo);
+            i += 2;
+        }
+        if ((c < 0x20 && !(allow_newline && c == '\n')) ||
+            c == 0x7f || c == '\0' || used + 1 >= out_size) return false;
+        out[used++] = (char)c;
+    }
+    out[used] = '\0';
+    return true;
+}
+
+static bool url_decode(const char *input, char *out, size_t out_size)
+{
+    return input && url_decode_range(input, strlen(input), out, out_size);
+}
+
+static bool get_query_value(httpd_req_t *req, const char *key,
+                            char *out, size_t out_size, bool required)
+{
+    char query[QUERY_MAX_LEN];
+    char encoded[QUERY_MAX_LEN];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK) {
+        out[0] = '\0';
+        return !required;
+    }
+    if (httpd_query_key_value(query, key, encoded, sizeof(encoded)) != ESP_OK) {
+        out[0] = '\0';
+        return !required;
+    }
+    return url_decode(encoded, out, out_size);
+}
+
+static bool get_form_value(const char *form, const char *key,
+                           char *out, size_t out_size, bool required)
+{
+    size_t key_len = strlen(key);
+    const char *field = form;
+    while (field && *field) {
+        const char *end = strchr(field, '&');
+        size_t field_len = end ? (size_t)(end - field) : strlen(field);
+        const char *equals = memchr(field, '=', field_len);
+        if (equals && (size_t)(equals - field) == key_len &&
+            memcmp(field, key, key_len) == 0) {
+            return url_decode_range(equals + 1,
+                field_len - (size_t)(equals + 1 - field), out, out_size,
+                strcmp(key, "paths") == 0);
+        }
+        field = end ? end + 1 : NULL;
+    }
+    out[0] = '\0';
+    return !required;
+}
+
+static bool protected_component(const char *component)
+{
+    return component[0] == '.' || strcasecmp(component, "wifi.cfg") == 0 ||
+           strcasecmp(component, "git.cfg") == 0;
+}
+
+static bool valid_relative_path(const char *relative, bool allow_root)
+{
+    if (!relative || strlen(relative) > PATH_MAX_LEN) return false;
+    if (!relative[0]) return allow_root;
+    if (relative[0] == '/' || relative[strlen(relative) - 1] == '/') return false;
+
+    const char *part = relative;
+    while (*part) {
+        const char *end = strchr(part, '/');
+        size_t len = end ? (size_t)(end - part) : strlen(part);
+        if (len == 0 || len > 255) return false;
+        char component[256];
+        memcpy(component, part, len);
+        component[len] = '\0';
+        if (!strcmp(component, ".") || !strcmp(component, "..") ||
+            protected_component(component)) return false;
+        if (!end) break;
+        part = end + 1;
+    }
+    return true;
+}
+
+static bool resolve_path(const char *relative, char *full, size_t full_size,
+                         bool allow_root)
+{
+    if (!valid_relative_path(relative, allow_root)) return false;
+    const char *mount = sd_card_get_mount_point();
+    if (!mount || !mount[0]) return false;
+    int n = relative[0]
+        ? snprintf(full, full_size, "%s/%s", mount, relative)
+        : snprintf(full, full_size, "%s", mount);
+    return n > 0 && (size_t)n < full_size;
+}
+
+static bool is_supported_text(const char *path)
+{
+    const char *dot = strrchr(path, '.');
+    return dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".md") ||
+                   !strcasecmp(dot, ".fountain"));
+}
+
+static bool path_is_within(const char *base, const char *candidate)
+{
+    size_t n = strlen(base);
+    if (strlen(candidate) < n) return false;
+    return strncmp(base, candidate, n) == 0 &&
+           (candidate[n] == '\0' || candidate[n] == '/');
+}
+
+static bool parent_directory(const char *path, char *parent, size_t parent_size)
+{
+    if (!copy_checked(parent, parent_size, path)) return false;
+    char *slash = strrchr(parent, '/');
+    if (!slash) return false;
+    if (slash == parent) slash[1] = '\0';
+    else *slash = '\0';
+    return true;
+}
+
+static bool make_upload_temp(const char *destination, char *temporary, size_t size)
+{
+    char parent[FULL_PATH_MAX];
+    const char *base = strrchr(destination, '/');
+    if (!base || !parent_directory(destination, parent, sizeof(parent))) return false;
+    base++;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        uint32_t nonce = esp_random();
+        int n = snprintf(temporary, size, "%s/.%s-%08x.upload", parent, base, nonce);
+        if (n <= 0 || (size_t)n >= size) return false;
+        if (!sd_card_file_exists(temporary)) return true;
+    }
+    return false;
+}
+
+static esp_err_t begin_upload(const char *relative, char *destination,
+                              size_t destination_size, char *temporary,
+                              size_t temporary_size, FILE **out)
+{
+    if (!sd_card_is_ready()) return ESP_ERR_INVALID_STATE;
+    if (!resolve_path(relative, destination, destination_size, false) ||
+        sd_card_is_dir(destination) || sd_card_file_exists(destination)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    char parent[FULL_PATH_MAX];
+    if (!parent_directory(destination, parent, sizeof(parent)) ||
+        !sd_card_is_dir(parent) ||
+        !make_upload_temp(destination, temporary, temporary_size)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    FILE *file = fopen(temporary, "wb");
+    if (!file) return ESP_FAIL;
+    *out = file;
+    return ESP_OK;
+}
+
+static esp_err_t finish_upload(FILE **file, const char *temporary,
+                               const char *destination)
+{
+    if (!file || !*file) return ESP_ERR_INVALID_STATE;
+    FILE *f = *file;
+    *file = NULL;
+    bool ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) {
+        remove(temporary);
+        return ESP_FAIL;
+    }
+    if (sd_card_rename(temporary, destination) != ESP_OK) {
+        remove(temporary);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t send_json_error(httpd_req_t *req, const char *status,
+                                 const char *message)
+{
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    char body[192];
+    snprintf(body, sizeof(body), "{\"error\":\"%s\"}", message ? message : "Request failed");
+    return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t send_json_string(httpd_req_t *req, const char *value)
+{
+    if (httpd_resp_send_chunk(req, "\"", 1) != ESP_OK) return ESP_FAIL;
+    char out[256];
+    size_t used = 0;
+    for (const unsigned char *p = (const unsigned char *)value; *p; p++) {
+        const char *escape = NULL;
+        char encoded[7];
+        if (*p == '"' || *p == '\\') {
+            encoded[0] = '\\';
+            encoded[1] = (char)*p;
+            encoded[2] = '\0';
+            escape = encoded;
+        } else if (*p < 0x20) {
+            snprintf(encoded, sizeof(encoded), "\\u%04x", *p);
+            escape = encoded;
+        } else {
+            encoded[0] = (char)*p;
+            encoded[1] = '\0';
+            escape = encoded;
+        }
+        size_t n = strlen(escape);
+        if (used + n >= sizeof(out)) {
+            if (httpd_resp_send_chunk(req, out, used) != ESP_OK) return ESP_FAIL;
+            used = 0;
+        }
+        memcpy(out + used, escape, n);
+        used += n;
+    }
+    if (used && httpd_resp_send_chunk(req, out, used) != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(req, "\"", 1);
+}
+
+static bool read_body(httpd_req_t *req, char *buffer, size_t capacity);
+static char *read_form_body(httpd_req_t *req);
+
+static esp_err_t list_handler(httpd_req_t *req)
+{
+    char relative[PATH_MAX_LEN + 1];
+    char directory[FULL_PATH_MAX];
+    if (!get_query_value(req, "path", relative, sizeof(relative), false) ||
+        !resolve_path(relative, directory, sizeof(directory), true) ||
+        !sd_card_is_dir(directory)) {
+        return send_json_error(req, "400 Bad Request", "Invalid folder path");
+    }
+
+    sd_card_file_entry_t *entries = NULL;
+    int count = 0;
+    esp_err_t err = sd_card_list_dir(directory, &entries, &count);
+    if (err != ESP_OK) return send_json_error(req, "500 Internal Server Error", "Could not read folder");
+
+    httpd_resp_set_type(req, "application/json");
+    if (httpd_resp_send_chunk(req, "{\"items\":[", HTTPD_RESP_USE_STRLEN) != ESP_OK) {
+        sd_card_free_list(entries);
+        return ESP_FAIL;
+    }
+    bool first = true;
+    for (int i = 0; i < count; i++) {
+        if (protected_component(entries[i].name)) continue;
+        char child_relative[PATH_MAX_LEN + 1];
+        char full[FULL_PATH_MAX];
+        if (relative[0]) {
+            int n = snprintf(child_relative, sizeof(child_relative), "%s/%s",
+                             relative, entries[i].name);
+            if (n <= 0 || (size_t)n >= sizeof(child_relative)) continue;
+        } else if (!copy_checked(child_relative, sizeof(child_relative), entries[i].name)) {
+            continue;
+        }
+        int n = snprintf(full, sizeof(full), "%s/%s", directory, entries[i].name);
+        if (n <= 0 || (size_t)n >= sizeof(full)) continue;
+        struct stat st = {};
+        if (stat(full, &st) != 0) continue;
+
+        if (!first && httpd_resp_send_chunk(req, ",", 1) != ESP_OK) break;
+        first = false;
+        if (httpd_resp_send_chunk(req, "{\"name\":", HTTPD_RESP_USE_STRLEN) != ESP_OK ||
+            send_json_string(req, entries[i].name) != ESP_OK ||
+            httpd_resp_send_chunk(req, ",\"path\":", HTTPD_RESP_USE_STRLEN) != ESP_OK ||
+            send_json_string(req, child_relative) != ESP_OK) break;
+        char properties[96];
+        n = snprintf(properties, sizeof(properties), ",\"dir\":%s,\"size\":%llu}",
+                     S_ISDIR(st.st_mode) ? "true" : "false",
+                     (unsigned long long)(S_ISDIR(st.st_mode) ? 0 : st.st_size));
+        if (n <= 0 || (size_t)n >= sizeof(properties) ||
+            httpd_resp_send_chunk(req, properties, n) != ESP_OK) break;
+    }
+    sd_card_free_list(entries);
+    return httpd_resp_send_chunk(req, "]}", HTTPD_RESP_USE_STRLEN) == ESP_OK
+        ? httpd_resp_send_chunk(req, "", 0) : ESP_FAIL;
+}
+
+static esp_err_t send_file(httpd_req_t *req, const char *relative, bool as_text)
+{
+    char path[FULL_PATH_MAX];
+    if (!resolve_path(relative, path, sizeof(path), false) || sd_card_is_dir(path) ||
+        !sd_card_file_exists(path)) {
+        return send_json_error(req, "404 Not Found", "File not found");
+    }
+    if (as_text && !is_supported_text(path)) {
+        return send_json_error(req, "415 Unsupported Media Type", "Only TXT, MD and Fountain files can be read here");
+    }
+    FILE *file = fopen(path, "rb");
+    if (!file) return send_json_error(req, "500 Internal Server Error", "Could not open file");
+
+    if (as_text) {
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    } else {
+        httpd_resp_set_type(req, "application/octet-stream");
+        char filename[128];
+        const char *base = strrchr(path, '/');
+        base = base ? base + 1 : path;
+        size_t used = 0;
+        while (base[used] && used + 1 < sizeof(filename)) {
+            unsigned char c = (unsigned char)base[used];
+            filename[used] = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                             (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+                                 ? (char)c : '_';
+            used++;
+        }
+        filename[used] = '\0';
+        char disposition[180];
+        snprintf(disposition, sizeof(disposition),
+                 "attachment; filename=\"%s\"", filename[0] ? filename : "download");
+        httpd_resp_set_hdr(req, "Content-Disposition", disposition);
+    }
+    char *buffer = (char *)malloc(IO_CHUNK);
+    if (!buffer) {
+        fclose(file);
+        return send_json_error(req, "503 Service Unavailable", "Not enough memory");
+    }
+    esp_err_t result = ESP_OK;
+    for (;;) {
+        size_t n = fread(buffer, 1, IO_CHUNK, file);
+        if (n && httpd_resp_send_chunk(req, buffer, n) != ESP_OK) {
+            result = ESP_FAIL;
+            break;
+        }
+        if (n < IO_CHUNK) {
+            if (ferror(file)) result = ESP_FAIL;
+            break;
+        }
+    }
+    free(buffer);
+    fclose(file);
+    if (result != ESP_OK) return result;
+    return httpd_resp_send_chunk(req, "", 0);
+}
+
+static esp_err_t read_handler(httpd_req_t *req)
+{
+    char relative[PATH_MAX_LEN + 1];
+    if (!get_query_value(req, "path", relative, sizeof(relative), true))
+        return send_json_error(req, "400 Bad Request", "Invalid file path");
+    return send_file(req, relative, true);
+}
+
+static esp_err_t download_handler(httpd_req_t *req)
+{
+    char relative[PATH_MAX_LEN + 1];
+    if (!get_query_value(req, "path", relative, sizeof(relative), true))
+        return send_json_error(req, "400 Bad Request", "Invalid file path");
+    return send_file(req, relative, false);
+}
+
+static esp_err_t info_handler(httpd_req_t *req)
+{
+    char ip[20], ssid[34];
+    wifi_file_server_get_info(ip, sizeof(ip), ssid, sizeof(ssid), NULL, 0);
+    httpd_resp_set_type(req, "application/json");
+    if (httpd_resp_send_chunk(req, "{\"url\":\"http://draftling.local/\",\"ip\":",
+                              HTTPD_RESP_USE_STRLEN) != ESP_OK ||
+        send_json_string(req, ip) != ESP_OK ||
+        httpd_resp_send_chunk(req, ",\"ssid\":", HTTPD_RESP_USE_STRLEN) != ESP_OK ||
+        send_json_string(req, ssid) != ESP_OK ||
+        httpd_resp_send_chunk(req, "}", 1) != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(req, "", 0);
+}
+
+static esp_err_t settings_get_handler(httpd_req_t *req)
+{
+    char ssid[33] = "";
+    wifi_manager_get_configured_ssid(ssid, sizeof(ssid));
+    httpd_resp_set_type(req, "application/json");
+    portENTER_CRITICAL(&s_state_mux);
+    const char *mode = s_mode == WIFI_FILE_SERVER_MODE_AP ? "ap" : "sta";
+    bool ap_password_set = s_ap_password_set;
+    char field[64];
+    snprintf(field, sizeof(field), "{\"mode\":\"%s\",\"ap_password_set\":%s,\"sta_ssid\":",
+             mode, ap_password_set ? "true" : "false");
+    portEXIT_CRITICAL(&s_state_mux);
+    if (httpd_resp_send_chunk(req, field, HTTPD_RESP_USE_STRLEN) != ESP_OK ||
+        send_json_string(req, ssid) != ESP_OK ||
+        httpd_resp_send_chunk(req, "}", 1) != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(req, "", 0);
+}
+
+static esp_err_t settings_post_handler(httpd_req_t *req)
+{
+    char *form = read_form_body(req);
+    if (!form) return send_json_error(req, "503 Service Unavailable", "Not enough memory");
+
+    char mode_text[8], password[64], clear_password[8];
+    char ssid[33], station_password[65], keep_station_password[8];
+    if (!get_form_value(form, "mode", mode_text, sizeof(mode_text), true) ||
+        !get_form_value(form, "ap_password", password, sizeof(password), false) ||
+        !get_form_value(form, "clear_ap_password", clear_password, sizeof(clear_password), false) ||
+        !get_form_value(form, "sta_ssid", ssid, sizeof(ssid), false) ||
+        !get_form_value(form, "sta_password", station_password, sizeof(station_password), false) ||
+        !get_form_value(form, "keep_sta_password", keep_station_password,
+                        sizeof(keep_station_password), false)) {
+        free(form);
+        return send_json_error(req, "400 Bad Request", "Invalid settings value");
+    }
+    free(form);
+
+    wifi_file_server_mode_t mode;
+    if (!strcmp(mode_text, "ap")) mode = WIFI_FILE_SERVER_MODE_AP;
+    else if (!strcmp(mode_text, "sta")) mode = WIFI_FILE_SERVER_MODE_STA;
+    else return send_json_error(req, "400 Bad Request", "Unknown network mode");
+
+    char new_ap_password[sizeof(s_ap_password)];
+    if (!strcmp(clear_password, "1")) new_ap_password[0] = '\0';
+    else if (password[0]) snprintf(new_ap_password, sizeof(new_ap_password), "%s", password);
+    else snprintf(new_ap_password, sizeof(new_ap_password), "%s", s_ap_password);
+    if (new_ap_password[0] &&
+        (strlen(new_ap_password) < 8 || strlen(new_ap_password) > 63)) {
+        return send_json_error(req, "400 Bad Request", "Access point passwords must be 8 to 63 characters");
+    }
+
+    if (ssid[0] || station_password[0] || !strcmp(mode_text, "sta")) {
+        char old_ssid[33] = "", old_password[65] = "";
+        bool have_old = wifi_manager_get_configured(old_ssid, sizeof(old_ssid),
+                                                    old_password, sizeof(old_password));
+        if (!ssid[0] && have_old) copy_checked(ssid, sizeof(ssid), old_ssid);
+        if (!station_password[0] && have_old &&
+            !strcmp(keep_station_password, "1")) {
+            copy_checked(station_password, sizeof(station_password), old_password);
+        }
+        memset(old_password, 0, sizeof(old_password));
+        if (!ssid[0] || (station_password[0] && strlen(station_password) < 8)) {
+            memset(station_password, 0, sizeof(station_password));
+            return send_json_error(req, "400 Bad Request", "Enter a network name and a valid password");
+        }
+        esp_err_t err = wifi_manager_save_to_file(ssid, station_password);
+        memset(station_password, 0, sizeof(station_password));
+        if (err != ESP_OK)
+            return send_json_error(req, "500 Internal Server Error", "Could not save Wi-Fi settings");
+    }
+
+    esp_err_t err = save_settings(mode, new_ap_password);
+    if (err != ESP_OK)
+        return send_json_error(req, "500 Internal Server Error", "Could not save server settings");
+    portENTER_CRITICAL(&s_state_mux);
+    s_mode = mode;
+    snprintf(s_ap_password, sizeof(s_ap_password), "%s", new_ap_password);
+    s_ap_password_set = s_ap_password[0] != '\0';
+    portEXIT_CRITICAL(&s_state_mux);
+    httpd_resp_set_type(req, "application/json");
+    err = httpd_resp_sendstr(req, "{\"ok\":true,\"restarting\":true}");
+    if (err == ESP_OK) xEventGroupSetBits(s_events, EVENT_RECONFIGURE);
+    return err;
+}
+
+static esp_err_t stop_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_sendstr(req, "{\"ok\":true}");
+    if (err == ESP_OK) xEventGroupSetBits(s_events, EVENT_STOP);
+    return err;
+}
+
+static bool read_body(httpd_req_t *req, char *buffer, size_t capacity)
+{
+    if (req->content_len <= 0 || (size_t)req->content_len >= capacity) return false;
+    size_t used = 0;
+    while (used < (size_t)req->content_len) {
+        int n = httpd_req_recv(req, buffer + used, req->content_len - used);
+        if (n <= 0) return false;
+        used += (size_t)n;
+    }
+    buffer[used] = '\0';
+    return true;
+}
+
+static char *read_form_body(httpd_req_t *req)
+{
+    if (req->content_len <= 0 || (size_t)req->content_len >= FORM_MAX_LEN) return NULL;
+    char *form = (char *)malloc((size_t)req->content_len + 1);
+    if (!form) return NULL;
+    if (!read_body(req, form, (size_t)req->content_len + 1)) {
+        free(form);
+        return NULL;
+    }
+    return form;
+}
+
+static esp_err_t mkdir_handler(httpd_req_t *req)
+{
+    char *form = read_form_body(req);
+    char relative[PATH_MAX_LEN + 1], path[FULL_PATH_MAX];
+    bool valid = !form;
+    if (!valid) {
+        valid = !get_form_value(form, "path", relative, sizeof(relative), true) ||
+                !resolve_path(relative, path, sizeof(path), false);
+    }
+    free(form);
+    if (valid) {
+        return send_json_error(req, "400 Bad Request", "Invalid folder path");
+    }
+    if (sd_card_file_exists(path))
+        return send_json_error(req, "409 Conflict", "That name already exists");
+    esp_err_t err = sd_card_mkdir(path);
+    if (err != ESP_OK) return send_json_error(req, "500 Internal Server Error", "Could not create folder");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static esp_err_t copy_directory_recursive(char *source, char *target, int depth)
+{
+    if (depth > ZIP_MAX_DEPTH) return ESP_ERR_INVALID_SIZE;
+    sd_card_file_entry_t *items = NULL;
+    int count = 0;
+    esp_err_t err = sd_card_list_dir(source, &items, &count);
+    if (err != ESP_OK) return err;
+    for (int i = 0; i < count && err == ESP_OK; i++) {
+        if (protected_component(items[i].name)) continue;
+        size_t source_len = strlen(source), target_len = strlen(target);
+        if (source_len >= FULL_PATH_MAX || target_len >= FULL_PATH_MAX) {
+            err = ESP_ERR_INVALID_SIZE;
+            break;
+        }
+        int a = snprintf(source + source_len, FULL_PATH_MAX - source_len,
+                         "/%s", items[i].name);
+        int b = snprintf(target + target_len, FULL_PATH_MAX - target_len,
+                         "/%s", items[i].name);
+        if (a <= 0 || b <= 0 || (size_t)a >= FULL_PATH_MAX - source_len ||
+            (size_t)b >= FULL_PATH_MAX - target_len) {
+            err = ESP_ERR_INVALID_SIZE;
+        } else if (sd_card_is_dir(source)) {
+            err = sd_card_mkdir(target);
+            if (err == ESP_OK)
+                err = copy_directory_recursive(source, target, depth + 1);
+        } else {
+            err = sd_card_copy_file(source, target);
+        }
+        source[source_len] = '\0';
+        target[target_len] = '\0';
+    }
+    sd_card_free_list(items);
+    return err;
+}
+
+static esp_err_t move_copy_handler(httpd_req_t *req, bool copy)
+{
+    char source_rel[PATH_MAX_LEN + 1], target_rel[PATH_MAX_LEN + 1];
+    char source[FULL_PATH_MAX], target[FULL_PATH_MAX];
+    char *form = read_form_body(req);
+    bool valid = !form;
+    if (!valid) {
+        valid = !get_form_value(form, "src", source_rel, sizeof(source_rel), true) ||
+                !get_form_value(form, "dst", target_rel, sizeof(target_rel), true) ||
+                !resolve_path(source_rel, source, sizeof(source), false) ||
+                !resolve_path(target_rel, target, sizeof(target), false);
+    }
+    free(form);
+    if (valid) {
+        return send_json_error(req, "400 Bad Request", "Invalid source or destination");
+    }
+    if (!sd_card_file_exists(source))
+        return send_json_error(req, "404 Not Found", "Source not found");
+    if (sd_card_file_exists(target))
+        return send_json_error(req, "409 Conflict", "Destination already exists");
+    char parent[FULL_PATH_MAX];
+    if (!parent_directory(target, parent, sizeof(parent)) || !sd_card_is_dir(parent) ||
+        path_is_within(source, target)) {
+        return send_json_error(req, "400 Bad Request", "Invalid destination folder");
+    }
+
+    esp_err_t err;
+    if (!copy) {
+        err = sd_card_rename(source, target);
+    } else if (sd_card_is_dir(source)) {
+        err = sd_card_mkdir(target);
+        if (err == ESP_OK) {
+            err = copy_directory_recursive(source, target, 0);
+            if (err != ESP_OK) sd_card_remove_tree(target);
+        }
+    } else {
+        err = sd_card_copy_file(source, target);
+    }
+    if (err != ESP_OK)
+        return send_json_error(req, "500 Internal Server Error",
+                               copy ? "Could not duplicate item" : "Could not move item");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static esp_err_t move_handler(httpd_req_t *req)
+{
+    return move_copy_handler(req, false);
+}
+
+static esp_err_t copy_handler(httpd_req_t *req)
+{
+    return move_copy_handler(req, true);
+}
+
+static esp_err_t delete_handler(httpd_req_t *req)
+{
+    char *form = read_form_body(req);
+    char relative[PATH_MAX_LEN + 1], path[FULL_PATH_MAX];
+    bool valid = !form;
+    if (!valid) {
+        valid = !get_form_value(form, "path", relative, sizeof(relative), true) ||
+                !resolve_path(relative, path, sizeof(path), false);
+    }
+    free(form);
+    if (valid) {
+        return send_json_error(req, "400 Bad Request", "Invalid item path");
+    }
+    if (!sd_card_file_exists(path))
+        return send_json_error(req, "404 Not Found", "Item not found");
+    esp_err_t err = sd_card_is_dir(path) ? sd_card_remove_tree(path)
+                                         : sd_card_delete_file(path);
+    if (err != ESP_OK) return send_json_error(req, "500 Internal Server Error", "Could not delete item");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static esp_err_t upload_handler(httpd_req_t *req)
+{
+    char relative[PATH_MAX_LEN + 1], destination[FULL_PATH_MAX], temporary[FULL_PATH_MAX];
+    FILE *file = NULL;
+    if (!get_query_value(req, "path", relative, sizeof(relative), true))
+        return send_json_error(req, "400 Bad Request", "Invalid upload path");
+    esp_err_t err = begin_upload(relative, destination, sizeof(destination),
+                                 temporary, sizeof(temporary), &file);
+    if (err != ESP_OK)
+        return send_json_error(req, "409 Conflict", "Could not create upload file");
+
+    char *buffer = (char *)malloc(IO_CHUNK);
+    if (!buffer) {
+        fclose(file);
+        remove(temporary);
+        return send_json_error(req, "503 Service Unavailable", "Not enough memory");
+    }
+    int remaining = req->content_len;
+    while (remaining > 0) {
+        int wanted = remaining > (int)IO_CHUNK ? (int)IO_CHUNK : remaining;
+        int n = httpd_req_recv(req, buffer, wanted);
+        if (n <= 0 || fwrite(buffer, 1, (size_t)n, file) != (size_t)n) {
+            free(buffer);
+            fclose(file);
+            remove(temporary);
+            return send_json_error(req, "500 Internal Server Error", "Upload write failed");
+        }
+        remaining -= n;
+    }
+    free(buffer);
+    err = finish_upload(&file, temporary, destination);
+    if (err != ESP_OK) return send_json_error(req, "500 Internal Server Error", "Could not finish upload");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static void zip_u16(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+}
+
+static void zip_u32(uint8_t *p, uint32_t value)
+{
+    zip_u16(p, (uint16_t)value);
+    zip_u16(p + 2, (uint16_t)(value >> 16));
+}
+
+static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t size)
+{
+    for (size_t i = 0; i < size; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++)
+            crc = (crc >> 1) ^ (0xedb88320u & (uint32_t)-(int32_t)(crc & 1));
+    }
+    return crc;
+}
+
+typedef struct {
+    httpd_req_t *request;
+    zip_entry_t *entries;
+    int count;
+    uint32_t offset;
+    char *buffer;
+    bool failed;
+} zip_writer_t;
+
+static bool zip_send(zip_writer_t *zip, const void *data, size_t size)
+{
+    if (zip->failed || size > UINT32_MAX - zip->offset) return false;
+    if (httpd_resp_send_chunk(zip->request, (const char *)data, size) != ESP_OK) {
+        zip->failed = true;
+        return false;
+    }
+    zip->offset += (uint32_t)size;
+    return true;
+}
+
+static bool zip_add_entry(zip_writer_t *zip, const char *relative,
+                          const char *full, bool is_dir)
+{
+    if (zip->count >= ZIP_MAX_ENTRIES || strlen(relative) >= PATH_MAX_LEN) return false;
+    zip_entry_t *entry = &zip->entries[zip->count];
+    if (!copy_checked(entry->name, sizeof(entry->name), relative)) return false;
+    if (is_dir) {
+        size_t n = strlen(entry->name);
+        if (n + 1 >= sizeof(entry->name)) return false;
+        entry->name[n++] = '/';
+        entry->name[n] = '\0';
+    }
+    entry->directory = is_dir;
+    entry->offset = zip->offset;
+    entry->size = 0;
+    entry->crc = 0;
+
+    uint8_t header[30] = {};
+    zip_u32(header, 0x04034b50);
+    zip_u16(header + 4, 20);
+    zip_u16(header + 6, is_dir ? 0x0800 : 0x0808);
+    zip_u16(header + 8, 0);
+    zip_u16(header + 10, 0);
+    zip_u16(header + 12, 0x0021);
+    zip_u16(header + 26, (uint16_t)strlen(entry->name));
+    if (!zip_send(zip, header, sizeof(header)) ||
+        !zip_send(zip, entry->name, strlen(entry->name))) return false;
+
+    if (is_dir) {
+        zip->count++;
+        return true;
+    }
+    FILE *file = fopen(full, "rb");
+    if (!file) return false;
+    uint32_t crc = 0xffffffffu;
+    uint32_t size = 0;
+    for (;;) {
+        size_t n = fread(zip->buffer, 1, IO_CHUNK, file);
+        if (n) {
+            if (n > UINT32_MAX - size || !zip_send(zip, zip->buffer, n)) {
+                fclose(file);
+                return false;
+            }
+            size += (uint32_t)n;
+            crc = crc32_update(crc, (const uint8_t *)zip->buffer, n);
+        }
+        if (n < IO_CHUNK) {
+            if (ferror(file)) {
+                fclose(file);
+                return false;
+            }
+            break;
+        }
+    }
+    fclose(file);
+    crc ^= 0xffffffffu;
+    uint8_t descriptor[16] = {};
+    zip_u32(descriptor, 0x08074b50);
+    zip_u32(descriptor + 4, crc);
+    zip_u32(descriptor + 8, size);
+    zip_u32(descriptor + 12, size);
+    if (!zip_send(zip, descriptor, sizeof(descriptor))) return false;
+    entry->crc = crc;
+    entry->size = size;
+    zip->count++;
+    return true;
+}
+
+static bool zip_add_tree(zip_writer_t *zip, char *relative, char *full, int depth)
+{
+    if (depth > ZIP_MAX_DEPTH) return false;
+    if (!sd_card_is_dir(full)) return zip_add_entry(zip, relative, full, false);
+    if (!zip_add_entry(zip, relative, full, true)) return false;
+
+    sd_card_file_entry_t *items = NULL;
+    int count = 0;
+    if (sd_card_list_dir(full, &items, &count) != ESP_OK) return false;
+    bool ok = true;
+    for (int i = 0; i < count && ok; i++) {
+        if (protected_component(items[i].name)) continue;
+        size_t relative_len = strlen(relative), full_len = strlen(full);
+        if (relative_len >= PATH_MAX_LEN + 1 || full_len >= FULL_PATH_MAX) {
+            ok = false;
+            break;
+        }
+        int a = snprintf(relative + relative_len,
+                         PATH_MAX_LEN + 1 - relative_len, "/%s", items[i].name);
+        int b = snprintf(full + full_len, FULL_PATH_MAX - full_len,
+                         "/%s", items[i].name);
+        if (a <= 0 || b <= 0 ||
+            (size_t)a >= PATH_MAX_LEN + 1 - relative_len ||
+            (size_t)b >= FULL_PATH_MAX - full_len) {
+            ok = false;
+        } else {
+            ok = zip_add_tree(zip, relative, full, depth + 1);
+        }
+        relative[relative_len] = '\0';
+        full[full_len] = '\0';
+    }
+    sd_card_free_list(items);
+    return ok;
+}
+
+static esp_err_t zip_handler(httpd_req_t *req)
+{
+    char *form = read_form_body(req);
+    char *paths = (char *)malloc(FORM_MAX_LEN);
+    if (!form || !paths) {
+        free(form);
+        free(paths);
+        return send_json_error(req, "503 Service Unavailable", "Not enough memory");
+    }
+    if (!get_form_value(form, "paths", paths, FORM_MAX_LEN, true)) {
+        free(form);
+        free(paths);
+        return send_json_error(req, "400 Bad Request", "No items selected");
+    }
+    free(form);
+
+    zip_entry_t *entries = (zip_entry_t *)calloc(ZIP_MAX_ENTRIES, sizeof(zip_entry_t));
+    char *buffer = (char *)malloc(IO_CHUNK);
+    if (!entries || !buffer) {
+        free(paths);
+        free(entries);
+        free(buffer);
+        return send_json_error(req, "503 Service Unavailable", "Not enough memory for ZIP");
+    }
+
+    httpd_resp_set_type(req, "application/zip");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"draftling-files.zip\"");
+    zip_writer_t zip = { req, entries, 0, 0, buffer, false };
+    bool ok = true;
+    char *cursor = paths;
+    while (*cursor && ok) {
+        char *end = strchr(cursor, '\n');
+        if (end) *end = '\0';
+        size_t n = strlen(cursor);
+        if (n && cursor[n - 1] == '\r') cursor[--n] = '\0';
+        char relative[PATH_MAX_LEN + 1];
+        char full[FULL_PATH_MAX];
+        if (n && copy_checked(relative, sizeof(relative), cursor) &&
+            resolve_path(relative, full, sizeof(full), false) &&
+            sd_card_file_exists(full)) {
+            ok = zip_add_tree(&zip, relative, full, 0);
+        } else {
+            ok = false;
+        }
+        if (!end) break;
+        cursor = end + 1;
+    }
+    free(paths);
+
+    uint32_t central_offset = zip.offset;
+    for (int i = 0; i < zip.count && ok; i++) {
+        zip_entry_t *entry = &entries[i];
+        size_t name_len = strlen(entry->name);
+        uint8_t header[46] = {};
+        zip_u32(header, 0x02014b50);
+        zip_u16(header + 4, 20);
+        zip_u16(header + 6, 20);
+        zip_u16(header + 8, entry->directory ? 0x0800 : 0x0808);
+        zip_u16(header + 10, 0);
+        zip_u16(header + 12, 0);
+        zip_u16(header + 14, 0x0021);
+        zip_u32(header + 16, entry->crc);
+        zip_u32(header + 20, entry->size);
+        zip_u32(header + 24, entry->size);
+        zip_u16(header + 28, (uint16_t)name_len);
+        zip_u32(header + 38, entry->directory ? 0x10 : 0);
+        zip_u32(header + 42, entry->offset);
+        ok = zip_send(&zip, header, sizeof(header)) &&
+             zip_send(&zip, entry->name, name_len);
+    }
+
+    uint32_t central_size = zip.offset - central_offset;
+    if (ok) {
+        uint8_t end[22] = {};
+        zip_u32(end, 0x06054b50);
+        zip_u16(end + 8, (uint16_t)zip.count);
+        zip_u16(end + 10, (uint16_t)zip.count);
+        zip_u32(end + 12, central_size);
+        zip_u32(end + 16, central_offset);
+        ok = zip_send(&zip, end, sizeof(end));
+    }
+    free(buffer);
+    free(entries);
+    if (!ok) return ESP_FAIL;
+    return httpd_resp_send_chunk(req, "", 0);
+}
+
+static int find_ws_upload(int fd)
+{
+    for (size_t i = 0; i < sizeof(s_ws_uploads) / sizeof(s_ws_uploads[0]); i++)
+        if (s_ws_uploads[i].fd == fd) return (int)i;
+    return -1;
+}
+
+static int allocate_ws_upload(int fd)
+{
+    int existing = find_ws_upload(fd);
+    if (existing >= 0) return existing;
+    for (size_t i = 0; i < sizeof(s_ws_uploads) / sizeof(s_ws_uploads[0]); i++) {
+        if (s_ws_uploads[i].fd < 0) {
+            s_ws_uploads[i].fd = fd;
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void clear_ws_upload(ws_upload_t *upload, bool remove_temp)
+{
+    if (upload->file) fclose(upload->file);
+    upload->file = NULL;
+    if (remove_temp && upload->temporary[0]) remove(upload->temporary);
+    upload->fd = -1;
+    upload->destination[0] = '\0';
+    upload->temporary[0] = '\0';
+    upload->expected = upload->received = 0;
+    upload->last_activity = 0;
+}
+
+static esp_err_t ws_send_text(httpd_req_t *req, const char *text)
+{
+    httpd_ws_frame_t frame = {};
+    frame.type = HTTPD_WS_TYPE_TEXT;
+    frame.payload = (uint8_t *)text;
+    frame.len = strlen(text);
+    return httpd_ws_send_frame(req, &frame);
+}
+
+static esp_err_t websocket_upload_handler(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET) return ESP_OK;
+    httpd_ws_frame_t frame = {};
+    esp_err_t err = httpd_ws_recv_frame(req, &frame, 0);
+    if (err != ESP_OK) return err;
+    if (frame.len > WS_CHUNK_MAX) return ws_send_text(req, "ERROR Upload chunk is too large");
+    uint8_t *payload = (uint8_t *)malloc(frame.len + 1);
+    if (!payload) return ws_send_text(req, "ERROR Not enough memory");
+    frame.payload = payload;
+    err = httpd_ws_recv_frame(req, &frame, frame.len);
+    if (err != ESP_OK) {
+        free(payload);
+        return err;
+    }
+    payload[frame.len] = '\0';
+
+    int fd = httpd_req_to_sockfd(req);
+    xSemaphoreTake(s_ws_mutex, portMAX_DELAY);
+    int index = find_ws_upload(fd);
+    ws_upload_t *upload = index >= 0 ? &s_ws_uploads[index] : NULL;
+    if (frame.type == HTTPD_WS_TYPE_TEXT && frame.len >= 6 &&
+        !memcmp(payload, "START\n", 6)) {
+        if (upload) clear_ws_upload(upload, true);
+        index = allocate_ws_upload(fd);
+        upload = index >= 0 ? &s_ws_uploads[index] : NULL;
+        if (!upload) {
+            xSemaphoreGive(s_ws_mutex);
+            free(payload);
+            return ws_send_text(req, "ERROR Too many uploads");
+        }
+        char *encoded_path = (char *)payload + 6;
+        char *separator = strchr(encoded_path, '\n');
+        if (!separator) {
+            clear_ws_upload(upload, false);
+            xSemaphoreGive(s_ws_mutex);
+            free(payload);
+            return ws_send_text(req, "ERROR Invalid upload request");
+        }
+        *separator++ = '\0';
+        char relative[PATH_MAX_LEN + 1];
+        if (!url_decode(encoded_path, relative, sizeof(relative))) {
+            clear_ws_upload(upload, false);
+            xSemaphoreGive(s_ws_mutex);
+            free(payload);
+            return ws_send_text(req, "ERROR Invalid file path");
+        }
+        char *end = NULL;
+        unsigned long long expected = strtoull(separator, &end, 10);
+        if (!separator[0] || !end || *end || expected > UINT32_MAX) {
+            clear_ws_upload(upload, false);
+            xSemaphoreGive(s_ws_mutex);
+            free(payload);
+            return ws_send_text(req, "ERROR Invalid file size");
+        }
+        err = begin_upload(relative, upload->destination, sizeof(upload->destination),
+                           upload->temporary, sizeof(upload->temporary), &upload->file);
+        if (err != ESP_OK) {
+            clear_ws_upload(upload, true);
+            xSemaphoreGive(s_ws_mutex);
+            free(payload);
+            return ws_send_text(req, "ERROR Could not create destination file");
+        }
+        upload->expected = expected;
+        upload->received = 0;
+        upload->last_activity = (uint32_t)(esp_timer_get_time() / 1000);
+        xSemaphoreGive(s_ws_mutex);
+        free(payload);
+        return ws_send_text(req, "READY");
+    }
+
+    if (!upload) {
+        xSemaphoreGive(s_ws_mutex);
+        free(payload);
+        return ws_send_text(req, "ERROR Start an upload first");
+    }
+    upload->last_activity = (uint32_t)(esp_timer_get_time() / 1000);
+    if (frame.type == HTTPD_WS_TYPE_BINARY) {
+        if (frame.len > upload->expected - upload->received ||
+            fwrite(payload, 1, frame.len, upload->file) != frame.len) {
+            clear_ws_upload(upload, true);
+            xSemaphoreGive(s_ws_mutex);
+            free(payload);
+            return ws_send_text(req, "ERROR Upload write failed");
+        }
+        upload->received += frame.len;
+        xSemaphoreGive(s_ws_mutex);
+        free(payload);
+        return ESP_OK;
+    }
+    if (frame.type == HTTPD_WS_TYPE_TEXT && !strcmp((char *)payload, "END")) {
+        if (upload->received != upload->expected) {
+            clear_ws_upload(upload, true);
+            xSemaphoreGive(s_ws_mutex);
+            free(payload);
+            return ws_send_text(req, "ERROR Upload size did not match");
+        }
+        char destination[FULL_PATH_MAX], temporary[FULL_PATH_MAX];
+        copy_checked(destination, sizeof(destination), upload->destination);
+        copy_checked(temporary, sizeof(temporary), upload->temporary);
+        err = finish_upload(&upload->file, temporary, destination);
+        clear_ws_upload(upload, err != ESP_OK);
+        xSemaphoreGive(s_ws_mutex);
+        free(payload);
+        return err == ESP_OK ? ws_send_text(req, "DONE")
+                             : ws_send_text(req, "ERROR Could not finish upload");
+    }
+    clear_ws_upload(upload, true);
+    xSemaphoreGive(s_ws_mutex);
+    free(payload);
+    return ws_send_text(req, "ERROR Unexpected upload frame");
+}
+
+static void cleanup_ws_uploads(void)
+{
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    xSemaphoreTake(s_ws_mutex, portMAX_DELAY);
+    for (ws_upload_t &upload : s_ws_uploads) {
+        if (upload.fd >= 0 &&
+            (uint32_t)(now - upload.last_activity) > WS_IDLE_TIMEOUT_MS) {
+            clear_ws_upload(&upload, true);
+        }
+    }
+    xSemaphoreGive(s_ws_mutex);
+}
+
+static esp_err_t register_handlers(httpd_handle_t server)
+{
+    const httpd_uri_t handlers[] = {
+        { .uri = "/", .method = HTTP_GET, .handler = [](httpd_req_t *req) {
+            httpd_resp_set_type(req, "text/html; charset=utf-8");
+            size_t len = _binary_www_index_html_end - _binary_www_index_html_start;
+            return httpd_resp_send(req, (const char *)_binary_www_index_html_start, len);
+        }},
+        { .uri = "/api/info", .method = HTTP_GET, .handler = info_handler },
+        { .uri = "/api/list", .method = HTTP_GET, .handler = list_handler },
+        { .uri = "/api/read", .method = HTTP_GET, .handler = read_handler },
+        { .uri = "/api/download", .method = HTTP_GET, .handler = download_handler },
+        { .uri = "/api/zip", .method = HTTP_POST, .handler = zip_handler },
+        { .uri = "/api/upload", .method = HTTP_POST, .handler = upload_handler },
+        { .uri = "/api/mkdir", .method = HTTP_POST, .handler = mkdir_handler },
+        { .uri = "/api/move", .method = HTTP_POST, .handler = move_handler },
+        { .uri = "/api/copy", .method = HTTP_POST, .handler = copy_handler },
+        { .uri = "/api/delete", .method = HTTP_POST, .handler = delete_handler },
+        { .uri = "/api/settings", .method = HTTP_GET, .handler = settings_get_handler },
+        { .uri = "/api/settings", .method = HTTP_POST, .handler = settings_post_handler },
+        { .uri = "/api/stop", .method = HTTP_POST, .handler = stop_handler },
+        { .uri = "/api/upload-ws", .method = HTTP_GET, .handler = websocket_upload_handler,
+          .is_websocket = true },
+    };
+    for (const httpd_uri_t &uri : handlers) {
+        esp_err_t err = httpd_register_uri_handler(server, &uri);
+        if (err != ESP_OK) return err;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t start_mdns(void)
+{
+    esp_err_t err = mdns_init();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return err;
+    err = mdns_hostname_set("draftling");
+    if (err == ESP_OK) err = mdns_instance_name_set("Draftling");
+    if (err == ESP_OK) err = mdns_service_add("Draftling File Server", "_http", "_tcp",
+                                               80, NULL, 0);
+    if (err != ESP_OK) {
+        mdns_free();
+        return err;
+    }
+    s_mdns_started = true;
+    return ESP_OK;
+}
+
+static esp_err_t start_http_server(void)
+{
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.server_port = 80;
+    config.max_open_sockets = 5;
+    config.max_uri_handlers = 16;
+    config.stack_size = 12288;
+    config.lru_purge_enable = true;
+    esp_err_t err = httpd_start(&s_httpd, &config);
+    if (err == ESP_OK) err = register_handlers(s_httpd);
+    if (err != ESP_OK && s_httpd) {
+        httpd_stop(s_httpd);
+        s_httpd = NULL;
+    }
+    return err;
+}
+
+static void stop_http_server(void)
+{
+    if (s_httpd) {
+        httpd_stop(s_httpd);
+        s_httpd = NULL;
+    }
+}
+
+static void start_network(void)
+{
+    set_state(WIFI_FILE_SERVER_STARTING);
+    if (!load_settings()) {
+        set_state(WIFI_FILE_SERVER_ERROR, "Could not read saved server settings");
+        return;
+    }
+
+    esp_err_t err;
+    if (s_mode == WIFI_FILE_SERVER_MODE_AP) {
+        err = wifi_manager_start_ap("Draftling", s_ap_password);
+        if (err == ESP_OK)
+            set_network_info(wifi_manager_get_ap_ip(), "Draftling",
+                             WIFI_FILE_SERVER_MODE_AP);
+    } else {
+        char configured_ssid[33] = "";
+        if (wifi_manager_get_configured_ssid(configured_ssid, sizeof(configured_ssid))) {
+            err = wifi_manager_connect();
+        } else {
+            err = ESP_ERR_NOT_FOUND;
+        }
+        if (err == ESP_OK) {
+            set_network_info(wifi_manager_get_ip(), configured_ssid,
+                             WIFI_FILE_SERVER_MODE_STA);
+        } else {
+            ESP_LOGW(TAG, "Station connection failed; starting the fallback access point");
+            err = wifi_manager_start_ap("Draftling", s_ap_password);
+            if (err == ESP_OK)
+                set_network_info(wifi_manager_get_ap_ip(), "Draftling",
+                                 WIFI_FILE_SERVER_MODE_AP);
+        }
+    }
+    if (err != ESP_OK) {
+        char message[96];
+        snprintf(message, sizeof(message), "Wi-Fi start failed: %s", esp_err_to_name(err));
+        set_state(WIFI_FILE_SERVER_ERROR, message);
+        return;
+    }
+
+    err = start_mdns();
+    if (err == ESP_OK) err = start_http_server();
+    if (err != ESP_OK) {
+        stop_network();
+        char message[96];
+        snprintf(message, sizeof(message), "Server start failed: %s", esp_err_to_name(err));
+        set_state(WIFI_FILE_SERVER_ERROR, message);
+        return;
+    }
+    set_state(WIFI_FILE_SERVER_RUNNING);
+    ESP_LOGI(TAG, "File server ready at http://draftling.local/ (%s)", s_ip);
+}
+
+static void stop_network(void)
+{
+    stop_http_server();
+    if (s_mdns_started) {
+        mdns_service_remove("_http", "_tcp");
+        mdns_free();
+        s_mdns_started = false;
+    }
+    if (s_active_mode == WIFI_FILE_SERVER_MODE_AP) {
+        esp_err_t err = wifi_manager_stop_ap();
+        if (err != ESP_OK)
+            ESP_LOGW(TAG, "Access point stop failed: %s", esp_err_to_name(err));
+    }
+    clear_network_info();
+}
+
+static void server_task(void *arg)
+{
+    (void)arg;
+    s_ws_mutex = xSemaphoreCreateMutex();
+    if (!s_ws_mutex) {
+        set_state(WIFI_FILE_SERVER_ERROR, "Could not allocate upload lock");
+        s_task = NULL;
+        vTaskDelete(NULL);
+        return;
+    }
+    for (ws_upload_t &upload : s_ws_uploads) upload.fd = -1;
+
+    bool stopping = false;
+    while (!stopping) {
+        start_network();
+        if (s_state == WIFI_FILE_SERVER_RUNNING) {
+            EventBits_t bits = xEventGroupWaitBits(s_events,
+                EVENT_STOP | EVENT_RECONFIGURE, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
+            cleanup_ws_uploads();
+            if (bits & EVENT_STOP) {
+                set_state(WIFI_FILE_SERVER_STOPPING);
+                stopping = true;
+                stop_network();
+            } else if (bits & EVENT_RECONFIGURE) {
+                vTaskDelay(pdMS_TO_TICKS(700));
+                set_state(WIFI_FILE_SERVER_STOPPING);
+                stop_network();
+                continue;
+            }
+        } else {
+            EventBits_t bits = xEventGroupWaitBits(s_events,
+                EVENT_STOP | EVENT_RECONFIGURE, pdTRUE, pdFALSE, portMAX_DELAY);
+            if (bits & EVENT_STOP) stopping = true;
+            else if (bits & EVENT_RECONFIGURE) continue;
+        }
+    }
+
+    xSemaphoreTake(s_ws_mutex, portMAX_DELAY);
+    for (ws_upload_t &upload : s_ws_uploads) clear_ws_upload(&upload, true);
+    xSemaphoreGive(s_ws_mutex);
+    vSemaphoreDelete(s_ws_mutex);
+    s_ws_mutex = NULL;
+    clear_network_info();
+    set_state(WIFI_FILE_SERVER_STOPPED);
+    s_task = NULL;
+    vTaskDelete(NULL);
+}
+
+extern "C" esp_err_t wifi_file_server_start(void)
+{
+    if (!sd_card_is_ready()) return ESP_ERR_INVALID_STATE;
+    if (s_task) return ESP_ERR_INVALID_STATE;
+    if (!s_events) s_events = xEventGroupCreate();
+    if (!s_events) return ESP_ERR_NO_MEM;
+    xEventGroupClearBits(s_events, EVENT_STOP | EVENT_RECONFIGURE);
+    set_state(WIFI_FILE_SERVER_STARTING);
+    BaseType_t created = xTaskCreate(server_task, "wifi_file_server", 12288,
+                                     NULL, 5, &s_task);
+    if (created != pdPASS) {
+        s_task = NULL;
+        set_state(WIFI_FILE_SERVER_ERROR, "Could not start the file server task");
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+extern "C" void wifi_file_server_stop(void)
+{
+    if (s_events && s_task) {
+        set_state(WIFI_FILE_SERVER_STOPPING);
+        xEventGroupSetBits(s_events, EVENT_STOP);
+    } else {
+        set_state(WIFI_FILE_SERVER_STOPPED);
+    }
+}
+
+extern "C" wifi_file_server_state_t wifi_file_server_get_state(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    wifi_file_server_state_t state = s_state;
+    portEXIT_CRITICAL(&s_state_mux);
+    return state;
+}
+
+extern "C" void wifi_file_server_get_info(char *ip, size_t ip_size,
+                                          char *ssid, size_t ssid_size,
+                                          char *error, size_t error_size)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    if (ip && ip_size) snprintf(ip, ip_size, "%s", s_ip);
+    if (ssid && ssid_size) snprintf(ssid, ssid_size, "%s", s_ssid);
+    if (error && error_size) snprintf(error, error_size, "%s", s_error);
+    portEXIT_CRITICAL(&s_state_mux);
+}
+
+extern "C" wifi_file_server_mode_t wifi_file_server_get_mode(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    wifi_file_server_mode_t mode = s_mode;
+    portEXIT_CRITICAL(&s_state_mux);
+    return mode;
+}
+
+extern "C" wifi_file_server_mode_t wifi_file_server_get_active_mode(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    wifi_file_server_mode_t mode = s_active_mode;
+    portEXIT_CRITICAL(&s_state_mux);
+    return mode;
+}
+
+extern "C" bool wifi_file_server_ap_password_is_set(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    bool is_set = s_ap_password_set;
+    portEXIT_CRITICAL(&s_state_mux);
+    return is_set;
+}
+
+extern "C" bool wifi_file_server_get_ap_password(char *password, size_t password_size)
+{
+    if (!password || password_size == 0) return false;
+    portENTER_CRITICAL(&s_state_mux);
+    bool copied = copy_checked(password, password_size, s_ap_password);
+    portEXIT_CRITICAL(&s_state_mux);
+    return copied;
+}

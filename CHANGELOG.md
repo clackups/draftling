@@ -8,6 +8,13 @@ in the git log.
 
 ### Added
 
+- **Manage device files over Wi-Fi**: start the file server from
+  F1 -> Sync -> "WiFi file server..." to browse, read, upload, download,
+  move, duplicate, delete and zip files on the device. It can create an
+  open access point or join a saved Wi-Fi network; the on-device screen
+  shows a QR code and connection address. See
+  [docs/wifi-file-server.md](docs/wifi-file-server.md).
+
 - **Firmware update from the SD card or over WiFi**: on the
   MicroJournal Rev.7, F1 -> System & Storage -> "Update firmware from
   SD card..." installs a firmware image copied to the top folder of the

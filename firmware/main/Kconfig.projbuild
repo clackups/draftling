@@ -1606,6 +1606,11 @@ config DRAFTLING_HAS_FW_UPDATE
     default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB
     default n
 
+config DRAFTLING_HAS_WIFI_FILE_SERVER
+    bool
+    default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB
+    default n
+
 config DRAFTLING_FW_UPDATE_OFFER
     bool "Offer firmware updates from the SD card and over WiFi"
     depends on DRAFTLING_HAS_FW_UPDATE

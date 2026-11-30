@@ -29,7 +29,11 @@ static char s_ip_str[20] = "";
 static char s_ssid[33]   = "";
 static bool s_initialized = false;
 static esp_netif_t *s_sta_netif = NULL;
+static esp_netif_t *s_ap_netif = NULL;
 static bool s_ipv6_global = false;
+static bool s_ap_active = false;
+static bool s_ap_station_was_connected = false;
+static char s_ap_ip_str[20] = "";
 /* True while a connection attempt (or an established connection)
  * wants WIFI_EVENT_STA_DISCONNECTED to trigger a reconnect. Cleared
  * before every deliberate disconnect / stop and once the retry budget
@@ -317,6 +321,87 @@ extern "C" esp_err_t wifi_manager_connect(void)
     return wifi_manager_connect_to(ssid, pass, false);
 }
 
+extern "C" esp_err_t wifi_manager_start_ap(const char *ssid, const char *password)
+{
+    if (!ssid || !ssid[0] || strlen(ssid) > 32 || !password ||
+        (password[0] && (strlen(password) < 8 || strlen(password) > 63))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t err = wifi_manager_init();
+    if (err != ESP_OK) return err;
+    if (xSemaphoreTake(s_op_mutex, 0) != pdTRUE) return ESP_ERR_INVALID_STATE;
+    if (s_ap_active) {
+        xSemaphoreGive(s_op_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!s_ap_netif) {
+        s_ap_netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+        if (!s_ap_netif) s_ap_netif = esp_netif_create_default_wifi_ap();
+    }
+    if (!s_ap_netif) {
+        xSemaphoreGive(s_op_mutex);
+        return ESP_ERR_NO_MEM;
+    }
+
+    s_ap_station_was_connected = wifi_manager_is_connected();
+    wifi_config_t cfg = {};
+    memcpy(cfg.ap.ssid, ssid, strlen(ssid));
+    snprintf((char *)cfg.ap.password, sizeof(cfg.ap.password), "%s", password);
+    cfg.ap.ssid_len = strlen(ssid);
+    cfg.ap.channel = 1;
+    cfg.ap.max_connection = 4;
+    cfg.ap.authmode = password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+
+    err = esp_wifi_set_mode(s_ap_station_was_connected ? WIFI_MODE_APSTA : WIFI_MODE_AP);
+    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+    if (err == ESP_OK && !s_ap_station_was_connected) err = esp_wifi_start();
+    if (err == ESP_OK) {
+        s_ap_active = true;
+        esp_netif_ip_info_t ip = {};
+        if (esp_netif_get_ip_info(s_ap_netif, &ip) == ESP_OK) {
+            snprintf(s_ap_ip_str, sizeof(s_ap_ip_str), IPSTR, IP2STR(&ip.ip));
+        } else {
+            snprintf(s_ap_ip_str, sizeof(s_ap_ip_str), "192.168.4.1");
+        }
+    } else {
+        ESP_LOGE(TAG, "Access point start failed: %s", esp_err_to_name(err));
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        if (!s_ap_station_was_connected) esp_wifi_stop();
+        s_ap_station_was_connected = false;
+    }
+
+    xSemaphoreGive(s_op_mutex);
+    return err;
+}
+
+extern "C" esp_err_t wifi_manager_stop_ap(void)
+{
+    if (!s_initialized || !s_ap_active) return ESP_OK;
+    if (xSemaphoreTake(s_op_mutex, portMAX_DELAY) != pdTRUE)
+        return ESP_ERR_INVALID_STATE;
+
+    s_ap_active = false;
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (!s_ap_station_was_connected) {
+        esp_err_t stop_err = esp_wifi_stop();
+        if (err == ESP_OK && stop_err != ESP_OK &&
+            stop_err != ESP_ERR_WIFI_NOT_STARTED) {
+            err = stop_err;
+        }
+        s_ip_str[0] = '\0';
+        s_ipv6_global = false;
+        set_state(WIFI_STATE_DISCONNECTED);
+    }
+    s_ap_station_was_connected = false;
+    s_ap_ip_str[0] = '\0';
+    xSemaphoreGive(s_op_mutex);
+    return err;
+}
+
+extern "C" const char *wifi_manager_get_ap_ip(void) { return s_ap_ip_str; }
+
 extern "C" bool wifi_manager_get_configured_ssid(char *ssid, size_t ssid_sz)
 {
     if (!ssid || ssid_sz == 0) return false;
@@ -412,7 +497,8 @@ extern "C" esp_err_t wifi_manager_connect_to(const char *ssid, const char *passw
 
     ESP_LOGI(TAG, "WiFi: connecting to %s", ssid);
 
-    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg);
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg);
     if (err == ESP_OK) err = esp_wifi_start();
     if (err == ESP_OK) {
         s_auto_retry = true;

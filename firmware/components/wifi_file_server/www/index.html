@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Draftling files</title>
+<style>
+:root{color-scheme:light dark;font:16px system-ui,sans-serif}
+body{margin:0 auto;padding:1rem;max-width:70rem}
+header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+h1{font-size:1.5rem;margin:.2rem 0}
+nav{display:flex;gap:.5rem;margin:1rem 0}
+button,.button,input,select{font:inherit;padding:.45rem .7rem}
+button,.button{cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#path{overflow-wrap:anywhere;font-family:monospace;margin:.8rem 0}
+#actions{display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0}
+#files{padding:0;list-style:none}
+.entry{display:flex;align-items:center;gap:.6rem;padding:.55rem .25rem;border-bottom:1px solid #8886}
+.entry-name{flex:1;text-align:left;overflow-wrap:anywhere}
+.size{opacity:.7;white-space:nowrap;font-size:.85rem}
+.panel{border:1px solid #8888;border-radius:.5rem;padding:1rem;margin-top:1rem}
+.field{display:grid;grid-template-columns:minmax(8rem,12rem) minmax(10rem,1fr);gap:.7rem;align-items:center;margin:.6rem 0}
+.field input,.field select{width:100%;box-sizing:border-box}
+.hint,#status{opacity:.75}
+dialog{max-width:min(90vw,60rem);width:100%;max-height:85vh}
+dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto}
+iframe{display:none}
+@media(max-width:600px){body{padding:.7rem}.entry{gap:.3rem}.size{display:none}.field{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div><h1>Draftling</h1><div id="network" class="hint">Starting...</div></div><button id="stop">Stop server</button></header>
+<nav><button data-tab="files">Files</button><button data-tab="settings">Settings</button></nav>
+<main id="filesTab">
+<div id="path"></div>
+<div id="actions">
+<button id="up">Up</button><button id="selectAll">Select all</button>
+<button id="download" disabled>Download selected (.zip)</button>
+<button id="move" disabled>Move selected</button><button id="copy" disabled>Duplicate selected</button>
+<button id="delete" disabled>Delete selected</button><button id="mkdir">New folder</button>
+<label class="button">Upload files<input id="upload" type="file" multiple hidden></label>
+</div>
+<div id="status" role="status"></div>
+<ul id="files"></ul>
+</main>
+<main id="settingsTab" hidden>
+<section class="panel">
+<h2>Network</h2>
+<form id="settings">
+<div class="field"><label for="mode">Connection mode</label><select id="mode" name="mode"><option value="ap">Access point</option><option value="sta">Existing Wi-Fi network</option></select></div>
+<div class="field"><label for="apPassword">Access point password</label><input id="apPassword" name="ap_password" type="password" minlength="8" maxlength="63" autocomplete="new-password"></div>
+<div class="field"><span></span><label><input id="openAp" type="checkbox"> Keep access point open (no password)</label></div>
+<div class="field"><label for="staSsid">Wi-Fi network name</label><input id="staSsid" name="sta_ssid" maxlength="32" autocomplete="off"></div>
+<div class="field"><label for="staPassword">Wi-Fi password</label><input id="staPassword" name="sta_password" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank to keep saved password"></div>
+<button type="submit">Save network settings</button>
+</form>
+<p class="hint">Saving network settings restarts the server connection. The current browser may disconnect if you change networks.</p>
+</section>
+</main>
+<dialog id="reader"><header><strong id="readerTitle"></strong><button id="copyText">Copy text</button><button id="closeReader">Close</button></header><pre id="readerText"></pre></dialog>
+<iframe name="downloadFrame"></iframe>
+<script>
+const $=s=>document.querySelector(s), state={path:"",items:[]};
+const api=(url,options)=>fetch(url,options).then(async r=>{if(!r.ok)throw Error(await r.text()||r.statusText);return r});
+const enc=s=>encodeURIComponent(s);
+function status(s){$("#status").textContent=s||""}
+function size(n){if(n<1024)return n+" B";if(n<1048576)return (n/1024).toFixed(1)+" KB";return (n/1048576).toFixed(1)+" MB"}
+function join(a,b){return a?a+"/"+b:b}
+function selected(){return [...document.querySelectorAll(".pick:checked")].map(e=>e.value)}
+function updateActions(){const n=selected().length;for(const id of ["download","move","copy","delete"])$("#"+id).disabled=!n}
+async function load(path=state.path){
+ state.path=path;$("#path").textContent="SD card / "+(path||"");status("Loading...");
+ try{
+  const data=await api("/api/list?path="+enc(path)).then(r=>r.json());state.items=data.items;
+  const ul=$("#files");ul.replaceChildren();
+  for(const item of data.items){
+   const li=document.createElement("li");li.className="entry";
+   const check=document.createElement("input");check.type="checkbox";check.className="pick";check.value=item.path;check.addEventListener("change",updateActions);li.append(check);
+   const name=document.createElement("button");name.className="entry-name";name.textContent=(item.dir?"[Folder] ":"")+item.name;
+   name.addEventListener("click",()=>item.dir?load(item.path):readOrDownload(item));li.append(name);
+   const sz=document.createElement("span");sz.className="size";sz.textContent=item.dir?"":size(item.size);li.append(sz);
+   if(item.dir){const zip=document.createElement("button");zip.textContent="ZIP";zip.title="Download this folder";zip.onclick=()=>downloadZip([item.path]);li.append(zip)}
+   else {const dl=document.createElement("a");dl.className="button";dl.textContent="Download";dl.href="/api/download?path="+enc(item.path);li.append(dl)}
+   ul.append(li);
+  }
+  status(data.items.length?data.items.length+" items":"This folder is empty");updateActions();
+ }catch(e){status(e.message)}
+}
+async function readOrDownload(item){
+ if(!/\.(txt|md|fountain)$/i.test(item.name)){location.href="/api/download?path="+enc(item.path);return}
+ try{$("#readerTitle").textContent=item.name;$("#readerText").textContent=await api("/api/read?path="+enc(item.path)).then(r=>r.text());$("#reader").showModal()}
+ catch(e){status(e.message)}
+}
+function downloadZip(paths){
+ const form=document.createElement("form");form.method="post";form.action="/api/zip";form.target="downloadFrame";
+ const input=document.createElement("input");input.type="hidden";input.name="paths";input.value=paths.join("\n");form.append(input);
+ document.body.append(form);form.submit();form.remove();
+}
+async function post(path,values){
+ const body=new URLSearchParams(values);
+ return api(path,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body});
+}
+async function mutateForSelection(action){
+ const paths=selected();if(!paths.length)return;
+ if(action==="delete"&&!confirm("Delete "+paths.length+" selected item(s)?"))return;
+ let dest="";
+ if(action==="move"||action==="copy"){
+  dest=prompt("Destination folder path, relative to the SD card root:",state.path);
+  if(dest===null)return;
+ }
+ status("Working...");
+ try{
+  for(const p of paths){
+   if(action==="delete")await post("/api/delete",{path:p});
+   else {
+    let name=p.split("/").pop();
+    const targetFolder=dest.replace(/^\/|\/$/g,"");
+    if(action==="copy"){
+     const listing=await api("/api/list?path="+enc(targetFolder)).then(r=>r.json());
+     const names=new Set(listing.items.map(x=>x.name.toLowerCase()));
+     const dot=name.lastIndexOf("."), stem=dot>0?name.slice(0,dot):name, ext=dot>0?name.slice(dot):"";
+     let candidate=stem+" (copy)"+ext, index=2;
+     while(names.has(candidate.toLowerCase())){candidate=stem+" (copy "+index+")"+ext;index++}
+     name=candidate;
+    }
+    const target=join(targetFolder,name);
+    await post("/api/"+action,{src:p,dst:target});
+   }
+  }
+  await load();
+ }catch(e){status(e.message);await load()}
+}
+$("#up").onclick=()=>load(state.path.split("/").slice(0,-1).join("/"));
+$("#selectAll").onclick=()=>{const all=[...document.querySelectorAll(".pick")];const on=all.some(x=>!x.checked);all.forEach(x=>x.checked=on);updateActions()};
+$("#download").onclick=()=>downloadZip(selected());
+$("#move").onclick=()=>mutateForSelection("move");
+$("#copy").onclick=()=>mutateForSelection("copy");
+$("#delete").onclick=()=>mutateForSelection("delete");
+$("#mkdir").onclick=async()=>{const name=prompt("New folder name:");if(!name)return;try{await post("/api/mkdir",{path:join(state.path,name)});await load()}catch(e){status(e.message)}};
+$("#upload").onchange=async e=>{
+ const files=[...e.target.files];e.target.value="";
+ try{
+  for(const file of files)await uploadFile(file,join(state.path,file.name));
+  status("Upload complete");await load();
+ }catch(err){status(err.message);await load()}
+};
+function uploadFile(file,path){
+ return new Promise((resolve,reject)=>{
+  const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/upload-ws");
+  let finished=false,offset=0;
+  const fail=e=>{if(!finished){finished=true;ws.close();reject(e instanceof Error?e:Error("Upload failed"))}};
+  ws.onerror=()=>fail(Error("WebSocket upload failed"));
+  ws.onclose=()=>{if(!finished)fail(Error("Upload connection closed"))};
+  ws.onmessage=async e=>{
+   if(e.data==="READY"){try{while(offset<file.size){while(ws.bufferedAmount>65536)await new Promise(r=>setTimeout(r,10));const part=file.slice(offset,offset+16384);ws.send(await part.arrayBuffer());offset+=part.size}ws.send("END")}catch(err){fail(err)}}
+   else if(e.data==="DONE"){finished=true;ws.close();resolve()}
+   else if(String(e.data).startsWith("ERROR "))fail(Error(String(e.data).slice(6)));
+  };
+  ws.onopen=()=>ws.send("START\n"+enc(path)+"\n"+file.size);
+ });
+}
+$("#stop").onclick=async()=>{try{await post("/api/stop",{});status("Server stopping...")}catch(e){status(e.message)}};
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{const settings=b.dataset.tab==="settings";$("#filesTab").hidden=settings;$("#settingsTab").hidden=!settings;if(settings)loadSettings()});
+async function loadSettings(){
+ try{const x=await api("/api/settings").then(r=>r.json());$("#mode").value=x.mode;$("#staSsid").value=x.sta_ssid||"";$("#openAp").checked=!x.ap_password_set;$("#apPassword").disabled=$("#openAp").checked}
+ catch(e){status(e.message)}
+}
+$("#openAp").onchange=()=>$("#apPassword").disabled=$("#openAp").checked;
+$("#settings").onsubmit=async e=>{
+ e.preventDefault();const f=new FormData(e.target),values=Object.fromEntries(f.entries());
+ values.clear_ap_password=$("#openAp").checked?"1":"0";
+ values.keep_sta_password=$("#staPassword").value?"0":"1";
+ try{await post("/api/settings",values);status("Settings saved; reconnect to Draftling after the network restarts.")}
+ catch(err){status(err.message)}
+};
+$("#closeReader").onclick=()=>$("#reader").close();
+$("#copyText").onclick=async()=>{
+ const text=$("#readerText").textContent;
+ try{await navigator.clipboard.writeText(text);status("Copied to clipboard")}
+ catch(_){const ta=document.createElement("textarea");ta.value=text;document.body.append(ta);ta.select();const ok=document.execCommand("copy");ta.remove();status(ok?"Copied to clipboard":"Clipboard access is unavailable")}
+};
+api("/api/info").then(r=>r.json()).then(x=>{$("#network").textContent=x.url+" | IP "+x.ip+(x.ssid?" | "+x.ssid:"")}).catch(()=>{});
+load("");
+</script>
+</body>
+</html>

@@ -36,3 +36,7 @@ endif()
 if(CONFIG_DRAFTLING_HAS_FW_UPDATE)
     idf_component_optional_requires(PRIVATE fw_update)
 endif()
+
+if(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    idf_component_optional_requires(PRIVATE wifi_file_server)
+endif()
