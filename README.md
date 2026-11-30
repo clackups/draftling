@@ -44,10 +44,10 @@ load the firmware quickly without having to compile it.
   * [LilyGO T5 E-Paper S3 Pro / Pro Lite](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO) (including the H752 variant)
   * [Waveshare ESP32-S3-Touch-LCD-3.49](https://www.waveshare.com/wiki/ESP32-S3-Touch-LCD-3.49)
   * [Seeed Studio reTerminal E1001](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) (7.5" e-paper, metal body)
-  * Seeed Studio TRMNL 7.5" (OG) DIY Kit (7.5" e-paper, no MicroSD slot: documents in the internal flash)
   * [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
   * [OnePage Reader](https://github.com/MoveCall/onepage-reader) (ESP32-C61, 4.26" e-paper, open hardware)
   * [M5Stack PaperS3](https://docs.m5stack.com/en/core/papers3) (discontinued)
+  * [MicroJournal Rev.5 and 7](docs/microjournal.md)
 
 * DIY boards
   * [Waveshare ESP32-S3-ePaper-3.97](https://docs.waveshare.com/ESP32-S3-ePaper-3.97) ([a 3D-printed enclosure available](3D_Prints/Waveshare_ESP32-S3-ePaper-3.97/))
@@ -62,10 +62,9 @@ load the firmware quickly without having to compile it.
   * [Viewe UEDX24320028E-WB-A](https://github.com/VIEWESMART/UEDX24320028ESP32-2.8inch-Touch-Display) board with the [UEED035HV-RX40-L001](https://viewedisplay.com/product/3-5-inch-320x480-sunlight-readable-transflective-with-super-low-power-tft-lcd-module/) 3.5" transflective display
   * [Waveshare ESP32-S3-Touch-LCD-7](https://docs.waveshare.com/ESP32-S3-Touch-LCD-7)
   * [Waveshare ESP32-S3-LCD-3.16](https://www.waveshare.com/wiki/ESP32-S3-LCD-3.16)
-  * [MicroJournal Rev 5.0](https://github.com/unkyulee/micro-journal/blob/main/rev.5/5.0/readme.md) (ILI9341) and Rev 5.1 (ST7789) writerdecks (ESP32-S3, one firmware, display detected at boot)
   * [LilyGO T5 4.7" E-Paper](https://lilygo.cc/products/t5-4-7-inch-e-paper-v2-3), ESP32-S3 version
-  * [MicroJournal Rev.7](https://github.com/unkyulee/micro-journal/tree/main/rev.7/7.0) e-paper writerdeck (LilyGO T5 4.7" ESP32-S3 with a built-in USB keyboard)
   * [NiceMCU-C5E-DEV_2.8IPS](https://github.com/NiceMCU-01/NiceMCU-C5-2.8IPS) (ESP32-C5, 2.8" color LCD)
+  * [Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html) (7.5" e-paper, no MicroSD slot: documents in the internal flash)
 
 
 ## Features
@@ -590,34 +589,34 @@ The **default language pack** has these 28 layouts:
 | Code | Layout |
 |------|--------|
 | US | US-English (QWERTY) |
-| UA | Ukrainian (Cyrillic) |
-| DE | German (QWERTZ with umlauts) |
-| FR | French (AZERTY with accents) |
-| HE | Hebrew (Israeli standard) |
-| DE-CH | Swiss German (QWERTZ) |
-| FR-CH | Swiss French (QWERTZ) |
-| IT | Italian (QWERTY with accents) |
-| PT | Portuguese, Portugal (QWERTY) |
-| BR | Portuguese, Brazil (ABNT2) |
-| ES | Spanish, Spain (QWERTY) |
-| GB | United Kingdom (QWERTY) |
-| SE/FI | Swedish / Finnish (QWERTY) |
-| NO | Norwegian (QWERTY) |
-| DK | Danish (QWERTY) |
-| PL | Polish, programmers (QWERTY, Polish letters on AltGr) |
-| CZ | Czech (QWERTZ) |
-| SK | Slovak (QWERTZ) |
-| HU | Hungarian (QWERTZ) |
-| RO | Romanian, standard (QWERTY) |
 | HR/SI | Croatian / Slovenian (QWERTZ) |
-| TR | Turkish Q (QWERTY) |
-| FR-CA | Canadian French, traditional (QWERTY) |
 | CRH | Crimean Tatar, Latin ([Ave Team](https://keyboard.aveteam.org/en/crh-more)) |
 | CRH-B | Crimean Tatar, Latin, variant B (i and dotless i keys swapped) |
+| CZ | Czech (QWERTZ) |
+| DK | Danish (QWERTY) |
 | DV | English (Dvorak) |
-| BEPO | French (BEPO) |
+| GB | United Kingdom (QWERTY) |
+| FR | French (AZERTY with accents) |
 | FR-AF | French (AZERTY, AFNOR standard of 2019) |
 | FR-LX | French (AZERTY, as on Linux) |
+| BEPO | French (BEPO) |
+| FR-CA | Canadian French, traditional (QWERTY) |
+| FR-CH | Swiss French (QWERTZ) |
+| DE | German (QWERTZ with umlauts) |
+| DE-CH | Swiss German (QWERTZ) |
+| HE | Hebrew (Israeli standard) |
+| HU | Hungarian (QWERTZ) |
+| IT | Italian (QWERTY with accents) |
+| NO | Norwegian (QWERTY) |
+| PL | Polish, programmers (QWERTY, Polish letters on AltGr) |
+| PT | Portuguese, Portugal (QWERTY) |
+| BR | Portuguese, Brazil (ABNT2) |
+| RO | Romanian, standard (QWERTY) |
+| SK | Slovak (QWERTZ) |
+| ES | Spanish, Spain (QWERTY) |
+| SE/FI | Swedish / Finnish (QWERTY) |
+| TR | Turkish Q (QWERTY) |
+| UA | Ukrainian (Cyrillic) |
 
 The accent keys of the European layouts are dead keys, as on a
 computer: press the accent, then the letter (acute + e gives e-acute).
