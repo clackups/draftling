@@ -1,5 +1,6 @@
 #!/bin/bash
-# Host test of the Tamil, Bengali and Telugu input methods: builds the ime component
+# Host test of the Tamil, Bengali and Telugu input methods and of the
+# candidate status line (pinyin / kana): builds the ime component
 # natively (stub sdkconfig.h) and types key sequences into a fake
 # document.
 #
@@ -19,5 +20,11 @@ gcc -Wall -Wextra -Werror -std=gnu11 -I"$H/stub" -I"$C/include" -I"$C" \
     "$C"/ime_tamil.c "$C"/ime_tamil99.c "$C"/ime_tamil_tw.c "$C"/ime_taravinyas.c \
     "$C"/ime_bengali.c "$C"/ime_telex.c "$C"/ime_hangul.c "$C"/ime_kana.c \
     "$C"/ime_pinyin.c -o "$OUT/test_telugu"
+gcc -Wall -Wextra -Werror -std=gnu11 -I"$H/stub" -I"$C/include" -I"$C" \
+    -I"$C/../kb_layout/include" "$H/test_pinyin.c" "$C"/ime.c "$C"/ime_telugu.c \
+    "$C"/ime_tamil.c "$C"/ime_tamil99.c "$C"/ime_tamil_tw.c "$C"/ime_taravinyas.c \
+    "$C"/ime_bengali.c "$C"/ime_telex.c "$C"/ime_hangul.c "$C"/ime_kana.c \
+    "$C"/ime_pinyin.c -o "$OUT/test_pinyin"
 "$OUT/test_tamil"
 "$OUT/test_telugu"
+"$OUT/test_pinyin" "$C/dict/ja.bin" "$C/dict/zh.bin"

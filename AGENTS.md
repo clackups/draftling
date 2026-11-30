@@ -2437,7 +2437,9 @@ language packs (user docs: `docs/language-packs.md`). Plain C with no
 ESP-IDF dependency outside `ime_builtin.c` (the embedded dictionaries),
 so the engines can be compiled and tested on a host with a fake
 document (`test/host/run.sh` does that for the Tamil, Bengali and
-Telugu engines; run it after changing them). Built only when
+Telugu engines, and checks with the real dictionaries that every
+pinyin / kana status line fits the status bar, which the editor hides
+when it does not; run it after changing them). Built only when
 KB_LAYOUT_ENABLE_VI / _KO / _JA / _ZH / _TA99 / _TA_TW / _TA_TV /
 _BN_NJ / _TE_RTS / _TE_PO / _TE_AP is set (an empty
 component otherwise; the editor requires it through

@@ -180,9 +180,22 @@ bool cands_add(ime_cands_t *cl, const char *text, size_t len, uint8_t span)
     return true;
 }
 
-void cands_paginate(ime_cands_t *cl, int prefix_cells)
+/* The prefix (the letters typed) gets at most half of the status bar;
+ * a longer one is shown as ".." and its end (cands_format()). */
+static int prefix_max_cells(void)
 {
-    int avail = g_status_cells - prefix_cells;
+    return g_status_cells / 2;
+}
+
+static int dec_digits(int n)
+{
+    int d = 1;
+    while (n >= 10) { n /= 10; d++; }
+    return d;
+}
+
+static void paginate_in(ime_cands_t *cl, int avail)
+{
     if (avail < 8) avail = 8;
     cl->pages = 0;
     int i = 0;
@@ -191,7 +204,7 @@ void cands_paginate(ime_cands_t *cl, int prefix_cells)
         int used = 0, on_page = 0;
         while (i < cl->count && on_page < 9) {
             const char *t = cl->c[i].text;
-            int w = 3 + ime_text_cells(t, strlen(t));   /* "1." + text + gap */
+            int w = 3 + ime_text_cells(t, strlen(t));   /* " 1." + text */
             if (on_page > 0 && used + w > avail) break;
             used += w;
             on_page++;
@@ -199,6 +212,23 @@ void cands_paginate(ime_cands_t *cl, int prefix_cells)
         }
     }
     cl->page_start[cl->pages] = cl->count;
+}
+
+void cands_paginate(ime_cands_t *cl, int prefix_cells)
+{
+    if (prefix_cells > prefix_max_cells()) prefix_cells = prefix_max_cells();
+    /* One cell more for the selected candidate (" 1[xx]" instead of
+     * " 1.xx"), and with several pages the " p/N" indicator: the
+     * editor hides a status line that does not fit the bar. */
+    int avail = g_status_cells - prefix_cells - 1;
+    int reserve = 0;
+    for (;;) {
+        paginate_in(cl, avail - reserve);
+        if (cl->pages <= 1) break;
+        int need = 2 + 2 * dec_digits(cl->pages);
+        if (reserve >= need) break;
+        reserve = need;
+    }
 }
 
 int cands_page_of(const ime_cands_t *cl, int idx)
@@ -223,7 +253,25 @@ static void append_fmt(char *out, size_t out_size, size_t *pos, const char *fmt,
 void cands_format(const ime_cands_t *cl, const char *prefix, char *out, size_t out_size)
 {
     if (out_size == 0) return;
-    ime_copy(out, out_size, prefix ? prefix : "");
+    if (!prefix) prefix = "";
+    size_t plen = strlen(prefix);
+    int max = prefix_max_cells();
+    if (ime_text_cells(prefix, plen) > max) {
+        /* ".." and as much of the end as fits. */
+        size_t st = plen;
+        int cells = 2;
+        while (st > 0) {
+            size_t k = utf8_last_len(prefix, st);
+            size_t n;
+            int w = cjk_cp_is_wide(utf8_decode(prefix + st - k, k, &n)) ? 2 : 1;
+            if (cells + w > max) break;
+            cells += w;
+            st -= k;
+        }
+        ime_join(out, out_size, "..", prefix + st);
+    } else {
+        ime_copy(out, out_size, prefix);
+    }
     size_t pos = strlen(out);
     if (cl->count == 0) return;
     int p = cands_page_of(cl, cl->sel);

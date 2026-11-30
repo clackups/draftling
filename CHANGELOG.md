@@ -202,6 +202,12 @@ in the git log.
   The layout codes in the title bar are unchanged.
 ### Fixed
 
+- **Chinese and Japanese candidates no longer vanish**: on smaller
+  screens the candidate list in the status bar could disappear while
+  typing pinyin or kana -- for example after the eighth letter of
+  "changshi" -- so the word could not be chosen. The list now always
+  fits the status bar: it is split into more pages where needed, and a
+  long run of letters is shown by its end.
 - **Garbled screen at some window sizes**: in the web client and the
   Linux program, a window of certain widths (often in portrait: a
   phone held upright, or Orientation set to portrait) showed a sheared,
