@@ -1507,12 +1507,13 @@ in the original project. The project name leads the default status of
 both screens (`browser_status_hint()`, `editor_default_status()`, fitted
 by `fit_status_text()`).
 
-**New file.** `Ctrl+N` in the editor and `N` / `Ctrl+N` in either file
-browser raise the format picker overlay (`s_newfmt_panel`,
+**New file.** `N` / `Ctrl+N` in either file browser (not in the
+editor, where replacing the document would drop unsaved changes) raise
+the format picker overlay (`s_newfmt_panel`,
 `show_newfmt_prompt()` / `handle_newfmt_prompt_key()`): Markdown,
 Fountain screenplay or plain text, chosen with Up/Down + Enter or the
 M / F / T accelerators. A `newdoc_target_t` remembers where it was
-raised (full-screen browser, split-mode in-pane selector, or editor)
+raised (full-screen browser or split-mode in-pane selector)
 so `newfmt_prompt_activate()` creates the untitled document in the
 right place and then applies the format.
 

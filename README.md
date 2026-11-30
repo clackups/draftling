@@ -211,7 +211,6 @@ load the firmware quickly without having to compile it.
 | Ctrl+Up/Down | Scroll by page (same as PgUp/PgDn) |
 | Ctrl+S | Save file |
 | Ctrl+O | Open file browser |
-| Ctrl+N | New file (asks for the format: Markdown, Fountain or plain text) |
 | Ctrl+L | Cycle through the active keyboard layouts (see [Keyboard Layouts](#keyboard-layouts)) |
 | Win+Space | Cycle keyboard layout (same as Ctrl+L) |
 | Ctrl+M | Menu (same as F1) |
@@ -399,8 +398,8 @@ project Alt+M / Alt+C move and copy it to another project.
 
 Besides Markdown, Draftling edits screenplays in the plain-text
 [Fountain](https://fountain.io/syntax/) format. A file whose name ends
-in `.fountain` opens in Fountain mode; `Ctrl+N` (or `N` in the file
-browser) followed by "Fountain screenplay" starts a new, untitled
+in `.fountain` opens in Fountain mode; `N` or `Ctrl+N` in the file
+browser followed by "Fountain screenplay" starts a new, untitled
 screenplay, and `Ctrl+S` then offers a `draft_NNN.fountain` name.
 Saving under a `.md` or `.txt` name switches the document to Markdown
 or plain text. In split mode each pane keeps its own

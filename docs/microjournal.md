@@ -384,7 +384,8 @@ The keys Draftling uses most:
 | Fn + 0 | F10: help, with every shortcut |
 | Fn + 2 | F2: rename a file in the file browser |
 | Esc | leave the editor for the file browser; close dialogs |
-| Ctrl+S / Ctrl+N / Ctrl+O | save / new document / open |
+| Ctrl+S / Ctrl+O | save / open |
+| N or Ctrl+N | new document (in the file browser) |
 | Ctrl+P | sleep (asks first about unsaved changes) |
 | Ctrl+L or Win+Space | next keyboard layout |
 | Ctrl+G | Git sync |

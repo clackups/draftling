@@ -1708,14 +1708,14 @@ static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
 #endif
 
 /* ---- New-document format picker ----
- * Ctrl+N (and N in the file browser) asks which format the new
- * untitled document is written in. The overlay is moved onto the
- * active screen when shown: the editor screen for Ctrl+N in the editor
- * and the split-mode in-pane selector, the browser screen otherwise. */
+ * N / Ctrl+N in a file browser asks which format the new untitled
+ * document is written in. Not in the editor: replacing the document
+ * there would drop its unsaved changes. The overlay is moved onto the
+ * active screen when shown: the editor screen for the split-mode
+ * in-pane selector, the browser screen otherwise. */
 typedef enum {
     NEWDOC_BROWSER,   /* full-screen file browser: replace the document */
     NEWDOC_INPANE,    /* split-mode in-pane selector: the focused pane */
-    NEWDOC_EDITOR,    /* Ctrl+N in the editor: the focused pane */
 } newdoc_target_t;
 
 #define NEWFMT_COUNT 3
@@ -10176,7 +10176,6 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Esc", "Back to the file browser (asks to save changes)");
         help_row(out, cols, kc, "Ctrl+S", "Save / save as");
         help_row(out, cols, kc, "Ctrl+O", "Open another file");
-        help_row(out, cols, kc, "Ctrl+N", "New file");
         help_row(out, cols, kc, "Ctrl+F", "Find");
         help_row(out, cols, kc, "Ctrl+H", "Find and replace (Tab: switch field, Ctrl+Enter: replace)");
         help_row(out, cols, kc, "Shift+arrows", "Select text");
@@ -11698,21 +11697,6 @@ static void newfmt_prompt_activate(void)
         close_inpane_browser();
         ensure_cursor_visible();
         editor_ui_show_editor();
-        break;
-    case NEWDOC_EDITOR:
-        /* In single-pane mode this is the historical "replace current
-         * doc" behavior; while split it only affects the focused pane. */
-        pane_bind_focus();
-        if (s_pane_count <= 1) {
-            editor_new_file();
-            s_panes[0].doc = editor_get_active();
-            s_panes[0].has_saved_view = false;   /* adopt the new doc's view */
-        } else {
-            open_into_pane(s_focus, NULL);
-        }
-        editor_set_format(f);
-        ensure_cursor_visible();
-        editor_ui_refresh();
         break;
     }
 }
@@ -14193,11 +14177,6 @@ static void handle_editor_key_main(const kb_event_t *ev)
         case 's':
             show_save_prompt();
             break;
-        case 'n':
-            /* New empty document in the focused pane, in the format
-             * picked from the overlay (see newfmt_prompt_activate()). */
-            show_newfmt_prompt(NEWDOC_EDITOR);
-            return;
         case 't':
             /* Ctrl+T: start / stop the writing timer or word goal. */
             show_ptimer_prompt();

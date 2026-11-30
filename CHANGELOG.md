@@ -209,6 +209,11 @@ in the git log.
   The layout codes in the title bar are unchanged.
 ### Fixed
 
+- **Ctrl+N in the editor discarded unsaved changes**: pressing Ctrl+N
+  while editing replaced the document with a new, empty one without
+  asking, and its unsaved changes were lost. Ctrl+N now does nothing in
+  the editor; start a new file from the file browser (Esc, then N or
+  Ctrl+N), where Esc first asks whether to save the changes.
 - **Seeed Studio TRMNL 7.5" (OG) DIY Kit: blank screen**: the firmware
   for this kit was the reTerminal E1001 firmware, but the kit's driver
   board connects the screen to different pins, so nothing was ever
