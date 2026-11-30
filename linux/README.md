@@ -122,7 +122,13 @@ full screen with nothing else around it.
    `/etc/network/interfaces`. If the installer set the WiFi up there,
    remove its lines (keep `lo`) and reboot, so that Draftling's WiFi
    menu can control it.
-3. Create `~/.config/weston.ini`:
+3. Try it out from Linux console:
+   ```
+   weston --shell=kiosk -- draftling
+   ```
+   It will bring up a minimalist graphical display and run Draftling in it.
+   F1->Q would close the application.
+4. Create `~/.config/weston.ini`:
 
    ```
    [core]
@@ -142,7 +148,7 @@ full screen with nothing else around it.
    use Draftling's F1 -> Settings -> Display -> 2x scale, or Weston's
    per-output `scale=2` (an `[output]` section with the output's
    `name=`, see `man weston.ini`).
-4. Run `weston` on the console to try it. To start it on every boot,
+5. Run `weston` on the console to try it. To start it on every boot,
    log the user in automatically on the first console
    (`sudo systemctl edit getty@tty1`, then add)
 
