@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <inttypes.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -25,8 +26,8 @@
 #include "sd_card.h"
 #include "wifi_manager.h"
 
-extern const unsigned char _binary_www_index_html_start[];
-extern const unsigned char _binary_www_index_html_end[];
+extern const unsigned char _binary_index_html_start[];
+extern const unsigned char _binary_index_html_end[];
 
 static const char *TAG = "WiFiFileServer";
 
@@ -229,7 +230,7 @@ static bool get_form_value(const char *form, const char *key,
     while (field && *field) {
         const char *end = strchr(field, '&');
         size_t field_len = end ? (size_t)(end - field) : strlen(field);
-        const char *equals = memchr(field, '=', field_len);
+        const char *equals = static_cast<const char *>(memchr(field, '=', field_len));
         if (equals && (size_t)(equals - field) == key_len &&
             memcmp(field, key, key_len) == 0) {
             return url_decode_range(equals + 1,
@@ -315,7 +316,8 @@ static bool make_upload_temp(const char *destination, char *temporary, size_t si
     base++;
     for (int attempt = 0; attempt < 8; attempt++) {
         uint32_t nonce = esp_random();
-        int n = snprintf(temporary, size, "%s/.%s-%08x.upload", parent, base, nonce);
+        int n = snprintf(temporary, size, "%s/.%s-%08" PRIx32 ".upload",
+                         parent, base, nonce);
         if (n <= 0 || (size_t)n >= size) return false;
         if (!sd_card_file_exists(temporary)) return true;
     }
@@ -1232,29 +1234,45 @@ static void cleanup_ws_uploads(void)
     xSemaphoreGive(s_ws_mutex);
 }
 
+static esp_err_t root_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    size_t len = _binary_index_html_end - _binary_index_html_start;
+    return httpd_resp_send(req, (const char *)_binary_index_html_start, len);
+}
+
+static httpd_uri_t make_uri(const char *path, httpd_method_t method,
+                            esp_err_t (*handler)(httpd_req_t *),
+                            bool websocket = false)
+{
+    httpd_uri_t uri{};
+    uri.uri = path;
+    uri.method = method;
+    uri.handler = handler;
+#if CONFIG_HTTPD_WS_SUPPORT
+    uri.is_websocket = websocket;
+#endif
+    return uri;
+}
+
 static esp_err_t register_handlers(httpd_handle_t server)
 {
     const httpd_uri_t handlers[] = {
-        { .uri = "/", .method = HTTP_GET, .handler = [](httpd_req_t *req) {
-            httpd_resp_set_type(req, "text/html; charset=utf-8");
-            size_t len = _binary_www_index_html_end - _binary_www_index_html_start;
-            return httpd_resp_send(req, (const char *)_binary_www_index_html_start, len);
-        }},
-        { .uri = "/api/info", .method = HTTP_GET, .handler = info_handler },
-        { .uri = "/api/list", .method = HTTP_GET, .handler = list_handler },
-        { .uri = "/api/read", .method = HTTP_GET, .handler = read_handler },
-        { .uri = "/api/download", .method = HTTP_GET, .handler = download_handler },
-        { .uri = "/api/zip", .method = HTTP_POST, .handler = zip_handler },
-        { .uri = "/api/upload", .method = HTTP_POST, .handler = upload_handler },
-        { .uri = "/api/mkdir", .method = HTTP_POST, .handler = mkdir_handler },
-        { .uri = "/api/move", .method = HTTP_POST, .handler = move_handler },
-        { .uri = "/api/copy", .method = HTTP_POST, .handler = copy_handler },
-        { .uri = "/api/delete", .method = HTTP_POST, .handler = delete_handler },
-        { .uri = "/api/settings", .method = HTTP_GET, .handler = settings_get_handler },
-        { .uri = "/api/settings", .method = HTTP_POST, .handler = settings_post_handler },
-        { .uri = "/api/stop", .method = HTTP_POST, .handler = stop_handler },
-        { .uri = "/api/upload-ws", .method = HTTP_GET, .handler = websocket_upload_handler,
-          .is_websocket = true },
+        make_uri("/", HTTP_GET, root_handler),
+        make_uri("/api/info", HTTP_GET, info_handler),
+        make_uri("/api/list", HTTP_GET, list_handler),
+        make_uri("/api/read", HTTP_GET, read_handler),
+        make_uri("/api/download", HTTP_GET, download_handler),
+        make_uri("/api/zip", HTTP_POST, zip_handler),
+        make_uri("/api/upload", HTTP_POST, upload_handler),
+        make_uri("/api/mkdir", HTTP_POST, mkdir_handler),
+        make_uri("/api/move", HTTP_POST, move_handler),
+        make_uri("/api/copy", HTTP_POST, copy_handler),
+        make_uri("/api/delete", HTTP_POST, delete_handler),
+        make_uri("/api/settings", HTTP_GET, settings_get_handler),
+        make_uri("/api/settings", HTTP_POST, settings_post_handler),
+        make_uri("/api/stop", HTTP_POST, stop_handler),
+        make_uri("/api/upload-ws", HTTP_GET, websocket_upload_handler, true),
     };
     for (const httpd_uri_t &uri : handlers) {
         esp_err_t err = httpd_register_uri_handler(server, &uri);

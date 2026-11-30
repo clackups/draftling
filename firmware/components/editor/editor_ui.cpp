@@ -63,7 +63,6 @@
 #include "git_sync.h"
 #if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
 #include "wifi_file_server.h"
-#include "lvgl/widgets/lv_qrcode.h"
 #endif
 #if defined(CONFIG_DRAFTLING_HAS_KERMIT)
 #include "kermit.h"
@@ -4934,7 +4933,8 @@ static void show_leave_prompt(exit_purpose_t purpose);
 static void show_help(help_origin_t origin);
 static void show_hwinfo(help_origin_t origin);
 
-#if defined(CONFIG_DRAFTLING_HAS_USB_MSC) || defined(CONFIG_DRAFTLING_HAS_KERMIT)
+#if defined(CONFIG_DRAFTLING_HAS_USB_MSC) || defined(CONFIG_DRAFTLING_HAS_KERMIT) || \
+    defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
 /* Defined with the split-layout code further down (editor_ui_apply_split_mode);
  * commit_usb_msc_pending_mode() and kermit_start() collapse any split
  * before handing the SD card to USB / the Kermit server so no pane can
