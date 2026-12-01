@@ -399,6 +399,22 @@ config DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
         KEY2 (GPIO5) scroll the editor a screen at a time (Page Up /
         Page Down). PCF8563 RTC on I2C.
 
+config DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
+    bool "Seeed Studio TRMNL 7.5\" (OG) DIY Kit (UC8179, 7.5\" e-paper, 800x480)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        Seeed Studio TRMNL 7.5" (OG) DIY Kit: a XIAO ESP32-S3 Plus on
+        the XIAO ePaper Display Board EE04 with the reTerminal E1001's
+        7.5" 800x480 UC8179 e-paper, driven by
+        components/display/display_seeed_e1001.cpp with this board's
+        pins (main/boards/seeed_trmnl_75_og_diy.h). No MicroSD slot:
+        the preset keeps documents in the internal flash. Battery ADC
+        on GPIO1 (divider enable GPIO6). Buttons D1 (GPIO2) and D2
+        (GPIO3) are Page Up / Page Down, D4 (GPIO5) wakes the device
+        and forgets keyboards on a 2 s hold. The panel's CS and supply
+        enable are GPIO44 / GPIO43, the UART0 pins, so the console is
+        on the native USB.
+
 config DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     bool "Seeed reTerminal Sticky (ESP32-S3, SSD1677, 3.97\" e-paper, 800x480, touch)"
     depends on IDF_TARGET_ESP32S3
@@ -1017,6 +1033,7 @@ config DRAFTLING_DISPLAY_EPD
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
     default y if DRAFTLING_MODEL_ONEPAGE_C61
+    default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default n
 
 # DRAFTLING_DISPLAY_EPDIY is set automatically when the selected
@@ -1115,6 +1132,7 @@ config DRAFTLING_DISPLAY_SSD1677_SPI
 config DRAFTLING_DISPLAY_SEEED_E1001
     bool
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
 
 # DRAFTLING_DISPLAY_RETERMINAL_STICKY selects the from-scratch SPI
 # e-paper backend for the Seeed reTerminal Sticky
@@ -1352,6 +1370,7 @@ config DRAFTLING_HAS_BATTERY
     # backend's file header comment.
     default y if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
 
     # Seeed reTerminal Sticky: battery is monitored via a BQ27220 fuel
     # gauge on its own, dedicated I2C bus (driver in components/battery,
@@ -1797,6 +1816,8 @@ config DRAFTLING_WAKEUP_GPIO
     default 0  if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     # Seeed Studio reTerminal E1001: KEY0 button on GPIO3 (active-low, RTC-capable).
     default 3  if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    # Seeed Studio TRMNL 7.5" (OG) DIY Kit: button D4 ("KEY3") on GPIO5.
+    default 5  if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
 
     # Seeed reTerminal Sticky: combined Power/AI button on GPIO4
     # (active-low).
@@ -2228,6 +2249,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 800 if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     default 800 if DRAFTLING_MODEL_ONEPAGE_C61
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default 800 if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 800 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     # NiceMCU-C5E-DEV_2.8IPS: native 240x320 portrait panel, rendered
@@ -2270,6 +2292,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_WAVESHARE_EPAPER_397
     default 480 if DRAFTLING_MODEL_ONEPAGE_C61
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default 480 if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     default 240 if DRAFTLING_MODEL_NICEMCU_C5_28IPS
@@ -2358,6 +2381,7 @@ config DRAFTLING_DISPLAY_HIDPI
     # OnePage Reader: the Xteink X4's 800x480 4.26" panel.
     default y if DRAFTLING_MODEL_ONEPAGE_C61
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
+    default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
 
     # Seeed reTerminal Sticky: same 3.97" 800x480 panel class as the
     # Waveshare ESP32-S3-ePaper-3.97 above (~235 DPI).

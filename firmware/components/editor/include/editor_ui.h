@@ -25,6 +25,13 @@ void editor_ui_request_sleep(void);
  * left, instead of stopping at the file browser. */
 void editor_ui_save_session(void);
 
+/* Save every open document with unsaved changes -- an untitled one with
+ * text under a new draft_NNN name in the last project, since nothing
+ * else keeps it over a deep sleep or a restart -- and write every
+ * cursor sidecar. For the pre-sleep / quit hooks and before a restart.
+ * Returns the number of documents that could not be saved. */
+int editor_ui_save_all_docs(void);
+
 /* Display a persistent (non-auto-clearing) status message. Used for
  * fatal boot-time errors where the firmware halts and the message
  * must remain on screen until the user resets the device. */

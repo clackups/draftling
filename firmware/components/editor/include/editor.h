@@ -104,6 +104,12 @@ void editor_doc_foreach(void (*cb)(editor_doc_t *doc, void *ctx), void *ctx);
  * never silently dropped on an error. */
 void editor_discard_all_changes(void);
 
+/* The same for the active document only: reload it from its file, or
+ * clear it when untitled. Used by "sleep / quit without saving", which
+ * is asked about the focused document; the pre-sleep auto-save still
+ * saves the others. */
+void editor_discard_changes(void);
+
 /* Reload every open document whose file is path from the SD card, as
  * after something else rewrote the file (the web client's Files panel).
  * A document with unsaved changes is left alone and the call returns

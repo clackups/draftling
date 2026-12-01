@@ -202,6 +202,16 @@ in the git log.
 
 ### Changed
 
+- **Git sync asks before saving**: Ctrl+G (or F1 -> Sync ->
+  Synchronize) saved every open document without asking. When a
+  document of the project being synced has unsaved changes (in either
+  pane), a dialog now offers "Save and sync" or "Cancel (do not sync)".
+- **Up / Down read through the whole book**: in the book reader, Down
+  at the end of a chapter now goes on to the start of the next one,
+  and Up at the start of a chapter back to the last page of the
+  previous one, as the page keys do. Before, they stopped at the
+  chapter's edge.
+
 - **Home / End on the line you see; Ctrl+Home / Ctrl+End on the
   paragraph**: in a paragraph that wraps over several lines, Home and
   End now go to the start or end of the line on screen, and Ctrl+Home
@@ -218,6 +228,7 @@ in the git log.
   Switzerland). The Swiss and Canadian layouts are now named "French
   (Switzerland)", "German (Switzerland)" and "French (Canada)" there.
   The layout codes in the title bar are unchanged.
+  
 ### Fixed
 
 - **Wi-Fi file server startup after using Wi-Fi**: starting an access
@@ -225,7 +236,37 @@ in the git log.
   from a network, mDNS setup can reuse an existing HTTP service, and
   the server no longer attempts to bind its HTTP port again during its
   periodic upload cleanup.
-
+- **Typing during a Git sync was lost**: when a sync finished, the open
+  document was reloaded from the SD card, and anything typed while the
+  sync ran was replaced. A document edited during the sync now keeps
+  its text, and the sync summary says it was not reloaded. Documents
+  open in the other pane of a split are now reloaded after a sync too.
+- **New, never-saved documents were lost on sleep**: going to sleep
+  after the standby timeout, with the power or sleep button, or by
+  closing the Linux window threw away a new document that had not been
+  saved yet (and one open in the other pane of a split even with
+  Ctrl+P). It is now saved as `draft_NNN.md` (or `.fountain` / `.txt`)
+  in the project you worked in last.
+- **Sleep without saving dropped the other pane's changes**: in a split,
+  choosing "Sleep without saving" (or "Quit without saving") also threw
+  away the unsaved changes of the other pane, which the question was
+  not about. Only the document the dialog asks about is dropped now;
+  the other one is saved.
+- **Restarting lost unsaved changes**: "Restart now to apply changes"
+  in the display settings, a factory reset and switching "SD card via
+  USB" off restart the device without saving the open documents. They
+  are now saved first (new documents as drafts, as above).
+- **Ctrl+N in the editor discarded unsaved changes**: pressing Ctrl+N
+  while editing replaced the document with a new, empty one without
+  asking, and its unsaved changes were lost. Ctrl+N now does nothing in
+  the editor; start a new file from the file browser (Esc, then N or
+  Ctrl+N), where Esc first asks whether to save the changes.
+- **Seeed Studio TRMNL 7.5" (OG) DIY Kit: blank screen**: the firmware
+  for this kit was the reTerminal E1001 firmware, but the kit's driver
+  board connects the screen to different pins, so nothing was ever
+  shown. It now has firmware of its own. The buttons D1 and D2 scroll
+  a screen up and down, D4 wakes the device, and the battery level is
+  shown.
 - **Word movement as on a desktop**: Ctrl+Left / Ctrl+Right (and
   Ctrl+Shift for selecting, Ctrl+Backspace, Ctrl+Delete) now stop
   where desktop text fields do: Ctrl+Right goes to the end of the next

@@ -1532,6 +1532,37 @@ extern "C" void editor_doc_foreach(void (*cb)(editor_doc_t *doc, void *ctx),
     }
 }
 
+/* Drop the unsaved changes of the active document (see
+ * editor_discard_changes()). */
+static void discard_active(void)
+{
+    editor_doc_t *d = s_active;
+    if (!d || !d->in_use || !d->modified) return;
+    if (d->path[0]) {
+        /* editor_open_file() reads d->path (aliased as s_path) and
+         * rewrites the buffer from disk, clearing d->modified. Copy
+         * the path first: on success the string is unchanged, but
+         * keeping a local copy is clearer than relying on that. */
+        char path[sizeof(d->path)];
+        strncpy(path, d->path, sizeof(path));
+        path[sizeof(path) - 1] = '\0';
+        if (editor_open_file(path) != ESP_OK) {
+            ESP_LOGW(TAG, "Discard: could not reload %s -- keeping edits",
+                     path);
+        }
+    } else {
+        editor_doc_format_t format = d->format;
+        editor_new_file();
+        d->format = format;
+    }
+}
+
+extern "C" void editor_discard_changes(void)
+{
+    discard_active();
+    invalidate_caches();
+}
+
 extern "C" void editor_discard_all_changes(void)
 {
     editor_doc_t *prev = s_active;
@@ -1539,23 +1570,7 @@ extern "C" void editor_discard_all_changes(void)
         editor_doc_t *d = &s_docs[i];
         if (!d->in_use || !d->modified) continue;
         s_active = d;
-        if (d->path[0]) {
-            /* editor_open_file() reads d->path (aliased as s_path) and
-             * rewrites the buffer from disk, clearing d->modified. Copy
-             * the path first: on success the string is unchanged, but
-             * keeping a local copy is clearer than relying on that. */
-            char path[sizeof(d->path)];
-            strncpy(path, d->path, sizeof(path));
-            path[sizeof(path) - 1] = '\0';
-            if (editor_open_file(path) != ESP_OK) {
-                ESP_LOGW(TAG, "Discard: could not reload %s -- keeping edits",
-                         path);
-            }
-        } else {
-            editor_doc_format_t format = d->format;
-            editor_new_file();
-            d->format = format;
-        }
+        discard_active();
     }
     s_active = (prev && prev->in_use) ? prev : pick_any_active();
     invalidate_caches();

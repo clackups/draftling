@@ -1694,6 +1694,9 @@ typedef enum {
     EXIT_PURPOSE_BROWSER,   /* Esc: leave the editor for the file browser */
     EXIT_PURPOSE_SLEEP,     /* Ctrl+P / "Sleep now": enter deep sleep */
     EXIT_PURPOSE_QUIT,      /* "Quit Draftling" (CONFIG_DRAFTLING_HAS_QUIT) */
+    EXIT_PURPOSE_SYNC,      /* Ctrl+G / Synchronize: save the project's
+                             * documents first, or do not sync (two rows:
+                             * the "without saving" row is hidden) */
 } exit_purpose_t;
 
 static lv_obj_t *s_exit_panel    = NULL;
@@ -1720,6 +1723,15 @@ static const char *const SLEEP_OPT_LABELS[EXIT_OPT_COUNT] = {
     "Cancel (keep editing)",
 };
 
+static const char *const SYNC_OPT_LABELS[EXIT_OPT_COUNT] = {
+    "Save and sync",
+    "",
+    "Cancel (do not sync)",
+};
+
+/* The project the sync prompt (EXIT_PURPOSE_SYNC) is about. */
+static project_name_t s_sync_prompt_project = "";
+
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
 static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
     "Save and quit",
@@ -1729,14 +1741,14 @@ static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
 #endif
 
 /* ---- New-document format picker ----
- * Ctrl+N (and N in the file browser) asks which format the new
- * untitled document is written in. The overlay is moved onto the
- * active screen when shown: the editor screen for Ctrl+N in the editor
- * and the split-mode in-pane selector, the browser screen otherwise. */
+ * N / Ctrl+N in a file browser asks which format the new untitled
+ * document is written in. Not in the editor: replacing the document
+ * there would drop its unsaved changes. The overlay is moved onto the
+ * active screen when shown: the editor screen for the split-mode
+ * in-pane selector, the browser screen otherwise. */
 typedef enum {
     NEWDOC_BROWSER,   /* full-screen file browser: replace the document */
     NEWDOC_INPANE,    /* split-mode in-pane selector: the focused pane */
-    NEWDOC_EDITOR,    /* Ctrl+N in the editor: the focused pane */
 } newdoc_target_t;
 
 #define NEWFMT_COUNT 3
@@ -6728,13 +6740,17 @@ static void commit_usb_msc_pending_mode(void)
 
     if (cur == USB_MSC_MODE_OFF) {
         /* Taking the card away from local editing for the first time:
-         * auto-save whatever is open and collapse any split so no
+         * save whatever is open and collapse any split so no
          * pane is left trying to save into the now-USB-owned card,
          * then force the file browser -- close_menu() routes there
          * whenever s_editor_screen_active is false, once the user
          * eventually leaves the F1 menu too. */
-        if (editor_is_modified() && editor_get_file_path()) {
-            editor_save_file();
+        /* Every document, the other pane's and untitled ones too:
+         * turning SD card via USB off again restarts the device. */
+        if (editor_ui_save_all_docs()) {
+            s_usbmsc_pending_mode = cur;
+            editor_ui_set_status("SD card via USB: a document could not be saved");
+            return;
         }
         editor_ui_apply_split_mode(SPLIT_NONE);
         s_editor_screen_active = false;
@@ -7583,6 +7599,8 @@ static void settings_activate_item(int row)
         /* Factory reset -- requires double-press confirmation */
         if (s_factory_reset_confirm) {
             ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
+            /* A restart skips the pre-sleep auto-save. */
+            editor_ui_save_all_docs();
             nvs_flash_erase();
             esp_restart();
             /* does not return */
@@ -7607,6 +7625,8 @@ static void handle_settings_key(const kb_event_t *ev)
         case KB_KEY_ENTER:
             if (s_restart_confirm_sel == 0) {
                 ESP_LOGI(TAG, "Restarting to apply new display settings");
+                /* A restart skips the pre-sleep auto-save. */
+                editor_ui_save_all_docs();
                 esp_restart();
                 /* does not return */
             }
@@ -9857,11 +9877,46 @@ extern "C" void editor_ui_firmware_update_notice(bool rolled_back, const char *v
 }
 #endif
 
-static void save_modified_doc_cb(editor_doc_t *doc, void *ctx);
+static void show_sync_save_prompt(const char *p, int n);
+
+/* Open documents of a project with unsaved changes (the files a sync
+ * reads, and rewrites with what it pulls). */
+typedef struct {
+    const char *dir;
+    size_t dl;
+    int n;
+    bool save, failed;
+} proj_docs_ctx_t;
+
+static void proj_unsaved_cb(editor_doc_t *doc, void *ctx)
+{
+    proj_docs_ctx_t *c = (proj_docs_ctx_t *)ctx;
+    const char *p = editor_doc_get_path(doc);
+    if (!p || !editor_doc_is_modified(doc) || editor_doc_is_read_only(doc) ||
+        strncmp(p, c->dir, c->dl) != 0 || p[c->dl] != '/')
+        return;
+    c->n++;
+    if (c->save && editor_doc_save(doc) != ESP_OK) c->failed = true;
+}
+
+/* Count (save = false) or save the project's unsaved documents; false
+ * when saving one failed. */
+static bool project_unsaved_docs(const char *p, bool save, int *n)
+{
+    char dir[64];
+    project_dir(p, dir, sizeof(dir));
+    proj_docs_ctx_t c = {};
+    c.dir = dir;
+    c.dl = strlen(dir);
+    c.save = save;
+    editor_doc_foreach(proj_unsaved_cb, &c);
+    if (n) *n = c.n;
+    return !c.failed;
+}
 
 /* Ctrl+G and F1 -> Git Sync: sync the project the user works in (see
- * context_project()), after saving every open document so the sync
- * task (which reads the files) picks up the latest edits. */
+ * context_project()). With unsaved changes in the project's open
+ * documents it first asks to save them or not to sync. */
 /* Project that Ctrl+G / F1 -> Sync -> Synchronize will sync once the WiFi
  * connection it started is up ("" = none pending). Resolved by
  * sync_wifi_done() from wifi_state_cb() / wifi_connect_task(). */
@@ -9880,6 +9935,20 @@ static void sync_project(const char *p, bool connect_wifi)
         editor_ui_set_status(sbuf);
         return;
     }
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
+        editor_ui_set_status("Git: a sync is already running");
+        return;
+    }
+    /* Unsaved text of the project's files stays in memory while the
+     * sync rewrites the files: ask to save it first, or not to sync.
+     * Asked again when the WiFi connection this starts is up and more
+     * was typed meanwhile. */
+    int unsaved = 0;
+    project_unsaved_docs(p, false, &unsaved);
+    if (unsaved) {
+        show_sync_save_prompt(p, unsaved);
+        return;
+    }
     if (!wifi_manager_network_up()) {
         if (!connect_wifi) {
             editor_ui_set_status("Git: connect WiFi first (F1)");
@@ -9893,8 +9962,6 @@ static void sync_project(const char *p, bool connect_wifi)
         }
         return;
     }
-    editor_doc_foreach(save_modified_doc_cb, NULL);
-    pane_bind_focus();
     if (git_sync_start(dir, GIT_SYNC_BOTH) == ESP_OK) {
         snprintf(sbuf, sizeof(sbuf), "Git: syncing %.32s...", p);
         editor_ui_set_status(sbuf);
@@ -10436,7 +10503,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_heading(out, "Reading a book");
         help_row(out, cols, kc, "PgDn, Space, Right, Ctrl+Down", "Next page; on the last page of a chapter, the next chapter");
         help_row(out, cols, kc, "PgUp, Shift+Space, Left, Ctrl+Up", "Previous page; on the first page of a chapter, the last page of the previous one");
-        help_row(out, cols, kc, "Down / Up", "Scroll one line of text");
+        help_row(out, cols, kc, "Down / Up", "Scroll one line of text, on into the next / previous chapter");
         help_row(out, cols, kc, "Home / End", "Start / last page of the chapter");
         help_row(out, cols, kc, "N, Ctrl+PgDn", "Next chapter");
         help_row(out, cols, kc, "P, Ctrl+PgUp", "Previous chapter");
@@ -10469,7 +10536,6 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Esc", "Back to the file browser (asks to save changes)");
         help_row(out, cols, kc, "Ctrl+S", "Save / save as");
         help_row(out, cols, kc, "Ctrl+O", "Open another file");
-        help_row(out, cols, kc, "Ctrl+N", "New file");
         help_row(out, cols, kc, "Ctrl+F", "Find");
         help_row(out, cols, kc, "Ctrl+H", "Find and replace (Tab: switch field, Ctrl+Enter: replace)");
         help_row(out, cols, kc, "Shift+arrows", "Select text");
@@ -11289,6 +11355,46 @@ static bool generate_default_name(char *buf, size_t buf_size)
     return false;
 }
 
+/* editor_doc_foreach callback of editor_ui_save_all_docs(). */
+static void save_all_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    int *failed = (int *)ctx;
+    if (editor_doc_is_modified(doc) && !editor_doc_is_read_only(doc)) {
+        if (editor_doc_get_path(doc)) {
+            if (editor_doc_save(doc) != ESP_OK) (*failed)++;
+        } else {
+            /* Untitled: nothing else keeps it over a deep sleep or a
+             * restart, so give it a draft name in the last project. */
+            editor_doc_t *prev = editor_get_active();
+            editor_set_active(doc);
+            char mp[64], name[64], path[256];
+            if (editor_get_length() == 0) {
+                /* Typed and deleted again: nothing to keep. */
+            } else if (!sd_card_is_ready() || sd_handed_off_msg() ||
+                       !new_doc_dir(mp, sizeof(mp)) ||
+                       !generate_default_name(name, sizeof(name))) {
+                (*failed)++;
+            } else {
+                snprintf(path, sizeof(path), "%s/%s", mp, name);
+                if (editor_save_file_as(path) == ESP_OK)
+                    ESP_LOGI(TAG, "Untitled document saved as %s", path);
+                else
+                    (*failed)++;
+            }
+            editor_set_active(prev);
+        }
+    }
+    editor_doc_save_meta(doc);
+}
+
+extern "C" int editor_ui_save_all_docs(void)
+{
+    int failed = 0;
+    editor_doc_foreach(save_all_doc_cb, &failed);
+    if (failed) ESP_LOGE(TAG, "Save all: %d document(s) not saved", failed);
+    return failed;
+}
+
 static void refresh_save_prompt(void)
 {
     if (!s_save_panel) return;
@@ -11991,21 +12097,6 @@ static void newfmt_prompt_activate(void)
         close_inpane_browser();
         ensure_cursor_visible();
         editor_ui_show_editor();
-        break;
-    case NEWDOC_EDITOR:
-        /* In single-pane mode this is the historical "replace current
-         * doc" behavior; while split it only affects the focused pane. */
-        pane_bind_focus();
-        if (s_pane_count <= 1) {
-            editor_new_file();
-            s_panes[0].doc = editor_get_active();
-            s_panes[0].has_saved_view = false;   /* adopt the new doc's view */
-        } else {
-            open_into_pane(s_focus, NULL);
-        }
-        editor_set_format(f);
-        ensure_cursor_visible();
-        editor_ui_refresh();
         break;
     }
 }
@@ -12950,14 +13041,52 @@ static void show_leave_prompt(exit_purpose_t purpose)
         hdr = "Unsaved changes -- quit anyway?";
     }
 #endif
+    bool sync = (purpose == EXIT_PURPOSE_SYNC);
+    if (sync) {
+        labels = SYNC_OPT_LABELS;
+        hdr = "Unsaved changes -- save before Git sync?";
+    }
     for (int i = 0; i < EXIT_OPT_COUNT; i++) {
         if (s_exit_opt_lbl[i]) lv_label_set_text(s_exit_opt_lbl[i], labels[i]);
     }
     if (s_exit_hdr_lbl) lv_label_set_text(s_exit_hdr_lbl, hdr);
+    /* The sync prompt has no "without saving" row: hide it and move
+     * Cancel up into its place. */
+    int rows = sync ? EXIT_OPT_COUNT - 1 : EXIT_OPT_COUNT;
+    int row_y = overlay_row_y();
+    int panel_h = row_y + rows * (LINE_H + 2) + 2 * OVERLAY_PAD;
+    if (s_exit_opt_lbl[EXIT_OPT_DISCARD]) {
+        if (sync) lv_obj_add_flag(s_exit_opt_lbl[EXIT_OPT_DISCARD], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_exit_opt_lbl[EXIT_OPT_DISCARD], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_exit_opt_lbl[EXIT_OPT_CANCEL])
+        lv_obj_set_pos(s_exit_opt_lbl[EXIT_OPT_CANCEL], 0,
+                       row_y + (rows - 1) * (LINE_H + 2));
+    lv_obj_set_height(s_exit_panel, panel_h);
+    lv_obj_set_pos(s_exit_panel, 10, (SCR_H - panel_h) / 2);
+    /* Ctrl+G also comes from the file browser and the F1 menu. */
+    lv_obj_set_parent(s_exit_panel, lv_scr_act());
     s_exit_open = true;
     s_exit_sel  = EXIT_OPT_SAVE;
     lv_obj_remove_flag(s_exit_panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_exit_panel);
     refresh_exit_prompt();
+}
+
+/* Ask to save the n unsaved documents of project p before syncing it,
+ * or not to sync. Another dialog already open wins: the sync is then
+ * dropped with a note. */
+static void show_sync_save_prompt(const char *p, int n)
+{
+    if (s_exit_open || s_save_open || s_del_open || s_newfmt_open ||
+        s_msg_open || !s_exit_panel) {
+        editor_ui_set_status("Git: not synced, save the open documents first");
+        return;
+    }
+    snprintf(s_sync_prompt_project, sizeof(s_sync_prompt_project), "%s", p);
+    show_leave_prompt(EXIT_PURPOSE_SYNC);
+    if (n > 1 && s_exit_opt_lbl[EXIT_OPT_SAVE])
+        lv_label_set_text(s_exit_opt_lbl[EXIT_OPT_SAVE], "Save both and sync");
 }
 
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
@@ -12990,6 +13119,24 @@ static void exit_prompt_activate(void)
 {
     exit_purpose_t purpose = s_exit_purpose;
 
+    if (purpose == EXIT_PURPOSE_SYNC) {
+        close_exit_prompt();
+        project_name_t p;
+        snprintf(p, sizeof(p), "%s", s_sync_prompt_project);
+        s_sync_prompt_project[0] = '\0';
+        if (s_exit_sel != EXIT_OPT_SAVE) {
+            editor_ui_set_status("Git: sync cancelled");
+            return;
+        }
+        if (!project_unsaved_docs(p, true, NULL)) {
+            editor_ui_set_status("Git: save failed, not synced");
+            return;
+        }
+        if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+        if (project_exists(p)) sync_project(p, true);
+        return;
+    }
+
     switch (s_exit_sel) {
     case EXIT_OPT_SAVE:
         close_exit_prompt();
@@ -13010,11 +13157,14 @@ static void exit_prompt_activate(void)
     case EXIT_OPT_DISCARD:
         close_exit_prompt();
         if (purpose == EXIT_PURPOSE_SLEEP || purpose == EXIT_PURPOSE_QUIT) {
-            /* Really drop the edits: reload every modified document from
-             * disk so the standby pre-sleep auto-save has nothing to
-             * write. (The Esc/browser path keeps the in-memory edits --
-             * the document is still open, just not visible.) */
-            editor_discard_all_changes();
+            /* Really drop the edits of the document the prompt asked
+             * about: reload it from disk so the pre-sleep auto-save has
+             * nothing of it to write. The other pane's document was not
+             * asked about, so the auto-save keeps its changes. (The
+             * Esc/browser path keeps the in-memory edits -- the
+             * document is still open, just not visible.) */
+            pane_bind_focus();
+            editor_discard_changes();
         }
         leave_prompt_proceed(purpose);
         return;
@@ -13043,10 +13193,14 @@ static void handle_exit_prompt_key(const kb_event_t *ev)
     switch (ev->keycode) {
     case KB_KEY_UP:
         s_exit_sel = (s_exit_sel + EXIT_OPT_COUNT - 1) % EXIT_OPT_COUNT;
+        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+            s_exit_sel = EXIT_OPT_SAVE;
         refresh_exit_prompt();
         return;
     case KB_KEY_DOWN:
         s_exit_sel = (s_exit_sel + 1) % EXIT_OPT_COUNT;
+        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+            s_exit_sel = EXIT_OPT_CANCEL;
         refresh_exit_prompt();
         return;
     case KB_KEY_ENTER:
@@ -13784,15 +13938,25 @@ static editor_doc_t *open_into_pane(int target, const char *path)
     return d;
 }
 
-/* editor_doc_foreach callback: save a document's body if it has unsaved
- * changes and a path. Used by the Ctrl+G "save before git sync" path so
- * every open pane's edits reach disk before the sync task runs. */
-static void save_modified_doc_cb(editor_doc_t *doc, void *ctx)
+/* Paths of the open documents in the project a Git sync just
+ * finished (git_sync_cb()); at most one per document slot. */
+typedef struct {
+    const char *dir;
+    size_t dl;
+    char paths[2][256];
+    int n;
+} sync_reload_ctx_t;
+
+static void sync_reload_collect_cb(editor_doc_t *doc, void *ctx)
 {
-    (void)ctx;
-    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc)) {
-        editor_doc_save(doc);
-    }
+    sync_reload_ctx_t *rc = (sync_reload_ctx_t *)ctx;
+    const char *p = editor_doc_get_path(doc);
+    if (!p || rc->n >= 2 || strncmp(p, rc->dir, rc->dl) != 0 ||
+        p[rc->dl] != '/')
+        return;
+    for (int i = 0; i < rc->n; i++)
+        if (strcmp(rc->paths[i], p) == 0) return;
+    snprintf(rc->paths[rc->n++], sizeof(rc->paths[0]), "%s", p);
 }
 
 #ifdef DRAFTLING_HAS_IME
@@ -14204,7 +14368,12 @@ static bool book_editor_key(const kb_event_t *ev, bool ctrl)
     }
     if (plain && !shift && (ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_UP)) {
         bool down = ev->keycode == KB_KEY_DOWN;
+        /* At the end of a chapter on into the next one, at its start
+         * back to the last page of the previous one, as the page keys. */
         if (book_scroll(down ? LINE_H : -LINE_H, down)) book_view_changed();
+        else if (down && cur + 1 < n) book_show_chapter(cur + 1, false);
+        else if (!down && cur > 0) book_show_chapter(cur - 1, true);
+        else editor_ui_set_status(down ? "The end of the book" : "The start of the book");
         return true;
     }
     if (!alt && !gui && !shift && (ev->keycode == KB_KEY_HOME || ev->keycode == KB_KEY_END)) {
@@ -14481,11 +14650,6 @@ static void handle_editor_key_main(const kb_event_t *ev)
         case 's':
             show_save_prompt();
             break;
-        case 'n':
-            /* New empty document in the focused pane, in the format
-             * picked from the overlay (see newfmt_prompt_activate()). */
-            show_newfmt_prompt(NEWDOC_EDITOR);
-            return;
         case 't':
             /* Ctrl+T: start / stop the writing timer or word goal. */
             show_ptimer_prompt();
@@ -16408,24 +16572,34 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
         char buf[128];
         snprintf(buf, sizeof(buf), "Git: %s",
                  message ? message : "sync complete");
-        /* If a file is currently open in the editor, reload it from disk
-         * so the user sees any changes that were pulled from the remote. */
-        const char *sdir = git_sync_get_project_dir();
-        size_t sdl = strlen(sdir);
-        const char *apath = editor_get_file_path();
-        if (s_editor_screen_active && apath && sdl &&
-            strncmp(apath, sdir, sdl) == 0 && apath[sdl] == '/') {
-            const char *path = apath;
-            esp_err_t rerr = editor_open_file(path);
-            if (rerr == ESP_ERR_NO_MEM) {
-                char msg[96];
-                snprintf(msg, sizeof(msg),
-                         "Reload failed: file too large (limit %u KB)",
-                         (unsigned)(editor_get_max_doc_size() / 1024));
-                editor_ui_set_status(msg);
-            }
-            editor_ui_refresh();
+        /* Reload the project's open documents from the card so the
+         * user sees the changes pulled from the server -- except those
+         * edited while the sync ran: reloading would throw that typing
+         * away, so they keep their text and the summary says so. */
+        sync_reload_ctx_t rc = {};
+        rc.dir = git_sync_get_project_dir();
+        rc.dl = strlen(rc.dir);
+        if (rc.dl) editor_doc_foreach(sync_reload_collect_cb, &rc);
+        int kept = 0;
+        bool failed = false;
+        for (int i = 0; i < rc.n; i++) {
+            esp_err_t rerr = editor_reload_path(rc.paths[i]);
+            if (rerr == ESP_ERR_INVALID_STATE) kept++;
+            else if (rerr != ESP_OK) failed = true;
         }
+        if (rc.n) {
+            invalidate_all_render_caches();
+            if (s_editor_screen_active) {
+                pane_bind_focus();
+                editor_ui_refresh();
+            }
+        }
+        if (kept)
+            snprintf(buf, sizeof(buf),
+                     "Git: synced; not reloaded, edited during the sync: "
+                     "%d file(s)", kept);
+        else if (failed)
+            snprintf(buf, sizeof(buf), "Git: synced; reloading a file failed");
         /* If the file browser is the active screen (sync was triggered
          * from there), rebuild its file list so newly pulled files
          * appear and deleted ones disappear. */

@@ -122,7 +122,13 @@ full screen with nothing else around it.
    `/etc/network/interfaces`. If the installer set the WiFi up there,
    remove its lines (keep `lo`) and reboot, so that Draftling's WiFi
    menu can control it.
-3. Create `~/.config/weston.ini`:
+3. Try it out from Linux console:
+   ```
+   weston --shell=kiosk -- draftling
+   ```
+   It will bring up a minimalist graphical display and run Draftling in it.
+   F1->Q would close the application.
+4. Create `~/.config/weston.ini`:
 
    ```
    [core]
@@ -142,7 +148,7 @@ full screen with nothing else around it.
    use Draftling's F1 -> Settings -> Display -> 2x scale, or Weston's
    per-output `scale=2` (an `[output]` section with the output's
    `name=`, see `man weston.ini`).
-4. Run `weston` on the console to try it. To start it on every boot,
+5. Run `weston` on the console to try it. To start it on every boot,
    log the user in automatically on the first console
    (`sudo systemctl edit getty@tty1`, then add)
 
@@ -170,6 +176,32 @@ logind as well. Cage, another kiosk compositor, runs Draftling too,
 but it always shows the mouse cursor in the middle of the screen, on
 top of the text; it is not recommended. Weston's kiosk shell works
 best.
+
+### Without root access: the Flatpak
+
+Without root access, or to avoid installing a third-party Debian
+package, use the Flatpak bundle instead (from the same page; Weston
+and Flatpak must already be on the system). It installs into your
+home folder:
+
+```
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user ./draftling_<version>_aarch64.flatpak
+weston --shell=kiosk -- flatpak run art.draftling.Draftling
+```
+
+The Flatpak leaves the network to the system: it has no WiFi menu
+and no backlight setting, and its documents are in
+`~/.var/app/art.draftling.Draftling/data/draftling`. Weston's
+`[autolaunch]` (step 4) takes no arguments, so give it a small
+script, `~/draftling.sh`, made executable (`chmod +x`):
+
+```
+#!/bin/sh
+exec flatpak run art.draftling.Draftling "$@"
+```
+
+and use `path=/home/<user>/draftling.sh` there.
 
 ## Build requirements
 

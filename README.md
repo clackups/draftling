@@ -44,10 +44,10 @@ load the firmware quickly without having to compile it.
   * [LilyGO T5 E-Paper S3 Pro / Pro Lite](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO) (including the H752 variant)
   * [Waveshare ESP32-S3-Touch-LCD-3.49](https://www.waveshare.com/wiki/ESP32-S3-Touch-LCD-3.49)
   * [Seeed Studio reTerminal E1001](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) (7.5" e-paper, metal body)
-  * Seeed Studio TRMNL 7.5" (OG) DIY Kit (7.5" e-paper, no MicroSD slot: documents in the internal flash)
   * [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
   * [OnePage Reader](https://github.com/MoveCall/onepage-reader) (ESP32-C61, 4.26" e-paper, open hardware)
   * [M5Stack PaperS3](https://docs.m5stack.com/en/core/papers3) (discontinued)
+  * [MicroJournal Rev.5 and 7](docs/microjournal.md)
 
 * DIY boards
   * [Waveshare ESP32-S3-ePaper-3.97](https://docs.waveshare.com/ESP32-S3-ePaper-3.97) ([a 3D-printed enclosure available](3D_Prints/Waveshare_ESP32-S3-ePaper-3.97/))
@@ -62,10 +62,9 @@ load the firmware quickly without having to compile it.
   * [Viewe UEDX24320028E-WB-A](https://github.com/VIEWESMART/UEDX24320028ESP32-2.8inch-Touch-Display) board with the [UEED035HV-RX40-L001](https://viewedisplay.com/product/3-5-inch-320x480-sunlight-readable-transflective-with-super-low-power-tft-lcd-module/) 3.5" transflective display
   * [Waveshare ESP32-S3-Touch-LCD-7](https://docs.waveshare.com/ESP32-S3-Touch-LCD-7)
   * [Waveshare ESP32-S3-LCD-3.16](https://www.waveshare.com/wiki/ESP32-S3-LCD-3.16)
-  * [MicroJournal Rev 5.0](https://github.com/unkyulee/micro-journal/blob/main/rev.5/5.0/readme.md) (ILI9341) and Rev 5.1 (ST7789) writerdecks (ESP32-S3, one firmware, display detected at boot)
   * [LilyGO T5 4.7" E-Paper](https://lilygo.cc/products/t5-4-7-inch-e-paper-v2-3), ESP32-S3 version
-  * [MicroJournal Rev.7](https://github.com/unkyulee/micro-journal/tree/main/rev.7/7.0) e-paper writerdeck (LilyGO T5 4.7" ESP32-S3 with a built-in USB keyboard)
   * [NiceMCU-C5E-DEV_2.8IPS](https://github.com/NiceMCU-01/NiceMCU-C5-2.8IPS) (ESP32-C5, 2.8" color LCD)
+  * [Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html) (7.5" e-paper, no MicroSD slot: documents in the internal flash)
 
 
 ## Features
@@ -216,12 +215,11 @@ load the firmware quickly without having to compile it.
 | Ctrl+Up/Down | Scroll by page (same as PgUp/PgDn) |
 | Ctrl+S | Save file |
 | Ctrl+O | Open file browser |
-| Ctrl+N | New file (asks for the format: Markdown, Fountain or plain text) |
 | Ctrl+L | Cycle through the active keyboard layouts (see [Keyboard Layouts](#keyboard-layouts)) |
 | Win+Space | Cycle keyboard layout (same as Ctrl+L) |
 | Ctrl+M | Menu (same as F1) |
 | Ctrl+P | Enter deep sleep. With unsaved changes, a dialog offers Save and sleep / Sleep without saving / Cancel |
-| Ctrl+G | Git sync of the current project (commit, fetch, rebase/merge, push) |
+| Ctrl+G | Git sync of the current project (commit, fetch, rebase/merge, push); with unsaved changes it asks to save them first |
 | Ctrl+W | Toggle WiFi (connect / disconnect) |
 | Ctrl+F | Find |
 | Ctrl+H | Find + Replace (Tab switches field, Enter = next match, Ctrl+Enter = replace + next) |
@@ -366,7 +364,7 @@ show their description, `[image: ...]`, instead.
 |-----|--------|
 | PgDn / Space / Right / Ctrl+Down | Next page; on the last page of a chapter, the next chapter |
 | PgUp / Shift+Space / Left / Ctrl+Up | Previous page; on the first page of a chapter, the last page of the previous one |
-| Down / Up | Scroll one line of text |
+| Down / Up | Scroll one line of text; past the end of a chapter, the next chapter; past its start, the last page of the previous one |
 | Home / End | Start / last page of the chapter |
 | N / Ctrl+PgDn | Next chapter |
 | P / Ctrl+PgUp | Previous chapter |
@@ -404,8 +402,8 @@ project Alt+M / Alt+C move and copy it to another project.
 
 Besides Markdown, Draftling edits screenplays in the plain-text
 [Fountain](https://fountain.io/syntax/) format. A file whose name ends
-in `.fountain` opens in Fountain mode; `Ctrl+N` (or `N` in the file
-browser) followed by "Fountain screenplay" starts a new, untitled
+in `.fountain` opens in Fountain mode; `N` or `Ctrl+N` in the file
+browser followed by "Fountain screenplay" starts a new, untitled
 screenplay, and `Ctrl+S` then offers a `draft_NNN.fountain` name.
 Saving under a `.md` or `.txt` name switches the document to Markdown
 or plain text. In split mode each pane keeps its own
@@ -464,10 +462,12 @@ boot or power button, or on a touchscreen tap where the hardware allows
 it; on a few boards only the RESET button wakes it (see
 [HARDWARE.md](HARDWARE.md)).
 
-An automatic (timeout) sleep always saves any unsaved changes first. A
-sleep you trigger yourself asks what to do when the open document has
-unsaved changes -- **Save and sleep**, **Sleep without saving** (the
-edits are dropped), or **Cancel**.
+An automatic (timeout) sleep always saves any unsaved changes first; a
+new document that was never saved gets a name of the form
+`draft_001.md` in the project you worked in last. A sleep you trigger
+yourself asks what to do when the open document has unsaved changes --
+**Save and sleep**, **Sleep without saving** (the edits are dropped), or
+**Cancel**.
 
 After waking, Draftling starts in the file browser, in the project
 you worked in last. When a book was being read at the time it went to
@@ -594,34 +594,34 @@ The **default language pack** has these 28 layouts:
 | Code | Layout |
 |------|--------|
 | US | US-English (QWERTY) |
-| UA | Ukrainian (Cyrillic) |
-| DE | German (QWERTZ with umlauts) |
-| FR | French (AZERTY with accents) |
-| HE | Hebrew (Israeli standard) |
-| DE-CH | Swiss German (QWERTZ) |
-| FR-CH | Swiss French (QWERTZ) |
-| IT | Italian (QWERTY with accents) |
-| PT | Portuguese, Portugal (QWERTY) |
-| BR | Portuguese, Brazil (ABNT2) |
-| ES | Spanish, Spain (QWERTY) |
-| GB | United Kingdom (QWERTY) |
-| SE/FI | Swedish / Finnish (QWERTY) |
-| NO | Norwegian (QWERTY) |
-| DK | Danish (QWERTY) |
-| PL | Polish, programmers (QWERTY, Polish letters on AltGr) |
-| CZ | Czech (QWERTZ) |
-| SK | Slovak (QWERTZ) |
-| HU | Hungarian (QWERTZ) |
-| RO | Romanian, standard (QWERTY) |
 | HR/SI | Croatian / Slovenian (QWERTZ) |
-| TR | Turkish Q (QWERTY) |
-| FR-CA | Canadian French, traditional (QWERTY) |
 | CRH | Crimean Tatar, Latin ([Ave Team](https://keyboard.aveteam.org/en/crh-more)) |
 | CRH-B | Crimean Tatar, Latin, variant B (i and dotless i keys swapped) |
+| CZ | Czech (QWERTZ) |
+| DK | Danish (QWERTY) |
 | DV | English (Dvorak) |
-| BEPO | French (BEPO) |
+| GB | United Kingdom (QWERTY) |
+| FR | French (AZERTY with accents) |
 | FR-AF | French (AZERTY, AFNOR standard of 2019) |
 | FR-LX | French (AZERTY, as on Linux) |
+| BEPO | French (BEPO) |
+| FR-CA | Canadian French, traditional (QWERTY) |
+| FR-CH | Swiss French (QWERTZ) |
+| DE | German (QWERTZ with umlauts) |
+| DE-CH | Swiss German (QWERTZ) |
+| HE | Hebrew (Israeli standard) |
+| HU | Hungarian (QWERTZ) |
+| IT | Italian (QWERTY with accents) |
+| NO | Norwegian (QWERTY) |
+| PL | Polish, programmers (QWERTY, Polish letters on AltGr) |
+| PT | Portuguese, Portugal (QWERTY) |
+| BR | Portuguese, Brazil (ABNT2) |
+| RO | Romanian, standard (QWERTY) |
+| SK | Slovak (QWERTZ) |
+| ES | Spanish, Spain (QWERTY) |
+| SE/FI | Swedish / Finnish (QWERTY) |
+| TR | Turkish Q (QWERTY) |
+| UA | Ukrainian (Cyrillic) |
 
 The accent keys of the European layouts are dead keys, as on a
 computer: press the accent, then the letter (acute + e gives e-acute).

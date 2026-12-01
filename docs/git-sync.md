@@ -46,6 +46,16 @@ the document being edited, or the one shown or selected in the file
 browser. A project without `git.cfg` is not synced. Only one sync runs
 at a time.
 
+When a document of the project that is open in the editor (in either
+pane of a split) has unsaved changes, the sync does not start on its
+own: a dialog offers **Save and sync** (or **Save both and sync**) and
+**Cancel (do not sync)**. The sync reads the files on the card and
+writes back what it pulls, so text that is only in memory would not be
+synced. Untitled documents and documents of other projects are not
+part of the sync and are not asked about. A document edited while the
+sync runs keeps its text and is not reloaded afterwards; the summary
+says so.
+
 A card from before projects existed (documents, `git.cfg` and `.git`
 in the root) is converted at boot: the device asks for a project name
 and moves all of them into that project, so its history and

@@ -120,7 +120,7 @@ card).
 | Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI | 5.79-inch e-paper (SSD1683 x2), 792x272, no touch |
 | Waveshare ESP32-S3-ePaper-3.97 | 3.97-inch e-paper (SSD1677-compatible), 800x480, no touch |
 | Seeed Studio reTerminal E1001 | 7.5-inch e-paper (UC8179), 800x480, no touch |
-| Seeed Studio TRMNL 7.5" (OG) DIY Kit | the reTerminal E1001 build without a MicroSD slot: documents in internal flash (16 MB) |
+| Seeed Studio TRMNL 7.5" (OG) DIY Kit | the reTerminal E1001's 7.5" UC8179 e-paper, 800x480, on a XIAO ESP32-S3 Plus + XIAO ePaper driver board EE04, no MicroSD slot: documents in internal flash (16 MB) |
 | Seeed reTerminal Sticky | 3.97-inch e-paper (SSD1677/SSD2677, auto-detected), 800x480, GT911 touch |
 | M5Stack PaperMono / PaperMono-Lite | 3.97-inch e-paper (SSD1677), 800x480, FT6336G touch |
 | NiceMCU-C5E-DEV_2.8IPS (ESP32-C5) | 2.8-inch ST7789 IPS color LCD over PARLIO, 320x240, CST816D / FT6336G touch |
@@ -600,9 +600,17 @@ subsystem in order: NVS flash, display hardware, LVGL, battery monitor,
 editor UI, SD card, BLE keyboard, WiFi manager, Git sync, and standby
 timer. It also registers an auto-save callback (`pre_sleep_autosave()`,
 run from every board's pre-sleep hook) that persists every open document
-before entering deep sleep. A user-initiated sleep that chose "Sleep
-without saving" first calls `editor_discard_all_changes()`, so by the
-time this callback runs there is nothing left to save; an automatic
+before entering deep sleep through `editor_ui_save_all_docs()` (also
+used by the Linux / web / demo pre-sleep hooks and before every
+`esp_restart()` of the editor: restart to apply settings, factory
+reset, and SD card via USB, whose end restarts): a titled document is
+saved to its file, an untitled one with text under a new
+`draft_NNN.<ext>` name in the last project (`generate_default_name()`;
+deep sleep and restarts are reboots, nothing else would keep it), and
+every sidecar is written. A user-initiated sleep that chose "Sleep
+without saving" first calls `editor_discard_changes()` on the focused
+document, the one the prompt asked about, so this callback has nothing
+of it to save (the other pane's document is still saved); an automatic
 (inactivity-timeout) sleep never discards. It also calls
 `editor_ui_save_session()`, which stores the path of a book the
 focused pane shows (NVS `editor` / `lastbook`, erased otherwise); the
@@ -1009,12 +1017,19 @@ Per-board display backends behind a single C API:
   see `components/battery/battery.cpp`'s
   `battery_axp2101_enable_display_rail()`, called from this hook.
 - **display_seeed_e1001.cpp** -- from-scratch SPI e-paper backend for
-  the Seeed Studio reTerminal E1001, gated on
-  `CONFIG_DRAFTLING_DISPLAY_SEEED_E1001`. Drives the 7.5-inch 800x480
-  monochrome panel directly over SPI (SPI2_HOST, shared with the on-board
-  MicroSD slot) using the UltraChip UC8179 controller and OTP waveforms.
+  the Seeed Studio reTerminal E1001 and the TRMNL 7.5" (OG) DIY Kit,
+  gated on `CONFIG_DRAFTLING_DISPLAY_SEEED_E1001`. Drives the 7.5-inch
+  800x480 monochrome panel directly over SPI (SPI2_HOST; on the E1001
+  shared with the on-board MicroSD slot) using the UltraChip UC8179
+  controller and OTP waveforms.
   Supports full refresh (~1.2 s, TSSET 0x5A) and fast partial windowed
   updates (~450 ms, TSSET 0x6E, PARTIAL_IN/WINDOW/OUT). No backlight.
+  The pins come from the board header: main.cpp fills a
+  `display_uc8179_config_t` (SPI, CS / DC / RST / BUSY, the panel
+  supply enable `power_en`, the MicroSD card's CS / power enable; -1
+  when not wired) and passes it to `display_uc8179_config()` before
+  `display_init()`. `power_en` is driven HIGH at init and LOW, held,
+  after the deep-sleep command.
 - **display_reterminal_sticky.cpp** -- from-scratch SPI e-paper
   backend for the Seeed reTerminal Sticky, gated on
   `CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY`. Sticky units carry
@@ -1358,7 +1373,9 @@ The largest component. Contains:
   Right / Left / Ctrl+Down / Ctrl+Up a page (the pane less a row; past
   the last / first page the next chapter's start / the previous one's
   last page), Home / End the chapter's start / last page
-  (`book_view_start()` / `book_view_end()`); N / P and Ctrl+PgDn /
+  (`book_view_start()` / `book_view_end()`); Down / Up go on into the
+  next chapter's start / the previous one's last page like the page
+  keys; N / P and Ctrl+PgDn /
   PgUp change chapter (`book_show_chapter()`: every pane on the book
   adopts the new view, e-paper full refresh), C opens the contents
   picker (`s_toc_open`, `TOC_MAX_ROWS`). Editing and selecting keys
@@ -1498,12 +1515,13 @@ in the original project. The project name leads the default status of
 both screens (`browser_status_hint()`, `editor_default_status()`, fitted
 by `fit_status_text()`).
 
-**New file.** `Ctrl+N` in the editor and `N` / `Ctrl+N` in either file
-browser raise the format picker overlay (`s_newfmt_panel`,
+**New file.** `N` / `Ctrl+N` in either file browser (not in the
+editor, where replacing the document would drop unsaved changes) raise
+the format picker overlay (`s_newfmt_panel`,
 `show_newfmt_prompt()` / `handle_newfmt_prompt_key()`): Markdown,
 Fountain screenplay or plain text, chosen with Up/Down + Enter or the
 M / F / T accelerators. A `newdoc_target_t` remembers where it was
-raised (full-screen browser, split-mode in-pane selector, or editor)
+raised (full-screen browser or split-mode in-pane selector)
 so `newfmt_prompt_activate()` creates the untitled document in the
 right place and then applies the format.
 
@@ -1662,7 +1680,17 @@ Ctrl+G and Sync -> Synchronize (`start_project_sync()`) connect WiFi
 first when it is down (`wifi_connect_async()`, as Ctrl+W does) and
 leaves the project in `s_sync_after_wifi`; `sync_wifi_done()`, called
 from `wifi_state_cb()` / `wifi_connect_task()`, starts the sync on
-CONNECTED and drops it on failure. The header
+CONNECTED and drops it on failure. `sync_project()` never saves
+silently: while a document of the project has unsaved changes
+(`project_unsaved_docs()`, both panes; untitled documents and other
+projects' are not synced and do not count) it raises the leave prompt
+with `EXIT_PURPOSE_SYNC` (`show_sync_save_prompt()`, the project in
+`s_sync_prompt_project`): two rows, "Save and sync" / "Save both and
+sync" and "Cancel (do not sync)" (the "without saving" row hidden, the
+panel moved onto the active screen, since Ctrl+G also works in the
+browser and the menu). Save saves those documents and calls
+`sync_project()` again; the check runs before the WiFi connection and
+again when it is up. The header
 (`s_lbl_menu_hdr`) names the level's path (`menu_level_header()`).
 Pickers rendered into `s_menu_list` (WiFi scan, SD card via USB, Sync
 via browser, Format SD card) return to the level they were opened from.
@@ -1891,9 +1919,10 @@ The keyboard layout is cycled with `Ctrl+L` or, equivalently, with
 first raises the exit/sleep overlay (`show_sleep_prompt()`; the same
 LVGL objects as the Esc prompt, with `s_exit_purpose = EXIT_PURPOSE_SLEEP`
 and relabelled rows). "Sleep without saving" calls
-`editor_discard_all_changes()` -- which reloads every modified titled
-document from the SD card and clears every modified untitled one -- so
-the pre-sleep auto-save then has nothing to persist. From the F1 menu
+`editor_discard_changes()` on the focused document -- reloaded from the
+SD card when titled, cleared when untitled -- so the pre-sleep auto-save
+has nothing of it to persist; it still saves every other open
+document (`editor_ui_save_all_docs()`, untitled ones as drafts). From the F1 menu
 the item first `close_menu()`s so the overlay is drawn on the editor
 screen it belongs to. `Ctrl+P` also works from the full-screen file
 browser (`handle_browser_key()`); there it just calls
@@ -2104,8 +2133,10 @@ Behaviour:
   server returns a minimal pack.
 - Divergent histories are rebased commit-by-commit onto the remote tip.
   Conflicts are committed with markers; the commit message gets a
-  `[draftling] N conflict(s)` note. The editor UI reloads the open
-  buffer on `GIT_SYNC_SUCCESS`.
+  `[draftling] N conflict(s)` note. On `GIT_SYNC_SUCCESS` the editor
+  UI reloads every open document of the project (`editor_reload_path()`,
+  both panes) -- except one edited while the sync ran, which keeps its
+  text (reloading threw that typing away) and is named in the summary.
 - Push is a fast-forward ref update; a race (remote moved mid-sync) is
   reported and the user re-syncs. When the remote branch does not
   exist yet (brand-new / empty repo), the push's "old oid" baseline is
@@ -2742,8 +2773,7 @@ file I/O must not take a PSRAM stack either. Partition tables:
 `partitions_storage_4mb.csv` (2.94 MB app / 1 MB storage),
 `_8mb.csv` (4.94 / 3 MB), `_16mb.csv` (7.94 / 8 MB), selected with
 `sdkconfig.defaults.storage_flash_<size>` appended to a preset (the
-`seeed_trmnl_75_og_diy` preset: the E1001 build on the 16 MB TRMNL
-7.5" (OG) DIY Kit). The top-level `CMakeLists.txt` parses the table at
+`seeed_trmnl_75_og_diy` preset: the TRMNL 7.5" (OG) DIY Kit, 16 MB). The top-level `CMakeLists.txt` parses the table at
 configure time and stops when the partition is missing, not data/fat
 or smaller than 1 MB, and refuses every pack but default / Vietnamese
 on a 4 MB flash with storage. The editor caps the document size at a
@@ -3723,6 +3753,25 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   Battery and the e-paper panel's own supply rail are both managed by
   an on-board AXP2101 PMIC on I2C. On-board MicroSD on SDMMC 1-bit.
   *Requires ESP32-S3.*
+- **DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY** -- Seeed Studio TRMNL
+  7.5" (OG) DIY Kit (`main/boards/seeed_trmnl_75_og_diy.h`): a XIAO
+  ESP32-S3 Plus (16 MB flash, 8 MB octal PSRAM) on Seeed's XIAO ePaper
+  Display Board EE04 with the reTerminal E1001's 7.5" 800x480 UC8179
+  panel, driven by `display_seeed_e1001.cpp` with this board's pins
+  (SCK=7, MOSI=9, no MISO, CS=44, DC=10, RST=38, BUSY=4, panel supply
+  enable GPIO43 HIGH; as in Seeed's TRMNL firmware and Seeed_GFX
+  `USE_XIAO_EPAPER_DISPLAY_BOARD_EE04`). The preset was first the
+  E1001 build, whose pins this board does not share: the panel showed
+  nothing. GPIO43 / GPIO44 are the UART0 pins, so the console is on
+  the native USB (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`). No MicroSD
+  slot: the preset appends `sdkconfig.defaults.storage_flash_16mb`.
+  Battery ADC GPIO1, 1:2 divider enabled by GPIO6. Buttons D1 (GPIO2)
+  / D2 (GPIO3) = Page Up / Page Down (`trmnl_btn_init()`), D4 (GPIO5,
+  "KEY3") the wake source and 2 s forget-keyboards hold.
+  `pre_sleep_seeed_trmnl_75_og_diy_deinit()` sends the panel to deep
+  sleep, switches its supply off and arms `gpio_deep_sleep_hold_en()`;
+  `app_main()` calls `gpio_deep_sleep_hold_dis()` first thing. No USB
+  MSC / Kermit (documents in flash). *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY** -- Seeed reTerminal
   Sticky: the same 3.97" 800x480 panel class as the Waveshare
   ESP32-S3-ePaper-3.97 above, driven by
@@ -4051,7 +4100,7 @@ in C / C++ code:
 |--------|---------|--------|
 | DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2 |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
-| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono |
+| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono |
 | DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
 | DRAFTLING_DISPLAY_T5_47_EPD       | Compiles `display_h752.cpp` (FastEPD shift-register backend, shared with the original H752) for FastEPD panel `BB_PANEL_LILYGO_T5_47_S3`, without the H752's front-light (GPIO40 is STH here) | LilyGO T5 4.7" S3 |
 | DRAFTLING_EPDIY_BOARD_PAPERS3     | Switches `display_epdiy.cpp` to the PaperS3 board definition (no VCOM, no shared I2C) | PaperS3 |
@@ -4091,8 +4140,8 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_TRANSFLECTIVE   | Selects the separate transflective-panel copy of `COLOR_THEMES` in `editor_ui.cpp` (these panels render colors differently) | Viewe UEDX24320028E-WB-A + UEED035HV |
 | DRAFTLING_DISPLAY_HAS_BACKLIGHT   | Adds the "Backlight: NN%" entry to F1 -> Settings -> Display, enables the Ctrl+B cycle shortcut, and calls `display_set_backlight()` at boot from NVS (with no saved level: `display_get_backlight()` if it reports one, else `DRAFTLING_BACKLIGHT_DEFAULT_PCT`, 50 / Linux and web 100) -- unless DRAFTLING_DISPLAY_BACKLIGHT_BINARY is also set (see below). The web client calls it "Brightness" (`BACKLIGHT_LABEL`) | AXS15231B boards, Tab5, LilyGO T5 E-Paper S3 Pro / Pro Lite, RGB boards, Freenove FNK0104 family, Xteink X4 Pro, M5Stack PaperMono, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client |
 | DRAFTLING_DISPLAY_BACKLIGHT_BINARY | Suppresses the entire backlight Settings entry / Ctrl+B feature (no PWM dimming is physically possible, so a brightness control would be misleading); the backlight is left at the display backend's own default (on) | Waveshare Touch-LCD-7 (any CH422G board) |
-| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client |
-| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono, Linux |
+| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client |
+| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux |
 | DRAFTLING_BATTERY_BQ27220         | Selects the BQ27220 fuel-gauge backend (`battery_init_bq27220(bus)`) instead of the GPIO ADC backend. On the Seeed reTerminal Sticky the bus passed in is a second, dedicated one main.cpp creates just for the gauge, not `shared_i2c_bus` | T5 E-Paper S3 Pro / Pro Lite, Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_BQ27220_GAUGE_SOC | BQ27220 percentage comes from the gauge's StateOfCharge (0x2C) instead of the voltage LUT; only for gauges whose Data Memory is programmed for the pack | Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |

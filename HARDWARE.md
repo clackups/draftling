@@ -142,6 +142,8 @@ different board.
 Pi Pico running QMK, connected to the T5's USB-C port). The
 `microjournal_rev7` preset is the T5 firmware with the USB-C port as a
 USB keyboard host.
+See [docs/microjournal.md](docs/microjournal.md) for installing and
+using Draftling on the Micro Journal.
 
 - The keyboard works as on any computer: the Fn key with the number
   row gives F1 - F12 (F1 opens the menu, F10 the help).
@@ -302,14 +304,20 @@ a 7.5" e-paper terminal, 32 MB flash.
 
 ## Seeed Studio TRMNL 7.5" (OG) DIY Kit
 
-The same 7.5" e-paper and buttons as the reTerminal E1001, 16 MB
-flash, no MicroSD slot. The `seeed_trmnl_75_og_diy` preset is the
-E1001 build with the documents kept in the internal flash (see
-"Boards without a MicroSD slot" below): 8 MB of document storage.
+[Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html):
+a XIAO ESP32-S3 Plus on Seeed's XIAO ePaper driver board with the
+reTerminal E1001's 7.5" e-paper, 16 MB flash, no MicroSD slot. The
+documents are kept in the internal flash (see "Boards without a
+MicroSD slot" below): 8 MB of document storage.
 
-- Everything else as on the reTerminal E1001 above.
+- 7.5" 800x480 e-paper (UC8179), as on the reTerminal E1001.
+- No touch, no front-light.
+- Battery level.
+- Buttons D1 and D2 scroll a screen up / down (Page Up / Page Down);
+  D4 wakes the device and forgets the paired keyboards on a 2 s hold.
+- The console log is on the XIAO's USB-C port.
 - F1 -> System & Storage -> "Format internal storage..." erases the
-  documents; there is no SD card via USB.
+  documents; there is no SD card via USB or Sync via browser.
 
 
 ## Boards without a MicroSD slot
@@ -526,6 +534,8 @@ stock panel is not supported).
 
 [Micro Journal](https://github.com/unkyulee/micro-journal) revisions
 5.0 and 5.1, an ESP32-S3 writerdeck. One firmware for both.
+See [docs/microjournal.md](docs/microjournal.md) for installing and
+using Draftling on the Micro Journal.
 
 - 2.8" 320x240 color LCD: ILI9341 on Rev 5.0, ST7789 on Rev 5.1,
   detected at boot (F1 -> System & Storage -> Hardware information
