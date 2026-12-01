@@ -805,11 +805,13 @@ Per-board display backends behind a single C API:
   150 bytes x 200 rows, window 0x05..0x36 x 0x00..0xC7, row r =
   landscape columns 2r / 2r + 1, two 4-bit groups per byte for two
   landscape rows counted from the bottom: 2 bits per pixel, a group
-  being the column pair (`T1_X0_HIGH`: the left column in the upper
-  bit pair). Upstream fills a group for one pixel, so a column pair
-  shares a dot, which smeared small text on hardware; the driver keeps
-  a 1-bpp frame (`s_disp_buf`, row-major) and `display_flush()` packs
-  each pixel into its own bit pair of `s_panel_buf`. A type-2 frame on
+  being the column pair, its bits alternating between the two columns
+  as in the type 2 layout (`T1_X0_MASK` 0xA: the left column's bits).
+  Upstream fills a group for one pixel, so a column pair shares a dot,
+  which smeared small text on hardware; giving each column a
+  neighbouring bit pair (0xC / 0x3) still blurred, in either order.
+  The driver keeps a 1-bpp frame (`s_disp_buf`, row-major) and
+  `display_flush()` packs it into `s_panel_buf`. A type-2 frame on
   a type-1 panel lands in the middle half of its column window,
   squeezed to half height (seen on hardware).
 - **display_epdiy.cpp** -- E-paper backend for the M5Stack PaperS3
