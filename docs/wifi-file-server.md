@@ -28,7 +28,9 @@ network; it reconnects only when you choose the saved-network mode again.
 An access-point password is optional; when set, use the password shown
 on the device screen. The browser's Settings tab can also change the
 network mode or save an access-point password while the server is
-running.
+running. Stopping the server turns off its access point. In saved-network
+mode, a Wi-Fi connection that was already active before the server
+started is kept; a connection started by the server is disconnected.
 
 The service uses unauthenticated HTTP on the local network. Anyone who
 can connect to the same network or open access point can manage files

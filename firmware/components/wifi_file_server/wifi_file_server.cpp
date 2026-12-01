@@ -73,6 +73,7 @@ static volatile wifi_file_server_mode_t s_mode = WIFI_FILE_SERVER_MODE_AP;
 static wifi_file_server_mode_t s_requested_start_mode = WIFI_FILE_SERVER_MODE_AP;
 static bool s_start_mode_pending;
 static wifi_file_server_mode_t s_active_mode = WIFI_FILE_SERVER_MODE_AP;
+static bool s_sta_connected_before_start;
 static char s_ip[20] = "";
 static char s_ssid[34] = "";
 static char s_error[96] = "";
@@ -81,7 +82,7 @@ static bool s_ap_password_set;
 static ws_upload_t s_ws_uploads[4] = {};
 static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 
-static void stop_network(void);
+static void stop_network(bool exiting);
 
 static void set_state(wifi_file_server_state_t state, const char *error = NULL)
 {
@@ -1429,7 +1430,7 @@ static void start_network(void)
         err = start_http_server();
     }
     if (err != ESP_OK) {
-        stop_network();
+        stop_network(true);
         char message[96];
         snprintf(message, sizeof(message), "%s failed: %s", failure_stage,
                  esp_err_to_name(err));
@@ -1440,7 +1441,7 @@ static void start_network(void)
     ESP_LOGI(TAG, "File server ready at http://draftling.local/ (%s)", s_ip);
 }
 
-static void stop_network(void)
+static void stop_network(bool exiting)
 {
     stop_http_server();
     stop_mdns();
@@ -1448,6 +1449,10 @@ static void stop_network(void)
         esp_err_t err = wifi_manager_stop_ap();
         if (err != ESP_OK)
             ESP_LOGW(TAG, "Access point stop failed: %s", esp_err_to_name(err));
+    } else if (exiting && !s_sta_connected_before_start) {
+        esp_err_t err = wifi_manager_disconnect();
+        if (err != ESP_OK)
+            ESP_LOGW(TAG, "Wi-Fi disconnect failed: %s", esp_err_to_name(err));
     }
     clear_network_info();
 }
@@ -1458,6 +1463,7 @@ static void server_task(void *arg)
     s_ws_mutex = xSemaphoreCreateMutex();
     if (!s_ws_mutex) {
         set_state(WIFI_FILE_SERVER_ERROR, "Could not allocate upload lock");
+        s_sta_connected_before_start = false;
         s_task = NULL;
         vTaskDelete(NULL);
         return;
@@ -1477,19 +1483,23 @@ static void server_task(void *arg)
                 if (bits & EVENT_STOP) {
                     set_state(WIFI_FILE_SERVER_STOPPING);
                     stopping = true;
-                    stop_network();
+                    stop_network(true);
                 } else if (bits & EVENT_RECONFIGURE) {
                     vTaskDelay(pdMS_TO_TICKS(700));
                     set_state(WIFI_FILE_SERVER_STOPPING);
-                    stop_network();
+                    stop_network(false);
                     reconfigure = true;
                 }
             }
         } else {
             EventBits_t bits = xEventGroupWaitBits(s_events,
                 EVENT_STOP | EVENT_RECONFIGURE, pdTRUE, pdFALSE, portMAX_DELAY);
-            if (bits & EVENT_STOP) stopping = true;
-            else if (bits & EVENT_RECONFIGURE) continue;
+            if (bits & EVENT_STOP) {
+                stopping = true;
+                stop_network(true);
+            } else if (bits & EVENT_RECONFIGURE) {
+                continue;
+            }
         }
     }
 
@@ -1499,6 +1509,7 @@ static void server_task(void *arg)
     vSemaphoreDelete(s_ws_mutex);
     s_ws_mutex = NULL;
     clear_network_info();
+    s_sta_connected_before_start = false;
     set_state(WIFI_FILE_SERVER_STOPPED);
     s_task = NULL;
     vTaskDelete(NULL);
@@ -1515,11 +1526,14 @@ extern "C" esp_err_t wifi_file_server_start(wifi_file_server_mode_t mode)
     xEventGroupClearBits(s_events, EVENT_STOP | EVENT_RECONFIGURE);
     s_requested_start_mode = mode;
     s_start_mode_pending = true;
+    s_sta_connected_before_start =
+        mode == WIFI_FILE_SERVER_MODE_STA && wifi_manager_is_connected();
     set_state(WIFI_FILE_SERVER_STARTING);
     BaseType_t created = xTaskCreate(server_task, "wifi_file_server", 12288,
                                      NULL, 5, &s_task);
     if (created != pdPASS) {
         s_start_mode_pending = false;
+        s_sta_connected_before_start = false;
         s_task = NULL;
         set_state(WIFI_FILE_SERVER_ERROR, "Could not start the file server task");
         return ESP_ERR_NO_MEM;
