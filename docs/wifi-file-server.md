@@ -14,7 +14,15 @@ files, upload files into the current folder, create folders, move or
 duplicate selected items, delete selected items, download one file, or
 download selected files and folders as a ZIP archive. Hidden files are
 not exposed. The selected light or dark appearance is remembered by
-the browser for next time.
+the browser for next time. Uploads of 256 KiB or more show a progress
+bar and are streamed to the card rather than buffered in memory. A file
+may be at most 4 GiB minus 1 byte; available card space and filesystem
+limits can reduce that maximum. If an upload or file move conflicts with
+an existing file, choose to overwrite it, rename the incoming item, or
+cancel. Overwriting is available only when both the moving item and its
+destination are files; folders are never overwritten. Cancel stops the
+remaining items in a multi-file operation, while already completed
+items remain in place.
 
 ## Network settings
 

@@ -40,6 +40,7 @@ static constexpr size_t WS_CHUNK_MAX = 16384;
 static constexpr int ZIP_MAX_ENTRIES = 256;
 static constexpr int ZIP_MAX_DEPTH = 16;
 static constexpr uint32_t WS_IDLE_TIMEOUT_MS = 120000;
+static constexpr uint64_t MAX_UPLOAD_BYTES = UINT32_MAX;
 
 static constexpr EventBits_t EVENT_STOP = BIT0;
 static constexpr EventBits_t EVENT_RECONFIGURE = BIT1;
@@ -329,11 +330,13 @@ static bool make_upload_temp(const char *destination, char *temporary, size_t si
 
 static esp_err_t begin_upload(const char *relative, char *destination,
                               size_t destination_size, char *temporary,
-                              size_t temporary_size, FILE **out)
+                              size_t temporary_size, FILE **out,
+                              bool overwrite_existing = false)
 {
     if (!sd_card_is_ready()) return ESP_ERR_INVALID_STATE;
     if (!resolve_path(relative, destination, destination_size, false) ||
-        sd_card_is_dir(destination) || sd_card_file_exists(destination)) {
+        sd_card_is_dir(destination) ||
+        (!overwrite_existing && sd_card_file_exists(destination))) {
         return ESP_ERR_INVALID_ARG;
     }
     char parent[FULL_PATH_MAX];
@@ -349,7 +352,8 @@ static esp_err_t begin_upload(const char *relative, char *destination,
 }
 
 static esp_err_t finish_upload(FILE **file, const char *temporary,
-                               const char *destination)
+                               const char *destination,
+                               bool overwrite_existing = false)
 {
     if (!file || !*file) return ESP_ERR_INVALID_STATE;
     FILE *f = *file;
@@ -360,7 +364,10 @@ static esp_err_t finish_upload(FILE **file, const char *temporary,
         remove(temporary);
         return ESP_FAIL;
     }
-    if (sd_card_rename(temporary, destination) != ESP_OK) {
+    esp_err_t err = overwrite_existing
+                        ? sd_card_replace_with(temporary, destination)
+                        : sd_card_rename(temporary, destination);
+    if (err != ESP_OK) {
         remove(temporary);
         return ESP_FAIL;
     }
@@ -794,26 +801,73 @@ static esp_err_t copy_directory_recursive(char *source, char *target, int depth)
     return err;
 }
 
+static esp_err_t overwrite_move_file(const char *source, const char *target)
+{
+    char parent[FULL_PATH_MAX], temporary[FULL_PATH_MAX];
+    const char *base = strrchr(target, '/');
+    if (!base || !parent_directory(target, parent, sizeof(parent)))
+        return ESP_ERR_INVALID_ARG;
+    base++;
+
+    bool found = false;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        int n = snprintf(temporary, sizeof(temporary), "%s/.%s-%08" PRIx32 ".dtmp",
+                         parent, base, esp_random());
+        if (n <= 0 || (size_t)n >= sizeof(temporary))
+            return ESP_ERR_INVALID_SIZE;
+        if (!sd_card_file_exists(temporary)) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) return ESP_FAIL;
+
+    esp_err_t err = sd_card_copy_file(source, temporary);
+    if (err != ESP_OK) return err;
+    err = sd_card_replace_with(temporary, target);
+    if (err != ESP_OK) return err;
+    return sd_card_delete_file(source);
+}
+
 static esp_err_t move_copy_handler(httpd_req_t *req, bool copy)
 {
     char source_rel[PATH_MAX_LEN + 1], target_rel[PATH_MAX_LEN + 1];
     char source[FULL_PATH_MAX], target[FULL_PATH_MAX];
+    char overwrite_text[8];
     char *form = read_form_body(req);
     bool valid = !form;
     if (!valid) {
         valid = !get_form_value(form, "src", source_rel, sizeof(source_rel), true) ||
                 !get_form_value(form, "dst", target_rel, sizeof(target_rel), true) ||
+                !get_form_value(form, "overwrite", overwrite_text,
+                                sizeof(overwrite_text), false) ||
                 !resolve_path(source_rel, source, sizeof(source), false) ||
                 !resolve_path(target_rel, target, sizeof(target), false);
+    }
+    bool overwrite = !valid && !strcmp(overwrite_text, "1");
+    if (!valid && overwrite_text[0] && strcmp(overwrite_text, "0") &&
+        strcmp(overwrite_text, "1")) {
+        valid = true;
     }
     free(form);
     if (valid) {
         return send_json_error(req, "400 Bad Request", "Invalid source or destination");
     }
+    if (copy && overwrite)
+        return send_json_error(req, "400 Bad Request", "Overwrite is only supported for file moves");
     if (!sd_card_file_exists(source))
         return send_json_error(req, "404 Not Found", "Source not found");
-    if (sd_card_file_exists(target))
-        return send_json_error(req, "409 Conflict", "Destination already exists");
+    if (!copy && !strcasecmp(source, target))
+        return httpd_resp_sendstr(req, "{\"ok\":true}");
+    bool target_exists = sd_card_file_exists(target);
+    bool source_is_dir = sd_card_is_dir(source);
+    if (target_exists &&
+        (!overwrite || copy || source_is_dir || sd_card_is_dir(target))) {
+        return send_json_error(req, "409 Conflict",
+                               sd_card_is_dir(target)
+                                   ? "A folder with that name already exists"
+                                   : "Destination already exists");
+    }
     char parent[FULL_PATH_MAX];
     if (!parent_directory(target, parent, sizeof(parent)) || !sd_card_is_dir(parent) ||
         path_is_within(source, target)) {
@@ -822,8 +876,9 @@ static esp_err_t move_copy_handler(httpd_req_t *req, bool copy)
 
     esp_err_t err;
     if (!copy) {
-        err = sd_card_rename(source, target);
-    } else if (sd_card_is_dir(source)) {
+        err = target_exists ? overwrite_move_file(source, target)
+                            : sd_card_rename(source, target);
+    } else if (source_is_dir) {
         err = sd_card_mkdir(target);
         if (err == ESP_OK) {
             err = copy_directory_recursive(source, target, 0);
@@ -905,13 +960,38 @@ static esp_err_t delete_handler(httpd_req_t *req)
 static esp_err_t upload_handler(httpd_req_t *req)
 {
     char relative[PATH_MAX_LEN + 1], destination[FULL_PATH_MAX], temporary[FULL_PATH_MAX];
+    char overwrite_text[8];
     FILE *file = NULL;
-    if (!get_query_value(req, "path", relative, sizeof(relative), true))
+    if (!get_query_value(req, "path", relative, sizeof(relative), true) ||
+        !get_query_value(req, "overwrite", overwrite_text, sizeof(overwrite_text), false) ||
+        (overwrite_text[0] && strcmp(overwrite_text, "0") &&
+         strcmp(overwrite_text, "1")))
         return send_json_error(req, "400 Bad Request", "Invalid upload path");
+    bool overwrite = !strcmp(overwrite_text, "1");
+    if ((uint64_t)req->content_len > MAX_UPLOAD_BYTES)
+        return send_json_error(req, "413 Payload Too Large",
+                               "Uploads are limited to 4 GiB minus 1 byte");
+    if (!resolve_path(relative, destination, sizeof(destination), false))
+        return send_json_error(req, "400 Bad Request", "Invalid upload path");
+    if (sd_card_is_dir(destination))
+        return send_json_error(req, "409 Conflict",
+                               "A folder with that name already exists");
+    if (sd_card_file_exists(destination) && !overwrite)
+        return send_json_error(req, "409 Conflict", "Destination already exists");
     esp_err_t err = begin_upload(relative, destination, sizeof(destination),
-                                 temporary, sizeof(temporary), &file);
-    if (err != ESP_OK)
-        return send_json_error(req, "409 Conflict", "Could not create upload file");
+                                 temporary, sizeof(temporary), &file, overwrite);
+    if (err != ESP_OK) {
+        if (sd_card_is_dir(destination))
+            return send_json_error(req, "409 Conflict",
+                                   "A folder with that name already exists");
+        if (!overwrite && sd_card_file_exists(destination))
+            return send_json_error(req, "409 Conflict", "Destination already exists");
+        if (err == ESP_ERR_INVALID_STATE)
+            return send_json_error(req, "503 Service Unavailable",
+                                   "Storage is not available");
+        return send_json_error(req, "500 Internal Server Error",
+                               "Could not create upload file");
+    }
 
     char *buffer = (char *)malloc(IO_CHUNK);
     if (!buffer) {
@@ -919,11 +999,12 @@ static esp_err_t upload_handler(httpd_req_t *req)
         remove(temporary);
         return send_json_error(req, "503 Service Unavailable", "Not enough memory");
     }
-    int remaining = req->content_len;
+    size_t remaining = req->content_len;
     while (remaining > 0) {
-        int wanted = remaining > (int)IO_CHUNK ? (int)IO_CHUNK : remaining;
+        size_t wanted = remaining > IO_CHUNK ? IO_CHUNK : remaining;
         int n = httpd_req_recv(req, buffer, wanted);
-        if (n <= 0 || fwrite(buffer, 1, (size_t)n, file) != (size_t)n) {
+        if (n <= 0 || (size_t)n > wanted ||
+            fwrite(buffer, 1, (size_t)n, file) != (size_t)n) {
             free(buffer);
             fclose(file);
             remove(temporary);
@@ -932,8 +1013,12 @@ static esp_err_t upload_handler(httpd_req_t *req)
         remaining -= n;
     }
     free(buffer);
-    err = finish_upload(&file, temporary, destination);
-    if (err != ESP_OK) return send_json_error(req, "500 Internal Server Error", "Could not finish upload");
+    err = finish_upload(&file, temporary, destination, overwrite);
+    if (err != ESP_OK) {
+        if (!overwrite && sd_card_file_exists(destination))
+            return send_json_error(req, "409 Conflict", "Destination already exists");
+        return send_json_error(req, "500 Internal Server Error", "Could not finish upload");
+    }
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
@@ -1339,6 +1424,7 @@ static void cleanup_ws_uploads(void)
 static esp_err_t root_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     size_t len = _binary_index_html_end - _binary_index_html_start;
     return httpd_resp_send(req, (const char *)_binary_index_html_start, len);
 }
@@ -1447,6 +1533,7 @@ static esp_err_t start_http_server(void)
     config.server_port = 80;
     config.max_open_sockets = 5;
     config.max_uri_handlers = 17;
+    config.recv_wait_timeout = 60;
     config.stack_size = 12288;
     config.lru_purge_enable = true;
     esp_err_t err = httpd_start(&s_httpd, &config);
