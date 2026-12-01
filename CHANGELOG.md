@@ -8,6 +8,10 @@ in the git log.
 
 ### Added
 
+- **Belgian AZERTY layout**: the default firmware now includes BE,
+  the Belgian keyboard layout as on Windows. Turn it on in F1 ->
+  Settings -> Keyboard -> Active layouts. See docs/typing/default.md.
+
 - **Firmware update from the SD card or over WiFi**: on the
   MicroJournal Rev.7, F1 -> System & Storage -> "Update firmware from
   SD card..." installs a firmware image copied to the top folder of the
