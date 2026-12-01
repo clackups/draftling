@@ -4657,6 +4657,99 @@ static const key_entry_t FR_LX_EXTRA[] = {
 };
 #endif /* CONFIG_KB_LAYOUT_ENABLE_FR_LINUX */
 
+#ifdef CONFIG_KB_LAYOUT_ENABLE_BE
+/* ------------------------------------------------------------------ */
+/* Belgian (AZERTY)                                                   */
+/* ------------------------------------------------------------------ */
+/* The Windows Belgian layout (Unicode CLDR 37, fr-BE-t-k0-windows;
+ * the main keys of "Belgian (Period)" are the same). Caps Lock acts on
+ * the number row and punctuation keys too, as on Windows. Dead keys:
+ * circumflex, diaeresis, acute, grave and tilde. */
+static const char *const BE_NORMAL[] = {
+    "q","b","c","d","e","f","g","h","i","j","k","l",  /* 04-0F */
+    ",","n","o","p","a","r","s","t","u","v","z","x",  /* 10-1B */
+    "y","w",                                          /* 1C-1D */
+    "&", CH_e_ACU, "\"", "'", "(", CH_SECT, CH_e_GRV, "!", CH_c_CED, CH_a_GRV,  /* 1E-27 */
+    CTRL_KEYS,                                        /* 28-2C */
+    ")",                                              /* 2D */
+    "-",                                              /* 2E */
+    DK_CIRC,                                          /* 2F */
+    "$",                                              /* 30 */
+    CH_MICRO,                                         /* 31 */
+    CH_MICRO,                                         /* 32: ISO key left of Enter */
+    "m",                                              /* 33 */
+    CH_u_GRV,                                         /* 34 */
+    "\xC2\xB2",                                       /* 35: superscript 2 */
+    ";", ":",                                         /* 36-37 */
+    "=",                                              /* 38 */
+};
+
+static const char *const BE_SHIFT[] = {
+    "Q","B","C","D","E","F","G","H","I","J","K","L",
+    "?","N","O","P","A","R","S","T","U","V","Z","X",
+    "Y","W",
+    DIGITS,                                           /* 1E-27 */
+    CTRL_KEYS,
+    CH_DEG,                                           /* 2D */
+    "_",                                              /* 2E */
+    DK_DIAER,                                         /* 2F */
+    "*",                                              /* 30 */
+    CH_POUND,                                         /* 31 */
+    CH_POUND,                                         /* 32 */
+    "M",                                              /* 33 */
+    "%",                                              /* 34 */
+    "\xC2\xB3",                                       /* 35: superscript 3 */
+    ".", "/",                                         /* 36-37 */
+    "+",                                              /* 38 */
+};
+
+static const key_entry_t BE_EXTRA[] = {
+    /* Caps Lock on the keys that are not letters on Shift */
+    { 0x1E,   L_CAPS,        "1" },
+    { 0x1F,   L_CAPS,        "2" },
+    { 0x20,   L_CAPS,        "3" },
+    { 0x21,   L_CAPS,        "4" },
+    { 0x22,   L_CAPS,        "5" },
+    { 0x23,   L_CAPS,        "6" },
+    { 0x24,   L_CAPS,        "7" },
+    { 0x25,   L_CAPS,        "8" },
+    { 0x26,   L_CAPS,        "9" },
+    { 0x27,   L_CAPS,        "0" },
+    { 0x2D,   L_CAPS,        CH_DEG },
+    { 0x2E,   L_CAPS,        "_" },
+    { 0x2F,   L_CAPS,        DK_DIAER },
+    { 0x30,   L_CAPS,        "*" },
+    { 0x31,   L_CAPS,        CH_POUND },
+    { 0x32,   L_CAPS,        CH_POUND },
+    { 0x34,   L_CAPS,        "%" },
+    { 0x10,   L_CAPS,        "?" },
+    { 0x36,   L_CAPS,        "." },
+    { 0x37,   L_CAPS,        "/" },
+    { 0x38,   L_CAPS,        "+" },
+    /* AltGr */
+    { 0x1E,   L_ALTGR,       "|" },
+    { 0x1F,   L_ALTGR,       "@" },
+    { 0x20,   L_ALTGR,       "#" },
+    { 0x21,   L_ALTGR,       "{" },
+    { 0x22,   L_ALTGR,       "[" },
+    { 0x23,   L_ALTGR,       "^" },
+    { 0x26,   L_ALTGR,       "{" },
+    { 0x27,   L_ALTGR,       "}" },
+    { 0x08,   L_ALTGR,       CH_EURO },   /* e */
+    { 0x2F,   L_ALTGR,       "[" },
+    { 0x30,   L_ALTGR,       "]" },
+    { 0x34,   L_ALTGR,       DK_ACUTE },
+    { 0x31,   L_ALTGR,       DK_GRAVE },
+    { 0x32,   L_ALTGR,       DK_GRAVE },
+    { 0x38,   L_ALTGR,       DK_TILDE },
+    /* The ISO key left of Z */
+    { KC_ISO, L_NORMAL,      "<" },
+    { KC_ISO, L_SHIFT,       ">" },
+    { KC_ISO, L_ALTGR,       "\\" },
+    { 0, 0, NULL },
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_BE */
+
 #if defined(CONFIG_KB_LAYOUT_ENABLE_CRH) || defined(CONFIG_KB_LAYOUT_ENABLE_CRH_B)
 /* ------------------------------------------------------------------ */
 /* Crimean Tatar, Latin (Ave Team)                                    */
