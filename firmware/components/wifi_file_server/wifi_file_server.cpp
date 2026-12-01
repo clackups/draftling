@@ -247,10 +247,9 @@ static bool get_form_value(const char *form, const char *key,
     return !required;
 }
 
-static bool protected_component(const char *component)
+static bool hidden_component(const char *component)
 {
-    return component[0] == '.' || strcasecmp(component, "wifi.cfg") == 0 ||
-           strcasecmp(component, "git.cfg") == 0;
+    return component[0] == '.';
 }
 
 static bool valid_relative_path(const char *relative, bool allow_root)
@@ -268,7 +267,7 @@ static bool valid_relative_path(const char *relative, bool allow_root)
         memcpy(component, part, len);
         component[len] = '\0';
         if (!strcmp(component, ".") || !strcmp(component, "..") ||
-            protected_component(component)) return false;
+            hidden_component(component)) return false;
         if (!end) break;
         part = end + 1;
     }
@@ -291,7 +290,7 @@ static bool is_supported_text(const char *path)
 {
     const char *dot = strrchr(path, '.');
     return dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".md") ||
-                   !strcasecmp(dot, ".fountain"));
+                   !strcasecmp(dot, ".fountain") || !strcasecmp(dot, ".cfg"));
 }
 
 static bool path_is_within(const char *base, const char *candidate)
@@ -436,7 +435,7 @@ static esp_err_t list_handler(httpd_req_t *req)
     }
     bool first = true;
     for (int i = 0; i < count; i++) {
-        if (protected_component(entries[i].name)) continue;
+        if (hidden_component(entries[i].name)) continue;
         char child_relative[PATH_MAX_LEN + 1];
         char full[FULL_PATH_MAX];
         if (relative[0]) {
@@ -477,7 +476,8 @@ static esp_err_t send_file(httpd_req_t *req, const char *relative, bool as_text)
         return send_json_error(req, "404 Not Found", "File not found");
     }
     if (as_text && !is_supported_text(path)) {
-        return send_json_error(req, "415 Unsupported Media Type", "Only TXT, MD and Fountain files can be read here");
+        return send_json_error(req, "415 Unsupported Media Type",
+                               "Only TXT, MD, Fountain and CFG files can be read here");
     }
     FILE *file = fopen(path, "rb");
     if (!file) return send_json_error(req, "500 Internal Server Error", "Could not open file");
@@ -532,6 +532,71 @@ static esp_err_t read_handler(httpd_req_t *req)
     if (!get_query_value(req, "path", relative, sizeof(relative), true))
         return send_json_error(req, "400 Bad Request", "Invalid file path");
     return send_file(req, relative, true);
+}
+
+static esp_err_t finish_save(FILE **file, const char *temporary,
+                             const char *destination)
+{
+    if (!file || !*file) return ESP_ERR_INVALID_STATE;
+    FILE *f = *file;
+    *file = NULL;
+    bool ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) {
+        remove(temporary);
+        return ESP_FAIL;
+    }
+    return sd_card_replace_with(temporary, destination);
+}
+
+static esp_err_t save_handler(httpd_req_t *req)
+{
+    char relative[PATH_MAX_LEN + 1], destination[FULL_PATH_MAX];
+    char temporary[FULL_PATH_MAX];
+    if (!get_query_value(req, "path", relative, sizeof(relative), true) ||
+        !resolve_path(relative, destination, sizeof(destination), false)) {
+        return send_json_error(req, "400 Bad Request", "Invalid file path");
+    }
+    if (!is_supported_text(destination))
+        return send_json_error(req, "415 Unsupported Media Type",
+                               "Only TXT, MD, Fountain and CFG files can be saved here");
+    if (!sd_card_file_exists(destination) || sd_card_is_dir(destination))
+        return send_json_error(req, "404 Not Found", "File not found");
+    if (!make_upload_temp(destination, temporary, sizeof(temporary)))
+        return send_json_error(req, "500 Internal Server Error",
+                               "Could not create temporary file");
+
+    FILE *file = fopen(temporary, "wb");
+    if (!file)
+        return send_json_error(req, "500 Internal Server Error",
+                               "Could not open temporary file");
+
+    char *buffer = (char *)malloc(IO_CHUNK);
+    if (!buffer) {
+        fclose(file);
+        remove(temporary);
+        return send_json_error(req, "503 Service Unavailable",
+                               "Not enough memory");
+    }
+    size_t remaining = req->content_len;
+    while (remaining > 0) {
+        size_t wanted = remaining > IO_CHUNK ? IO_CHUNK : remaining;
+        int n = httpd_req_recv(req, buffer, wanted);
+        if (n <= 0 || fwrite(buffer, 1, (size_t)n, file) != (size_t)n) {
+            free(buffer);
+            fclose(file);
+            remove(temporary);
+            return send_json_error(req, "500 Internal Server Error",
+                                   "Save write failed");
+        }
+        remaining -= (size_t)n;
+    }
+    free(buffer);
+    esp_err_t err = finish_save(&file, temporary, destination);
+    if (err != ESP_OK)
+        return send_json_error(req, "500 Internal Server Error",
+                               "Could not save file");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
 static esp_err_t download_handler(httpd_req_t *req)
@@ -702,7 +767,7 @@ static esp_err_t copy_directory_recursive(char *source, char *target, int depth)
     esp_err_t err = sd_card_list_dir(source, &items, &count);
     if (err != ESP_OK) return err;
     for (int i = 0; i < count && err == ESP_OK; i++) {
-        if (protected_component(items[i].name)) continue;
+        if (hidden_component(items[i].name)) continue;
         size_t source_len = strlen(source), target_len = strlen(target);
         if (source_len >= FULL_PATH_MAX || target_len >= FULL_PATH_MAX) {
             err = ESP_ERR_INVALID_SIZE;
@@ -781,6 +846,39 @@ static esp_err_t move_handler(httpd_req_t *req)
 static esp_err_t copy_handler(httpd_req_t *req)
 {
     return move_copy_handler(req, true);
+}
+
+static esp_err_t rename_handler(httpd_req_t *req)
+{
+    char source_rel[PATH_MAX_LEN + 1], target_rel[PATH_MAX_LEN + 1];
+    char source[FULL_PATH_MAX], target[FULL_PATH_MAX];
+    char source_parent[FULL_PATH_MAX], target_parent[FULL_PATH_MAX];
+    char *form = read_form_body(req);
+    bool valid = !form;
+    if (!valid) {
+        valid = !get_form_value(form, "src", source_rel, sizeof(source_rel), true) ||
+                !get_form_value(form, "dst", target_rel, sizeof(target_rel), true) ||
+                !resolve_path(source_rel, source, sizeof(source), false) ||
+                !resolve_path(target_rel, target, sizeof(target), false);
+    }
+    free(form);
+    if (valid)
+        return send_json_error(req, "400 Bad Request", "Invalid source or destination");
+    if (!sd_card_file_exists(source))
+        return send_json_error(req, "404 Not Found", "Source not found");
+    if (sd_card_is_dir(source) ||
+        !parent_directory(source, source_parent, sizeof(source_parent)) ||
+        !parent_directory(target, target_parent, sizeof(target_parent)) ||
+        strcmp(source_parent, target_parent) != 0) {
+        return send_json_error(req, "400 Bad Request",
+                               "Rename a file within its current folder");
+    }
+    if (sd_card_file_exists(target))
+        return send_json_error(req, "409 Conflict", "Destination already exists");
+    esp_err_t err = sd_card_rename(source, target);
+    if (err != ESP_OK)
+        return send_json_error(req, "500 Internal Server Error", "Could not rename file");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
 static esp_err_t delete_handler(httpd_req_t *req)
@@ -960,7 +1058,7 @@ static bool zip_add_tree(zip_writer_t *zip, char *relative, char *full, int dept
     if (sd_card_list_dir(full, &items, &count) != ESP_OK) return false;
     bool ok = true;
     for (int i = 0; i < count && ok; i++) {
-        if (protected_component(items[i].name)) continue;
+        if (hidden_component(items[i].name)) continue;
         size_t relative_len = strlen(relative), full_len = strlen(full);
         if (relative_len >= PATH_MAX_LEN + 1 || full_len >= FULL_PATH_MAX) {
             ok = false;
@@ -1266,12 +1364,14 @@ static esp_err_t register_handlers(httpd_handle_t server)
         make_uri("/api/info", HTTP_GET, info_handler),
         make_uri("/api/list", HTTP_GET, list_handler),
         make_uri("/api/read", HTTP_GET, read_handler),
+        make_uri("/api/save", HTTP_POST, save_handler),
         make_uri("/api/download", HTTP_GET, download_handler),
         make_uri("/api/zip", HTTP_POST, zip_handler),
         make_uri("/api/upload", HTTP_POST, upload_handler),
         make_uri("/api/mkdir", HTTP_POST, mkdir_handler),
         make_uri("/api/move", HTTP_POST, move_handler),
         make_uri("/api/copy", HTTP_POST, copy_handler),
+        make_uri("/api/rename", HTTP_POST, rename_handler),
         make_uri("/api/delete", HTTP_POST, delete_handler),
         make_uri("/api/settings", HTTP_GET, settings_get_handler),
         make_uri("/api/settings", HTTP_POST, settings_post_handler),
@@ -1346,7 +1446,7 @@ static esp_err_t start_http_server(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
     config.max_open_sockets = 5;
-    config.max_uri_handlers = 16;
+    config.max_uri_handlers = 17;
     config.stack_size = 12288;
     config.lru_purge_enable = true;
     esp_err_t err = httpd_start(&s_httpd, &config);

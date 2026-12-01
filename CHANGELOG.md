@@ -10,12 +10,14 @@ in the git log.
 
 - **Manage device files over Wi-Fi**: start the file server from
   F1 -> Sync -> "WiFi file server..." to browse, read, upload, download,
-  move, duplicate, delete and zip files on the device. It can create an
-  access point or join a saved Wi-Fi network; choose the connection
-  mode before starting. The access point is open by default, and the
-  on-device screen shows a QR code and connection address. Stopping the
-  server turns off its access point, disconnects Wi-Fi it started, and
-  keeps a saved-network connection that was already active. See
+  edit and save text and configuration files, rename, move, duplicate,
+  delete and zip files on the device. It can create an access point or
+  join a saved Wi-Fi network; choose the connection mode before
+  starting. The access point is open by default, and the on-device
+  screen shows a QR code and connection address. Stopping the server
+  turns off its access point, disconnects Wi-Fi it started, and keeps a
+  saved-network connection that was already active. The web interface
+  remembers its light or dark mode preference. See
   [docs/wifi-file-server.md](docs/wifi-file-server.md).
 
 - **Firmware update from the SD card or over WiFi**: on the

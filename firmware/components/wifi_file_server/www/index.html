@@ -5,32 +5,37 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Draftling files</title>
 <style>
-:root{color-scheme:light dark;font:16px system-ui,sans-serif}
-body{margin:0 auto;padding:1rem;max-width:70rem}
+:root{color-scheme:light;font:16px system-ui,sans-serif;--bg:#f4f5f7;--fg:#20242a;--panel:#fff;--line:#8b929b;--button:#e8ebef;--button-hover:#dce1e7;--muted:#626b75}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#15181d;--fg:#e6e9ed;--panel:#20252c;--line:#525c68;--button:#303741;--button-hover:#3b4551;--muted:#aab3be}
+body{margin:0 auto;padding:1rem;max-width:70rem;background:var(--bg);color:var(--fg)}
 header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
 h1{font-size:1.5rem;margin:.2rem 0}
 nav{display:flex;gap:.5rem;margin:1rem 0}
-button,.button,input,select{font:inherit;padding:.45rem .7rem}
-button,.button{cursor:pointer}
+button,.button,input,select,textarea{font:inherit;padding:.45rem .7rem}
+button,.button{cursor:pointer;border:1px solid var(--line);border-radius:.35rem;background:var(--button);color:var(--fg);text-decoration:none}
+button:hover,.button:hover{background:var(--button-hover)}
+.button{display:inline-flex;align-items:center}
 button:disabled{opacity:.5;cursor:default}
 #path{overflow-wrap:anywhere;font-family:monospace;margin:.8rem 0}
 #actions{display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0}
 #files{padding:0;list-style:none}
-.entry{display:flex;align-items:center;gap:.6rem;padding:.55rem .25rem;border-bottom:1px solid #8886}
+.entry{display:flex;align-items:center;gap:.6rem;padding:.55rem .25rem;border-bottom:1px solid var(--line)}
 .entry-name{flex:1;text-align:left;overflow-wrap:anywhere}
 .size{opacity:.7;white-space:nowrap;font-size:.85rem}
-.panel{border:1px solid #8888;border-radius:.5rem;padding:1rem;margin-top:1rem}
+.panel{border:1px solid var(--line);border-radius:.5rem;padding:1rem;margin-top:1rem;background:var(--panel)}
 .field{display:grid;grid-template-columns:minmax(8rem,12rem) minmax(10rem,1fr);gap:.7rem;align-items:center;margin:.6rem 0}
 .field input,.field select{width:100%;box-sizing:border-box}
-.hint,#status{opacity:.75}
-dialog{max-width:min(90vw,60rem);width:100%;max-height:85vh}
-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto}
+.hint,#status{color:var(--muted)}
+dialog{max-width:min(90vw,60rem);width:100%;max-height:85vh;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:.5rem}
+dialog::backdrop{background:#0009}
+#reader header>div{display:flex;gap:.4rem;flex-wrap:wrap}
+#readerText{display:block;width:100%;height:65vh;min-height:12rem;box-sizing:border-box;resize:vertical;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;font:.95rem ui-monospace,monospace;background:var(--bg);color:var(--fg)}
 iframe{display:none}
 @media(max-width:600px){body{padding:.7rem}.entry{gap:.3rem}.size{display:none}.field{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header><div><h1>Draftling</h1><div id="network" class="hint">Starting...</div></div><button id="stop">Stop server</button></header>
+<header><div><h1>Draftling</h1><div id="network" class="hint">Starting...</div></div><div><button id="theme" type="button" aria-pressed="false">Dark mode</button> <button id="stop">Stop server</button></div></header>
 <nav><button data-tab="files">Files</button><button data-tab="settings">Settings</button></nav>
 <main id="filesTab">
 <div id="path"></div>
@@ -38,7 +43,7 @@ iframe{display:none}
 <button id="up">Up</button><button id="selectAll">Select all</button>
 <button id="download" disabled>Download selected (.zip)</button>
 <button id="move" disabled>Move selected</button><button id="copy" disabled>Duplicate selected</button>
-<button id="delete" disabled>Delete selected</button><button id="mkdir">New folder</button>
+<button id="rename" disabled>Rename selected</button><button id="delete" disabled>Delete selected</button><button id="mkdir">New folder</button>
 <label class="button">Upload files<input id="upload" type="file" multiple hidden></label>
 </div>
 <div id="status" role="status"></div>
@@ -58,17 +63,33 @@ iframe{display:none}
 <p class="hint">Saving network settings restarts the server connection. The current browser may disconnect if you change networks.</p>
 </section>
 </main>
-<dialog id="reader"><header><strong id="readerTitle"></strong><button id="copyText">Copy text</button><button id="closeReader">Close</button></header><pre id="readerText"></pre></dialog>
+<dialog id="reader"><header><strong id="readerTitle"></strong><div><button id="copyText">Copy text</button><button id="saveText" disabled>Save changes</button><button id="closeReader">Close</button></div></header><textarea id="readerText" spellcheck="false" aria-label="File contents"></textarea></dialog>
 <iframe name="downloadFrame"></iframe>
 <script>
-const $=s=>document.querySelector(s), state={path:"",items:[]};
+const $=s=>document.querySelector(s), state={path:"",items:[],readerPath:"",readerOriginal:""};
 const api=(url,options)=>fetch(url,options).then(async r=>{if(!r.ok)throw Error(await r.text()||r.statusText);return r});
 const enc=s=>encodeURIComponent(s);
 function status(s){$("#status").textContent=s||""}
+let savedTheme="";
+try{savedTheme=localStorage.getItem("draftling-theme")||""}catch(_){}
+function applyTheme(theme,persist){
+ const dark=theme==="dark";
+ document.documentElement.dataset.theme=dark?"dark":"light";
+ $("#theme").textContent=dark?"Light mode":"Dark mode";
+ $("#theme").setAttribute("aria-pressed",String(dark));
+ if(persist){try{localStorage.setItem("draftling-theme",dark?"dark":"light")}catch(_){status("Theme changed, but the preference could not be saved")}}
+}
+applyTheme(savedTheme==="dark"?"dark":"light",false);
+$("#theme").onclick=()=>applyTheme(document.documentElement.dataset.theme==="dark"?"light":"dark",true);
 function size(n){if(n<1024)return n+" B";if(n<1048576)return (n/1024).toFixed(1)+" KB";return (n/1048576).toFixed(1)+" MB"}
 function join(a,b){return a?a+"/"+b:b}
 function selected(){return [...document.querySelectorAll(".pick:checked")].map(e=>e.value)}
-function updateActions(){const n=selected().length;for(const id of ["download","move","copy","delete"])$("#"+id).disabled=!n}
+function updateActions(){
+ const paths=selected(),n=paths.length;
+ for(const id of ["download","move","copy","delete"])$("#"+id).disabled=!n;
+ const item=n===1?state.items.find(x=>x.path===paths[0]):null;
+ $("#rename").disabled=!item||item.dir;
+}
 async function load(path=state.path){
  state.path=path;$("#path").textContent="SD card / "+(path||"");status("Loading...");
  try{
@@ -88,9 +109,20 @@ async function load(path=state.path){
  }catch(e){status(e.message)}
 }
 async function readOrDownload(item){
- if(!/\.(txt|md|fountain)$/i.test(item.name)){location.href="/api/download?path="+enc(item.path);return}
- try{$("#readerTitle").textContent=item.name;$("#readerText").textContent=await api("/api/read?path="+enc(item.path)).then(r=>r.text());$("#reader").showModal()}
+ if(!/\.(txt|md|fountain|cfg)$/i.test(item.name)){location.href="/api/download?path="+enc(item.path);return}
+ try{
+  const text=await api("/api/read?path="+enc(item.path)).then(r=>r.text());
+  state.readerPath=item.path;
+  $("#readerTitle").textContent=item.name;$("#readerText").value=text;
+  state.readerOriginal=$("#readerText").value;updateSaveButton();
+  $("#reader").showModal()
+ }
  catch(e){status(e.message)}
+}
+function updateSaveButton(){$("#saveText").disabled=$("#readerText").value===state.readerOriginal}
+function closeReader(){
+ if($("#readerText").value!==state.readerOriginal&&!confirm("Discard unsaved changes?"))return;
+ $("#reader").close();
 }
 function downloadZip(paths){
  const form=document.createElement("form");form.method="post";form.action="/api/zip";form.target="downloadFrame";
@@ -104,6 +136,17 @@ async function post(path,values){
 async function mutateForSelection(action){
  const paths=selected();if(!paths.length)return;
  if(action==="delete"&&!confirm("Delete "+paths.length+" selected item(s)?"))return;
+ if(action==="rename"){
+  const item=state.items.find(x=>x.path===paths[0]);
+  if(paths.length!==1||!item||item.dir)return;
+  const oldName=item.name,name=prompt("Rename file:",oldName);
+  if(name===null||!name||name===oldName)return;
+  const slash=item.path.lastIndexOf("/"),target=join(slash<0?"":item.path.slice(0,slash),name);
+  status("Renaming...");
+  try{await post("/api/rename",{src:item.path,dst:target});await load()}
+  catch(e){status(e.message);await load()}
+  return;
+ }
  let dest="";
  if(action==="move"||action==="copy"){
   dest=prompt("Destination folder path, relative to the SD card root:",state.path);
@@ -136,6 +179,7 @@ $("#selectAll").onclick=()=>{const all=[...document.querySelectorAll(".pick")];c
 $("#download").onclick=()=>downloadZip(selected());
 $("#move").onclick=()=>mutateForSelection("move");
 $("#copy").onclick=()=>mutateForSelection("copy");
+$("#rename").onclick=()=>mutateForSelection("rename");
 $("#delete").onclick=()=>mutateForSelection("delete");
 $("#mkdir").onclick=async()=>{const name=prompt("New folder name:");if(!name)return;try{await post("/api/mkdir",{path:join(state.path,name)});await load()}catch(e){status(e.message)}};
 $("#upload").onchange=async e=>{
@@ -174,9 +218,22 @@ $("#settings").onsubmit=async e=>{
  try{await post("/api/settings",values);status("Settings saved; reconnect to Draftling after the network restarts.")}
  catch(err){status(err.message)}
 };
-$("#closeReader").onclick=()=>$("#reader").close();
+$("#readerText").addEventListener("input",updateSaveButton);
+$("#saveText").onclick=async()=>{
+ const button=$("#saveText");button.disabled=true;status("Saving...");
+ try{
+  await api("/api/save?path="+enc(state.readerPath),{
+   method:"POST",headers:{"Content-Type":"text/plain; charset=utf-8"},body:$("#readerText").value
+  });
+  state.readerOriginal=$("#readerText").value;updateSaveButton();status("File saved");
+ }catch(e){status(e.message);updateSaveButton()}
+};
+$("#closeReader").onclick=closeReader;
+$("#reader").addEventListener("cancel",e=>{
+ if($("#readerText").value!==state.readerOriginal&&!confirm("Discard unsaved changes?"))e.preventDefault();
+});
 $("#copyText").onclick=async()=>{
- const text=$("#readerText").textContent;
+ const text=$("#readerText").value;
  try{await navigator.clipboard.writeText(text);status("Copied to clipboard")}
  catch(_){const ta=document.createElement("textarea");ta.value=text;document.body.append(ta);ta.select();const ok=document.execCommand("copy");ta.remove();status(ok?"Copied to clipboard":"Clipboard access is unavailable")}
 };

@@ -7,12 +7,14 @@ network. The device screen displays a QR code and the connection
 addresses. Scan the code or open `http://draftling.local/`; if local
 name discovery is not available, use the IP address shown on the device.
 
-The browser file manager lists folders and files, reads `.txt`, `.md`
-and `.fountain` documents as plain text, and copies their text to the
-clipboard. It can upload files into the current folder, create folders,
-move or duplicate selected items, delete selected items, download one
-file, or download selected files and folders as a ZIP archive. Hidden
-files and the Wi-Fi and Git configuration files are not exposed.
+The browser file manager lists folders and files, including `.cfg`
+files. It can open, edit and save `.txt`, `.md`, `.fountain` and `.cfg`
+files as plain text, and copy their text to the clipboard. It can rename
+files, upload files into the current folder, create folders, move or
+duplicate selected items, delete selected items, download one file, or
+download selected files and folders as a ZIP archive. Hidden files are
+not exposed. The selected light or dark appearance is remembered by
+the browser for next time.
 
 ## Network settings
 
@@ -34,8 +36,10 @@ started is kept; a connection started by the server is disconnected.
 
 The service uses unauthenticated HTTP on the local network. Anyone who
 can connect to the same network or open access point can manage files
-and change the server's network settings. Use it only on a trusted
-network; set an access-point password if needed.
+and change the server's network settings. The visible `wifi.cfg` and
+`git.cfg` files may contain Wi-Fi passwords or Git access tokens. Use
+the server only on a trusted network; set an access-point password if
+needed.
 
 While the server is running, the editor and file browser are paused.
 Open documents are saved and closed before the server starts, and the
