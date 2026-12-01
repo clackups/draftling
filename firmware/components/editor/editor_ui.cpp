@@ -1223,6 +1223,7 @@ enum menu_level_t {
     MENU_LVL_BLE,      /* under Connectivity */
     MENU_LVL_WIFI,     /* under Connectivity */
     MENU_LVL_SYSTEM,
+    MENU_LVL_WIFI_FILE_SERVER, /* under Sync */
 };
 
 enum menu_item_t {
@@ -1242,6 +1243,8 @@ enum menu_item_t {
     MENU_ITEM_DRAFTBOX,
     MENU_ITEM_KERMIT,        /* CONFIG_DRAFTLING_HAS_KERMIT */
     MENU_ITEM_WIFI_FILE_SERVER, /* CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER */
+    MENU_ITEM_WIFI_FILE_SERVER_AP,
+    MENU_ITEM_WIFI_FILE_SERVER_STA,
     /* Connectivity */
     MENU_ITEM_BLE_MENU,
     MENU_ITEM_WIFI_MENU,
@@ -6258,6 +6261,8 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_KERMIT:      return 'b';  /* "Sync via browser..." */
 #if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
     case MENU_ITEM_WIFI_FILE_SERVER: return 'f'; /* "WiFi file server..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_AP: return 'a';
+    case MENU_ITEM_WIFI_FILE_SERVER_STA: return 'w';
 #endif
     case MENU_ITEM_BLE_MENU:    return 'b';  /* "Bluetooth..." */
     case MENU_ITEM_WIFI_MENU:   return 'w';  /* "WiFi..." */
@@ -6364,6 +6369,7 @@ static menu_level_t menu_parent_level(menu_level_t lvl)
     switch (lvl) {
     case MENU_LVL_BLE:
     case MENU_LVL_WIFI: return MENU_LVL_CONN;
+    case MENU_LVL_WIFI_FILE_SERVER: return MENU_LVL_SYNC;
     default:            return MENU_LVL_ROOT;
     }
 }
@@ -6376,6 +6382,10 @@ static const char *menu_level_header(menu_level_t lvl)
     case MENU_LVL_BLE:    return "Menu > Connectivity > Bluetooth - Esc: back";
     case MENU_LVL_WIFI:   return "Menu > Connectivity > WiFi - Esc: back";
     case MENU_LVL_SYSTEM: return "Menu > System & Storage - Esc to go back";
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    case MENU_LVL_WIFI_FILE_SERVER:
+        return "WiFi file server - choose a connection";
+#endif
     default:              return MENU_HDR_TEXT;
     }
 }
@@ -6390,7 +6400,7 @@ static void menu_add(menu_item_t id, const char *label)
 
 static void menu_activate_item(int row);
 #if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
-static void wifi_file_server_start_ui(void);
+static void wifi_file_server_start_ui(wifi_file_server_mode_t mode);
 static void wifi_file_server_handle_key(const kb_event_t *ev);
 #endif
 
@@ -6461,6 +6471,23 @@ static void refresh_menu_items(void)
 #endif
 #if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
         menu_add(MENU_ITEM_WIFI_FILE_SERVER, "WiFi file server...");
+#endif
+        menu_add(MENU_ITEM_BACK, "Back (Esc)");
+        break;
+
+    case MENU_LVL_WIFI_FILE_SERVER:
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+        menu_add(MENU_ITEM_WIFI_FILE_SERVER_AP, "Start access point");
+        {
+            char ssid[33] = "";
+            if (wifi_manager_get_configured_ssid(ssid, sizeof(ssid))) {
+                menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA,
+                         "Connect to saved Wi-Fi network");
+            } else {
+                menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA,
+                         "Connect to Wi-Fi (not configured)");
+            }
+        }
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
@@ -8790,7 +8817,7 @@ static void wifi_file_server_show_screen(void)
     lv_label_set_text(s_wifi_file_server_status, "Please wait");
 }
 
-static void wifi_file_server_start_ui(void)
+static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
 {
     if (const char *busy = sd_handed_off_msg()) {
         editor_ui_set_status(busy);
@@ -8803,6 +8830,14 @@ static void wifi_file_server_start_ui(void)
     if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
         editor_ui_set_status("WiFi file server: wait for Git sync to finish");
         return;
+    }
+    if (mode == WIFI_FILE_SERVER_MODE_STA) {
+        char ssid[33] = "";
+        if (!wifi_manager_get_configured_ssid(ssid, sizeof(ssid))) {
+            editor_ui_set_status(
+                "No saved Wi-Fi network; connect in Connectivity or start an access point");
+            return;
+        }
     }
     bool modified_untitled = false;
     editor_doc_foreach(wifi_file_server_untitled_cb, &modified_untitled);
@@ -8817,7 +8852,7 @@ static void wifi_file_server_start_ui(void)
         return;
     }
 
-    esp_err_t err = wifi_file_server_start();
+    esp_err_t err = wifi_file_server_start(mode);
     if (err != ESP_OK) {
         char message[96];
         snprintf(message, sizeof(message), "WiFi file server: could not start (%s)",
@@ -10040,7 +10075,13 @@ static void menu_activate_item(int row)
 #endif
 #if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
     case MENU_ITEM_WIFI_FILE_SERVER:
-        wifi_file_server_start_ui();
+        menu_enter_level(MENU_LVL_WIFI_FILE_SERVER);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_AP:
+        wifi_file_server_start_ui(WIFI_FILE_SERVER_MODE_AP);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_STA:
+        wifi_file_server_start_ui(WIFI_FILE_SERVER_MODE_STA);
         break;
 #endif
     case MENU_ITEM_FORMAT_SD:

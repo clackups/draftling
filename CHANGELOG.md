@@ -11,8 +11,9 @@ in the git log.
 - **Manage device files over Wi-Fi**: start the file server from
   F1 -> Sync -> "WiFi file server..." to browse, read, upload, download,
   move, duplicate, delete and zip files on the device. It can create an
-  open access point or join a saved Wi-Fi network; the on-device screen
-  shows a QR code and connection address. See
+  access point or join a saved Wi-Fi network; choose the connection
+  mode before starting. The access point is open by default, and the
+  on-device screen shows a QR code and connection address. See
   [docs/wifi-file-server.md](docs/wifi-file-server.md).
 
 - **Firmware update from the SD card or over WiFi**: on the
@@ -209,6 +210,12 @@ in the git log.
   (Switzerland)", "German (Switzerland)" and "French (Canada)" there.
   The layout codes in the title bar are unchanged.
 ### Fixed
+
+- **Wi-Fi file server startup after using Wi-Fi**: starting an access
+  point now cleanly restarts Wi-Fi in access-point mode after disconnecting
+  from a network, mDNS setup can reuse an existing HTTP service, and
+  the server no longer attempts to bind its HTTP port again during its
+  periodic upload cleanup.
 
 - **Word movement as on a desktop**: Ctrl+Left / Ctrl+Right (and
   Ctrl+Shift for selecting, Ctrl+Backspace, Ctrl+Delete) now stop

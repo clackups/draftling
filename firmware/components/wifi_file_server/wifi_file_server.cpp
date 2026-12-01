@@ -63,12 +63,15 @@ typedef struct {
 } ws_upload_t;
 
 static httpd_handle_t s_httpd;
-static bool s_mdns_started;
+static bool s_mdns_initialized_here;
+static bool s_mdns_service_added_here;
 static TaskHandle_t s_task;
 static EventGroupHandle_t s_events;
 static SemaphoreHandle_t s_ws_mutex;
 static volatile wifi_file_server_state_t s_state = WIFI_FILE_SERVER_STOPPED;
 static volatile wifi_file_server_mode_t s_mode = WIFI_FILE_SERVER_MODE_AP;
+static wifi_file_server_mode_t s_requested_start_mode = WIFI_FILE_SERVER_MODE_AP;
+static bool s_start_mode_pending;
 static wifi_file_server_mode_t s_active_mode = WIFI_FILE_SERVER_MODE_AP;
 static char s_ip[20] = "";
 static char s_ssid[34] = "";
@@ -1281,19 +1284,59 @@ static esp_err_t register_handlers(httpd_handle_t server)
     return ESP_OK;
 }
 
+static void stop_mdns(void)
+{
+    if (s_mdns_service_added_here) {
+        esp_err_t err = mdns_service_remove_for_host(
+            "Draftling File Server", "_http", "_tcp", "draftling");
+        if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
+            ESP_LOGW(TAG, "mDNS service removal failed: %s", esp_err_to_name(err));
+        }
+        s_mdns_service_added_here = false;
+    }
+    if (s_mdns_initialized_here) {
+        mdns_free();
+        s_mdns_initialized_here = false;
+    }
+}
+
 static esp_err_t start_mdns(void)
 {
+    const char *failure_stage = "initialization";
     esp_err_t err = mdns_init();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return err;
-    err = mdns_hostname_set("draftling");
-    if (err == ESP_OK) err = mdns_instance_name_set("Draftling");
-    if (err == ESP_OK) err = mdns_service_add("Draftling File Server", "_http", "_tcp",
-                                               80, NULL, 0);
-    if (err != ESP_OK) {
-        mdns_free();
+    if (err == ESP_OK) {
+        s_mdns_initialized_here = true;
+    } else if (err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "mDNS %s failed: %s", failure_stage, esp_err_to_name(err));
         return err;
     }
-    s_mdns_started = true;
+    failure_stage = "hostname setup";
+    err = mdns_hostname_set("draftling");
+    if (err == ESP_OK) {
+        failure_stage = "instance setup";
+        err = mdns_instance_name_set("Draftling");
+    }
+    bool have_service = err == ESP_OK &&
+        mdns_service_exists_with_instance("Draftling File Server", "_http",
+                                          "_tcp", "draftling");
+    if (err == ESP_OK && !have_service) {
+        failure_stage = "HTTP service registration";
+        err = mdns_service_add("Draftling File Server", "_http", "_tcp",
+                               80, NULL, 0);
+        if (err == ESP_OK) have_service = true;
+        if (err == ESP_ERR_INVALID_ARG &&
+            mdns_service_exists_with_instance("Draftling File Server", "_http",
+                                              "_tcp", NULL)) {
+            err = ESP_OK;
+            have_service = true;
+        }
+    }
+    if (err == ESP_OK && have_service) s_mdns_service_added_here = true;
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "mDNS %s failed: %s", failure_stage, esp_err_to_name(err));
+        stop_mdns();
+        return err;
+    }
     return ESP_OK;
 }
 
@@ -1306,7 +1349,15 @@ static esp_err_t start_http_server(void)
     config.stack_size = 12288;
     config.lru_purge_enable = true;
     esp_err_t err = httpd_start(&s_httpd, &config);
-    if (err == ESP_OK) err = register_handlers(s_httpd);
+    if (err == ESP_OK) {
+        err = register_handlers(s_httpd);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "HTTP URI handler registration failed: %s",
+                     esp_err_to_name(err));
+        }
+    } else {
+        ESP_LOGE(TAG, "HTTP server initialization failed: %s", esp_err_to_name(err));
+    }
     if (err != ESP_OK && s_httpd) {
         httpd_stop(s_httpd);
         s_httpd = NULL;
@@ -1329,6 +1380,15 @@ static void start_network(void)
         set_state(WIFI_FILE_SERVER_ERROR, "Could not read saved server settings");
         return;
     }
+    if (s_start_mode_pending) {
+        portENTER_CRITICAL(&s_state_mux);
+        s_mode = s_requested_start_mode;
+        portEXIT_CRITICAL(&s_state_mux);
+        s_start_mode_pending = false;
+    }
+    portENTER_CRITICAL(&s_state_mux);
+    s_active_mode = s_mode;
+    portEXIT_CRITICAL(&s_state_mux);
 
     esp_err_t err;
     if (s_mode == WIFI_FILE_SERVER_MODE_AP) {
@@ -1339,34 +1399,40 @@ static void start_network(void)
     } else {
         char configured_ssid[33] = "";
         if (wifi_manager_get_configured_ssid(configured_ssid, sizeof(configured_ssid))) {
-            err = wifi_manager_connect();
+            err = wifi_manager_is_connected() &&
+                  strcmp(wifi_manager_get_ssid(), configured_ssid) == 0
+                ? ESP_OK : wifi_manager_connect();
         } else {
-            err = ESP_ERR_NOT_FOUND;
+            set_state(WIFI_FILE_SERVER_ERROR,
+                      "No saved Wi-Fi network; configure Wi-Fi or choose the access point");
+            return;
         }
         if (err == ESP_OK) {
             set_network_info(wifi_manager_get_ip(), configured_ssid,
                              WIFI_FILE_SERVER_MODE_STA);
-        } else {
-            ESP_LOGW(TAG, "Station connection failed; starting the fallback access point");
-            err = wifi_manager_start_ap("Draftling", s_ap_password);
-            if (err == ESP_OK)
-                set_network_info(wifi_manager_get_ap_ip(), "Draftling",
-                                 WIFI_FILE_SERVER_MODE_AP);
         }
     }
     if (err != ESP_OK) {
         char message[96];
-        snprintf(message, sizeof(message), "Wi-Fi start failed: %s", esp_err_to_name(err));
+        snprintf(message, sizeof(message), "%s: %s",
+                 s_mode == WIFI_FILE_SERVER_MODE_AP
+                     ? "Access point start failed" : "Wi-Fi connection failed",
+                 esp_err_to_name(err));
         set_state(WIFI_FILE_SERVER_ERROR, message);
         return;
     }
 
+    const char *failure_stage = "mDNS startup";
     err = start_mdns();
-    if (err == ESP_OK) err = start_http_server();
+    if (err == ESP_OK) {
+        failure_stage = "HTTP server startup";
+        err = start_http_server();
+    }
     if (err != ESP_OK) {
         stop_network();
         char message[96];
-        snprintf(message, sizeof(message), "Server start failed: %s", esp_err_to_name(err));
+        snprintf(message, sizeof(message), "%s failed: %s", failure_stage,
+                 esp_err_to_name(err));
         set_state(WIFI_FILE_SERVER_ERROR, message);
         return;
     }
@@ -1377,11 +1443,7 @@ static void start_network(void)
 static void stop_network(void)
 {
     stop_http_server();
-    if (s_mdns_started) {
-        mdns_service_remove("_http", "_tcp");
-        mdns_free();
-        s_mdns_started = false;
-    }
+    stop_mdns();
     if (s_active_mode == WIFI_FILE_SERVER_MODE_AP) {
         esp_err_t err = wifi_manager_stop_ap();
         if (err != ESP_OK)
@@ -1406,18 +1468,22 @@ static void server_task(void *arg)
     while (!stopping) {
         start_network();
         if (s_state == WIFI_FILE_SERVER_RUNNING) {
-            EventBits_t bits = xEventGroupWaitBits(s_events,
-                EVENT_STOP | EVENT_RECONFIGURE, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
-            cleanup_ws_uploads();
-            if (bits & EVENT_STOP) {
-                set_state(WIFI_FILE_SERVER_STOPPING);
-                stopping = true;
-                stop_network();
-            } else if (bits & EVENT_RECONFIGURE) {
-                vTaskDelay(pdMS_TO_TICKS(700));
-                set_state(WIFI_FILE_SERVER_STOPPING);
-                stop_network();
-                continue;
+            bool reconfigure = false;
+            while (!stopping && !reconfigure) {
+                EventBits_t bits = xEventGroupWaitBits(s_events,
+                    EVENT_STOP | EVENT_RECONFIGURE, pdTRUE, pdFALSE,
+                    pdMS_TO_TICKS(2000));
+                cleanup_ws_uploads();
+                if (bits & EVENT_STOP) {
+                    set_state(WIFI_FILE_SERVER_STOPPING);
+                    stopping = true;
+                    stop_network();
+                } else if (bits & EVENT_RECONFIGURE) {
+                    vTaskDelay(pdMS_TO_TICKS(700));
+                    set_state(WIFI_FILE_SERVER_STOPPING);
+                    stop_network();
+                    reconfigure = true;
+                }
             }
         } else {
             EventBits_t bits = xEventGroupWaitBits(s_events,
@@ -1438,17 +1504,22 @@ static void server_task(void *arg)
     vTaskDelete(NULL);
 }
 
-extern "C" esp_err_t wifi_file_server_start(void)
+extern "C" esp_err_t wifi_file_server_start(wifi_file_server_mode_t mode)
 {
+    if (mode != WIFI_FILE_SERVER_MODE_AP && mode != WIFI_FILE_SERVER_MODE_STA)
+        return ESP_ERR_INVALID_ARG;
     if (!sd_card_is_ready()) return ESP_ERR_INVALID_STATE;
     if (s_task) return ESP_ERR_INVALID_STATE;
     if (!s_events) s_events = xEventGroupCreate();
     if (!s_events) return ESP_ERR_NO_MEM;
     xEventGroupClearBits(s_events, EVENT_STOP | EVENT_RECONFIGURE);
+    s_requested_start_mode = mode;
+    s_start_mode_pending = true;
     set_state(WIFI_FILE_SERVER_STARTING);
     BaseType_t created = xTaskCreate(server_task, "wifi_file_server", 12288,
                                      NULL, 5, &s_task);
     if (created != pdPASS) {
+        s_start_mode_pending = false;
         s_task = NULL;
         set_state(WIFI_FILE_SERVER_ERROR, "Could not start the file server task");
         return ESP_ERR_NO_MEM;

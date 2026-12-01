@@ -21,7 +21,7 @@ typedef enum {
     WIFI_FILE_SERVER_MODE_STA,
 } wifi_file_server_mode_t;
 
-esp_err_t wifi_file_server_start(void);
+esp_err_t wifi_file_server_start(wifi_file_server_mode_t mode);
 void wifi_file_server_stop(void);
 wifi_file_server_state_t wifi_file_server_get_state(void);
 wifi_file_server_mode_t wifi_file_server_get_mode(void);

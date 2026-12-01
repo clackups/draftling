@@ -1,10 +1,11 @@
 # Wi-Fi file server
 
 The device can serve its mounted storage to a phone or computer on the
-local network. Start it from F1 -> Sync -> "WiFi file server...". The
-device screen displays a QR code and the connection addresses. Scan the
-code or open `http://draftling.local/`; if local name discovery is not
-available, use the IP address shown on the device.
+local network. Start it from F1 -> Sync -> "WiFi file server..." and
+choose whether to start an access point or connect to a saved Wi-Fi
+network. The device screen displays a QR code and the connection
+addresses. Scan the code or open `http://draftling.local/`; if local
+name discovery is not available, use the IP address shown on the device.
 
 The browser file manager lists folders and files, reads `.txt`, `.md`
 and `.fountain` documents as plain text, and copies their text to the
@@ -15,12 +16,19 @@ files and the Wi-Fi and Git configuration files are not exposed.
 
 ## Network settings
 
-The server starts in access-point mode by default. Its open network is
-named `Draftling`; choose "Existing Wi-Fi network" in the browser's
-Settings tab to use the credentials saved in `wifi.cfg` instead. If
-joining that network fails, the server falls back to its access point
-so the settings page remains reachable. An access-point password is
-optional; when set, use the password shown on the device screen.
+The access point is named `Draftling` and is open by default. To join
+your existing network, choose "Connect to saved Wi-Fi network"; Draftling
+uses the credentials saved in `wifi.cfg` or its Wi-Fi settings. If no
+network is saved, connect to one from F1 -> Connectivity -> Wi-Fi first.
+If the saved network cannot be reached, the server reports the
+connection error instead of silently switching modes. Stop it and choose
+the access point, or fix the saved network and try again. Starting the
+access point disconnects Draftling from any previously connected Wi-Fi
+network; it reconnects only when you choose the saved-network mode again.
+An access-point password is optional; when set, use the password shown
+on the device screen. The browser's Settings tab can also change the
+network mode or save an access-point password while the server is
+running.
 
 The service uses unauthenticated HTTP on the local network. Anyone who
 can connect to the same network or open access point can manage files

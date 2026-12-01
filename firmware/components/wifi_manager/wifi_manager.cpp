@@ -28,11 +28,11 @@ static int s_retry_count = 0;
 static char s_ip_str[20] = "";
 static char s_ssid[33]   = "";
 static bool s_initialized = false;
+static bool s_wifi_started = false;
 static esp_netif_t *s_sta_netif = NULL;
 static esp_netif_t *s_ap_netif = NULL;
 static bool s_ipv6_global = false;
 static bool s_ap_active = false;
-static bool s_ap_station_was_connected = false;
 static char s_ap_ip_str[20] = "";
 /* True while a connection attempt (or an established connection)
  * wants WIFI_EVENT_STA_DISCONNECTED to trigger a reconnect. Cleared
@@ -330,10 +330,11 @@ extern "C" esp_err_t wifi_manager_start_ap(const char *ssid, const char *passwor
 
     esp_err_t err = wifi_manager_init();
     if (err != ESP_OK) return err;
-    if (xSemaphoreTake(s_op_mutex, 0) != pdTRUE) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_op_mutex, portMAX_DELAY) != pdTRUE)
+        return ESP_ERR_INVALID_STATE;
     if (s_ap_active) {
         xSemaphoreGive(s_op_mutex);
-        return ESP_ERR_INVALID_STATE;
+        return ESP_OK;
     }
 
     if (!s_ap_netif) {
@@ -345,7 +346,18 @@ extern "C" esp_err_t wifi_manager_start_ap(const char *ssid, const char *passwor
         return ESP_ERR_NO_MEM;
     }
 
-    s_ap_station_was_connected = wifi_manager_is_connected();
+    const char *failure_stage = "stop existing Wi-Fi";
+    s_auto_retry = false;
+    esp_wifi_disconnect();
+    err = s_wifi_started ? esp_wifi_stop() : ESP_OK;
+    if (err == ESP_OK || err == ESP_ERR_WIFI_NOT_STARTED) {
+        s_wifi_started = false;
+        s_ip_str[0] = '\0';
+        s_ipv6_global = false;
+        set_state(WIFI_STATE_DISCONNECTED);
+        err = ESP_OK;
+    }
+
     wifi_config_t cfg = {};
     memcpy(cfg.ap.ssid, ssid, strlen(ssid));
     snprintf((char *)cfg.ap.password, sizeof(cfg.ap.password), "%s", password);
@@ -354,9 +366,19 @@ extern "C" esp_err_t wifi_manager_start_ap(const char *ssid, const char *passwor
     cfg.ap.max_connection = 4;
     cfg.ap.authmode = password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
 
-    err = esp_wifi_set_mode(s_ap_station_was_connected ? WIFI_MODE_APSTA : WIFI_MODE_AP);
-    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
-    if (err == ESP_OK && !s_ap_station_was_connected) err = esp_wifi_start();
+    if (err == ESP_OK) {
+        failure_stage = "set mode";
+        err = esp_wifi_set_mode(WIFI_MODE_AP);
+    }
+    if (err == ESP_OK) {
+        failure_stage = "set configuration";
+        err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+    }
+    if (err == ESP_OK) {
+        failure_stage = "start driver";
+        err = esp_wifi_start();
+        if (err == ESP_OK) s_wifi_started = true;
+    }
     if (err == ESP_OK) {
         s_ap_active = true;
         esp_netif_ip_info_t ip = {};
@@ -366,10 +388,12 @@ extern "C" esp_err_t wifi_manager_start_ap(const char *ssid, const char *passwor
             snprintf(s_ap_ip_str, sizeof(s_ap_ip_str), "192.168.4.1");
         }
     } else {
-        ESP_LOGE(TAG, "Access point start failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Access point %s failed: %s",
+                 failure_stage, esp_err_to_name(err));
         esp_wifi_set_mode(WIFI_MODE_STA);
-        if (!s_ap_station_was_connected) esp_wifi_stop();
-        s_ap_station_was_connected = false;
+        esp_err_t stop_err = esp_wifi_stop();
+        if (stop_err == ESP_OK || stop_err == ESP_ERR_WIFI_NOT_STARTED)
+            s_wifi_started = false;
     }
 
     xSemaphoreGive(s_op_mutex);
@@ -383,18 +407,15 @@ extern "C" esp_err_t wifi_manager_stop_ap(void)
         return ESP_ERR_INVALID_STATE;
 
     s_ap_active = false;
-    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
-    if (!s_ap_station_was_connected) {
-        esp_err_t stop_err = esp_wifi_stop();
-        if (err == ESP_OK && stop_err != ESP_OK &&
-            stop_err != ESP_ERR_WIFI_NOT_STARTED) {
-            err = stop_err;
-        }
-        s_ip_str[0] = '\0';
-        s_ipv6_global = false;
-        set_state(WIFI_STATE_DISCONNECTED);
-    }
-    s_ap_station_was_connected = false;
+    s_auto_retry = false;
+    esp_err_t err = esp_wifi_stop();
+    if (err == ESP_ERR_WIFI_NOT_STARTED) err = ESP_OK;
+    if (err == ESP_OK) s_wifi_started = false;
+    esp_err_t mode_err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err == ESP_OK) err = mode_err;
+    s_ip_str[0] = '\0';
+    s_ipv6_global = false;
+    set_state(WIFI_STATE_DISCONNECTED);
     s_ap_ip_str[0] = '\0';
     xSemaphoreGive(s_op_mutex);
     return err;
@@ -499,7 +520,10 @@ extern "C" esp_err_t wifi_manager_connect_to(const char *ssid, const char *passw
 
     esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
     if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg);
-    if (err == ESP_OK) err = esp_wifi_start();
+    if (err == ESP_OK && !s_wifi_started) {
+        err = esp_wifi_start();
+        if (err == ESP_OK) s_wifi_started = true;
+    }
     if (err == ESP_OK) {
         s_auto_retry = true;
         err = esp_wifi_connect();
@@ -524,7 +548,13 @@ extern "C" esp_err_t wifi_manager_connect_to(const char *ssid, const char *passw
     ESP_LOGE(TAG, "Failed to connect to %s", ssid);
     s_auto_retry = false;
     esp_wifi_disconnect();
-    esp_wifi_stop();
+    esp_err_t stop_err = esp_wifi_stop();
+    if (stop_err == ESP_OK || stop_err == ESP_ERR_WIFI_NOT_STARTED) {
+        s_wifi_started = false;
+    } else {
+        ESP_LOGW(TAG, "esp_wifi_stop after failed connection failed: %s",
+                 esp_err_to_name(stop_err));
+    }
     /* The event handler has already reported ERROR when it ran out of
      * retries; report it here only for the timeout / start-error cases. */
     if (!(bits & WIFI_FAIL_BIT)) set_state(WIFI_STATE_ERROR);
@@ -540,11 +570,17 @@ extern "C" esp_err_t wifi_manager_disconnect(void)
     }
     s_auto_retry = false;
     esp_wifi_disconnect();
-    esp_wifi_stop();
+    esp_err_t err = esp_wifi_stop();
+    if (err == ESP_OK || err == ESP_ERR_WIFI_NOT_STARTED) {
+        s_wifi_started = false;
+    } else {
+        ESP_LOGW(TAG, "esp_wifi_stop during disconnect failed: %s",
+                 esp_err_to_name(err));
+    }
     s_ip_str[0] = '\0';
     s_ipv6_global = false;
     set_state(WIFI_STATE_DISCONNECTED);
-    return ESP_OK;
+    return err == ESP_ERR_WIFI_NOT_STARTED ? ESP_OK : err;
 }
 
 extern "C" esp_err_t wifi_manager_scan(wifi_scan_result_t *results, int max_results, int *out_count)
@@ -565,7 +601,12 @@ extern "C" esp_err_t wifi_manager_scan(wifi_scan_result_t *results, int max_resu
      * wifi_event_handler), so this is safe with a stale config. */
     wifi_ap_record_t *records = NULL;
     uint16_t got = 0;
-    err = esp_wifi_start();
+    if (!s_wifi_started) {
+        err = esp_wifi_start();
+        if (err == ESP_OK) s_wifi_started = true;
+    } else {
+        err = ESP_OK;
+    }
     if (err == ESP_OK) {
         wifi_scan_config_t scan_cfg = {};
         scan_cfg.show_hidden = false;
@@ -597,7 +638,11 @@ extern "C" esp_err_t wifi_manager_scan(wifi_scan_result_t *results, int max_resu
     /* Don't keep the radio running after a scan unless we are online;
      * wifi_manager_connect_to() starts it again. Done after the records
      * were copied out, since stopping the driver discards them. */
-    if (s_state != WIFI_STATE_CONNECTED) esp_wifi_stop();
+    if (s_state != WIFI_STATE_CONNECTED) {
+        esp_err_t stop_err = esp_wifi_stop();
+        if (stop_err == ESP_OK || stop_err == ESP_ERR_WIFI_NOT_STARTED)
+            s_wifi_started = false;
+    }
     xSemaphoreGive(s_op_mutex);
     if (err != ESP_OK) {
         free(records);
