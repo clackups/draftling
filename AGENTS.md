@@ -600,9 +600,17 @@ subsystem in order: NVS flash, display hardware, LVGL, battery monitor,
 editor UI, SD card, BLE keyboard, WiFi manager, Git sync, and standby
 timer. It also registers an auto-save callback (`pre_sleep_autosave()`,
 run from every board's pre-sleep hook) that persists every open document
-before entering deep sleep. A user-initiated sleep that chose "Sleep
-without saving" first calls `editor_discard_all_changes()`, so by the
-time this callback runs there is nothing left to save; an automatic
+before entering deep sleep through `editor_ui_save_all_docs()` (also
+used by the Linux / web / demo pre-sleep hooks and before every
+`esp_restart()` of the editor: restart to apply settings, factory
+reset, and SD card via USB, whose end restarts): a titled document is
+saved to its file, an untitled one with text under a new
+`draft_NNN.<ext>` name in the last project (`generate_default_name()`;
+deep sleep and restarts are reboots, nothing else would keep it), and
+every sidecar is written. A user-initiated sleep that chose "Sleep
+without saving" first calls `editor_discard_changes()` on the focused
+document, the one the prompt asked about, so this callback has nothing
+of it to save (the other pane's document is still saved); an automatic
 (inactivity-timeout) sleep never discards. It also calls
 `editor_ui_save_session()`, which stores the path of a book the
 focused pane shows (NVS `editor` / `lastbook`, erased otherwise); the
@@ -1901,9 +1909,10 @@ The keyboard layout is cycled with `Ctrl+L` or, equivalently, with
 first raises the exit/sleep overlay (`show_sleep_prompt()`; the same
 LVGL objects as the Esc prompt, with `s_exit_purpose = EXIT_PURPOSE_SLEEP`
 and relabelled rows). "Sleep without saving" calls
-`editor_discard_all_changes()` -- which reloads every modified titled
-document from the SD card and clears every modified untitled one -- so
-the pre-sleep auto-save then has nothing to persist. From the F1 menu
+`editor_discard_changes()` on the focused document -- reloaded from the
+SD card when titled, cleared when untitled -- so the pre-sleep auto-save
+has nothing of it to persist; it still saves every other open
+document (`editor_ui_save_all_docs()`, untitled ones as drafts). From the F1 menu
 the item first `close_menu()`s so the overlay is drawn on the editor
 screen it belongs to. `Ctrl+P` also works from the full-screen file
 browser (`handle_browser_key()`); there it just calls
@@ -2114,8 +2123,10 @@ Behaviour:
   server returns a minimal pack.
 - Divergent histories are rebased commit-by-commit onto the remote tip.
   Conflicts are committed with markers; the commit message gets a
-  `[draftling] N conflict(s)` note. The editor UI reloads the open
-  buffer on `GIT_SYNC_SUCCESS`.
+  `[draftling] N conflict(s)` note. On `GIT_SYNC_SUCCESS` the editor
+  UI reloads every open document of the project (`editor_reload_path()`,
+  both panes) -- except one edited while the sync ran, which keeps its
+  text (reloading threw that typing away) and is named in the summary.
 - Push is a fast-forward ref update; a race (remote moved mid-sync) is
   reported and the user re-syncs. When the remote branch does not
   exist yet (brand-new / empty repo), the push's "old oid" baseline is

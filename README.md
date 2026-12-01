@@ -458,10 +458,12 @@ boot or power button, or on a touchscreen tap where the hardware allows
 it; on a few boards only the RESET button wakes it (see
 [HARDWARE.md](HARDWARE.md)).
 
-An automatic (timeout) sleep always saves any unsaved changes first. A
-sleep you trigger yourself asks what to do when the open document has
-unsaved changes -- **Save and sleep**, **Sleep without saving** (the
-edits are dropped), or **Cancel**.
+An automatic (timeout) sleep always saves any unsaved changes first; a
+new document that was never saved gets a name of the form
+`draft_001.md` in the project you worked in last. A sleep you trigger
+yourself asks what to do when the open document has unsaved changes --
+**Save and sleep**, **Sleep without saving** (the edits are dropped), or
+**Cancel**.
 
 After waking, Draftling starts in the file browser, in the project
 you worked in last. When a book was being read at the time it went to

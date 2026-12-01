@@ -209,6 +209,26 @@ in the git log.
   The layout codes in the title bar are unchanged.
 ### Fixed
 
+- **Typing during a Git sync was lost**: when a sync finished, the open
+  document was reloaded from the SD card, and anything typed while the
+  sync ran was replaced. A document edited during the sync now keeps
+  its text, and the sync summary says it was not reloaded. Documents
+  open in the other pane of a split are now reloaded after a sync too.
+- **New, never-saved documents were lost on sleep**: going to sleep
+  after the standby timeout, with the power or sleep button, or by
+  closing the Linux window threw away a new document that had not been
+  saved yet (and one open in the other pane of a split even with
+  Ctrl+P). It is now saved as `draft_NNN.md` (or `.fountain` / `.txt`)
+  in the project you worked in last.
+- **Sleep without saving dropped the other pane's changes**: in a split,
+  choosing "Sleep without saving" (or "Quit without saving") also threw
+  away the unsaved changes of the other pane, which the question was
+  not about. Only the document the dialog asks about is dropped now;
+  the other one is saved.
+- **Restarting lost unsaved changes**: "Restart now to apply changes"
+  in the display settings, a factory reset and switching "SD card via
+  USB" off restart the device without saving the open documents. They
+  are now saved first (new documents as drafts, as above).
 - **Ctrl+N in the editor discarded unsaved changes**: pressing Ctrl+N
   while editing replaced the document with a new, empty one without
   asking, and its unsaved changes were lost. Ctrl+N now does nothing in

@@ -199,24 +199,6 @@ static void log_boot_power_telemetry(void)
 }
 #endif /* CONFIG_DRAFTLING_DEBUG_POWER */
 
-/* Save one open document (called for every in-use doc via
- * editor_doc_foreach) before deep sleep. Persists the body if it has
- * unsaved changes and a path, and always persists the cursor/scroll
- * sidecar so reopening resumes at the last position. */
-static void pre_sleep_save_doc_cb(editor_doc_t *doc, void *ctx)
-{
-    (void)ctx;
-    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc)) {
-        ESP_LOGI(TAG, "Auto-saving %s before deep sleep...",
-                 editor_doc_get_path(doc));
-        esp_err_t err = editor_doc_save(doc);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Auto-save failed: %s", esp_err_to_name(err));
-        }
-    }
-    editor_doc_save_meta(doc);
-}
-
 /* Called by standby just before entering deep sleep */
 static void pre_sleep_autosave(void)
 {
@@ -231,9 +213,13 @@ static void pre_sleep_autosave(void)
     usb_msc_set_mode(USB_MSC_MODE_OFF);
 #endif
     /* Persist every open document (both panes when split), not just the
-     * active one. Each callback saves the body if modified and always
-     * writes the cursor/scroll sidecar so reopening resumes in place. */
-    editor_doc_foreach(pre_sleep_save_doc_cb, NULL);
+     * active one: the body if modified -- an untitled one under a new
+     * draft name, since deep sleep ends in a reboot -- and always the
+     * cursor/scroll sidecar so reopening resumes in place. The LVGL
+     * lock keeps the UI task out while the documents are saved. */
+    bool doc_locked = draftling_lvgl_port_lock(5000);
+    editor_ui_save_all_docs();
+    if (doc_locked) draftling_lvgl_port_unlock();
     /* A book being read is opened again on the next start. */
     editor_ui_save_session();
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)

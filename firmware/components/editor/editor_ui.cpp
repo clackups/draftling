@@ -6672,13 +6672,17 @@ static void commit_usb_msc_pending_mode(void)
 
     if (cur == USB_MSC_MODE_OFF) {
         /* Taking the card away from local editing for the first time:
-         * auto-save whatever is open and collapse any split so no
+         * save whatever is open and collapse any split so no
          * pane is left trying to save into the now-USB-owned card,
          * then force the file browser -- close_menu() routes there
          * whenever s_editor_screen_active is false, once the user
          * eventually leaves the F1 menu too. */
-        if (editor_is_modified() && editor_get_file_path()) {
-            editor_save_file();
+        /* Every document, the other pane's and untitled ones too:
+         * turning SD card via USB off again restarts the device. */
+        if (editor_ui_save_all_docs()) {
+            s_usbmsc_pending_mode = cur;
+            editor_ui_set_status("SD card via USB: a document could not be saved");
+            return;
         }
         editor_ui_apply_split_mode(SPLIT_NONE);
         s_editor_screen_active = false;
@@ -7527,6 +7531,8 @@ static void settings_activate_item(int row)
         /* Factory reset -- requires double-press confirmation */
         if (s_factory_reset_confirm) {
             ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
+            /* A restart skips the pre-sleep auto-save. */
+            editor_ui_save_all_docs();
             nvs_flash_erase();
             esp_restart();
             /* does not return */
@@ -7551,6 +7557,8 @@ static void handle_settings_key(const kb_event_t *ev)
         case KB_KEY_ENTER:
             if (s_restart_confirm_sel == 0) {
                 ESP_LOGI(TAG, "Restarting to apply new display settings");
+                /* A restart skips the pre-sleep auto-save. */
+                editor_ui_save_all_docs();
                 esp_restart();
                 /* does not return */
             }
@@ -10995,6 +11003,46 @@ static bool generate_default_name(char *buf, size_t buf_size)
     return false;
 }
 
+/* editor_doc_foreach callback of editor_ui_save_all_docs(). */
+static void save_all_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    int *failed = (int *)ctx;
+    if (editor_doc_is_modified(doc) && !editor_doc_is_read_only(doc)) {
+        if (editor_doc_get_path(doc)) {
+            if (editor_doc_save(doc) != ESP_OK) (*failed)++;
+        } else {
+            /* Untitled: nothing else keeps it over a deep sleep or a
+             * restart, so give it a draft name in the last project. */
+            editor_doc_t *prev = editor_get_active();
+            editor_set_active(doc);
+            char mp[64], name[64], path[256];
+            if (editor_get_length() == 0) {
+                /* Typed and deleted again: nothing to keep. */
+            } else if (!sd_card_is_ready() || sd_handed_off_msg() ||
+                       !new_doc_dir(mp, sizeof(mp)) ||
+                       !generate_default_name(name, sizeof(name))) {
+                (*failed)++;
+            } else {
+                snprintf(path, sizeof(path), "%s/%s", mp, name);
+                if (editor_save_file_as(path) == ESP_OK)
+                    ESP_LOGI(TAG, "Untitled document saved as %s", path);
+                else
+                    (*failed)++;
+            }
+            editor_set_active(prev);
+        }
+    }
+    editor_doc_save_meta(doc);
+}
+
+extern "C" int editor_ui_save_all_docs(void)
+{
+    int failed = 0;
+    editor_doc_foreach(save_all_doc_cb, &failed);
+    if (failed) ESP_LOGE(TAG, "Save all: %d document(s) not saved", failed);
+    return failed;
+}
+
 static void refresh_save_prompt(void)
 {
     if (!s_save_panel) return;
@@ -12701,11 +12749,14 @@ static void exit_prompt_activate(void)
     case EXIT_OPT_DISCARD:
         close_exit_prompt();
         if (purpose == EXIT_PURPOSE_SLEEP || purpose == EXIT_PURPOSE_QUIT) {
-            /* Really drop the edits: reload every modified document from
-             * disk so the standby pre-sleep auto-save has nothing to
-             * write. (The Esc/browser path keeps the in-memory edits --
-             * the document is still open, just not visible.) */
-            editor_discard_all_changes();
+            /* Really drop the edits of the document the prompt asked
+             * about: reload it from disk so the pre-sleep auto-save has
+             * nothing of it to write. The other pane's document was not
+             * asked about, so the auto-save keeps its changes. (The
+             * Esc/browser path keeps the in-memory edits -- the
+             * document is still open, just not visible.) */
+            pane_bind_focus();
+            editor_discard_changes();
         }
         leave_prompt_proceed(purpose);
         return;
@@ -13473,6 +13524,27 @@ static editor_doc_t *open_into_pane(int target, const char *path)
     s_panes[target].doc = d;
     editor_set_active(d);
     return d;
+}
+
+/* Paths of the open documents in the project a Git sync just
+ * finished (git_sync_cb()); at most one per document slot. */
+typedef struct {
+    const char *dir;
+    size_t dl;
+    char paths[2][256];
+    int n;
+} sync_reload_ctx_t;
+
+static void sync_reload_collect_cb(editor_doc_t *doc, void *ctx)
+{
+    sync_reload_ctx_t *rc = (sync_reload_ctx_t *)ctx;
+    const char *p = editor_doc_get_path(doc);
+    if (!p || rc->n >= 2 || strncmp(p, rc->dir, rc->dl) != 0 ||
+        p[rc->dl] != '/')
+        return;
+    for (int i = 0; i < rc->n; i++)
+        if (strcmp(rc->paths[i], p) == 0) return;
+    snprintf(rc->paths[rc->n++], sizeof(rc->paths[0]), "%s", p);
 }
 
 /* editor_doc_foreach callback: save a document's body if it has unsaved
@@ -16094,24 +16166,34 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
         char buf[128];
         snprintf(buf, sizeof(buf), "Git: %s",
                  message ? message : "sync complete");
-        /* If a file is currently open in the editor, reload it from disk
-         * so the user sees any changes that were pulled from the remote. */
-        const char *sdir = git_sync_get_project_dir();
-        size_t sdl = strlen(sdir);
-        const char *apath = editor_get_file_path();
-        if (s_editor_screen_active && apath && sdl &&
-            strncmp(apath, sdir, sdl) == 0 && apath[sdl] == '/') {
-            const char *path = apath;
-            esp_err_t rerr = editor_open_file(path);
-            if (rerr == ESP_ERR_NO_MEM) {
-                char msg[96];
-                snprintf(msg, sizeof(msg),
-                         "Reload failed: file too large (limit %u KB)",
-                         (unsigned)(editor_get_max_doc_size() / 1024));
-                editor_ui_set_status(msg);
-            }
-            editor_ui_refresh();
+        /* Reload the project's open documents from the card so the
+         * user sees the changes pulled from the server -- except those
+         * edited while the sync ran: reloading would throw that typing
+         * away, so they keep their text and the summary says so. */
+        sync_reload_ctx_t rc = {};
+        rc.dir = git_sync_get_project_dir();
+        rc.dl = strlen(rc.dir);
+        if (rc.dl) editor_doc_foreach(sync_reload_collect_cb, &rc);
+        int kept = 0;
+        bool failed = false;
+        for (int i = 0; i < rc.n; i++) {
+            esp_err_t rerr = editor_reload_path(rc.paths[i]);
+            if (rerr == ESP_ERR_INVALID_STATE) kept++;
+            else if (rerr != ESP_OK) failed = true;
         }
+        if (rc.n) {
+            invalidate_all_render_caches();
+            if (s_editor_screen_active) {
+                pane_bind_focus();
+                editor_ui_refresh();
+            }
+        }
+        if (kept)
+            snprintf(buf, sizeof(buf),
+                     "Git: synced; not reloaded, edited during the sync: "
+                     "%d file(s)", kept);
+        else if (failed)
+            snprintf(buf, sizeof(buf), "Git: synced; reloading a file failed");
         /* If the file browser is the active screen (sync was triggered
          * from there), rebuild its file list so newly pulled files
          * appear and deleted ones disappear. */
