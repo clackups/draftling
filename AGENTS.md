@@ -2329,7 +2329,8 @@ unmodified and Shift layers plus Shift + the key left of 1 =
 superscript 3, every AltGr / AltGr + Shift character and dead key of
 XKB, and L_CAPS for the accented letters as libxkbcommon capitalises
 them; the arrows, dot operator and division slash are left out, not in
-the fonts) and
+the fonts), Belgian AZERTY (`BE`, the Windows layout, after `FR-LX`:
+L_CAPS on the number row and punctuation keys) and
 the US-based Vietnamese, Japanese, Chinese, Tamil 99 / Tamil
 Typewriter / Taravinyas (`TA99`, `TA-TW`, `TA-TV`) and Telugu RTS /
 Pothana / Apple (`TE-RT`, `TE-PO`, `TE-AP`; the last two with an
@@ -3305,7 +3306,7 @@ since HIDPI's base font sizes top out at 20 px.
 A language pack is the set of layouts, input methods and font subsets
 of one firmware image: `default` (US, UA, DE, FR, HE, DE-CH, FR-CH,
 IT, PT, ES, GB, SE/FI, NO, DK, PL, CZ, SK, HU, RO, HR/SI, TR,
-FR-CA, CRH, CRH-B, BR, DV, BEPO, FR-AF, FR-LX),
+FR-CA, CRH, CRH-B, BR, DV, BEPO, FR-AF, FR-LX, BE),
 `vietnamese`
 (US, VI), `korean` (US, KO), `japanese` (US, JA), `chinese` (US,
 ZH) and `indic` (US, HI-IN, MR-IN, NE-TR, NE-RO, BN-IN, BN-PR, BN-NJ,
@@ -4269,6 +4270,7 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
 | KB_LAYOUT_ENABLE_BEPO | French (BEPO) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR_AFNOR | French (AZERTY, AFNOR) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR_LINUX | French (AZERTY, Linux) | y in the default pack |
+| KB_LAYOUT_ENABLE_BE | French (Belgium) | y in the default pack |
 
 Derived: `DRAFTLING_HAS_LATIN_EXT_A` (PL, CZ, SK, HU, RO, HR, TR,
 CRH, CRH-B, BEPO, FR-AF or FR-LX enabled) compiles the Latin Extended-A font subset;
