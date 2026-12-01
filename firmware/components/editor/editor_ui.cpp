@@ -1673,6 +1673,9 @@ typedef enum {
     EXIT_PURPOSE_BROWSER,   /* Esc: leave the editor for the file browser */
     EXIT_PURPOSE_SLEEP,     /* Ctrl+P / "Sleep now": enter deep sleep */
     EXIT_PURPOSE_QUIT,      /* "Quit Draftling" (CONFIG_DRAFTLING_HAS_QUIT) */
+    EXIT_PURPOSE_SYNC,      /* Ctrl+G / Synchronize: save the project's
+                             * documents first, or do not sync (two rows:
+                             * the "without saving" row is hidden) */
 } exit_purpose_t;
 
 static lv_obj_t *s_exit_panel    = NULL;
@@ -1698,6 +1701,15 @@ static const char *const SLEEP_OPT_LABELS[EXIT_OPT_COUNT] = {
     "Sleep without saving",
     "Cancel (keep editing)",
 };
+
+static const char *const SYNC_OPT_LABELS[EXIT_OPT_COUNT] = {
+    "Save and sync",
+    "",
+    "Cancel (do not sync)",
+};
+
+/* The project the sync prompt (EXIT_PURPOSE_SYNC) is about. */
+static project_name_t s_sync_prompt_project = "";
 
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
 static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
@@ -9583,11 +9595,46 @@ extern "C" void editor_ui_firmware_update_notice(bool rolled_back, const char *v
 }
 #endif
 
-static void save_modified_doc_cb(editor_doc_t *doc, void *ctx);
+static void show_sync_save_prompt(const char *p, int n);
+
+/* Open documents of a project with unsaved changes (the files a sync
+ * reads, and rewrites with what it pulls). */
+typedef struct {
+    const char *dir;
+    size_t dl;
+    int n;
+    bool save, failed;
+} proj_docs_ctx_t;
+
+static void proj_unsaved_cb(editor_doc_t *doc, void *ctx)
+{
+    proj_docs_ctx_t *c = (proj_docs_ctx_t *)ctx;
+    const char *p = editor_doc_get_path(doc);
+    if (!p || !editor_doc_is_modified(doc) || editor_doc_is_read_only(doc) ||
+        strncmp(p, c->dir, c->dl) != 0 || p[c->dl] != '/')
+        return;
+    c->n++;
+    if (c->save && editor_doc_save(doc) != ESP_OK) c->failed = true;
+}
+
+/* Count (save = false) or save the project's unsaved documents; false
+ * when saving one failed. */
+static bool project_unsaved_docs(const char *p, bool save, int *n)
+{
+    char dir[64];
+    project_dir(p, dir, sizeof(dir));
+    proj_docs_ctx_t c = {};
+    c.dir = dir;
+    c.dl = strlen(dir);
+    c.save = save;
+    editor_doc_foreach(proj_unsaved_cb, &c);
+    if (n) *n = c.n;
+    return !c.failed;
+}
 
 /* Ctrl+G and F1 -> Git Sync: sync the project the user works in (see
- * context_project()), after saving every open document so the sync
- * task (which reads the files) picks up the latest edits. */
+ * context_project()). With unsaved changes in the project's open
+ * documents it first asks to save them or not to sync. */
 /* Project that Ctrl+G / F1 -> Sync -> Synchronize will sync once the WiFi
  * connection it started is up ("" = none pending). Resolved by
  * sync_wifi_done() from wifi_state_cb() / wifi_connect_task(). */
@@ -9606,6 +9653,20 @@ static void sync_project(const char *p, bool connect_wifi)
         editor_ui_set_status(sbuf);
         return;
     }
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
+        editor_ui_set_status("Git: a sync is already running");
+        return;
+    }
+    /* Unsaved text of the project's files stays in memory while the
+     * sync rewrites the files: ask to save it first, or not to sync.
+     * Asked again when the WiFi connection this starts is up and more
+     * was typed meanwhile. */
+    int unsaved = 0;
+    project_unsaved_docs(p, false, &unsaved);
+    if (unsaved) {
+        show_sync_save_prompt(p, unsaved);
+        return;
+    }
     if (!wifi_manager_network_up()) {
         if (!connect_wifi) {
             editor_ui_set_status("Git: connect WiFi first (F1)");
@@ -9619,8 +9680,6 @@ static void sync_project(const char *p, bool connect_wifi)
         }
         return;
     }
-    editor_doc_foreach(save_modified_doc_cb, NULL);
-    pane_bind_focus();
     if (git_sync_start(dir, GIT_SYNC_BOTH) == ESP_OK) {
         snprintf(sbuf, sizeof(sbuf), "Git: syncing %.32s...", p);
         editor_ui_set_status(sbuf);
@@ -12689,14 +12748,52 @@ static void show_leave_prompt(exit_purpose_t purpose)
         hdr = "Unsaved changes -- quit anyway?";
     }
 #endif
+    bool sync = (purpose == EXIT_PURPOSE_SYNC);
+    if (sync) {
+        labels = SYNC_OPT_LABELS;
+        hdr = "Unsaved changes -- save before Git sync?";
+    }
     for (int i = 0; i < EXIT_OPT_COUNT; i++) {
         if (s_exit_opt_lbl[i]) lv_label_set_text(s_exit_opt_lbl[i], labels[i]);
     }
     if (s_exit_hdr_lbl) lv_label_set_text(s_exit_hdr_lbl, hdr);
+    /* The sync prompt has no "without saving" row: hide it and move
+     * Cancel up into its place. */
+    int rows = sync ? EXIT_OPT_COUNT - 1 : EXIT_OPT_COUNT;
+    int row_y = overlay_row_y();
+    int panel_h = row_y + rows * (LINE_H + 2) + 2 * OVERLAY_PAD;
+    if (s_exit_opt_lbl[EXIT_OPT_DISCARD]) {
+        if (sync) lv_obj_add_flag(s_exit_opt_lbl[EXIT_OPT_DISCARD], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_exit_opt_lbl[EXIT_OPT_DISCARD], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_exit_opt_lbl[EXIT_OPT_CANCEL])
+        lv_obj_set_pos(s_exit_opt_lbl[EXIT_OPT_CANCEL], 0,
+                       row_y + (rows - 1) * (LINE_H + 2));
+    lv_obj_set_height(s_exit_panel, panel_h);
+    lv_obj_set_pos(s_exit_panel, 10, (SCR_H - panel_h) / 2);
+    /* Ctrl+G also comes from the file browser and the F1 menu. */
+    lv_obj_set_parent(s_exit_panel, lv_scr_act());
     s_exit_open = true;
     s_exit_sel  = EXIT_OPT_SAVE;
     lv_obj_remove_flag(s_exit_panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_exit_panel);
     refresh_exit_prompt();
+}
+
+/* Ask to save the n unsaved documents of project p before syncing it,
+ * or not to sync. Another dialog already open wins: the sync is then
+ * dropped with a note. */
+static void show_sync_save_prompt(const char *p, int n)
+{
+    if (s_exit_open || s_save_open || s_del_open || s_newfmt_open ||
+        s_msg_open || !s_exit_panel) {
+        editor_ui_set_status("Git: not synced, save the open documents first");
+        return;
+    }
+    snprintf(s_sync_prompt_project, sizeof(s_sync_prompt_project), "%s", p);
+    show_leave_prompt(EXIT_PURPOSE_SYNC);
+    if (n > 1 && s_exit_opt_lbl[EXIT_OPT_SAVE])
+        lv_label_set_text(s_exit_opt_lbl[EXIT_OPT_SAVE], "Save both and sync");
 }
 
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
@@ -12728,6 +12825,24 @@ static void leave_prompt_proceed(exit_purpose_t purpose)
 static void exit_prompt_activate(void)
 {
     exit_purpose_t purpose = s_exit_purpose;
+
+    if (purpose == EXIT_PURPOSE_SYNC) {
+        close_exit_prompt();
+        project_name_t p;
+        snprintf(p, sizeof(p), "%s", s_sync_prompt_project);
+        s_sync_prompt_project[0] = '\0';
+        if (s_exit_sel != EXIT_OPT_SAVE) {
+            editor_ui_set_status("Git: sync cancelled");
+            return;
+        }
+        if (!project_unsaved_docs(p, true, NULL)) {
+            editor_ui_set_status("Git: save failed, not synced");
+            return;
+        }
+        if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+        if (project_exists(p)) sync_project(p, true);
+        return;
+    }
 
     switch (s_exit_sel) {
     case EXIT_OPT_SAVE:
@@ -12785,10 +12900,14 @@ static void handle_exit_prompt_key(const kb_event_t *ev)
     switch (ev->keycode) {
     case KB_KEY_UP:
         s_exit_sel = (s_exit_sel + EXIT_OPT_COUNT - 1) % EXIT_OPT_COUNT;
+        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+            s_exit_sel = EXIT_OPT_SAVE;
         refresh_exit_prompt();
         return;
     case KB_KEY_DOWN:
         s_exit_sel = (s_exit_sel + 1) % EXIT_OPT_COUNT;
+        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+            s_exit_sel = EXIT_OPT_CANCEL;
         refresh_exit_prompt();
         return;
     case KB_KEY_ENTER:
@@ -13545,17 +13664,6 @@ static void sync_reload_collect_cb(editor_doc_t *doc, void *ctx)
     for (int i = 0; i < rc->n; i++)
         if (strcmp(rc->paths[i], p) == 0) return;
     snprintf(rc->paths[rc->n++], sizeof(rc->paths[0]), "%s", p);
-}
-
-/* editor_doc_foreach callback: save a document's body if it has unsaved
- * changes and a path. Used by the Ctrl+G "save before git sync" path so
- * every open pane's edits reach disk before the sync task runs. */
-static void save_modified_doc_cb(editor_doc_t *doc, void *ctx)
-{
-    (void)ctx;
-    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc)) {
-        editor_doc_save(doc);
-    }
 }
 
 #ifdef DRAFTLING_HAS_IME

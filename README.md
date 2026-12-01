@@ -215,7 +215,7 @@ load the firmware quickly without having to compile it.
 | Win+Space | Cycle keyboard layout (same as Ctrl+L) |
 | Ctrl+M | Menu (same as F1) |
 | Ctrl+P | Enter deep sleep. With unsaved changes, a dialog offers Save and sleep / Sleep without saving / Cancel |
-| Ctrl+G | Git sync of the current project (commit, fetch, rebase/merge, push) |
+| Ctrl+G | Git sync of the current project (commit, fetch, rebase/merge, push); with unsaved changes it asks to save them first |
 | Ctrl+W | Toggle WiFi (connect / disconnect) |
 | Ctrl+F | Find |
 | Ctrl+H | Find + Replace (Tab switches field, Enter = next match, Ctrl+Enter = replace + next) |

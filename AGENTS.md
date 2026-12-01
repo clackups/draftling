@@ -1680,7 +1680,17 @@ Ctrl+G and Sync -> Synchronize (`start_project_sync()`) connect WiFi
 first when it is down (`wifi_connect_async()`, as Ctrl+W does) and
 leaves the project in `s_sync_after_wifi`; `sync_wifi_done()`, called
 from `wifi_state_cb()` / `wifi_connect_task()`, starts the sync on
-CONNECTED and drops it on failure. The header
+CONNECTED and drops it on failure. `sync_project()` never saves
+silently: while a document of the project has unsaved changes
+(`project_unsaved_docs()`, both panes; untitled documents and other
+projects' are not synced and do not count) it raises the leave prompt
+with `EXIT_PURPOSE_SYNC` (`show_sync_save_prompt()`, the project in
+`s_sync_prompt_project`): two rows, "Save and sync" / "Save both and
+sync" and "Cancel (do not sync)" (the "without saving" row hidden, the
+panel moved onto the active screen, since Ctrl+G also works in the
+browser and the menu). Save saves those documents and calls
+`sync_project()` again; the check runs before the WiFi connection and
+again when it is up. The header
 (`s_lbl_menu_hdr`) names the level's path (`menu_level_header()`).
 Pickers rendered into `s_menu_list` (WiFi scan, SD card via USB, Sync
 via browser, Format SD card) return to the level they were opened from.

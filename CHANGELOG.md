@@ -185,6 +185,10 @@ in the git log.
 
 ### Changed
 
+- **Git sync asks before saving**: Ctrl+G (or F1 -> Sync ->
+  Synchronize) saved every open document without asking. When a
+  document of the project being synced has unsaved changes (in either
+  pane), a dialog now offers "Save and sync" or "Cancel (do not sync)".
 - **Up / Down read through the whole book**: in the book reader, Down
   at the end of a chapter now goes on to the start of the next one,
   and Up at the start of a chapter back to the last page of the
