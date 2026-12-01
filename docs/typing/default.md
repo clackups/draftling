@@ -8,8 +8,8 @@ Kingdom (GB), Swedish / Finnish (SE/FI), Norwegian (NO), Danish (DK),
 Polish (PL), Czech (CZ), Slovak (SK), Hungarian (HU), Romanian (RO),
 Croatian / Slovenian (HR/SI), Turkish Q (TR), Canadian French
 (FR-CA), Crimean Tatar Latin (CRH, CRH-B), US Dvorak (DV), French
-BEPO (BEPO), the French standard AZERTY of 2019 (FR-AF) and the
-French AZERTY as on Linux (FR-LX). Each one matches the standard
+BEPO (BEPO), the French standard AZERTY of 2019 (FR-AF), the
+French AZERTY as on Linux (FR-LX) and Belgian AZERTY (BE). Each one matches the standard
 Windows layout of its country (Crimean Tatar: Ave Team's layout;
 Dvorak, BEPO and AZERTY AFNOR: their standard layouts; FR-LX: the
 Linux one), so use a keyboard with those keys printed on it.
