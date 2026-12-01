@@ -1,6 +1,6 @@
 # Typing guide: default pack (European, Canadian and Brazilian layouts)
 
-The default firmware has US-English plus 28 layouts: Ukrainian (UA),
+The default firmware has US-English plus 29 layouts: Ukrainian (UA),
 German (DE), French (FR), Hebrew (HE), Swiss German (DE-CH), Swiss
 French (FR-CH), Italian (IT), Portuguese (PT), Brazilian Portuguese
 ABNT2 (BR), Spanish (ES), United
