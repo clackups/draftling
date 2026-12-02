@@ -1,2 +1,7 @@
 dependencies:
-  espressif/mdns: "1.15.1"
+  espressif/mdns:
+    version: "1.15.1"
+    # The web file server is not built on the ESP32-C61
+    # (CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER).
+    rules:
+      - if: "target != esp32c61"

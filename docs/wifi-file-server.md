@@ -3,7 +3,8 @@
 Draftling can serve its documents to a browser on a phone or computer
 on the same network: browse folders, read and edit text files, upload,
 download (one file or a ZIP of several), rename, move, duplicate and
-delete. It is in F1 -> Connectivity -> Web file server:
+delete. It is in F1 -> Connectivity -> Web file server (not on the
+OnePage Reader, whose ESP32-C61 has too little memory for it):
 
 - **Start on WiFi <network>**: joins the WiFi network Draftling is set
   up for (the one Ctrl+W connects to: `wifi.cfg`, or the network chosen

@@ -3043,8 +3043,12 @@ does not start the driver twice).
 The web file server, F1 -> Connectivity -> Web file server
 (`MENU_LVL_WIFI_FILE_SERVER`; user docs `docs/wifi-file-server.md`).
 Built with the derived `CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER` (every
-device build; not Linux, the web client or the online demo, whose
-Kconfig sets `DRAFTLING_TARGET_ONLINE_DEMO`). Based on PR #127 by
+device build except the ESP32-C61, whose internal RAM is too small for
+the HTTP server next to WiFi and Bluetooth -- it failed to start on the
+OnePage Reader; not Linux, the web client or the online demo, whose
+Kconfig sets `DRAFTLING_TARGET_ONLINE_DEMO`). Without it the component
+registers empty and its mdns dependency is left out
+(`target != esp32c61` in its `idf_component.yml`). Based on PR #127 by
 languidlost.
 
 - Modes: `WIFI_FILE_SERVER_MODE_STA` joins the network
@@ -4249,7 +4253,7 @@ in C / C++ code:
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
 | DRAFTLING_BATTERY_AXP2101         | Selects the AXP2101 PMIC backend (`battery_init_axp2101(shared_i2c_bus)`); real integrated charger, so charging state is reported directly. Same chip's ALDO3 output also powers the e-paper panel -- see `battery_axp2101_enable_display_rail()`, called from the display backend's `display_set_shared_i2c_bus()` before `display_init()` | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_BATTERY_M5PM1           | Selects the M5PM1 backend (`battery_init_m5pm1(shared_i2c_bus)`, called early in boot since the chip gates the board's rails); voltage-only, "charging" = on USB. Its PWM0 drives the front-light (`battery_m5pm1_set_frontlight()`) | M5Stack PaperMono |
-| DRAFTLING_HAS_WIFI_FILE_SERVER    | Builds the web file server into the editor (F1 -> Connectivity -> Web file server, `components/wifi_file_server/`) | every device build (not Linux, web or the online demo) |
+| DRAFTLING_HAS_WIFI_FILE_SERVER    | Builds the web file server into the editor (F1 -> Connectivity -> Web file server, `components/wifi_file_server/`) | every device build except the ESP32-C61 (not Linux, web or the online demo) |
 | DRAFTLING_TARGET_ONLINE_DEMO      | Set by `online_demo/tools/Kconfig.demo` only: the online demo, which reuses a device board's defaults, leaves hardware-only features out | online demo |
 | DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." / "over WiFi..." show only with a spare OTA slot; `DRAFTLING_FW_UPDATE_MANIFEST_URL` names the manifest the WiFi update reads | every device build (not Linux / web) |
 | DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`) |

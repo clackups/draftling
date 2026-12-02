@@ -587,6 +587,7 @@ body.
   front keys = Esc / Left / Right / Enter.
 - No SD card via USB or Sync via browser: the ESP32-C61 has no USB
   device support (the USB-C port is its serial / debug port).
+- No web file server: the ESP32-C61 has too little internal RAM for it.
 - The microphone is not used.
 - Sources: the vendor's
   [Arduino board support](https://github.com/MoveCall/onepage-reader-sdk-arduino)
