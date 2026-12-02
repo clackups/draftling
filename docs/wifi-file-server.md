@@ -30,7 +30,15 @@ password. On the access point `http://draftling.local/` works as well.
 With the access point, the QR code first joins the phone to the
 `Draftling` WiFi network (the usual WiFi code phone cameras offer to
 join). As soon as the first phone or computer has joined, it is
-replaced by the code that opens the page. The editor is
+replaced by the code that opens the page.
+
+A phone usually notices that the access point has no internet and
+offers to "Sign in to network" (as with a hotel WiFi): tap it, and the
+page opens in the sign-in window, already logged in. A browser opened
+from the second QR code may instead time out on such a phone, because
+it still sends everything over mobile data; then use the sign-in
+window, choose "Use this network as is" in its menu, or switch mobile
+data off while you use the page. The editor is
 paused meanwhile: open documents are saved and closed first, and the
 device stays awake.
 Press Esc, Enter or F1 (or tap "Stop server and return") to stop the

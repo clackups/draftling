@@ -3051,7 +3051,16 @@ languidlost.
   `wifi_manager_connect()` uses (a connection that was up before is
   kept at the end, one the server made is dropped);
   `WIFI_FILE_SERVER_MODE_AP` starts the WPA2 access point
-  `WIFI_FILE_SERVER_AP_SSID` ("Draftling"). `server_task` (6 KB
+  `WIFI_FILE_SERVER_AP_SSID` ("Draftling"), a captive portal: a phone
+  keeps mobile data as its default network on an access point without
+  internet, so its browser timed out on the AP's address. The DHCP
+  server offers the AP's address as DNS (`wifi_manager_start_ap()`),
+  `dns_task` answers every A query with it (other types: no records;
+  only clients of the AP subnet), and unknown paths (the 404 handler)
+  and GETs with a foreign Host get a 302 to `http://<ip>/#pw=<password>`
+  (`redirect_to_page()`: every AP client has the password already), so
+  the phone offers "Sign in to network" and opens the page in its
+  sign-in window. `server_task` (6 KB
   internal stack) brings the network up, mDNS `draftling.local` (only
   on the access point: on an existing network it does not resolve for
   most clients, so the screen, the QR code and the page show the IP

@@ -375,6 +375,22 @@ extern "C" esp_err_t wifi_manager_start_ap(const char *ssid, const char *passwor
         err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
     }
     if (err == ESP_OK) {
+        /* Hand out our own address as the DNS server (the DHCP server
+         * offers none by default), so the web file server's captive
+         * portal DNS gets the clients' queries. */
+        esp_netif_ip_info_t ap_ip = {};
+        if (esp_netif_get_ip_info(s_ap_netif, &ap_ip) == ESP_OK && ap_ip.ip.addr) {
+            esp_netif_dhcps_stop(s_ap_netif);
+            esp_netif_dns_info_t dns = {};
+            dns.ip.type = ESP_IPADDR_TYPE_V4;
+            dns.ip.u_addr.ip4.addr = ap_ip.ip.addr;
+            uint8_t offer_dns = 0x02;                   /* OFFER_DNS */
+            esp_netif_dhcps_option(s_ap_netif, ESP_NETIF_OP_SET,
+                                   ESP_NETIF_DOMAIN_NAME_SERVER,
+                                   &offer_dns, sizeof(offer_dns));
+            esp_netif_set_dns_info(s_ap_netif, ESP_NETIF_DNS_MAIN, &dns);
+            esp_netif_dhcps_start(s_ap_netif);
+        }
         failure_stage = "start driver";
         err = esp_wifi_start();
         if (err == ESP_OK) s_wifi_started = true;

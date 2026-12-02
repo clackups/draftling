@@ -8899,7 +8899,8 @@ static void wifi_file_server_show_screen(void)
                              ap_ssid, password);
                 } else if (ap) {
                     snprintf(text, sizeof(text),
-                             "Scan the code to open the page\n"
+                             "Tap \"Sign in\" on the phone,\n"
+                             "or scan the code to open the page\n"
                              "http://%s/\n"
                              "http://draftling.local/\n\n"
                              "WiFi: %s\n"

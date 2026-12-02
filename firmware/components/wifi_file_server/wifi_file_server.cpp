@@ -101,6 +101,8 @@ static int64_t s_login_blocked_until_us;
 static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void stop_network(bool exiting);
+static bool ap_mode_active(void);
+static esp_err_t redirect_to_page(httpd_req_t *req);
 
 static void set_state(wifi_file_server_state_t state, const char *error = NULL)
 {
@@ -1363,6 +1365,10 @@ static esp_err_t guarded_handler(httpd_req_t *req)
     if (host_len == 0 || host_len >= sizeof(host) ||
         httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
         !host_allowed(host)) {
+        /* A connectivity check for another host name that our DNS sent
+         * here: point it at the page (no content of ours is served). */
+        if (ap_mode_active() && req->method == HTTP_GET)
+            return redirect_to_page(req);
         return refuse(req, "421 Misdirected Request",
                       "Open the page at the address shown on the Draftling screen");
     }
@@ -1615,6 +1621,135 @@ static esp_err_t start_mdns(void)
     return ESP_OK;
 }
 
+/* ---- Captive portal (access point only) ----
+ * A phone that joins an access point without internet keeps mobile data
+ * as its default network, and the browser sends http://192.168.4.1/
+ * there: the page times out. So the access point behaves like a hotel
+ * WiFi sign-in: the DHCP server names us as the DNS server
+ * (wifi_manager_start_ap()), this task answers every name with our
+ * address, and the phone's connectivity check (Android's
+ * /generate_204, Apple's /hotspot-detect.html, ...) gets a redirect to
+ * the page. The phone then offers "Sign in to network" and opens the
+ * page in its sign-in window, which uses the WiFi. */
+
+static TaskHandle_t s_dns_task;
+static volatile bool s_dns_run;
+
+static void dns_task(void *arg)
+{
+    (void)arg;
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock >= 0) {
+        struct sockaddr_in addr = {};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(53);
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        struct timeval tv = { .tv_sec = 0, .tv_usec = 300000 };
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+            ESP_LOGW(TAG, "DNS: bind failed (%d)", errno);
+            close(sock);
+            sock = -1;
+        }
+    }
+    uint8_t pkt[512];
+    while (sock >= 0 && s_dns_run) {
+        struct sockaddr_in from = {};
+        socklen_t from_len = sizeof(from);
+        int n = recvfrom(sock, pkt, sizeof(pkt), 0,
+                         (struct sockaddr *)&from, &from_len);
+        if (n < 12) continue;                        /* timeout or runt */
+        /* A standard query (QR 0, opcode 0) with exactly one question. */
+        if ((pkt[2] & 0xF8) != 0 || pkt[4] != 0 || pkt[5] != 1) continue;
+        int p = 12;
+        while (p < n && pkt[p] != 0) {               /* the name */
+            if (pkt[p] & 0xC0) { p = n; break; }     /* no compression here */
+            p += pkt[p] + 1;
+        }
+        if (p + 5 > n) continue;
+        p++;                                         /* root label */
+        uint16_t qtype = (uint16_t)(pkt[p] << 8 | pkt[p + 1]);
+        uint16_t qclass = (uint16_t)(pkt[p + 2] << 8 | pkt[p + 3]);
+        p += 4;                                      /* end of the question */
+
+        esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+        esp_netif_ip_info_t info = {};
+        if (!netif || esp_netif_get_ip_info(netif, &info) != ESP_OK) continue;
+        /* Only clients of our access point. */
+        if ((from.sin_addr.s_addr & info.netmask.addr) !=
+            (info.ip.addr & info.netmask.addr)) continue;
+
+        bool answer = qtype == 1 && qclass == 1 && p + 16 <= (int)sizeof(pkt);
+        pkt[2] = 0x84 | (pkt[2] & 0x01);             /* response, AA, RD copied */
+        pkt[3] = 0x00;                               /* RA 0, NOERROR */
+        pkt[6] = 0; pkt[7] = answer ? 1 : 0;         /* ANCOUNT */
+        pkt[8] = pkt[9] = pkt[10] = pkt[11] = 0;     /* NSCOUNT, ARCOUNT */
+        int len = p;                                 /* drop any extra records */
+        if (answer) {
+            const uint8_t rr[] = { 0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 10, 0, 4 };
+            memcpy(pkt + len, rr, sizeof(rr));       /* name -> question, A, IN, TTL 10 */
+            len += sizeof(rr);
+            memcpy(pkt + len, &info.ip.addr, 4);
+            len += 4;
+        }
+        /* Other types (AAAA, HTTPS, ...): no records, so the client uses A. */
+        sendto(sock, pkt, len, 0, (struct sockaddr *)&from, from_len);
+    }
+    if (sock >= 0) close(sock);
+    s_dns_task = NULL;
+    vTaskDelete(NULL);
+}
+
+static void start_dns(void)
+{
+    if (s_dns_task) return;
+    s_dns_run = true;
+    if (xTaskCreate(dns_task, "websrv_dns", 3072, NULL, 4, &s_dns_task) != pdPASS) {
+        s_dns_task = NULL;
+        ESP_LOGW(TAG, "DNS task not started; the sign-in prompt will not appear");
+    }
+}
+
+static void stop_dns(void)
+{
+    s_dns_run = false;
+    for (int i = 0; s_dns_task && i < 40; i++) vTaskDelay(pdMS_TO_TICKS(50));
+}
+
+static bool ap_mode_active(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    bool ap = s_active_mode == WIFI_FILE_SERVER_MODE_AP;
+    portEXIT_CRITICAL(&s_state_mux);
+    return ap;
+}
+
+/* Send the client to the page. The password rides in the fragment, as
+ * in the QR code: every client of the access point has joined it with
+ * that password already, and the fragment is never sent anywhere. */
+static esp_err_t redirect_to_page(httpd_req_t *req)
+{
+    char location[48];
+    portENTER_CRITICAL(&s_state_mux);
+    snprintf(location, sizeof(location), "http://%.15s/#pw=%.8s", s_ip, s_password);
+    portEXIT_CRITICAL(&s_state_mux);
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", location);
+    httpd_resp_set_hdr(req, "Connection", "close");
+    esp_err_t err = httpd_resp_send(req, NULL, 0);
+    memset(location, 0, sizeof(location));
+    return err;
+}
+
+/* Unknown paths: the connectivity checks of phones and computers. */
+static esp_err_t not_found_handler(httpd_req_t *req, httpd_err_code_t code)
+{
+    (void)code;
+    if (ap_mode_active()) return redirect_to_page(req);
+    httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
+    return ESP_FAIL;
+}
+
 static esp_err_t start_http_server(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -1630,6 +1765,9 @@ static esp_err_t start_http_server(void)
     esp_err_t err = httpd_start(&s_httpd, &config);
     if (err == ESP_OK) {
         err = register_handlers(s_httpd);
+        if (err == ESP_OK)
+            err = httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND,
+                                             not_found_handler);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "HTTP URI handler registration failed: %s",
                      esp_err_to_name(err));
@@ -1709,6 +1847,7 @@ static void start_network(void)
      * failure is not fatal either: the IP address still works. */
     if (mode == WIFI_FILE_SERVER_MODE_AP && start_mdns() != ESP_OK)
         ESP_LOGW(TAG, "mDNS unavailable; use the IP address");
+    if (mode == WIFI_FILE_SERVER_MODE_AP) start_dns();
     err = start_http_server();
     if (err != ESP_OK) {
         stop_network(true);
@@ -1725,6 +1864,7 @@ static void start_network(void)
 static void stop_network(bool exiting)
 {
     stop_http_server();
+    stop_dns();
     stop_mdns();
     if (s_active_mode == WIFI_FILE_SERVER_MODE_AP) {
         esp_err_t err = wifi_manager_stop_ap();
