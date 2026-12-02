@@ -40,8 +40,10 @@ typedef struct {
     bool   ins;           /* true: insertion, false: deletion */
     size_t pos;           /* logical byte offset */
     size_t len;
-    char  *data;          /* the inserted / deleted bytes (PSRAM) */
-    size_t cap;
+    char  *data;          /* the inserted / deleted bytes, inside mem */
+    char  *mem;           /* the allocation (PSRAM); room before data
+                           * takes a Backspace run's bytes */
+    size_t cap;           /* size of mem */
 } undo_op_t;
 
 /* What an action was, for merging the next operation into it. */
@@ -292,7 +294,7 @@ static void undo_free_action(editor_doc_t *d, undo_action_t *a)
 {
     for (int i = 0; i < a->nops; i++) {
         d->undo_bytes -= a->ops[i].cap;
-        free(a->ops[i].data);
+        free(a->ops[i].mem);
     }
     free(a->ops);
     memset(a, 0, sizeof(*a));
@@ -403,23 +405,50 @@ static bool undo_reserve(editor_doc_t *d, size_t more)
     return d->undo_bytes + more <= UNDO_MAX_BYTES;
 }
 
-/* Grow an operation's buffer to hold need bytes. */
-static bool undo_op_grow(editor_doc_t *d, undo_op_t *op, size_t need)
+/* Make room in an operation's buffer for more bytes: after its data,
+ * or before it (front, a Backspace run). The buffer grows by doubling,
+ * so a long run costs amortised constant time per key; a new operation
+ * gets exactly its size (a paste, a deleted selection), and so does a
+ * growth the budget has no room to double for. */
+static bool undo_op_grow(editor_doc_t *d, undo_op_t *op, size_t more, bool front)
 {
-    if (need <= op->cap) return true;
-    /* Doubling for typing runs; a large block (a paste, a deleted
-     * selection) gets exactly its size. */
-    size_t cap = op->cap ? op->cap : 16;
-    while (cap < need) cap *= 2;
-    if (need > 64 * 1024) cap = need;
+    size_t head = op->mem ? (size_t)(op->data - op->mem) : 0;
+    size_t tail = op->cap - head - op->len;
+    if (front ? head >= more : tail >= more) return true;
+    size_t need = op->len + more;
+    size_t cap = need;
+    if (op->cap) {
+        cap = op->cap * 2;
+        while (cap < need) cap *= 2;
+    } else if (cap < 16) {
+        cap = 16;
+    }
     if (!undo_reserve(d, cap - op->cap)) {
         cap = need;
-        if (!undo_reserve(d, cap - op->cap)) return false;
+        if (!undo_reserve(d, cap > op->cap ? cap - op->cap : 0)) return false;
     }
-    char *p = (char *)heap_caps_realloc(op->data, cap, MALLOC_CAP_SPIRAM);
-    if (!p) return false;
+    char *p;
+    size_t at;
+    if (front) {
+        /* The data goes to the end of the new buffer: the room is in
+         * front of it. */
+        p = (char *)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+        if (!p) return false;
+        at = cap - op->len;
+        if (op->len) memcpy(p + at, op->data, op->len);
+        free(op->mem);
+    } else {
+        if (head) {               /* front room no longer needed */
+            memmove(op->mem, op->data, op->len);
+            if (op->cap >= need) { op->data = op->mem; return true; }
+        }
+        p = (char *)heap_caps_realloc(op->mem, cap, MALLOC_CAP_SPIRAM);
+        if (!p) { op->data = op->mem; return false; }
+        at = 0;
+    }
     d->undo_bytes += cap - op->cap;
-    op->data = p;
+    op->mem = p;
+    op->data = p + at;
     op->cap = cap;
     return true;
 }
@@ -455,15 +484,15 @@ static void undo_rec_del(size_t pos, size_t len)
         last->len -= len;
         if (last->len == 0) {
             d->undo_bytes -= last->cap;
-            free(last->data);
+            free(last->mem);
             a->nops--;
         }
         return;
     }
     if (last && !last->ins && pos + len == last->pos) {
         /* Backspace: the new bytes go in front. */
-        if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
-        memmove(last->data + len, last->data, last->len);
+        if (!undo_op_grow(d, last, len, true)) { undo_fail(); return; }
+        last->data -= len;
         copy_range(pos, pos + len, last->data);
         last->len += len;
         last->pos = pos;
@@ -471,13 +500,13 @@ static void undo_rec_del(size_t pos, size_t len)
     }
     if (last && !last->ins && pos == last->pos) {
         /* Delete: the new bytes go after. */
-        if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
+        if (!undo_op_grow(d, last, len, false)) { undo_fail(); return; }
         copy_range(pos, pos + len, last->data + last->len);
         last->len += len;
         return;
     }
     undo_op_t *op = undo_new_op(a, false, pos);
-    if (!op || !undo_op_grow(d, op, len)) { undo_fail(); return; }
+    if (!op || !undo_op_grow(d, op, len, false)) { undo_fail(); return; }
     copy_range(pos, pos + len, op->data);
     op->len = len;
 }
@@ -494,7 +523,7 @@ static void undo_rec_ins(size_t pos, size_t len)
         last = undo_new_op(a, true, pos);
         if (!last) { undo_fail(); return; }
     }
-    if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
+    if (!undo_op_grow(d, last, len, false)) { undo_fail(); return; }
     memcpy(last->data + last->len, s_buf + pos, len);   /* pos + len <= gap start */
     last->len += len;
 }

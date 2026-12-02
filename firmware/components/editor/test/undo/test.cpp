@@ -186,6 +186,32 @@ int main() {
     CHECK(editor_undo()); CHECK(text() == "Hello! World\n  next" && editor_get_cursor() == 0);
     editor_new_file(); type("ab  \ncd"); editor_set_cursor(2);
     editor_delete_word_forward(); CHECK(text() == "ab\ncd");
+    /* long Backspace / Delete runs (the operation's buffer grows in
+     * front / behind, past 64 KB), mixed, then typing into the run */
+    {
+        std::string big;
+        for (int i = 0; big.size() < 300000; i++) big += (char)('a' + i % 26), big += (i % 61 ? "" : "\n");
+        editor_new_file(); editor_insert_text(big.data(), big.size()); editor_undo_seal();
+        editor_set_cursor(200000);
+        for (int i = 0; i < 100000; i++) editor_delete_back();
+        CHECK(text() == big.substr(0, 100000) + big.substr(200000));
+        CHECK(editor_undo()); CHECK(text() == big && editor_get_cursor() == 200000);
+        CHECK(editor_redo()); CHECK(text() == big.substr(0, 100000) + big.substr(200000));
+        CHECK(editor_undo());
+        editor_set_cursor(50000);
+        for (int i = 0; i < 90000; i++) editor_delete_forward();
+        CHECK(text() == big.substr(0, 50000) + big.substr(140000));
+        CHECK(editor_undo()); CHECK(text() == big && editor_get_cursor() == 50000);
+        /* Backspaces, then typing, then Backspace into the typed text */
+        editor_set_cursor(1000); editor_undo_seal();
+        for (int i = 0; i < 300; i++) editor_delete_back();
+        type("xyz"); editor_delete_back(); editor_delete_back();
+        for (int i = 0; i < 200; i++) editor_delete_back();
+        CHECK(text() == big.substr(0, 501) + big.substr(1000));
+        CHECK(editor_undo()); CHECK(text() == big.substr(0, 700) + "xyz" + big.substr(1000));
+        CHECK(editor_undo()); CHECK(text() == big.substr(0, 700) + big.substr(1000));
+        CHECK(editor_undo()); CHECK(text() == big && editor_get_cursor() == 1000);
+    }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;
 }
