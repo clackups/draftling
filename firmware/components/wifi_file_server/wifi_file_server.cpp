@@ -669,9 +669,17 @@ static esp_err_t info_handler(httpd_req_t *req)
 {
     char ip[20], ssid[34];
     wifi_file_server_get_info(ip, sizeof(ip), ssid, sizeof(ssid), NULL, 0);
+    /* The address to show: draftling.local only on the access point
+     * (see start_network()). */
+    char url[40];
+    if (wifi_file_server_get_active_mode() == WIFI_FILE_SERVER_MODE_AP)
+        snprintf(url, sizeof(url), "http://draftling.local/");
+    else
+        snprintf(url, sizeof(url), "http://%s/", ip);
     httpd_resp_set_type(req, "application/json");
-    if (httpd_resp_send_chunk(req, "{\"url\":\"http://draftling.local/\",\"ip\":",
-                              HTTPD_RESP_USE_STRLEN) != ESP_OK ||
+    if (httpd_resp_send_chunk(req, "{\"url\":", HTTPD_RESP_USE_STRLEN) != ESP_OK ||
+        send_json_string(req, url) != ESP_OK ||
+        httpd_resp_send_chunk(req, ",\"ip\":", HTTPD_RESP_USE_STRLEN) != ESP_OK ||
         send_json_string(req, ip) != ESP_OK ||
         httpd_resp_send_chunk(req, ",\"ssid\":", HTTPD_RESP_USE_STRLEN) != ESP_OK ||
         send_json_string(req, ssid) != ESP_OK ||
@@ -1356,7 +1364,7 @@ static esp_err_t guarded_handler(httpd_req_t *req)
         httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
         !host_allowed(host)) {
         return refuse(req, "421 Misdirected Request",
-                      "Open the page at http://draftling.local/ or the device's IP address");
+                      "Open the page at the address shown on the Draftling screen");
     }
     if (req->method == HTTP_POST && !origin_allowed(req, host))
         return refuse(req, "403 Forbidden", "Request from another site refused");
@@ -1694,9 +1702,12 @@ static void start_network(void)
         return;
     }
 
-    /* draftling.local is a convenience: without it the IP address
-     * still works. */
-    if (start_mdns() != ESP_OK)
+    /* draftling.local only on the access point, where the device is
+     * the only one answering: on an existing network it would not
+     * resolve for most clients (and would announce the device to the
+     * whole network), so the IP address is what the user is given. A
+     * failure is not fatal either: the IP address still works. */
+    if (mode == WIFI_FILE_SERVER_MODE_AP && start_mdns() != ESP_OK)
         ESP_LOGW(TAG, "mDNS unavailable; use the IP address");
     err = start_http_server();
     if (err != ESP_OK) {

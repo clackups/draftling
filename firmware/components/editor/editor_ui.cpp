@@ -8714,7 +8714,14 @@ static void wifi_file_server_close_doc_cb(editor_doc_t *doc, void *ctx)
 
 static void wifi_file_server_show_screen(void)
 {
-    if (!s_scr_wifi_file_server) {
+    /* Built anew every time, in the current color theme (the theme may
+     * have changed since the last run; rebuild_screens_for_theme() does
+     * not know this screen). It is never the active screen here. */
+    if (s_scr_wifi_file_server) {
+        lv_obj_delete(s_scr_wifi_file_server);
+        s_scr_wifi_file_server = NULL;
+    }
+    {
         s_scr_wifi_file_server = lv_obj_create(NULL);
         lv_obj_set_style_bg_color(s_scr_wifi_file_server, theme_bg(), 0);
         lv_obj_set_style_bg_opa(s_scr_wifi_file_server, LV_OPA_COVER, 0);
@@ -8751,15 +8758,28 @@ static void wifi_file_server_show_screen(void)
         lv_obj_set_style_text_font(s_wifi_file_server_status, FONT_11, 0);
         lv_obj_align(s_wifi_file_server_status, LV_ALIGN_BOTTOM_MID, 0, -52);
 
+        /* Styled like the editor's other touch buttons (BLE prompt,
+         * "Choose files..."), not with the LVGL theme's accent color. */
         s_wifi_file_server_button = lv_button_create(s_scr_wifi_file_server);
         lv_obj_set_size(s_wifi_file_server_button, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_align(s_wifi_file_server_button, LV_ALIGN_BOTTOM_MID, 0, -8);
+        lv_obj_set_style_bg_color(s_wifi_file_server_button, theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_wifi_file_server_button, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(s_wifi_file_server_button, theme_fg(), 0);
+        lv_obj_set_style_border_width(s_wifi_file_server_button, 1, 0);
+        lv_obj_set_style_border_opa(s_wifi_file_server_button, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(s_wifi_file_server_button, 4, 0);
+        lv_obj_set_style_shadow_width(s_wifi_file_server_button, 0, 0);
+        lv_obj_set_style_pad_hor(s_wifi_file_server_button, 8, 0);
+        lv_obj_set_style_pad_ver(s_wifi_file_server_button, 4, 0);
         lv_obj_add_event_cb(s_wifi_file_server_button, [](lv_event_t *event) {
             (void)event;
             s_wifi_file_server_returning = true;
             wifi_file_server_stop();
         }, LV_EVENT_CLICKED, NULL);
         lv_obj_t *button_label = lv_label_create(s_wifi_file_server_button);
+        lv_obj_set_style_text_font(button_label, FONT_11, 0);
+        lv_obj_set_style_text_color(button_label, theme_fg(), 0);
         lv_label_set_text(button_label, "Stop server and return");
     }
 
@@ -8797,10 +8817,14 @@ static void wifi_file_server_show_screen(void)
 
                 char text[sizeof(s_wifi_file_server_text)];
                 char qr_text[sizeof(s_wifi_file_server_qr_text)];
-                snprintf(qr_text, sizeof(qr_text), "http://%s/",
-                         ip[0] ? ip : "draftling.local");
+                /* The QR code waits for the IP address: draftling.local
+                 * does not resolve on most networks. */
+                if (ip[0]) snprintf(qr_text, sizeof(qr_text), "http://%s/", ip);
+                else qr_text[0] = '\0';
                 if (!s_wifi_file_server_qr) {
                     s_wifi_file_server_qr_error = true;
+                } else if (!qr_text[0]) {
+                    /* nothing to show yet */
                 } else if (strcmp(qr_text, s_wifi_file_server_qr_text) != 0) {
                     if (lv_qrcode_update(s_wifi_file_server_qr, qr_text,
                                          (uint32_t)strlen(qr_text)) == LV_RESULT_OK) {
@@ -8828,8 +8852,7 @@ static void wifi_file_server_show_screen(void)
                 } else {
                     snprintf(text, sizeof(text),
                              "WiFi: %s\n"
-                             "http://%s/\n"
-                             "http://draftling.local/\n\n"
+                             "http://%s/\n\n"
                              "Password: %s\n"
                              "Editor paused",
                              ssid[0] ? ssid : "waiting for network",

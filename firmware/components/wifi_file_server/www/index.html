@@ -58,7 +58,8 @@ iframe{display:none}
 <button id="download" disabled>Download selected (.zip)</button>
 <button id="move" disabled>Move selected</button><button id="copy" disabled>Duplicate selected</button>
 <button id="rename" disabled>Rename selected</button><button id="delete" disabled>Delete selected</button><button id="mkdir">New folder</button>
-<label class="button">Upload files<input id="upload" type="file" multiple hidden></label>
+<!-- accept: without it (or with only image / video types) Chrome on Android opens the photo picker, which offers images and videos only; any other type opens the document picker. Desktop browsers still allow every file. -->
+<label class="button">Upload files<input id="upload" type="file" multiple hidden accept="*/*,.md,.txt,.fountain,.cfg,.epub,text/plain,text/markdown,application/epub+zip,application/octet-stream"></label>
 </div>
 <div id="uploadProgressBox" hidden aria-live="polite">
 <span id="uploadProgressLabel"></span><span id="uploadProgressValue">0%</span>

@@ -20,9 +20,11 @@ delete. It is in F1 -> Connectivity -> Web file server:
   example after showing it to someone who should not keep access.
 
 While the server runs, Draftling shows the address, a QR code of it and
-the password. Open `http://draftling.local/` or the IP address shown,
-then log in with the password. The editor is paused meanwhile: open
-documents are saved and closed first, and the device stays awake.
+the password. Scan the code or type the address (`http://` and the IP
+address shown) into the browser, then log in with the password. On the
+access point `http://draftling.local/` works as well. The editor is
+paused meanwhile: open documents are saved and closed first, and the
+device stays awake.
 Press Esc, Enter or F1 (or tap "Stop server and return") to stop the
 server and go back to the file browser; the page's "Stop server"
 button stops it too.

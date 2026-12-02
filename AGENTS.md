@@ -3052,8 +3052,10 @@ languidlost.
   kept at the end, one the server made is dropped);
   `WIFI_FILE_SERVER_MODE_AP` starts the WPA2 access point
   `WIFI_FILE_SERVER_AP_SSID` ("Draftling"). `server_task` (6 KB
-  internal stack) brings the network up, mDNS `draftling.local`
-  (optional: a failure is only logged) and `esp_http_server` on port 80
+  internal stack) brings the network up, mDNS `draftling.local` (only
+  on the access point: on an existing network it does not resolve for
+  most clients, so the screen, the QR code and the page show the IP
+  address; a failure is only logged) and `esp_http_server` on port 80
   (12 KB stack), then waits for `wifi_file_server_stop()` or the page's
   `/api/stop`.
 - Password: 8 characters of `a-z0-9`, NVS namespace `websrv`, key
@@ -3086,14 +3088,18 @@ languidlost.
   it. ZIP downloads are stored (no compression), at most
   `ZIP_MAX_ENTRIES` entries, `ZIP_MAX_DEPTH` levels.
 - The page is `www/index.html` (embedded, no external resources): a
-  login view, then the file list; it uses `textContent` only, never
+  login view, then the file list; the upload input has an `accept`
+  list with `*/*` and document types, since Chrome on Android opens the
+  photo picker (images and videos only) without one; it uses `textContent` only, never
   `innerHTML`. There are no network settings on the page; the mode and
   the password are chosen on the device.
 - In `editor_ui.cpp`, `wifi_file_server_start_ui()` refuses while the
   card is handed off, no storage is mounted, a Git sync runs or an
   untitled document has unsaved changes; it saves and closes every
   titled document, collapses a split, holds `standby_set_inhibit()` and
-  shows `s_scr_wifi_file_server` (address, QR code, password), which
+  shows `s_scr_wifi_file_server` (address, QR code, password; rebuilt
+  on every start in the current theme, its button styled like the
+  editor's other touch buttons), which
   takes every key (`wifi_file_server_handle_key()`: Esc / Enter / F1
   stop it) until the server has stopped.
 
