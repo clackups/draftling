@@ -25,6 +25,10 @@ config IDF_TARGET_ESP32C5
 config IDF_TARGET_ESP32C61
     bool
 
+config DRAFTLING_TARGET_ONLINE_DEMO
+    bool
+    default y
+
 config SOC_PARLIO_LCD_SUPPORTED
     bool
 

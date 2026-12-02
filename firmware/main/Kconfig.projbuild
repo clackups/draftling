@@ -7,6 +7,13 @@ menu "DRAFTLING Configuration"
 config IDF_TARGET_WEB
     bool
 
+# The online demo compiles the firmware against simulated hardware while
+# reusing a device board's Kconfig defaults. Its Kconfig root sets this
+# flag so hardware-only features stay out of the simulated build.
+config DRAFTLING_TARGET_ONLINE_DEMO
+    bool
+    default n
+
 
 choice DRAFTLING_HARDWARE_MODEL
     prompt "Hardware Model"
@@ -1627,7 +1634,8 @@ config DRAFTLING_HAS_FW_UPDATE
 
 config DRAFTLING_HAS_WIFI_FILE_SERVER
     bool
-    default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB
+    depends on !IDF_TARGET_LINUX && !IDF_TARGET_WEB && !DRAFTLING_TARGET_ONLINE_DEMO
+    default y
     default n
 
 config DRAFTLING_FW_UPDATE_OFFER
