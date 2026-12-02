@@ -41,6 +41,9 @@ void wifi_file_server_get_info(char *ip, size_t ip_size,
                                char *ssid, size_t ssid_size,
                                char *error, size_t error_size);
 
+/* Clients joined to the access point (0 in WiFi network mode). */
+int wifi_file_server_ap_client_count(void);
+
 /* The password (password_size > 8), generated and saved on first use. */
 esp_err_t wifi_file_server_get_password(char *password, size_t password_size);
 /* Replace the password with a new random one. Refused while the server

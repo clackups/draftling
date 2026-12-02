@@ -19,10 +19,18 @@ delete. It is in F1 -> Connectivity -> Web file server:
 - **Generate a new password**: replaces it with a new random one, for
   example after showing it to someone who should not keep access.
 
-While the server runs, Draftling shows the address, a QR code of it and
-the password. Scan the code or type the address (`http://` and the IP
-address shown) into the browser, then log in with the password. On the
-access point `http://draftling.local/` works as well. The editor is
+While the server runs, Draftling shows the address, the password and a
+QR code. Scan the code with the phone's camera: it opens the page and
+logs in, with no password to type. (The password travels in the part of
+the address after `#`, which the browser keeps to itself; the page
+removes it from the address bar at once.) On a computer, type the
+address shown (`http://` and the IP address) and log in with the
+password. On the access point `http://draftling.local/` works as well.
+
+With the access point, the QR code first joins the phone to the
+`Draftling` WiFi network (the usual WiFi code phone cameras offer to
+join). As soon as the first phone or computer has joined, it is
+replaced by the code that opens the page. The editor is
 paused meanwhile: open documents are saved and closed first, and the
 device stays awake.
 Press Esc, Enter or F1 (or tap "Stop server and return") to stop the

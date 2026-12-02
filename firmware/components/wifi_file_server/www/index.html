@@ -380,7 +380,17 @@ $("#copyText").onclick=async()=>{
  try{await navigator.clipboard.writeText(text);status("Copied to clipboard")}
  catch(_){const ta=document.createElement("textarea");ta.value=text;document.body.append(ta);ta.select();const ok=document.execCommand("copy");ta.remove();status(ok?"Copied to clipboard":"Clipboard access is unavailable")}
 };
-api("/api/info").then(()=>showFiles()).catch(()=>showLogin());
+/* The QR code on the device screen opens http://<ip>/#pw=<password>.
+   The fragment never leaves the browser; take the password from it,
+   drop it from the address bar and history entry, and log in. */
+const qrPassword=(location.hash.match(/^#pw=([a-z0-9]{8})$/i)||[])[1];
+if(location.hash)history.replaceState(null,"",location.pathname+location.search);
+if(qrPassword){
+ post("/api/login",{password:qrPassword}).then(()=>showFiles())
+  .catch(err=>{showLogin();$("#loginStatus").textContent=err.message});
+}else{
+ api("/api/info").then(()=>showFiles()).catch(()=>showLogin());
+}
 </script>
 </body>
 </html>

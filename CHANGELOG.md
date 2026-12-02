@@ -15,7 +15,9 @@ in the git log.
   menu names it) or on an access point of its own, "Draftling". The
   page always asks for a password, which Draftling makes up and shows
   in the same menu and on its screen while the server runs; "Generate a
-  new password" replaces it. Only devices on the local network can
+  new password" replaces it. The QR code on the screen opens the page
+  already logged in; with the access point, a first QR code joins the
+  phone to its WiFi network. Only devices on the local network can
   connect. Based on the work of languidlost. See
   [docs/wifi-file-server.md](docs/wifi-file-server.md).
 

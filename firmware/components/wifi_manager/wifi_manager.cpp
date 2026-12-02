@@ -423,6 +423,14 @@ extern "C" esp_err_t wifi_manager_stop_ap(void)
 
 extern "C" const char *wifi_manager_get_ap_ip(void) { return s_ap_ip_str; }
 
+extern "C" int wifi_manager_ap_station_count(void)
+{
+    if (!s_ap_active) return 0;
+    wifi_sta_list_t list = {};
+    if (esp_wifi_ap_get_sta_list(&list) != ESP_OK) return 0;
+    return list.num;
+}
+
 extern "C" bool wifi_manager_get_configured_ssid(char *ssid, size_t ssid_sz)
 {
     if (!ssid || ssid_sz == 0) return false;

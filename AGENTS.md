@@ -3097,7 +3097,13 @@ languidlost.
   card is handed off, no storage is mounted, a Git sync runs or an
   untitled document has unsaved changes; it saves and closes every
   titled document, collapses a split, holds `standby_set_inhibit()` and
-  shows `s_scr_wifi_file_server` (address, QR code, password; rebuilt
+  shows `s_scr_wifi_file_server` (address, QR code, password; the QR
+  code is `http://<ip>/#pw=<password>`, which the page reads, logs in
+  with and strips with `history.replaceState()`; on the access point
+  it is first a `WIFI:T:WPA;S:..;P:..;;` join code, `wifi_qr_escape()`,
+  until `wifi_file_server_ap_client_count()` -- `wifi_manager_ap_
+  station_count()`, `esp_wifi_ap_get_sta_list()` -- sees a client,
+  latched in `s_wifi_file_server_client_seen`; rebuilt
   on every start in the current theme, its button styled like the
   editor's other touch buttons), which
   takes every key (`wifi_file_server_handle_key()`: Esc / Enter / F1

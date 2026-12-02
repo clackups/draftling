@@ -1196,7 +1196,12 @@ static bool s_wifi_file_server_active = false;
 static bool s_wifi_file_server_returning = false;
 static bool s_wifi_file_server_qr_error = false;
 static char s_wifi_file_server_text[320] = "";
-static char s_wifi_file_server_qr_text[96] = "";
+static char s_wifi_file_server_qr_text[128] = "";
+/* The mode the server was started in, and whether a client has joined
+ * its access point yet (the screen then swaps the WiFi join code for
+ * the page's code). */
+static wifi_file_server_mode_t s_wifi_file_server_mode = WIFI_FILE_SERVER_MODE_AP;
+static bool s_wifi_file_server_client_seen = false;
 #endif
 
 /* Menu overlay objects */
@@ -8712,6 +8717,17 @@ static void wifi_file_server_close_doc_cb(editor_doc_t *doc, void *ctx)
     }
 }
 
+/* Escape a value for a WIFI: QR code: \ ; , : " get a backslash. */
+static void wifi_qr_escape(const char *in, char *out, size_t out_sz)
+{
+    size_t n = 0;
+    for (; *in && n + 2 < out_sz; in++) {
+        if (strchr("\\;,:\"", *in)) out[n++] = '\\';
+        out[n++] = *in;
+    }
+    out[n] = '\0';
+}
+
 static void wifi_file_server_show_screen(void)
 {
     /* Built anew every time, in the current color theme (the theme may
@@ -8784,6 +8800,7 @@ static void wifi_file_server_show_screen(void)
     }
 
     s_wifi_file_server_active = true;
+    s_wifi_file_server_client_seen = false;
     s_wifi_file_server_returning = false;
     s_wifi_file_server_qr_error = false;
     s_wifi_file_server_text[0] = '\0';
@@ -8817,46 +8834,79 @@ static void wifi_file_server_show_screen(void)
 
                 char text[sizeof(s_wifi_file_server_text)];
                 char qr_text[sizeof(s_wifi_file_server_qr_text)];
-                /* The QR code waits for the IP address: draftling.local
-                 * does not resolve on most networks. */
-                if (ip[0]) snprintf(qr_text, sizeof(qr_text), "http://%s/", ip);
-                else qr_text[0] = '\0';
+                bool ap = s_wifi_file_server_mode == WIFI_FILE_SERVER_MODE_AP;
+                /* Access point: first the code that joins our network;
+                 * once a phone or computer has joined, the page's code. */
+                if (ap && !s_wifi_file_server_client_seen &&
+                    state == WIFI_FILE_SERVER_RUNNING &&
+                    wifi_file_server_ap_client_count() > 0)
+                    s_wifi_file_server_client_seen = true;
+                bool join_code = ap && !s_wifi_file_server_client_seen;
+                const char *ap_ssid = ssid[0] ? ssid : WIFI_FILE_SERVER_AP_SSID;
+
+                if (join_code) {
+                    /* The WiFi QR code format phones read from a camera
+                     * ("WIFI:T:WPA;S:<ssid>;P:<password>;;"). */
+                    char e_ssid[2 * 33], e_pw[2 * sizeof(password)];
+                    wifi_qr_escape(ap_ssid, e_ssid, sizeof(e_ssid));
+                    wifi_qr_escape(password, e_pw, sizeof(e_pw));
+                    snprintf(qr_text, sizeof(qr_text), "WIFI:T:WPA;S:%s;P:%s;;",
+                             e_ssid, e_pw);
+                    memset(e_pw, 0, sizeof(e_pw));
+                } else if (ip[0]) {
+                    /* The password rides in the fragment, which the
+                     * browser never sends anywhere; the page logs in with
+                     * it and removes it from the address bar. The code
+                     * waits for the IP address: draftling.local does not
+                     * resolve on most networks. */
+                    snprintf(qr_text, sizeof(qr_text), "http://%s/#pw=%s",
+                             ip, password);
+                } else {
+                    qr_text[0] = '\0';
+                }
                 if (!s_wifi_file_server_qr) {
                     s_wifi_file_server_qr_error = true;
                 } else if (!qr_text[0]) {
                     /* nothing to show yet */
                 } else if (strcmp(qr_text, s_wifi_file_server_qr_text) != 0) {
-                    if (lv_qrcode_update(s_wifi_file_server_qr, qr_text,
-                                         (uint32_t)strlen(qr_text)) == LV_RESULT_OK) {
-                        snprintf(s_wifi_file_server_qr_text,
-                                 sizeof(s_wifi_file_server_qr_text), "%s", qr_text);
-                        s_wifi_file_server_qr_error = false;
-                    } else {
-                        snprintf(s_wifi_file_server_qr_text,
-                                 sizeof(s_wifi_file_server_qr_text), "%s", qr_text);
-                        s_wifi_file_server_qr_error = true;
-                    }
+                    s_wifi_file_server_qr_error =
+                        lv_qrcode_update(s_wifi_file_server_qr, qr_text,
+                                         (uint32_t)strlen(qr_text)) != LV_RESULT_OK;
+                    snprintf(s_wifi_file_server_qr_text,
+                             sizeof(s_wifi_file_server_qr_text), "%s", qr_text);
                 }
+                memset(qr_text, 0, sizeof(qr_text));
+
                 /* One password: the web page's, and in access-point
                  * mode the WiFi network's (WPA2) as well. */
-                if (wifi_file_server_get_active_mode() == WIFI_FILE_SERVER_MODE_AP) {
+                if (join_code) {
                     snprintf(text, sizeof(text),
-                             "Access point: %s\n"
+                             "1. Scan the code to join\n"
+                             "WiFi: %s\n"
+                             "Password: %s\n\n"
+                             "2. Then a code for the page\n"
+                             "appears here.\n"
+                             "Editor paused",
+                             ap_ssid, password);
+                } else if (ap) {
+                    snprintf(text, sizeof(text),
+                             "Scan the code to open the page\n"
                              "http://%s/\n"
                              "http://draftling.local/\n\n"
-                             "Password (WiFi and page): %s\n"
-                             "Editor paused",
-                             ssid[0] ? ssid : WIFI_FILE_SERVER_AP_SSID,
-                             ip[0] ? ip : "waiting for IP address",
-                             password);
-                } else {
-                    snprintf(text, sizeof(text),
                              "WiFi: %s\n"
-                             "http://%s/\n\n"
                              "Password: %s\n"
                              "Editor paused",
-                             ssid[0] ? ssid : "waiting for network",
                              ip[0] ? ip : "waiting for IP address",
+                             ap_ssid, password);
+                } else {
+                    snprintf(text, sizeof(text),
+                             "Scan the code to open the page\n"
+                             "http://%s/\n\n"
+                             "WiFi: %s\n"
+                             "Password: %s\n"
+                             "Editor paused",
+                             ip[0] ? ip : "waiting for IP address",
+                             ssid[0] ? ssid : "waiting for network",
                              password);
                 }
                 memset(password, 0, sizeof(password));
@@ -8917,6 +8967,7 @@ static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
         return;
     }
 
+    s_wifi_file_server_mode = mode;
     esp_err_t err = wifi_file_server_start(mode);
     if (err != ESP_OK) {
         char message[96];

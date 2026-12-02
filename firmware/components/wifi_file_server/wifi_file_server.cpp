@@ -1815,6 +1815,13 @@ extern "C" wifi_file_server_mode_t wifi_file_server_get_active_mode(void)
     return mode;
 }
 
+extern "C" int wifi_file_server_ap_client_count(void)
+{
+    if (!s_task || wifi_file_server_get_active_mode() != WIFI_FILE_SERVER_MODE_AP)
+        return 0;
+    return wifi_manager_ap_station_count();
+}
+
 extern "C" esp_err_t wifi_file_server_get_password(char *password, size_t password_size)
 {
     if (!password || password_size <= PASSWORD_LEN) return ESP_ERR_INVALID_ARG;
