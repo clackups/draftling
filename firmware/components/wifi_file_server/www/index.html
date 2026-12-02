@@ -40,9 +40,18 @@ iframe{display:none}
 </style>
 </head>
 <body>
-<header><div><h1>Draftling</h1><div id="network" class="hint">Starting...</div></div><div><button id="theme" type="button" aria-pressed="false">Dark mode</button> <button id="stop">Stop server</button></div></header>
-<nav><button data-tab="files">Files</button><button data-tab="settings">Settings</button></nav>
-<main id="filesTab">
+<header><div><h1>Draftling</h1><div id="network" class="hint"></div></div><div><button id="theme" type="button" aria-pressed="false">Dark mode</button> <button id="logout" hidden>Log out</button> <button id="stop" hidden>Stop server</button></div></header>
+<main id="loginTab" hidden>
+<section class="panel">
+<form id="login">
+<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" maxlength="16" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+<button type="submit">Log in</button>
+</form>
+<p class="hint">The password is shown on the Draftling screen and in F1 -&gt; Connectivity -&gt; Web file server.</p>
+<div id="loginStatus" class="hint" role="status"></div>
+</section>
+</main>
+<main id="filesTab" hidden>
 <div id="path"></div>
 <div id="actions">
 <button id="up">Up</button><button id="selectAll">Select all</button>
@@ -57,20 +66,6 @@ iframe{display:none}
 </div>
 <div id="status" role="status"></div>
 <ul id="files"></ul>
-</main>
-<main id="settingsTab" hidden>
-<section class="panel">
-<h2>Network</h2>
-<form id="settings">
-<div class="field"><label for="mode">Connection mode</label><select id="mode" name="mode"><option value="ap">Access point</option><option value="sta">Existing Wi-Fi network</option></select></div>
-<div class="field"><label for="apPassword">Access point password</label><input id="apPassword" name="ap_password" type="password" minlength="8" maxlength="63" autocomplete="new-password"></div>
-<div class="field"><span></span><label><input id="openAp" type="checkbox"> Keep access point open (no password)</label></div>
-<div class="field"><label for="staSsid">Wi-Fi network name</label><input id="staSsid" name="sta_ssid" maxlength="32" autocomplete="off"></div>
-<div class="field"><label for="staPassword">Wi-Fi password</label><input id="staPassword" name="sta_password" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank to keep saved password"></div>
-<button type="submit">Save network settings</button>
-</form>
-<p class="hint">Saving network settings restarts the server connection. The current browser may disconnect if you change networks.</p>
-</section>
 </main>
 <dialog id="reader"><header><strong id="readerTitle"></strong><div><button id="copyText">Copy text</button><button id="saveText" disabled>Save changes</button><button id="closeReader">Close</button></div></header><textarea id="readerText" spellcheck="false" aria-label="File contents"></textarea></dialog>
 <dialog id="conflictDialog" aria-labelledby="conflictTitle">
@@ -87,6 +82,7 @@ const $=s=>document.querySelector(s), state={path:"",items:[],readerPath:"",read
 const UPLOAD_PROGRESS_THRESHOLD=256*1024;
 const api=async(url,options)=>{
  const r=await fetch(url,options);
+ if(r.status===401&&url!=="/api/login")showLogin();
  if(!r.ok){
   const text=await r.text();let message=text||r.statusText;
   try{message=JSON.parse(text).error||message}catch{}
@@ -348,19 +344,22 @@ function uploadFile(file,path,index,total,overwrite){
  });
 }
 $("#stop").onclick=async()=>{try{await post("/api/stop",{});status("Server stopping...")}catch(e){status(e.message)}};
-document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{const settings=b.dataset.tab==="settings";$("#filesTab").hidden=settings;$("#settingsTab").hidden=!settings;if(settings)loadSettings()});
-async function loadSettings(){
- try{const x=await api("/api/settings").then(r=>r.json());$("#mode").value=x.mode;$("#staSsid").value=x.sta_ssid||"";$("#openAp").checked=!x.ap_password_set;$("#apPassword").disabled=$("#openAp").checked}
- catch(e){status(e.message)}
+function showLogin(){
+ $("#filesTab").hidden=true;$("#loginTab").hidden=false;$("#logout").hidden=true;$("#stop").hidden=true;
+ $("#network").textContent="";for(const d of document.querySelectorAll("dialog[open]"))d.close();
+ $("#password").focus();
 }
-$("#openAp").onchange=()=>$("#apPassword").disabled=$("#openAp").checked;
-$("#settings").onsubmit=async e=>{
- e.preventDefault();const f=new FormData(e.target),values=Object.fromEntries(f.entries());
- values.clear_ap_password=$("#openAp").checked?"1":"0";
- values.keep_sta_password=$("#staPassword").value?"0":"1";
- try{await post("/api/settings",values);status("Settings saved; reconnect to Draftling after the network restarts.")}
- catch(err){status(err.message)}
+async function showFiles(){
+ $("#loginTab").hidden=true;$("#filesTab").hidden=false;$("#logout").hidden=false;$("#stop").hidden=false;
+ api("/api/info").then(r=>r.json()).then(x=>{$("#network").textContent=x.url+" | IP "+x.ip+(x.ssid?" | "+x.ssid:"")}).catch(()=>{});
+ await load("");
+}
+$("#login").onsubmit=async e=>{
+ e.preventDefault();$("#loginStatus").textContent="Checking...";
+ try{await post("/api/login",{password:$("#password").value.trim()});$("#password").value="";$("#loginStatus").textContent="";await showFiles()}
+ catch(err){$("#loginStatus").textContent=err.message}
 };
+$("#logout").onclick=async()=>{try{await post("/api/logout",{})}catch(_){}showLogin()};
 $("#readerText").addEventListener("input",updateSaveButton);
 $("#saveText").onclick=async()=>{
  const button=$("#saveText");button.disabled=true;status("Saving...");
@@ -380,8 +379,7 @@ $("#copyText").onclick=async()=>{
  try{await navigator.clipboard.writeText(text);status("Copied to clipboard")}
  catch(_){const ta=document.createElement("textarea");ta.value=text;document.body.append(ta);ta.select();const ok=document.execCommand("copy");ta.remove();status(ok?"Copied to clipboard":"Clipboard access is unavailable")}
 };
-api("/api/info").then(r=>r.json()).then(x=>{$("#network").textContent=x.url+" | IP "+x.ip+(x.ssid?" | "+x.ssid:"")}).catch(()=>{});
-load("");
+api("/api/info").then(()=>showFiles()).catch(()=>showLogin());
 </script>
 </body>
 </html>

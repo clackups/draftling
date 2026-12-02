@@ -1,56 +1,59 @@
-# Wi-Fi file server
+# Web file server
 
-The device can serve its mounted storage to a phone or computer on the
-local network. Start it from F1 -> Sync -> "WiFi file server..." and
-choose whether to start an access point or connect to a saved Wi-Fi
-network. The device screen displays a QR code and the connection
-addresses. Scan the code or open `http://draftling.local/`; if local
-name discovery is not available, use the IP address shown on the device.
+Draftling can serve its documents to a browser on a phone or computer
+on the same network: browse folders, read and edit text files, upload,
+download (one file or a ZIP of several), rename, move, duplicate and
+delete. It is in F1 -> Connectivity -> Web file server:
 
-The browser file manager lists folders and files, including `.cfg`
-files. It can open, edit and save `.txt`, `.md`, `.fountain` and `.cfg`
-files as plain text, and copy their text to the clipboard. It can rename
-files, upload files into the current folder, create folders, move or
-duplicate selected items, delete selected items, download one file, or
-download selected files and folders as a ZIP archive. Hidden files are
-not exposed. The selected light or dark appearance is remembered by
-the browser for next time. Uploads of 256 KiB or more show a progress
-bar and are streamed to the card rather than buffered in memory. A file
-may be at most 4 GiB minus 1 byte; available card space and filesystem
-limits can reduce that maximum. If an upload or file move conflicts with
-an existing file, choose to overwrite it, rename the incoming item, or
-cancel. Overwriting is available only when both the moving item and its
-destination are files; folders are never overwritten. Cancel stops the
-remaining items in a multi-file operation, while already completed
-items remain in place.
+- **Start on WiFi <network>**: joins the WiFi network Draftling is set
+  up for (the one Ctrl+W connects to: `wifi.cfg`, or the network chosen
+  last in F1 -> Connectivity -> WiFi) and serves the page there. When no
+  network is configured, connect to one in F1 -> Connectivity -> WiFi
+  first.
+- **Start an access point "Draftling"**: Draftling makes a WiFi network
+  of its own, named `Draftling`, for places without one. Join it from
+  the phone or computer with the password below.
+- **Password**: the password of the page (and of the access point). It
+  is 8 lower-case letters and digits, made up by Draftling the first
+  time and kept in its settings.
+- **Generate a new password**: replaces it with a new random one, for
+  example after showing it to someone who should not keep access.
 
-## Network settings
+While the server runs, Draftling shows the address, a QR code of it and
+the password. Open `http://draftling.local/` or the IP address shown,
+then log in with the password. The editor is paused meanwhile: open
+documents are saved and closed first, and the device stays awake.
+Press Esc, Enter or F1 (or tap "Stop server and return") to stop the
+server and go back to the file browser; the page's "Stop server"
+button stops it too.
 
-The access point is named `Draftling` and is open by default. To join
-your existing network, choose "Connect to saved Wi-Fi network"; Draftling
-uses the credentials saved in `wifi.cfg` or its Wi-Fi settings. If no
-network is saved, connect to one from F1 -> Connectivity -> Wi-Fi first.
-If the saved network cannot be reached, the server reports the
-connection error instead of silently switching modes. Stop it and choose
-the access point, or fix the saved network and try again. Starting the
-access point disconnects Draftling from any previously connected Wi-Fi
-network; it reconnects only when you choose the saved-network mode again.
-An access-point password is optional; when set, use the password shown
-on the device screen. The browser's Settings tab can also change the
-network mode or save an access-point password while the server is
-running. Stopping the server turns off its access point. In saved-network
-mode, a Wi-Fi connection that was already active before the server
-started is kept; a connection started by the server is disconnected.
+## What the page can do
 
-The service uses unauthenticated HTTP on the local network. Anyone who
-can connect to the same network or open access point can manage files
-and change the server's network settings. The visible `wifi.cfg` and
-`git.cfg` files may contain Wi-Fi passwords or Git access tokens. Use
-the server only on a trusted network; set an access-point password if
-needed.
+The page lists folders and files, including `git.cfg` and `wifi.cfg`.
+`.txt`, `.md`, `.fountain` and `.cfg` files open as plain text, can be
+edited, saved and copied to the clipboard; other files are downloaded.
+Selected files and folders download as one ZIP file. Uploads go into
+the folder shown; a name that already exists can be overwritten,
+renamed or skipped (folders are never overwritten). Hidden files and
+folders, such as each project's `.git` history, are not shown and
+cannot be reached. A file may be at most 4 GB minus 1 byte, if the card
+has room.
 
-While the server is running, the editor and file browser are paused.
-Open documents are saved and closed before the server starts, and the
-device stays awake until the server is stopped. Select "Stop server and
-return" on the device, or press Escape / Enter / F1, to stop the server
-and return to the file browser.
+## Security
+
+- The page always asks for the password. A login lasts until the
+  server stops, the browser logs out, or 12 hours without use. After
+  three wrong passwords each attempt waits 2 seconds, after ten, a
+  minute.
+- Only devices on the same local network (the WiFi network's subnet,
+  or the access point's) can connect; connections from elsewhere are
+  refused.
+- The access point is WPA2-protected with the same password.
+- Requests that change anything are accepted only from the page
+  itself, so another web site open in the same browser cannot use the
+  login.
+- The connection is plain HTTP, not encrypted beyond what the WiFi
+  network itself provides. On a shared network (a cafe, a hotel)
+  others on it could read the traffic, including `git.cfg` with its
+  access token. Prefer the access point there, and generate a new
+  password afterwards if in doubt.

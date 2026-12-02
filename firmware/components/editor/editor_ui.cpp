@@ -1223,7 +1223,7 @@ enum menu_level_t {
     MENU_LVL_BLE,      /* under Connectivity */
     MENU_LVL_WIFI,     /* under Connectivity */
     MENU_LVL_SYSTEM,
-    MENU_LVL_WIFI_FILE_SERVER, /* under Sync */
+    MENU_LVL_WIFI_FILE_SERVER, /* under Connectivity */
 };
 
 enum menu_item_t {
@@ -1242,9 +1242,12 @@ enum menu_item_t {
     MENU_ITEM_GIT_SYNC,
     MENU_ITEM_DRAFTBOX,
     MENU_ITEM_KERMIT,        /* CONFIG_DRAFTLING_HAS_KERMIT */
-    MENU_ITEM_WIFI_FILE_SERVER, /* CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER */
-    MENU_ITEM_WIFI_FILE_SERVER_AP,
+    /* Connectivity -> Web file server (CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER) */
+    MENU_ITEM_WIFI_FILE_SERVER,
     MENU_ITEM_WIFI_FILE_SERVER_STA,
+    MENU_ITEM_WIFI_FILE_SERVER_AP,
+    MENU_ITEM_WIFI_FILE_SERVER_PASSWORD,
+    MENU_ITEM_WIFI_FILE_SERVER_NEWPASS,
     /* Connectivity */
     MENU_ITEM_BLE_MENU,
     MENU_ITEM_WIFI_MENU,
@@ -6272,9 +6275,10 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_DRAFTBOX:    return 'c';  /* "Connect a Draftbox repository..." */
     case MENU_ITEM_KERMIT:      return 'b';  /* "Sync via browser..." */
 #if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
-    case MENU_ITEM_WIFI_FILE_SERVER: return 'f'; /* "WiFi file server..." */
-    case MENU_ITEM_WIFI_FILE_SERVER_AP: return 'a';
-    case MENU_ITEM_WIFI_FILE_SERVER_STA: return 'w';
+    case MENU_ITEM_WIFI_FILE_SERVER: return 'f'; /* "Web file server..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_STA: return 's'; /* "Start on WiFi ..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_AP: return 'a';  /* "Start an access point ..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS: return 'g'; /* "Generate a new password" */
 #endif
     case MENU_ITEM_BLE_MENU:    return 'b';  /* "Bluetooth..." */
     case MENU_ITEM_WIFI_MENU:   return 'w';  /* "WiFi..." */
@@ -6381,7 +6385,7 @@ static menu_level_t menu_parent_level(menu_level_t lvl)
     switch (lvl) {
     case MENU_LVL_BLE:
     case MENU_LVL_WIFI: return MENU_LVL_CONN;
-    case MENU_LVL_WIFI_FILE_SERVER: return MENU_LVL_SYNC;
+    case MENU_LVL_WIFI_FILE_SERVER: return MENU_LVL_CONN;
     default:            return MENU_LVL_ROOT;
     }
 }
@@ -6396,7 +6400,7 @@ static const char *menu_level_header(menu_level_t lvl)
     case MENU_LVL_SYSTEM: return "Menu > System & Storage - Esc to go back";
 #if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
     case MENU_LVL_WIFI_FILE_SERVER:
-        return "WiFi file server - choose a connection";
+        return "Menu > Connectivity > Web file server - Esc: back";
 #endif
     default:              return MENU_HDR_TEXT;
     }
@@ -6481,24 +6485,31 @@ static void refresh_menu_items(void)
             menu_add(MENU_ITEM_KERMIT, buf);
         }
 #endif
-#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
-        menu_add(MENU_ITEM_WIFI_FILE_SERVER, "WiFi file server...");
-#endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
 
     case MENU_LVL_WIFI_FILE_SERVER:
 #if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
-        menu_add(MENU_ITEM_WIFI_FILE_SERVER_AP, "Start access point");
         {
+            /* The network the server joins is the one Ctrl+W uses
+             * (wifi.cfg or the last network connected to). */
             char ssid[33] = "";
-            if (wifi_manager_get_configured_ssid(ssid, sizeof(ssid))) {
-                menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA,
-                         "Connect to saved Wi-Fi network");
-            } else {
-                menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA,
-                         "Connect to Wi-Fi (not configured)");
-            }
+            if (wifi_manager_get_configured_ssid(ssid, sizeof(ssid)))
+                snprintf(buf, sizeof(buf), "Start on WiFi %s", ssid);
+            else
+                snprintf(buf, sizeof(buf), "Start on WiFi (no network configured)");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA, buf);
+            snprintf(buf, sizeof(buf), "Start an access point \"%s\"",
+                     WIFI_FILE_SERVER_AP_SSID);
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_AP, buf);
+            char pw[16];
+            if (wifi_file_server_get_password(pw, sizeof(pw)) == ESP_OK)
+                snprintf(buf, sizeof(buf), "Password: %s", pw);
+            else
+                snprintf(buf, sizeof(buf), "Password: could not be saved");
+            memset(pw, 0, sizeof(pw));
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_PASSWORD, buf);
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_NEWPASS, "Generate a new password");
         }
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
@@ -6514,6 +6525,9 @@ static void refresh_menu_items(void)
          * USB, the Linux program's own keyboard) there is nothing to
          * show or scan for. */
         menu_add(MENU_ITEM_BLE_MENU, "Bluetooth...");
+#endif
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+        menu_add(MENU_ITEM_WIFI_FILE_SERVER, "Web file server...");
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
@@ -8708,7 +8722,7 @@ static void wifi_file_server_show_screen(void)
         lv_obj_set_style_pad_all(s_scr_wifi_file_server, 12, 0);
 
         lv_obj_t *title = lv_label_create(s_scr_wifi_file_server);
-        lv_label_set_text(title, "Draftling WiFi file server");
+        lv_label_set_text(title, "Draftling web file server");
         lv_obj_set_style_text_color(title, theme_fg(), 0);
         lv_obj_set_style_text_font(title, FONT_18, 0);
         lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
@@ -8770,10 +8784,11 @@ static void wifi_file_server_show_screen(void)
                     return;
                 }
 
-                char ip[20], ssid[34], error[96], ap_password[64];
+                char ip[20], ssid[34], error[96], password[16];
                 wifi_file_server_get_info(ip, sizeof(ip), ssid, sizeof(ssid),
                                           error, sizeof(error));
-                wifi_file_server_get_ap_password(ap_password, sizeof(ap_password));
+                if (wifi_file_server_get_password(password, sizeof(password)) != ESP_OK)
+                    snprintf(password, sizeof(password), "?");
                 const char *state_text = "Starting WiFi...";
                 if (state == WIFI_FILE_SERVER_RUNNING) state_text = "Server ready";
                 else if (state == WIFI_FILE_SERVER_STOPPING) state_text = "Stopping server...";
@@ -8798,23 +8813,30 @@ static void wifi_file_server_show_screen(void)
                         s_wifi_file_server_qr_error = true;
                     }
                 }
+                /* One password: the web page's, and in access-point
+                 * mode the WiFi network's (WPA2) as well. */
                 if (wifi_file_server_get_active_mode() == WIFI_FILE_SERVER_MODE_AP) {
                     snprintf(text, sizeof(text),
-                             "Access point: %s\n%s%s\n\n"
-                             "http://draftling.local/\n"
-                             "http://%s/\nEditor paused",
-                             ssid[0] ? ssid : "Draftling",
-                             ap_password[0] ? "Password: " : "Open network",
-                             ap_password[0] ? ap_password : "",
-                             ip[0] ? ip : "waiting for IP address");
+                             "Access point: %s\n"
+                             "http://%s/\n"
+                             "http://draftling.local/\n\n"
+                             "Password (WiFi and page): %s\n"
+                             "Editor paused",
+                             ssid[0] ? ssid : WIFI_FILE_SERVER_AP_SSID,
+                             ip[0] ? ip : "waiting for IP address",
+                             password);
                 } else {
                     snprintf(text, sizeof(text),
-                             "WiFi: %s\n\n"
-                             "http://draftling.local/\n"
-                             "http://%s/\nEditor paused",
+                             "WiFi: %s\n"
+                             "http://%s/\n"
+                             "http://draftling.local/\n\n"
+                             "Password: %s\n"
+                             "Editor paused",
                              ssid[0] ? ssid : "waiting for network",
-                             ip[0] ? ip : "waiting for IP address");
+                             ip[0] ? ip : "waiting for IP address",
+                             password);
                 }
+                memset(password, 0, sizeof(password));
                 if (strcmp(text, s_wifi_file_server_text) != 0) {
                     snprintf(s_wifi_file_server_text,
                              sizeof(s_wifi_file_server_text), "%s", text);
@@ -8844,18 +8866,18 @@ static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
         return;
     }
     if (!sd_card_is_ready()) {
-        editor_ui_set_status("WiFi file server: no storage is mounted");
+        editor_ui_set_status("Web file server: no storage is mounted");
         return;
     }
     if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
-        editor_ui_set_status("WiFi file server: wait for Git sync to finish");
+        editor_ui_set_status("Web file server: wait for Git sync to finish");
         return;
     }
     if (mode == WIFI_FILE_SERVER_MODE_STA) {
         char ssid[33] = "";
         if (!wifi_manager_get_configured_ssid(ssid, sizeof(ssid))) {
             editor_ui_set_status(
-                "No saved Wi-Fi network; connect in Connectivity or start an access point");
+                "No WiFi network configured: connect in F1 -> Connectivity -> WiFi");
             return;
         }
     }
@@ -8868,14 +8890,14 @@ static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
     bool save_failed = false;
     editor_doc_foreach(wifi_file_server_save_doc_cb, &save_failed);
     if (save_failed) {
-        editor_ui_set_status("WiFi file server: could not save an open document");
+        editor_ui_set_status("Web file server: could not save an open document");
         return;
     }
 
     esp_err_t err = wifi_file_server_start(mode);
     if (err != ESP_OK) {
         char message[96];
-        snprintf(message, sizeof(message), "WiFi file server: could not start (%s)",
+        snprintf(message, sizeof(message), "Web file server: could not start (%s)",
                  esp_err_to_name(err));
         editor_ui_set_status(message);
         return;
@@ -10149,6 +10171,15 @@ static void menu_activate_item(int row)
         break;
     case MENU_ITEM_WIFI_FILE_SERVER_STA:
         wifi_file_server_start_ui(WIFI_FILE_SERVER_MODE_STA);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_PASSWORD:  /* no action */
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS:
+        if (wifi_file_server_new_password() == ESP_OK) {
+            refresh_menu_items();
+        } else {
+            editor_ui_set_status("Web file server: could not save a new password");
+        }
         break;
 #endif
     case MENU_ITEM_FORMAT_SD:

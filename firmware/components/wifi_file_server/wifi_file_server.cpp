@@ -10,8 +10,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <esp_cpu.h>
 #include <esp_err.h>
 #include <esp_http_server.h>
+#include <esp_netif.h>
 #include <esp_log.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -22,6 +24,7 @@
 #include <freertos/event_groups.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <lwip/sockets.h>
 
 #include "sd_card.h"
 #include "wifi_manager.h"
@@ -36,14 +39,32 @@ static constexpr size_t FULL_PATH_MAX = 512;
 static constexpr size_t QUERY_MAX_LEN = 1024;
 static constexpr size_t FORM_MAX_LEN = 8192;
 static constexpr size_t IO_CHUNK = 4096;
-static constexpr size_t WS_CHUNK_MAX = 16384;
 static constexpr int ZIP_MAX_ENTRIES = 256;
 static constexpr int ZIP_MAX_DEPTH = 16;
-static constexpr uint32_t WS_IDLE_TIMEOUT_MS = 120000;
 static constexpr uint64_t MAX_UPLOAD_BYTES = UINT32_MAX;
 
 static constexpr EventBits_t EVENT_STOP = BIT0;
-static constexpr EventBits_t EVENT_RECONFIGURE = BIT1;
+
+/* Password: PASSWORD_LEN characters of PASSWORD_ALPHABET, generated on
+ * the device and kept in NVS (namespace "websrv", key "passwd"). It
+ * protects the web pages in both modes and is the WPA2 key of the
+ * access point. */
+static constexpr size_t PASSWORD_LEN = 8;
+static const char PASSWORD_ALPHABET[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+static const char *NVS_NS = "websrv";
+static const char *NVS_KEY_PASSWORD = "passwd";
+
+/* Sessions: a random token in an HttpOnly, SameSite=Strict cookie.
+ * SameSite=Strict keeps the browser from sending it with requests that
+ * other sites start (CSRF); the Host check below stops DNS rebinding. */
+static constexpr int SESSION_MAX = 4;
+static constexpr size_t SESSION_TOKEN_LEN = 32;       /* hex characters */
+static constexpr int64_t SESSION_IDLE_US = 12LL * 3600 * 1000000;
+#define SESSION_COOKIE "dsid"
+static constexpr int LOGIN_FREE_FAILURES = 3;
+static constexpr int64_t LOGIN_DELAY_US = 2LL * 1000000;
+static constexpr int64_t LOGIN_LOCKOUT_US = 60LL * 1000000;
+static constexpr int LOGIN_LOCKOUT_FAILURES = 10;
 
 typedef struct {
     char name[PATH_MAX_LEN + 1];
@@ -53,34 +74,30 @@ typedef struct {
     bool directory;
 } zip_entry_t;
 
-typedef struct {
-    int fd;
-    FILE *file;
-    char destination[FULL_PATH_MAX];
-    char temporary[FULL_PATH_MAX];
-    uint64_t expected;
-    uint64_t received;
-    uint32_t last_activity;
-} ws_upload_t;
-
 static httpd_handle_t s_httpd;
 static bool s_mdns_initialized_here;
 static bool s_mdns_service_added_here;
 static TaskHandle_t s_task;
 static EventGroupHandle_t s_events;
-static SemaphoreHandle_t s_ws_mutex;
 static volatile wifi_file_server_state_t s_state = WIFI_FILE_SERVER_STOPPED;
-static volatile wifi_file_server_mode_t s_mode = WIFI_FILE_SERVER_MODE_AP;
-static wifi_file_server_mode_t s_requested_start_mode = WIFI_FILE_SERVER_MODE_AP;
-static bool s_start_mode_pending;
+static wifi_file_server_mode_t s_requested_mode = WIFI_FILE_SERVER_MODE_AP;
 static wifi_file_server_mode_t s_active_mode = WIFI_FILE_SERVER_MODE_AP;
 static bool s_sta_connected_before_start;
 static char s_ip[20] = "";
 static char s_ssid[34] = "";
 static char s_error[96] = "";
-static char s_ap_password[64] = "";
-static bool s_ap_password_set;
-static ws_upload_t s_ws_uploads[4] = {};
+static char s_password[PASSWORD_LEN + 1] = "";
+
+typedef struct {
+    char token[SESSION_TOKEN_LEN + 1];
+    int64_t last_used_us;
+} session_t;
+
+/* Touched only by the HTTP server task (handlers run one at a time) and
+ * by server_task after httpd_stop(). */
+static session_t s_sessions[SESSION_MAX];
+static int s_login_failures;
+static int64_t s_login_blocked_until_us;
 static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void stop_network(bool exiting);
@@ -124,56 +141,73 @@ static bool copy_checked(char *out, size_t out_size, const char *value)
     return true;
 }
 
-static bool load_settings(void)
+/* A random value in [0, bound). esp_random() is a true RNG while the
+ * radio (WiFi or Bluetooth) runs; the cycle counter, sampled when the
+ * user asked for the password, is mixed in for the boards where neither
+ * runs at that moment. Rejection sampling keeps the result unbiased. */
+static uint32_t random_below(uint32_t bound, uint32_t salt)
 {
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("websrv", NVS_READONLY, &handle);
-    wifi_file_server_mode_t mode = WIFI_FILE_SERVER_MODE_AP;
-    char password[sizeof(s_ap_password)] = "";
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        portENTER_CRITICAL(&s_state_mux);
-        s_mode = mode;
-        s_ap_password[0] = '\0';
-        s_ap_password_set = false;
-        portEXIT_CRITICAL(&s_state_mux);
-        return true;
+    uint32_t limit = UINT32_MAX - (UINT32_MAX % bound);
+    for (;;) {
+        uint32_t v = esp_random() ^ salt;
+        salt = salt * 2654435761u + (uint32_t)esp_cpu_get_cycle_count();
+        if (v < limit) return v % bound;
     }
-    if (err != ESP_OK) return false;
+}
 
-    uint8_t saved_mode = 0;
-    err = nvs_get_u8(handle, "mode", &saved_mode);
-    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
-        nvs_close(handle);
-        return false;
-    }
-    mode = saved_mode == WIFI_FILE_SERVER_MODE_STA
-        ? WIFI_FILE_SERVER_MODE_STA : WIFI_FILE_SERVER_MODE_AP;
-    size_t password_size = sizeof(password);
-    err = nvs_get_str(handle, "appass", password, &password_size);
-    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
-        nvs_close(handle);
-        return false;
-    }
-    nvs_close(handle);
-    portENTER_CRITICAL(&s_state_mux);
-    s_mode = mode;
-    snprintf(s_ap_password, sizeof(s_ap_password), "%s", password);
-    s_ap_password_set = s_ap_password[0] != '\0';
-    portEXIT_CRITICAL(&s_state_mux);
-    memset(password, 0, sizeof(password));
+static void make_password(char *out)
+{
+    uint32_t salt = (uint32_t)esp_cpu_get_cycle_count() ^
+                    (uint32_t)esp_timer_get_time();
+    for (size_t i = 0; i < PASSWORD_LEN; i++)
+        out[i] = PASSWORD_ALPHABET[random_below(sizeof(PASSWORD_ALPHABET) - 1, salt)];
+    out[PASSWORD_LEN] = '\0';
+}
+
+static bool password_well_formed(const char *pw)
+{
+    if (strlen(pw) != PASSWORD_LEN) return false;
+    for (const char *p = pw; *p; p++)
+        if (!strchr(PASSWORD_ALPHABET, *p)) return false;
     return true;
 }
 
-static esp_err_t save_settings(wifi_file_server_mode_t mode, const char *password)
+static esp_err_t store_password(const char *pw)
 {
     nvs_handle_t handle;
-    esp_err_t err = nvs_open("websrv", NVS_READWRITE, &handle);
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &handle);
     if (err != ESP_OK) return err;
-    err = nvs_set_u8(handle, "mode", (uint8_t)mode);
-    if (err == ESP_OK) err = nvs_set_str(handle, "appass", password);
+    err = nvs_set_str(handle, NVS_KEY_PASSWORD, pw);
     if (err == ESP_OK) err = nvs_commit(handle);
     nvs_close(handle);
     return err;
+}
+
+/* Load the password from NVS into s_password, generating and storing a
+ * new one when there is none (or a damaged one). */
+static esp_err_t load_password(void)
+{
+    char pw[PASSWORD_LEN + 8] = "";
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+        size_t sz = sizeof(pw);
+        err = nvs_get_str(handle, NVS_KEY_PASSWORD, pw, &sz);
+        nvs_close(handle);
+    }
+    if (err != ESP_OK || !password_well_formed(pw)) {
+        if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND &&
+            err != ESP_ERR_NVS_INVALID_LENGTH)
+            return err;
+        make_password(pw);
+        err = store_password(pw);
+        if (err != ESP_OK) return err;
+    }
+    portENTER_CRITICAL(&s_state_mux);
+    memcpy(s_password, pw, PASSWORD_LEN + 1);
+    portEXIT_CRITICAL(&s_state_mux);
+    memset(pw, 0, sizeof(pw));
+    return ESP_OK;
 }
 
 static bool url_decode_range(const char *input, size_t length,
@@ -253,6 +287,23 @@ static bool hidden_component(const char *component)
     return component[0] == '.';
 }
 
+/* One name of a path. FatFs takes '\\' as a separator as well as '/',
+ * so a backslash would smuggle "proj\\.git\\config" past the
+ * hidden-name check; ':' could name a drive. The characters FAT does not
+ * allow, control characters, and the leading / trailing spaces and
+ * trailing dots FAT silently drops (" .git", "x." == "x") are refused
+ * too, so the name checked is the name the card stores. */
+static bool component_allowed(const char *c)
+{
+    size_t len = strlen(c);
+    if (len == 0 || hidden_component(c)) return false;  /* ".", "..", ".git" */
+    if (c[0] == ' ' || c[len - 1] == ' ' || c[len - 1] == '.') return false;
+    for (const unsigned char *p = (const unsigned char *)c; *p; p++) {
+        if (*p < 0x20 || *p == 0x7f || strchr("\\:*?\"<>|", *p)) return false;
+    }
+    return true;
+}
+
 static bool valid_relative_path(const char *relative, bool allow_root)
 {
     if (!relative || strlen(relative) > PATH_MAX_LEN) return false;
@@ -267,8 +318,7 @@ static bool valid_relative_path(const char *relative, bool allow_root)
         char component[256];
         memcpy(component, part, len);
         component[len] = '\0';
-        if (!strcmp(component, ".") || !strcmp(component, "..") ||
-            hidden_component(component)) return false;
+        if (!component_allowed(component)) return false;
         if (!end) break;
         part = end + 1;
     }
@@ -294,11 +344,12 @@ static bool is_supported_text(const char *path)
                    !strcasecmp(dot, ".fountain") || !strcasecmp(dot, ".cfg"));
 }
 
+/* FAT names are case-insensitive: "Proj" contains "proj/sub". */
 static bool path_is_within(const char *base, const char *candidate)
 {
     size_t n = strlen(base);
     if (strlen(candidate) < n) return false;
-    return strncmp(base, candidate, n) == 0 &&
+    return strncasecmp(base, candidate, n) == 0 &&
            (candidate[n] == '\0' || candidate[n] == '/');
 }
 
@@ -626,91 +677,6 @@ static esp_err_t info_handler(httpd_req_t *req)
         send_json_string(req, ssid) != ESP_OK ||
         httpd_resp_send_chunk(req, "}", 1) != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(req, "", 0);
-}
-
-static esp_err_t settings_get_handler(httpd_req_t *req)
-{
-    char ssid[33] = "";
-    wifi_manager_get_configured_ssid(ssid, sizeof(ssid));
-    httpd_resp_set_type(req, "application/json");
-    portENTER_CRITICAL(&s_state_mux);
-    const char *mode = s_mode == WIFI_FILE_SERVER_MODE_AP ? "ap" : "sta";
-    bool ap_password_set = s_ap_password_set;
-    char field[64];
-    snprintf(field, sizeof(field), "{\"mode\":\"%s\",\"ap_password_set\":%s,\"sta_ssid\":",
-             mode, ap_password_set ? "true" : "false");
-    portEXIT_CRITICAL(&s_state_mux);
-    if (httpd_resp_send_chunk(req, field, HTTPD_RESP_USE_STRLEN) != ESP_OK ||
-        send_json_string(req, ssid) != ESP_OK ||
-        httpd_resp_send_chunk(req, "}", 1) != ESP_OK) return ESP_FAIL;
-    return httpd_resp_send_chunk(req, "", 0);
-}
-
-static esp_err_t settings_post_handler(httpd_req_t *req)
-{
-    char *form = read_form_body(req);
-    if (!form) return send_json_error(req, "503 Service Unavailable", "Not enough memory");
-
-    char mode_text[8], password[64], clear_password[8];
-    char ssid[33], station_password[65], keep_station_password[8];
-    if (!get_form_value(form, "mode", mode_text, sizeof(mode_text), true) ||
-        !get_form_value(form, "ap_password", password, sizeof(password), false) ||
-        !get_form_value(form, "clear_ap_password", clear_password, sizeof(clear_password), false) ||
-        !get_form_value(form, "sta_ssid", ssid, sizeof(ssid), false) ||
-        !get_form_value(form, "sta_password", station_password, sizeof(station_password), false) ||
-        !get_form_value(form, "keep_sta_password", keep_station_password,
-                        sizeof(keep_station_password), false)) {
-        free(form);
-        return send_json_error(req, "400 Bad Request", "Invalid settings value");
-    }
-    free(form);
-
-    wifi_file_server_mode_t mode;
-    if (!strcmp(mode_text, "ap")) mode = WIFI_FILE_SERVER_MODE_AP;
-    else if (!strcmp(mode_text, "sta")) mode = WIFI_FILE_SERVER_MODE_STA;
-    else return send_json_error(req, "400 Bad Request", "Unknown network mode");
-
-    char new_ap_password[sizeof(s_ap_password)];
-    if (!strcmp(clear_password, "1")) new_ap_password[0] = '\0';
-    else if (password[0]) snprintf(new_ap_password, sizeof(new_ap_password), "%s", password);
-    else snprintf(new_ap_password, sizeof(new_ap_password), "%s", s_ap_password);
-    if (new_ap_password[0] &&
-        (strlen(new_ap_password) < 8 || strlen(new_ap_password) > 63)) {
-        return send_json_error(req, "400 Bad Request", "Access point passwords must be 8 to 63 characters");
-    }
-
-    if (ssid[0] || station_password[0] || !strcmp(mode_text, "sta")) {
-        char old_ssid[33] = "", old_password[65] = "";
-        bool have_old = wifi_manager_get_configured(old_ssid, sizeof(old_ssid),
-                                                    old_password, sizeof(old_password));
-        if (!ssid[0] && have_old) copy_checked(ssid, sizeof(ssid), old_ssid);
-        if (!station_password[0] && have_old &&
-            !strcmp(keep_station_password, "1")) {
-            copy_checked(station_password, sizeof(station_password), old_password);
-        }
-        memset(old_password, 0, sizeof(old_password));
-        if (!ssid[0] || (station_password[0] && strlen(station_password) < 8)) {
-            memset(station_password, 0, sizeof(station_password));
-            return send_json_error(req, "400 Bad Request", "Enter a network name and a valid password");
-        }
-        esp_err_t err = wifi_manager_save_to_file(ssid, station_password);
-        memset(station_password, 0, sizeof(station_password));
-        if (err != ESP_OK)
-            return send_json_error(req, "500 Internal Server Error", "Could not save Wi-Fi settings");
-    }
-
-    esp_err_t err = save_settings(mode, new_ap_password);
-    if (err != ESP_OK)
-        return send_json_error(req, "500 Internal Server Error", "Could not save server settings");
-    portENTER_CRITICAL(&s_state_mux);
-    s_mode = mode;
-    snprintf(s_ap_password, sizeof(s_ap_password), "%s", new_ap_password);
-    s_ap_password_set = s_ap_password[0] != '\0';
-    portEXIT_CRITICAL(&s_state_mux);
-    httpd_resp_set_type(req, "application/json");
-    err = httpd_resp_sendstr(req, "{\"ok\":true,\"restarting\":true}");
-    if (err == ESP_OK) xEventGroupSetBits(s_events, EVENT_RECONFIGURE);
-    return err;
 }
 
 static esp_err_t stop_handler(httpd_req_t *req)
@@ -1254,217 +1220,331 @@ static esp_err_t zip_handler(httpd_req_t *req)
     return httpd_resp_send_chunk(req, "", 0);
 }
 
-static int find_ws_upload(int fd)
+/* ---- Request checks ---- */
+
+static void set_common_headers(httpd_req_t *req)
 {
-    for (size_t i = 0; i < sizeof(s_ws_uploads) / sizeof(s_ws_uploads[0]); i++)
-        if (s_ws_uploads[i].fd == fd) return (int)i;
-    return -1;
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 }
 
-static int allocate_ws_upload(int fd)
+/* Answer with an error and close the connection, so a refused request's
+ * body (an upload) is not read to its end first. */
+static esp_err_t refuse(httpd_req_t *req, const char *status, const char *message)
 {
-    int existing = find_ws_upload(fd);
-    if (existing >= 0) return existing;
-    for (size_t i = 0; i < sizeof(s_ws_uploads) / sizeof(s_ws_uploads[0]); i++) {
-        if (s_ws_uploads[i].fd < 0) {
-            s_ws_uploads[i].fd = fd;
-            return (int)i;
-        }
-    }
-    return -1;
+    httpd_resp_set_hdr(req, "Connection", "close");
+    send_json_error(req, status, message);
+    return ESP_FAIL;
 }
 
-static void clear_ws_upload(ws_upload_t *upload, bool remove_temp)
+static bool all_digits(const char *p, size_t n)
 {
-    if (upload->file) fclose(upload->file);
-    upload->file = NULL;
-    if (remove_temp && upload->temporary[0]) remove(upload->temporary);
-    upload->fd = -1;
-    upload->destination[0] = '\0';
-    upload->temporary[0] = '\0';
-    upload->expected = upload->received = 0;
-    upload->last_activity = 0;
+    if (n == 0) return false;
+    for (size_t i = 0; i < n; i++)
+        if (p[i] < '0' || p[i] > '9') return false;
+    return true;
 }
 
-static esp_err_t ws_send_text(httpd_req_t *req, const char *text)
+/* The Host header must name the device: draftling.local or an IP
+ * literal, with an optional port. A page of another site that resolves
+ * its own name to the device's address (DNS rebinding) sends its own
+ * name and is refused. */
+static bool host_allowed(const char *host)
 {
-    httpd_ws_frame_t frame = {};
-    frame.type = HTTPD_WS_TYPE_TEXT;
-    frame.payload = (uint8_t *)text;
-    frame.len = strlen(text);
-    return httpd_ws_send_frame(req, &frame);
+    size_t len = strlen(host);
+    const char *port = NULL;
+    size_t name_len = len;
+    if (host[0] == '[') {
+        const char *close = strchr(host, ']');
+        if (!close) return false;
+        if (close[1] == ':') port = close + 2;
+        else if (close[1] != '\0') return false;
+        name_len = (size_t)(close + 1 - host);
+        if (port && !all_digits(port, strlen(port))) return false;
+        return name_len > 2;
+    }
+    const char *colon = strchr(host, ':');
+    if (colon) {
+        port = colon + 1;
+        name_len = (size_t)(colon - host);
+        if (!all_digits(port, strlen(port))) return false;
+    }
+    if (name_len == strlen("draftling.local") &&
+        strncasecmp(host, "draftling.local", name_len) == 0)
+        return true;
+    char name[16];
+    if (name_len == 0 || name_len >= sizeof(name)) return false;
+    memcpy(name, host, name_len);
+    name[name_len] = '\0';
+    struct in_addr a;
+    return inet_pton(AF_INET, name, &a) == 1;
 }
 
-static esp_err_t websocket_upload_handler(httpd_req_t *req)
+/* A request that changes something must come from the page itself:
+ * when the browser names the origin, it must be this host. */
+static bool origin_allowed(httpd_req_t *req, const char *host)
 {
-    if (req->method == HTTP_GET) return ESP_OK;
-    httpd_ws_frame_t frame = {};
-    esp_err_t err = httpd_ws_recv_frame(req, &frame, 0);
-    if (err != ESP_OK) return err;
-    if (frame.len > WS_CHUNK_MAX) return ws_send_text(req, "ERROR Upload chunk is too large");
-    uint8_t *payload = (uint8_t *)malloc(frame.len + 1);
-    if (!payload) return ws_send_text(req, "ERROR Not enough memory");
-    frame.payload = payload;
-    err = httpd_ws_recv_frame(req, &frame, frame.len);
-    if (err != ESP_OK) {
-        free(payload);
-        return err;
+    char value[96];
+    if (httpd_req_get_hdr_value_len(req, "Sec-Fetch-Site") > 0) {
+        if (httpd_req_get_hdr_value_str(req, "Sec-Fetch-Site", value,
+                                        sizeof(value)) != ESP_OK)
+            return false;
+        if (strcmp(value, "same-origin") != 0 && strcmp(value, "none") != 0)
+            return false;
     }
-    payload[frame.len] = '\0';
-
-    int fd = httpd_req_to_sockfd(req);
-    xSemaphoreTake(s_ws_mutex, portMAX_DELAY);
-    int index = find_ws_upload(fd);
-    ws_upload_t *upload = index >= 0 ? &s_ws_uploads[index] : NULL;
-    if (frame.type == HTTPD_WS_TYPE_TEXT && frame.len >= 6 &&
-        !memcmp(payload, "START\n", 6)) {
-        if (upload) clear_ws_upload(upload, true);
-        index = allocate_ws_upload(fd);
-        upload = index >= 0 ? &s_ws_uploads[index] : NULL;
-        if (!upload) {
-            xSemaphoreGive(s_ws_mutex);
-            free(payload);
-            return ws_send_text(req, "ERROR Too many uploads");
-        }
-        char *encoded_path = (char *)payload + 6;
-        char *separator = strchr(encoded_path, '\n');
-        if (!separator) {
-            clear_ws_upload(upload, false);
-            xSemaphoreGive(s_ws_mutex);
-            free(payload);
-            return ws_send_text(req, "ERROR Invalid upload request");
-        }
-        *separator++ = '\0';
-        char relative[PATH_MAX_LEN + 1];
-        if (!url_decode(encoded_path, relative, sizeof(relative))) {
-            clear_ws_upload(upload, false);
-            xSemaphoreGive(s_ws_mutex);
-            free(payload);
-            return ws_send_text(req, "ERROR Invalid file path");
-        }
-        char *end = NULL;
-        unsigned long long expected = strtoull(separator, &end, 10);
-        if (!separator[0] || !end || *end || expected > UINT32_MAX) {
-            clear_ws_upload(upload, false);
-            xSemaphoreGive(s_ws_mutex);
-            free(payload);
-            return ws_send_text(req, "ERROR Invalid file size");
-        }
-        err = begin_upload(relative, upload->destination, sizeof(upload->destination),
-                           upload->temporary, sizeof(upload->temporary), &upload->file);
-        if (err != ESP_OK) {
-            clear_ws_upload(upload, true);
-            xSemaphoreGive(s_ws_mutex);
-            free(payload);
-            return ws_send_text(req, "ERROR Could not create destination file");
-        }
-        upload->expected = expected;
-        upload->received = 0;
-        upload->last_activity = (uint32_t)(esp_timer_get_time() / 1000);
-        xSemaphoreGive(s_ws_mutex);
-        free(payload);
-        return ws_send_text(req, "READY");
-    }
-
-    if (!upload) {
-        xSemaphoreGive(s_ws_mutex);
-        free(payload);
-        return ws_send_text(req, "ERROR Start an upload first");
-    }
-    upload->last_activity = (uint32_t)(esp_timer_get_time() / 1000);
-    if (frame.type == HTTPD_WS_TYPE_BINARY) {
-        if (frame.len > upload->expected - upload->received ||
-            fwrite(payload, 1, frame.len, upload->file) != frame.len) {
-            clear_ws_upload(upload, true);
-            xSemaphoreGive(s_ws_mutex);
-            free(payload);
-            return ws_send_text(req, "ERROR Upload write failed");
-        }
-        upload->received += frame.len;
-        xSemaphoreGive(s_ws_mutex);
-        free(payload);
-        return ESP_OK;
-    }
-    if (frame.type == HTTPD_WS_TYPE_TEXT && !strcmp((char *)payload, "END")) {
-        if (upload->received != upload->expected) {
-            clear_ws_upload(upload, true);
-            xSemaphoreGive(s_ws_mutex);
-            free(payload);
-            return ws_send_text(req, "ERROR Upload size did not match");
-        }
-        char destination[FULL_PATH_MAX], temporary[FULL_PATH_MAX];
-        copy_checked(destination, sizeof(destination), upload->destination);
-        copy_checked(temporary, sizeof(temporary), upload->temporary);
-        err = finish_upload(&upload->file, temporary, destination);
-        clear_ws_upload(upload, err != ESP_OK);
-        xSemaphoreGive(s_ws_mutex);
-        free(payload);
-        return err == ESP_OK ? ws_send_text(req, "DONE")
-                             : ws_send_text(req, "ERROR Could not finish upload");
-    }
-    clear_ws_upload(upload, true);
-    xSemaphoreGive(s_ws_mutex);
-    free(payload);
-    return ws_send_text(req, "ERROR Unexpected upload frame");
+    size_t len = httpd_req_get_hdr_value_len(req, "Origin");
+    if (len == 0) return true;
+    if (len >= sizeof(value) ||
+        httpd_req_get_hdr_value_str(req, "Origin", value, sizeof(value)) != ESP_OK)
+        return false;
+    return strncmp(value, "http://", 7) == 0 && strcasecmp(value + 7, host) == 0;
 }
 
-static void cleanup_ws_uploads(void)
+static bool equal_ct(const char *a, const char *b, size_t n)
 {
-    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
-    xSemaphoreTake(s_ws_mutex, portMAX_DELAY);
-    for (ws_upload_t &upload : s_ws_uploads) {
-        if (upload.fd >= 0 &&
-            (uint32_t)(now - upload.last_activity) > WS_IDLE_TIMEOUT_MS) {
-            clear_ws_upload(&upload, true);
+    unsigned char diff = 0;
+    for (size_t i = 0; i < n; i++) diff |= (unsigned char)(a[i] ^ b[i]);
+    return diff == 0;
+}
+
+static session_t *find_session(httpd_req_t *req)
+{
+    char token[SESSION_TOKEN_LEN + 1];
+    size_t size = sizeof(token);
+    if (httpd_req_get_cookie_val(req, SESSION_COOKIE, token, &size) != ESP_OK ||
+        strlen(token) != SESSION_TOKEN_LEN)
+        return NULL;
+    int64_t now = esp_timer_get_time();
+    for (session_t &s : s_sessions) {
+        if (!s.token[0]) continue;
+        if (now - s.last_used_us > SESSION_IDLE_US) {
+            memset(&s, 0, sizeof(s));
+            continue;
+        }
+        if (equal_ct(s.token, token, SESSION_TOKEN_LEN)) {
+            s.last_used_us = now;
+            return &s;
         }
     }
-    xSemaphoreGive(s_ws_mutex);
+    return NULL;
+}
+
+static void clear_sessions(void)
+{
+    memset(s_sessions, 0, sizeof(s_sessions));
+    s_login_failures = 0;
+    s_login_blocked_until_us = 0;
+}
+
+typedef struct {
+    esp_err_t (*fn)(httpd_req_t *req);
+    bool needs_login;
+} route_t;
+
+/* Every URI goes through here: Host check, origin check for POST, and
+ * the session cookie for everything but the page and the login. */
+static esp_err_t guarded_handler(httpd_req_t *req)
+{
+    const route_t *route = (const route_t *)req->user_ctx;
+    set_common_headers(req);
+
+    char host[64];
+    size_t host_len = httpd_req_get_hdr_value_len(req, "Host");
+    if (host_len == 0 || host_len >= sizeof(host) ||
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
+        !host_allowed(host)) {
+        return refuse(req, "421 Misdirected Request",
+                      "Open the page at http://draftling.local/ or the device's IP address");
+    }
+    if (req->method == HTTP_POST && !origin_allowed(req, host))
+        return refuse(req, "403 Forbidden", "Request from another site refused");
+    if (route->needs_login && !find_session(req))
+        return refuse(req, "401 Unauthorized", "Log in first");
+    return route->fn(req);
+}
+
+/* Only peers on the network the server runs on (the access point's, or
+ * the WiFi network's subnet) may connect. Called by the HTTP server for
+ * every new connection; a non-ESP_OK result closes it. */
+static bool peer_on_local_net(int sockfd)
+{
+    struct sockaddr_storage ss = {};
+    socklen_t len = sizeof(ss);
+    if (getpeername(sockfd, (struct sockaddr *)&ss, &len) != 0) return false;
+
+    portENTER_CRITICAL(&s_state_mux);
+    wifi_file_server_mode_t mode = s_active_mode;
+    portEXIT_CRITICAL(&s_state_mux);
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey(
+        mode == WIFI_FILE_SERVER_MODE_AP ? "WIFI_AP_DEF" : "WIFI_STA_DEF");
+    if (!netif) return false;
+
+    uint32_t v4 = 0;
+    bool is_v4 = false;
+    if (ss.ss_family == AF_INET) {
+        v4 = ((struct sockaddr_in *)&ss)->sin_addr.s_addr;
+        is_v4 = true;
+    }
+#if CONFIG_LWIP_IPV6
+    else if (ss.ss_family == AF_INET6) {
+        const uint32_t *w = ((struct sockaddr_in6 *)&ss)->sin6_addr.un.u32_addr;
+        if (w[0] == 0 && w[1] == 0 && w[2] == PP_HTONL(0xffffUL)) {
+            v4 = w[3];                                   /* IPv4-mapped */
+            is_v4 = true;
+        } else if ((ntohl(w[0]) & 0xffc00000UL) == 0xfe800000UL) {
+            return true;                                 /* link-local */
+        } else {
+            /* Same /64 prefix as one of our own addresses. */
+            esp_ip6_addr_t mine[LWIP_IPV6_NUM_ADDRESSES];
+            int n = esp_netif_get_all_ip6(netif, mine);
+            for (int i = 0; i < n; i++) {
+                if (mine[i].addr[0] == w[0] && mine[i].addr[1] == w[1] &&
+                    (ntohl(mine[i].addr[0]) & 0xffc00000UL) != 0xfe800000UL)
+                    return true;
+            }
+            return false;
+        }
+    }
+#endif
+    if (!is_v4) return false;
+    esp_netif_ip_info_t info;
+    if (esp_netif_get_ip_info(netif, &info) != ESP_OK || info.ip.addr == 0)
+        return false;
+    return (v4 & info.netmask.addr) == (info.ip.addr & info.netmask.addr);
+}
+
+static esp_err_t on_open(httpd_handle_t hd, int sockfd)
+{
+    (void)hd;
+    if (peer_on_local_net(sockfd)) return ESP_OK;
+    ESP_LOGW(TAG, "Connection from outside the local network refused");
+    return ESP_FAIL;
+}
+
+/* ---- Login ---- */
+
+static esp_err_t login_handler(httpd_req_t *req)
+{
+    int64_t now = esp_timer_get_time();
+    if (now < s_login_blocked_until_us)
+        return refuse(req, "429 Too Many Requests",
+                      "Too many wrong passwords; wait a moment and try again");
+
+    char *form = read_form_body(req);
+    char given[PASSWORD_LEN + 8] = "";
+    bool parsed = form && get_form_value(form, "password", given, sizeof(given), true);
+    free(form);
+    if (!parsed) return send_json_error(req, "400 Bad Request", "Enter the password");
+
+    /* Phones like to capitalise the first letter; the alphabet is
+     * lower case only. */
+    for (char *p = given; *p; p++)
+        if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
+    char expected[PASSWORD_LEN + 1];
+    portENTER_CRITICAL(&s_state_mux);
+    memcpy(expected, s_password, sizeof(expected));
+    portEXIT_CRITICAL(&s_state_mux);
+    bool ok = expected[0] && strlen(given) == PASSWORD_LEN &&
+              equal_ct(given, expected, PASSWORD_LEN);
+    memset(given, 0, sizeof(given));
+    memset(expected, 0, sizeof(expected));
+    if (!ok) {
+        s_login_failures++;
+        if (s_login_failures >= LOGIN_LOCKOUT_FAILURES)
+            s_login_blocked_until_us = now + LOGIN_LOCKOUT_US;
+        else if (s_login_failures >= LOGIN_FREE_FAILURES)
+            s_login_blocked_until_us = now + LOGIN_DELAY_US;
+        ESP_LOGW(TAG, "Wrong web server password (%d)", s_login_failures);
+        return send_json_error(req, "401 Unauthorized", "Wrong password");
+    }
+    s_login_failures = 0;
+    s_login_blocked_until_us = 0;
+
+    session_t *slot = &s_sessions[0];
+    for (session_t &s : s_sessions) {
+        if (!s.token[0]) { slot = &s; break; }
+        if (s.last_used_us < slot->last_used_us) slot = &s;
+    }
+    uint8_t raw[SESSION_TOKEN_LEN / 2];
+    esp_fill_random(raw, sizeof(raw));
+    for (size_t i = 0; i < sizeof(raw); i++)
+        snprintf(slot->token + 2 * i, 3, "%02x", raw[i]);
+    slot->last_used_us = now;
+
+    /* httpd keeps the pointer until the response is sent; the handlers
+     * run one at a time on the server task. */
+    static char cookie[SESSION_TOKEN_LEN + 64];
+    snprintf(cookie, sizeof(cookie), SESSION_COOKIE "=%.32s; Path=/; HttpOnly; SameSite=Strict",
+             slot->token);
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+static esp_err_t logout_handler(httpd_req_t *req)
+{
+    session_t *s = find_session(req);
+    if (s) memset(s, 0, sizeof(*s));
+    httpd_resp_set_hdr(req, "Set-Cookie",
+                       SESSION_COOKIE "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
 static esp_err_t root_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    size_t len = _binary_index_html_end - _binary_index_html_start;
+    /* EMBED_TXTFILES adds a NUL terminator; do not send it. */
+    size_t len = _binary_index_html_end - _binary_index_html_start - 1;
     return httpd_resp_send(req, (const char *)_binary_index_html_start, len);
 }
 
-static httpd_uri_t make_uri(const char *path, httpd_method_t method,
-                            esp_err_t (*handler)(httpd_req_t *),
-                            bool websocket = false)
-{
-    httpd_uri_t uri{};
-    uri.uri = path;
-    uri.method = method;
-    uri.handler = handler;
-#if CONFIG_HTTPD_WS_SUPPORT
-    uri.is_websocket = websocket;
-#endif
-    return uri;
-}
+static const route_t ROUTE_ROOT     = { root_handler, false };
+static const route_t ROUTE_LOGIN    = { login_handler, false };
+static const route_t ROUTE_LOGOUT   = { logout_handler, true };
+static const route_t ROUTE_INFO     = { info_handler, true };
+static const route_t ROUTE_LIST     = { list_handler, true };
+static const route_t ROUTE_READ     = { read_handler, true };
+static const route_t ROUTE_SAVE     = { save_handler, true };
+static const route_t ROUTE_DOWNLOAD = { download_handler, true };
+static const route_t ROUTE_ZIP      = { zip_handler, true };
+static const route_t ROUTE_UPLOAD   = { upload_handler, true };
+static const route_t ROUTE_MKDIR    = { mkdir_handler, true };
+static const route_t ROUTE_MOVE     = { move_handler, true };
+static const route_t ROUTE_COPY     = { copy_handler, true };
+static const route_t ROUTE_RENAME   = { rename_handler, true };
+static const route_t ROUTE_DELETE   = { delete_handler, true };
+static const route_t ROUTE_STOP     = { stop_handler, true };
 
 static esp_err_t register_handlers(httpd_handle_t server)
 {
-    const httpd_uri_t handlers[] = {
-        make_uri("/", HTTP_GET, root_handler),
-        make_uri("/api/info", HTTP_GET, info_handler),
-        make_uri("/api/list", HTTP_GET, list_handler),
-        make_uri("/api/read", HTTP_GET, read_handler),
-        make_uri("/api/save", HTTP_POST, save_handler),
-        make_uri("/api/download", HTTP_GET, download_handler),
-        make_uri("/api/zip", HTTP_POST, zip_handler),
-        make_uri("/api/upload", HTTP_POST, upload_handler),
-        make_uri("/api/mkdir", HTTP_POST, mkdir_handler),
-        make_uri("/api/move", HTTP_POST, move_handler),
-        make_uri("/api/copy", HTTP_POST, copy_handler),
-        make_uri("/api/rename", HTTP_POST, rename_handler),
-        make_uri("/api/delete", HTTP_POST, delete_handler),
-        make_uri("/api/settings", HTTP_GET, settings_get_handler),
-        make_uri("/api/settings", HTTP_POST, settings_post_handler),
-        make_uri("/api/stop", HTTP_POST, stop_handler),
-        make_uri("/api/upload-ws", HTTP_GET, websocket_upload_handler, true),
+    struct { const char *uri; httpd_method_t method; const route_t *route; } table[] = {
+        { "/",             HTTP_GET,  &ROUTE_ROOT },
+        { "/api/login",    HTTP_POST, &ROUTE_LOGIN },
+        { "/api/logout",   HTTP_POST, &ROUTE_LOGOUT },
+        { "/api/info",     HTTP_GET,  &ROUTE_INFO },
+        { "/api/list",     HTTP_GET,  &ROUTE_LIST },
+        { "/api/read",     HTTP_GET,  &ROUTE_READ },
+        { "/api/save",     HTTP_POST, &ROUTE_SAVE },
+        { "/api/download", HTTP_GET,  &ROUTE_DOWNLOAD },
+        { "/api/zip",      HTTP_POST, &ROUTE_ZIP },
+        { "/api/upload",   HTTP_POST, &ROUTE_UPLOAD },
+        { "/api/mkdir",    HTTP_POST, &ROUTE_MKDIR },
+        { "/api/move",     HTTP_POST, &ROUTE_MOVE },
+        { "/api/copy",     HTTP_POST, &ROUTE_COPY },
+        { "/api/rename",   HTTP_POST, &ROUTE_RENAME },
+        { "/api/delete",   HTTP_POST, &ROUTE_DELETE },
+        { "/api/stop",     HTTP_POST, &ROUTE_STOP },
     };
-    for (const httpd_uri_t &uri : handlers) {
+    static_assert(sizeof(table) / sizeof(table[0]) == 16, "update max_uri_handlers");
+    for (const auto &t : table) {
+        httpd_uri_t uri = {};
+        uri.uri = t.uri;
+        uri.method = t.method;
+        uri.handler = guarded_handler;
+        uri.user_ctx = (void *)t.route;
         esp_err_t err = httpd_register_uri_handler(server, &uri);
         if (err != ESP_OK) return err;
     }
@@ -1532,10 +1612,13 @@ static esp_err_t start_http_server(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
     config.max_open_sockets = 5;
-    config.max_uri_handlers = 17;
+    config.max_uri_handlers = 16;
+    config.max_resp_headers = 10;
     config.recv_wait_timeout = 60;
     config.stack_size = 12288;
     config.lru_purge_enable = true;
+    config.open_fn = on_open;
+    clear_sessions();
     esp_err_t err = httpd_start(&s_httpd, &config);
     if (err == ESP_OK) {
         err = register_handlers(s_httpd);
@@ -1559,73 +1642,73 @@ static void stop_http_server(void)
         httpd_stop(s_httpd);
         s_httpd = NULL;
     }
+    clear_sessions();
 }
 
 static void start_network(void)
 {
     set_state(WIFI_FILE_SERVER_STARTING);
-    if (!load_settings()) {
-        set_state(WIFI_FILE_SERVER_ERROR, "Could not read saved server settings");
+    esp_err_t err = load_password();
+    if (err != ESP_OK) {
+        set_state(WIFI_FILE_SERVER_ERROR, "Could not read or save the password");
         return;
     }
-    if (s_start_mode_pending) {
-        portENTER_CRITICAL(&s_state_mux);
-        s_mode = s_requested_start_mode;
-        portEXIT_CRITICAL(&s_state_mux);
-        s_start_mode_pending = false;
-    }
+    wifi_file_server_mode_t mode = s_requested_mode;
     portENTER_CRITICAL(&s_state_mux);
-    s_active_mode = s_mode;
+    s_active_mode = mode;
     portEXIT_CRITICAL(&s_state_mux);
 
-    esp_err_t err;
-    if (s_mode == WIFI_FILE_SERVER_MODE_AP) {
-        err = wifi_manager_start_ap("Draftling", s_ap_password);
+    if (mode == WIFI_FILE_SERVER_MODE_AP) {
+        char password[PASSWORD_LEN + 1];
+        portENTER_CRITICAL(&s_state_mux);
+        memcpy(password, s_password, sizeof(password));
+        portEXIT_CRITICAL(&s_state_mux);
+        /* The web password is the WPA2 key too: an open network would
+         * carry the password and the files in the clear. */
+        err = wifi_manager_start_ap(WIFI_FILE_SERVER_AP_SSID, password);
+        memset(password, 0, sizeof(password));
         if (err == ESP_OK)
-            set_network_info(wifi_manager_get_ap_ip(), "Draftling",
+            set_network_info(wifi_manager_get_ap_ip(), WIFI_FILE_SERVER_AP_SSID,
                              WIFI_FILE_SERVER_MODE_AP);
     } else {
         char configured_ssid[33] = "";
-        if (wifi_manager_get_configured_ssid(configured_ssid, sizeof(configured_ssid))) {
-            err = wifi_manager_is_connected() &&
-                  strcmp(wifi_manager_get_ssid(), configured_ssid) == 0
-                ? ESP_OK : wifi_manager_connect();
-        } else {
+        if (!wifi_manager_get_configured_ssid(configured_ssid, sizeof(configured_ssid))) {
             set_state(WIFI_FILE_SERVER_ERROR,
-                      "No saved Wi-Fi network; configure Wi-Fi or choose the access point");
+                      "No WiFi network configured; connect in F1 -> Connectivity -> WiFi");
             return;
         }
-        if (err == ESP_OK) {
+        err = wifi_manager_is_connected() &&
+              strcmp(wifi_manager_get_ssid(), configured_ssid) == 0
+            ? ESP_OK : wifi_manager_connect();
+        if (err == ESP_OK)
             set_network_info(wifi_manager_get_ip(), configured_ssid,
                              WIFI_FILE_SERVER_MODE_STA);
-        }
     }
     if (err != ESP_OK) {
         char message[96];
         snprintf(message, sizeof(message), "%s: %s",
-                 s_mode == WIFI_FILE_SERVER_MODE_AP
-                     ? "Access point start failed" : "Wi-Fi connection failed",
+                 mode == WIFI_FILE_SERVER_MODE_AP
+                     ? "Access point start failed" : "WiFi connection failed",
                  esp_err_to_name(err));
         set_state(WIFI_FILE_SERVER_ERROR, message);
         return;
     }
 
-    const char *failure_stage = "mDNS startup";
-    err = start_mdns();
-    if (err == ESP_OK) {
-        failure_stage = "HTTP server startup";
-        err = start_http_server();
-    }
+    /* draftling.local is a convenience: without it the IP address
+     * still works. */
+    if (start_mdns() != ESP_OK)
+        ESP_LOGW(TAG, "mDNS unavailable; use the IP address");
+    err = start_http_server();
     if (err != ESP_OK) {
         stop_network(true);
         char message[96];
-        snprintf(message, sizeof(message), "%s failed: %s", failure_stage,
+        snprintf(message, sizeof(message), "HTTP server startup failed: %s",
                  esp_err_to_name(err));
         set_state(WIFI_FILE_SERVER_ERROR, message);
         return;
     }
     set_state(WIFI_FILE_SERVER_RUNNING);
-    ESP_LOGI(TAG, "File server ready at http://draftling.local/ (%s)", s_ip);
+    ESP_LOGI(TAG, "File server ready at http://%s/", s_ip);
 }
 
 static void stop_network(bool exiting)
@@ -1639,7 +1722,7 @@ static void stop_network(bool exiting)
     } else if (exiting && !s_sta_connected_before_start) {
         esp_err_t err = wifi_manager_disconnect();
         if (err != ESP_OK)
-            ESP_LOGW(TAG, "Wi-Fi disconnect failed: %s", esp_err_to_name(err));
+            ESP_LOGW(TAG, "WiFi disconnect failed: %s", esp_err_to_name(err));
     }
     clear_network_info();
 }
@@ -1647,54 +1730,10 @@ static void stop_network(bool exiting)
 static void server_task(void *arg)
 {
     (void)arg;
-    s_ws_mutex = xSemaphoreCreateMutex();
-    if (!s_ws_mutex) {
-        set_state(WIFI_FILE_SERVER_ERROR, "Could not allocate upload lock");
-        s_sta_connected_before_start = false;
-        s_task = NULL;
-        vTaskDelete(NULL);
-        return;
-    }
-    for (ws_upload_t &upload : s_ws_uploads) upload.fd = -1;
-
-    bool stopping = false;
-    while (!stopping) {
-        start_network();
-        if (s_state == WIFI_FILE_SERVER_RUNNING) {
-            bool reconfigure = false;
-            while (!stopping && !reconfigure) {
-                EventBits_t bits = xEventGroupWaitBits(s_events,
-                    EVENT_STOP | EVENT_RECONFIGURE, pdTRUE, pdFALSE,
-                    pdMS_TO_TICKS(2000));
-                cleanup_ws_uploads();
-                if (bits & EVENT_STOP) {
-                    set_state(WIFI_FILE_SERVER_STOPPING);
-                    stopping = true;
-                    stop_network(true);
-                } else if (bits & EVENT_RECONFIGURE) {
-                    vTaskDelay(pdMS_TO_TICKS(700));
-                    set_state(WIFI_FILE_SERVER_STOPPING);
-                    stop_network(false);
-                    reconfigure = true;
-                }
-            }
-        } else {
-            EventBits_t bits = xEventGroupWaitBits(s_events,
-                EVENT_STOP | EVENT_RECONFIGURE, pdTRUE, pdFALSE, portMAX_DELAY);
-            if (bits & EVENT_STOP) {
-                stopping = true;
-                stop_network(true);
-            } else if (bits & EVENT_RECONFIGURE) {
-                continue;
-            }
-        }
-    }
-
-    xSemaphoreTake(s_ws_mutex, portMAX_DELAY);
-    for (ws_upload_t &upload : s_ws_uploads) clear_ws_upload(&upload, true);
-    xSemaphoreGive(s_ws_mutex);
-    vSemaphoreDelete(s_ws_mutex);
-    s_ws_mutex = NULL;
+    start_network();
+    xEventGroupWaitBits(s_events, EVENT_STOP, pdTRUE, pdFALSE, portMAX_DELAY);
+    set_state(WIFI_FILE_SERVER_STOPPING);
+    stop_network(true);
     clear_network_info();
     s_sta_connected_before_start = false;
     set_state(WIFI_FILE_SERVER_STOPPED);
@@ -1710,16 +1749,16 @@ extern "C" esp_err_t wifi_file_server_start(wifi_file_server_mode_t mode)
     if (s_task) return ESP_ERR_INVALID_STATE;
     if (!s_events) s_events = xEventGroupCreate();
     if (!s_events) return ESP_ERR_NO_MEM;
-    xEventGroupClearBits(s_events, EVENT_STOP | EVENT_RECONFIGURE);
-    s_requested_start_mode = mode;
-    s_start_mode_pending = true;
+    xEventGroupClearBits(s_events, EVENT_STOP);
+    s_requested_mode = mode;
     s_sta_connected_before_start =
         mode == WIFI_FILE_SERVER_MODE_STA && wifi_manager_is_connected();
     set_state(WIFI_FILE_SERVER_STARTING);
-    BaseType_t created = xTaskCreate(server_task, "wifi_file_server", 12288,
+    /* Internal-RAM stack: file I/O with flash document storage turns the
+     * PSRAM off (see components/sd_card/). */
+    BaseType_t created = xTaskCreate(server_task, "wifi_file_server", 6144,
                                      NULL, 5, &s_task);
     if (created != pdPASS) {
-        s_start_mode_pending = false;
         s_sta_connected_before_start = false;
         s_task = NULL;
         set_state(WIFI_FILE_SERVER_ERROR, "Could not start the file server task");
@@ -1757,14 +1796,6 @@ extern "C" void wifi_file_server_get_info(char *ip, size_t ip_size,
     portEXIT_CRITICAL(&s_state_mux);
 }
 
-extern "C" wifi_file_server_mode_t wifi_file_server_get_mode(void)
-{
-    portENTER_CRITICAL(&s_state_mux);
-    wifi_file_server_mode_t mode = s_mode;
-    portEXIT_CRITICAL(&s_state_mux);
-    return mode;
-}
-
 extern "C" wifi_file_server_mode_t wifi_file_server_get_active_mode(void)
 {
     portENTER_CRITICAL(&s_state_mux);
@@ -1773,19 +1804,32 @@ extern "C" wifi_file_server_mode_t wifi_file_server_get_active_mode(void)
     return mode;
 }
 
-extern "C" bool wifi_file_server_ap_password_is_set(void)
+extern "C" esp_err_t wifi_file_server_get_password(char *password, size_t password_size)
 {
+    if (!password || password_size <= PASSWORD_LEN) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = ESP_OK;
+    if (!s_password[0]) err = load_password();
+    if (err != ESP_OK) {
+        password[0] = '\0';
+        return err;
+    }
     portENTER_CRITICAL(&s_state_mux);
-    bool is_set = s_ap_password_set;
+    memcpy(password, s_password, PASSWORD_LEN + 1);
     portEXIT_CRITICAL(&s_state_mux);
-    return is_set;
+    return ESP_OK;
 }
 
-extern "C" bool wifi_file_server_get_ap_password(char *password, size_t password_size)
+extern "C" esp_err_t wifi_file_server_new_password(void)
 {
-    if (!password || password_size == 0) return false;
-    portENTER_CRITICAL(&s_state_mux);
-    bool copied = copy_checked(password, password_size, s_ap_password);
-    portEXIT_CRITICAL(&s_state_mux);
-    return copied;
+    if (s_task) return ESP_ERR_INVALID_STATE;
+    char pw[PASSWORD_LEN + 1];
+    make_password(pw);
+    esp_err_t err = store_password(pw);
+    if (err == ESP_OK) {
+        portENTER_CRITICAL(&s_state_mux);
+        memcpy(s_password, pw, sizeof(pw));
+        portEXIT_CRITICAL(&s_state_mux);
+    }
+    memset(pw, 0, sizeof(pw));
+    return err;
 }

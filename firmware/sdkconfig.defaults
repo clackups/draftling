@@ -15,8 +15,7 @@ CONFIG_FATFS_MAX_LFN=255
 # HTTP client
 CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=y
 
-# Browser-based WiFi file server (components/wifi_file_server).
-CONFIG_HTTPD_WS_SUPPORT=y
+# Web file server (components/wifi_file_server): QR code of its address.
 CONFIG_LV_USE_QRCODE=y
 
 # TLS
