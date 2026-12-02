@@ -8728,6 +8728,29 @@ static void wifi_qr_escape(const char *in, char *out, size_t out_sz)
     out[n] = '\0';
 }
 
+/* Highlight the row of `item` on the current menu level. */
+static void menu_select_item(menu_item_t item)
+{
+    for (int i = 0; i < s_menu_item_count; i++) {
+        if (s_menu_items[i] == item) {
+            s_menu_sel = i;
+            refresh_menu_items();
+            return;
+        }
+    }
+}
+
+/* After the page's "Stop server": back to F1 -> Connectivity -> Web
+ * file server, where the server was started. */
+static void wifi_file_server_return_to_menu(void)
+{
+    show_menu();
+    menu_select_item(MENU_ITEM_CONN_MENU);
+    menu_enter_level(MENU_LVL_CONN);
+    menu_select_item(MENU_ITEM_WIFI_FILE_SERVER);
+    menu_enter_level(MENU_LVL_WIFI_FILE_SERVER);
+}
+
 static void wifi_file_server_show_screen(void)
 {
     /* Built anew every time, in the current color theme (the theme may
@@ -8818,14 +8841,18 @@ static void wifi_file_server_show_screen(void)
         s_wifi_file_server_timer = lv_timer_create(
             [](lv_timer_t *timer) {
                 wifi_file_server_state_t state = wifi_file_server_get_state();
-                if (state == WIFI_FILE_SERVER_STOPPED &&
-                    s_wifi_file_server_returning) {
+                /* Stopped on the device (Esc / Enter / F1, the button):
+                 * the file browser; stopped by the page's "Stop server":
+                 * back to the menu the server was started from. */
+                if (state == WIFI_FILE_SERVER_STOPPED) {
+                    bool from_device = s_wifi_file_server_returning;
                     lv_timer_delete(timer);
                     s_wifi_file_server_timer = NULL;
                     s_wifi_file_server_active = false;
                     s_wifi_file_server_returning = false;
                     standby_set_inhibit(false);
-                    editor_ui_show_file_browser();
+                    if (from_device) editor_ui_show_file_browser();
+                    else wifi_file_server_return_to_menu();
                     return;
                 }
 
@@ -8929,12 +8956,6 @@ static void wifi_file_server_show_screen(void)
                                   s_wifi_file_server_qr_error
                                       ? "Could not generate the QR code"
                                       : state_text);
-                lv_obj_t *label = lv_obj_get_child(s_wifi_file_server_button, 0);
-                if (label) {
-                    lv_label_set_text(label, state == WIFI_FILE_SERVER_STOPPED
-                                                  ? "Return to Draftling"
-                                                  : "Stop server and return");
-                }
             }, 500, NULL);
 
     lv_label_set_text(s_wifi_file_server_info,

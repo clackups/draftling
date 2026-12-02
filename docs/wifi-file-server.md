@@ -42,8 +42,9 @@ data off while you use the page. The editor is
 paused meanwhile: open documents are saved and closed first, and the
 device stays awake.
 Press Esc, Enter or F1 (or tap "Stop server and return") to stop the
-server and go back to the file browser; the page's "Stop server"
-button stops it too.
+server and go back to the file browser. The page's "Stop server"
+button stops it too and brings Draftling back to the Web file server
+menu.
 
 ## What the page can do
 
