@@ -1,6 +1,6 @@
 # Typing guide: default pack (European, Canadian and Brazilian layouts)
 
-The default firmware has US-English plus 28 layouts: Ukrainian (UA),
+The default firmware has US-English plus 29 layouts: Ukrainian (UA),
 German (DE), French (FR), Hebrew (HE), Swiss German (DE-CH), Swiss
 French (FR-CH), Italian (IT), Portuguese (PT), Brazilian Portuguese
 ABNT2 (BR), Spanish (ES), United
@@ -8,9 +8,9 @@ Kingdom (GB), Swedish / Finnish (SE/FI), Norwegian (NO), Danish (DK),
 Polish (PL), Czech (CZ), Slovak (SK), Hungarian (HU), Romanian (RO),
 Croatian / Slovenian (HR/SI), Turkish Q (TR), Canadian French
 (FR-CA), Crimean Tatar Latin (CRH, CRH-B), US Dvorak (DV), French
-BEPO (BEPO), the French standard AZERTY of 2019 (FR-AF) and the
-French AZERTY as on Linux (FR-LX). Each one matches the standard
-Windows layout of its country (Crimean Tatar: Ave Team's layout;
+BEPO (BEPO), the French standard AZERTY of 2019 (FR-AF), the French
+AZERTY as on Linux (FR-LX) and Belgian AZERTY (BE). Each one matches
+the standard Windows layout of its country (Crimean Tatar: Ave Team's layout;
 Dvorak, BEPO and AZERTY AFNOR: their standard layouts; FR-LX: the
 Linux one), so use a keyboard with those keys printed on it.
 
@@ -141,3 +141,14 @@ caron, `3` circumflex, `4` breve, `5` ring, `6` ogonek, `8` dot above,
   arrows (AltGr + B, AltGr + Shift + B, N, V), the dot operator and the
   division slash (AltGr + Shift + `;` and `:`) are not in the fonts:
   those keys type as one level down.
+- **Belgian AZERTY** (BE): the Windows Belgian layout ("Belgian
+  (Period)" has the same keys). The number row types
+  `& e-acute " ' (`, the section sign, `e-grave ! c-cedilla a-grave`,
+  with the digits on Shift; `)` and `-` follow (Shift: degree sign
+  and `_`). The circumflex right of P is a dead key (Shift: diaeresis), then `$`
+  (Shift `*`); u-grave (Shift `%`) and micro (Shift: pound sign) right
+  of M. As on Windows, Caps Lock acts like Shift on the number row and
+  the punctuation keys too. AltGr gives `| @ # { [ ^` on 1-6, `{ }` on
+  9 and 0, the euro sign on E, `[ ]` right of P, `\` on the `<` key,
+  and the dead acute (u-grave key), grave (micro key) and tilde
+  (`=` key).

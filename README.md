@@ -585,7 +585,7 @@ through the active ones, and so does the keyboard layout entry of the
 **F1 menu**. The current layout is shown in the title bar when more
 than one is active.
 
-The **default language pack** has these 28 layouts:
+The **default language pack** has these 30 layouts:
 
 | Code | Layout |
 |------|--------|
@@ -601,6 +601,7 @@ The **default language pack** has these 28 layouts:
 | FR-AF | French (AZERTY, AFNOR standard of 2019) |
 | FR-LX | French (AZERTY, as on Linux) |
 | BEPO | French (BEPO) |
+| BE | French (Belgium) |
 | FR-CA | Canadian French, traditional (QWERTY) |
 | FR-CH | Swiss French (QWERTZ) |
 | DE | German (QWERTZ with umlauts) |
