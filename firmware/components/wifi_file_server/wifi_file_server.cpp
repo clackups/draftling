@@ -46,13 +46,19 @@ static constexpr uint64_t MAX_UPLOAD_BYTES = UINT32_MAX;
 static constexpr EventBits_t EVENT_STOP = BIT0;
 
 /* Password: PASSWORD_LEN characters of PASSWORD_ALPHABET, generated on
- * the device and kept in NVS (namespace "websrv", key "passwd"). It
- * protects the web pages in both modes and is the WPA2 key of the
- * access point. */
+ * the device, or one the user typed (USER_PASSWORD_MIN..PASSWORD_MAX
+ * printable ASCII characters, the WPA2 passphrase rules), kept in NVS
+ * (namespace "websrv", key "passwd"; "pwuser" = 1 for the user's own).
+ * It protects the web pages in both modes and is the WPA2 key of the
+ * access point. The user's own password is never shown: not on the
+ * screen, not in a QR code, not in a redirect. */
 static constexpr size_t PASSWORD_LEN = 8;
+static constexpr size_t USER_PASSWORD_MIN = 8;
+static constexpr size_t PASSWORD_MAX = 63;
 static const char PASSWORD_ALPHABET[] = "abcdefghijklmnopqrstuvwxyz0123456789";
 static const char *NVS_NS = "websrv";
 static const char *NVS_KEY_PASSWORD = "passwd";
+static const char *NVS_KEY_USER = "pwuser";
 
 /* Sessions: a random token in an HttpOnly, SameSite=Strict cookie.
  * SameSite=Strict keeps the browser from sending it with requests that
@@ -86,7 +92,8 @@ static bool s_sta_connected_before_start;
 static char s_ip[20] = "";
 static char s_ssid[34] = "";
 static char s_error[96] = "";
-static char s_password[PASSWORD_LEN + 1] = "";
+static char s_password[PASSWORD_MAX + 1] = "";
+static bool s_password_user;   /* s_password is the user's own */
 
 typedef struct {
     char token[SESSION_TOKEN_LEN + 1];
@@ -174,40 +181,64 @@ static bool password_well_formed(const char *pw)
     return true;
 }
 
-static esp_err_t store_password(const char *pw)
+/* The user's own: what a WPA2 passphrase may be (8..63 printable ASCII
+ * characters), without a space at either end, which the page's login
+ * field trims. */
+static bool user_password_well_formed(const char *pw)
+{
+    size_t n = strlen(pw);
+    if (n < USER_PASSWORD_MIN || n > PASSWORD_MAX) return false;
+    for (const char *p = pw; *p; p++)
+        if (*p < 0x20 || *p > 0x7E) return false;
+    return pw[0] != ' ' && pw[n - 1] != ' ';
+}
+
+static esp_err_t store_password(const char *pw, bool user)
 {
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &handle);
     if (err != ESP_OK) return err;
     err = nvs_set_str(handle, NVS_KEY_PASSWORD, pw);
+    if (err == ESP_OK) err = nvs_set_u8(handle, NVS_KEY_USER, user ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(handle);
     nvs_close(handle);
     return err;
+}
+
+static void set_password(const char *pw, bool user)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    snprintf(s_password, sizeof(s_password), "%s", pw);
+    s_password_user = user;
+    portEXIT_CRITICAL(&s_state_mux);
 }
 
 /* Load the password from NVS into s_password, generating and storing a
  * new one when there is none (or a damaged one). */
 static esp_err_t load_password(void)
 {
-    char pw[PASSWORD_LEN + 8] = "";
+    char pw[PASSWORD_MAX + 8] = "";
+    uint8_t user = 0;
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &handle);
     if (err == ESP_OK) {
         size_t sz = sizeof(pw);
         err = nvs_get_str(handle, NVS_KEY_PASSWORD, pw, &sz);
+        if (err == ESP_OK && nvs_get_u8(handle, NVS_KEY_USER, &user) != ESP_OK)
+            user = 0;
         nvs_close(handle);
     }
-    if (err != ESP_OK || !password_well_formed(pw)) {
+    bool ok = user ? user_password_well_formed(pw) : password_well_formed(pw);
+    if (err != ESP_OK || !ok) {
         if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND &&
             err != ESP_ERR_NVS_INVALID_LENGTH)
             return err;
+        user = 0;
         make_password(pw);
-        err = store_password(pw);
+        err = store_password(pw, false);
         if (err != ESP_OK) return err;
     }
-    portENTER_CRITICAL(&s_state_mux);
-    memcpy(s_password, pw, PASSWORD_LEN + 1);
-    portEXIT_CRITICAL(&s_state_mux);
+    set_password(pw, user != 0);
     memset(pw, 0, sizeof(pw));
     return ESP_OK;
 }
@@ -1447,21 +1478,24 @@ static esp_err_t login_handler(httpd_req_t *req)
                       "Too many wrong passwords; wait a moment and try again");
 
     char *form = read_form_body(req);
-    char given[PASSWORD_LEN + 8] = "";
+    char given[PASSWORD_MAX + 8] = "";
     bool parsed = form && get_form_value(form, "password", given, sizeof(given), true);
     free(form);
     if (!parsed) return send_json_error(req, "400 Bad Request", "Enter the password");
 
-    /* Phones like to capitalise the first letter; the alphabet is
-     * lower case only. */
-    for (char *p = given; *p; p++)
-        if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
-    char expected[PASSWORD_LEN + 1];
+    char expected[PASSWORD_MAX + 1];
     portENTER_CRITICAL(&s_state_mux);
     memcpy(expected, s_password, sizeof(expected));
+    bool user = s_password_user;
     portEXIT_CRITICAL(&s_state_mux);
-    bool ok = expected[0] && strlen(given) == PASSWORD_LEN &&
-              equal_ct(given, expected, PASSWORD_LEN);
+    /* Phones like to capitalise the first letter; the generated
+     * password is lower case only. The user's own is taken as typed. */
+    if (!user)
+        for (char *p = given; *p; p++)
+            if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
+    size_t expected_len = strlen(expected);
+    bool ok = expected_len && strlen(given) == expected_len &&
+              equal_ct(given, expected, expected_len);
     memset(given, 0, sizeof(given));
     memset(expected, 0, sizeof(expected));
     if (!ok) {
@@ -1724,14 +1758,18 @@ static bool ap_mode_active(void)
     return ap;
 }
 
-/* Send the client to the page. The password rides in the fragment, as
- * in the QR code: every client of the access point has joined it with
- * that password already, and the fragment is never sent anywhere. */
+/* Send the client to the page. The generated password rides in the
+ * fragment, as in the QR code: every client of the access point has
+ * joined it with that password already, and the fragment is never sent
+ * anywhere. The user's own password is left out: the page asks for it. */
 static esp_err_t redirect_to_page(httpd_req_t *req)
 {
     char location[48];
     portENTER_CRITICAL(&s_state_mux);
-    snprintf(location, sizeof(location), "http://%.15s/#pw=%.8s", s_ip, s_password);
+    if (s_password_user)
+        snprintf(location, sizeof(location), "http://%.15s/", s_ip);
+    else
+        snprintf(location, sizeof(location), "http://%.15s/#pw=%.8s", s_ip, s_password);
     portEXIT_CRITICAL(&s_state_mux);
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", location);
@@ -1805,7 +1843,7 @@ static void start_network(void)
     portEXIT_CRITICAL(&s_state_mux);
 
     if (mode == WIFI_FILE_SERVER_MODE_AP) {
-        char password[PASSWORD_LEN + 1];
+        char password[PASSWORD_MAX + 1];
         portENTER_CRITICAL(&s_state_mux);
         memcpy(password, s_password, sizeof(password));
         portEXIT_CRITICAL(&s_state_mux);
@@ -1962,18 +2000,21 @@ extern "C" int wifi_file_server_ap_client_count(void)
     return wifi_manager_ap_station_count();
 }
 
-extern "C" esp_err_t wifi_file_server_get_password(char *password, size_t password_size)
+extern "C" esp_err_t wifi_file_server_get_password(char *password, size_t password_size,
+                                                   bool *user_defined)
 {
     if (!password || password_size <= PASSWORD_LEN) return ESP_ERR_INVALID_ARG;
+    password[0] = '\0';
+    if (user_defined) *user_defined = false;
     esp_err_t err = ESP_OK;
     if (!s_password[0]) err = load_password();
-    if (err != ESP_OK) {
-        password[0] = '\0';
-        return err;
-    }
+    if (err != ESP_OK) return err;
     portENTER_CRITICAL(&s_state_mux);
-    memcpy(password, s_password, PASSWORD_LEN + 1);
+    bool user = s_password_user;
+    /* The user's own password stays on the device. */
+    if (!user) snprintf(password, password_size, "%s", s_password);
     portEXIT_CRITICAL(&s_state_mux);
+    if (user_defined) *user_defined = user;
     return ESP_OK;
 }
 
@@ -1982,12 +2023,17 @@ extern "C" esp_err_t wifi_file_server_new_password(void)
     if (s_task) return ESP_ERR_INVALID_STATE;
     char pw[PASSWORD_LEN + 1];
     make_password(pw);
-    esp_err_t err = store_password(pw);
-    if (err == ESP_OK) {
-        portENTER_CRITICAL(&s_state_mux);
-        memcpy(s_password, pw, sizeof(pw));
-        portEXIT_CRITICAL(&s_state_mux);
-    }
+    esp_err_t err = store_password(pw, false);
+    if (err == ESP_OK) set_password(pw, false);
     memset(pw, 0, sizeof(pw));
+    return err;
+}
+
+extern "C" esp_err_t wifi_file_server_set_password(const char *password)
+{
+    if (s_task) return ESP_ERR_INVALID_STATE;
+    if (!password || !user_password_well_formed(password)) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = store_password(password, true);
+    if (err == ESP_OK) set_password(password, true);
     return err;
 }

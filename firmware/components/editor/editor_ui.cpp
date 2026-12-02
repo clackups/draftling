@@ -1252,6 +1252,7 @@ enum menu_item_t {
     MENU_ITEM_WIFI_FILE_SERVER_AP,
     MENU_ITEM_WIFI_FILE_SERVER_PASSWORD,
     MENU_ITEM_WIFI_FILE_SERVER_NEWPASS,
+    MENU_ITEM_WIFI_FILE_SERVER_OWNPASS,
     /* Connectivity */
     MENU_ITEM_BLE_MENU,
     MENU_ITEM_WIFI_MENU,
@@ -1613,6 +1614,9 @@ static lv_obj_t *s_wifi_pw_hdr_lbl  = NULL;
 static lv_obj_t *s_wifi_pw_name_lbl = NULL;   /* shows the password as typed */
 static lv_obj_t *s_wifi_pw_cur      = NULL;
 static bool      s_wifi_pw_open     = false;
+/* The prompt asks for the web file server's own password instead
+ * (F1 -> Connectivity -> Web file server -> Set your own password). */
+static bool      s_wifi_pw_websrv   = false;
 static char      s_wifi_pw_ssid[33] = "";     /* SSID this password is for */
 static char      s_wifi_pw_buf[65]  = "";     /* matches wifi_config_t.sta.password size */
 static int       s_wifi_pw_pos      = 0;      /* byte cursor into s_wifi_pw_buf */
@@ -6283,6 +6287,7 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_WIFI_FILE_SERVER_STA: return 's'; /* "Start on WiFi ..." */
     case MENU_ITEM_WIFI_FILE_SERVER_AP: return 'a';  /* "Start an access point ..." */
     case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS: return 'g'; /* "Generate a new password" */
+    case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS: return 'o'; /* "Set your own password..." */
 #endif
     case MENU_ITEM_BLE_MENU:    return 'b';  /* "Bluetooth..." */
     case MENU_ITEM_WIFI_MENU:   return 'w';  /* "WiFi..." */
@@ -6507,13 +6512,17 @@ static void refresh_menu_items(void)
                      WIFI_FILE_SERVER_AP_SSID);
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_AP, buf);
             char pw[16];
-            if (wifi_file_server_get_password(pw, sizeof(pw)) == ESP_OK)
-                snprintf(buf, sizeof(buf), "Password: %s", pw);
-            else
+            bool user_pw = false;
+            if (wifi_file_server_get_password(pw, sizeof(pw), &user_pw) != ESP_OK)
                 snprintf(buf, sizeof(buf), "Password: could not be saved");
+            else if (user_pw)  /* never shown */
+                snprintf(buf, sizeof(buf), "Password: user-defined");
+            else
+                snprintf(buf, sizeof(buf), "Password: %s", pw);
             memset(pw, 0, sizeof(pw));
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_PASSWORD, buf);
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_NEWPASS, "Generate a new password");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_OWNPASS, "Set your own password...");
         }
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
@@ -6676,6 +6685,7 @@ static void show_menu(void)
      * to the top-level menu. */
     s_wifi_scan_picker_open = false;
     s_wifi_pw_open = false;
+    s_wifi_pw_websrv = false;
     if (s_wifi_pw_panel) lv_obj_add_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
     s_dbx_open = false;
     if (s_dbx_panel) lv_obj_add_flag(s_dbx_panel, LV_OBJ_FLAG_HIDDEN);
@@ -7848,6 +7858,7 @@ static void show_wifi_password_prompt(const char *ssid)
     s_wifi_pw_ssid[sizeof(s_wifi_pw_ssid) - 1] = '\0';
     s_wifi_pw_buf[0] = '\0';
     s_wifi_pw_pos = 0;
+    s_wifi_pw_websrv = false;
 
     char hdr[64];
     snprintf(hdr, sizeof(hdr), "Password for %.32s (Enter/Esc):", s_wifi_pw_ssid);
@@ -7858,15 +7869,50 @@ static void show_wifi_password_prompt(const char *ssid)
     refresh_wifi_pw_prompt();
 }
 
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+/* The same prompt, for the user's own web file server / access point
+ * password. It is shown while typed, but never again afterwards. */
+static void show_websrv_password_prompt(void)
+{
+    s_wifi_pw_ssid[0] = '\0';
+    s_wifi_pw_buf[0] = '\0';
+    s_wifi_pw_pos = 0;
+    s_wifi_pw_websrv = true;
+    lv_label_set_text(s_wifi_pw_hdr_lbl, "Your own password (Enter/Esc):");
+    s_wifi_pw_open = true;
+    lv_obj_remove_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
+    refresh_wifi_pw_prompt();
+}
+#endif
+
 static void close_wifi_pw_prompt(void)
 {
     s_wifi_pw_open = false;
+    s_wifi_pw_websrv = false;
     lv_obj_add_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void wifi_pw_prompt_confirm(void)
 {
     if (s_wifi_pw_buf[0] == '\0') return; /* empty password -- keep editing */
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    if (s_wifi_pw_websrv) {
+        esp_err_t err = wifi_file_server_set_password(s_wifi_pw_buf);
+        if (err == ESP_ERR_INVALID_ARG) {
+            /* The WPA2 passphrase rules: keep editing. */
+            lv_label_set_text(s_wifi_pw_hdr_lbl,
+                              "8-63 Latin letters, digits, symbols:");
+            return;
+        }
+        memset(s_wifi_pw_buf, 0, sizeof(s_wifi_pw_buf));
+        s_wifi_pw_pos = 0;
+        close_wifi_pw_prompt();
+        refresh_menu_items();
+        if (err != ESP_OK)
+            editor_ui_set_status("Web file server: could not save the password");
+        return;
+    }
+#endif
     char ssid[33];
     strncpy(ssid, s_wifi_pw_ssid, sizeof(ssid) - 1);
     ssid[sizeof(ssid) - 1] = '\0';
@@ -7953,6 +7999,14 @@ static void handle_wifi_pw_prompt_key(const kb_event_t *ev)
         wifi_pw_prompt_confirm();
         return;
     case KB_KEY_ESCAPE:
+        if (s_wifi_pw_websrv) {
+            /* Back to the Web file server menu. */
+            memset(s_wifi_pw_buf, 0, sizeof(s_wifi_pw_buf));
+            s_wifi_pw_pos = 0;
+            close_wifi_pw_prompt();
+            refresh_menu_items();
+            return;
+        }
         /* Back to the SSID list, not out of the whole menu. */
         close_wifi_pw_prompt();
         refresh_wifi_scan_picker_items();
@@ -8853,8 +8907,14 @@ static void wifi_file_server_show_screen(void)
                 char ip[20], ssid[34], error[96], password[16];
                 wifi_file_server_get_info(ip, sizeof(ip), ssid, sizeof(ssid),
                                           error, sizeof(error));
-                if (wifi_file_server_get_password(password, sizeof(password)) != ESP_OK)
+                /* The user's own password is never shown, neither here
+                 * nor in a QR code. */
+                bool user_pw = false;
+                if (wifi_file_server_get_password(password, sizeof(password),
+                                                  &user_pw) != ESP_OK)
                     snprintf(password, sizeof(password), "?");
+                else if (user_pw)
+                    snprintf(password, sizeof(password), "user-defined");
                 const char *state_text = "Starting WiFi...";
                 if (state == WIFI_FILE_SERVER_RUNNING) state_text = "Server ready";
                 else if (state == WIFI_FILE_SERVER_STOPPING) state_text = "Stopping server...";
@@ -8870,7 +8930,9 @@ static void wifi_file_server_show_screen(void)
                     state == WIFI_FILE_SERVER_RUNNING &&
                     wifi_file_server_ap_client_count() > 0)
                     s_wifi_file_server_client_seen = true;
-                bool join_code = ap && !s_wifi_file_server_client_seen;
+                /* No join code with the user's own password: it would
+                 * carry the password. */
+                bool join_code = ap && !user_pw && !s_wifi_file_server_client_seen;
                 const char *ap_ssid = ssid[0] ? ssid : WIFI_FILE_SERVER_AP_SSID;
 
                 if (join_code) {
@@ -8889,8 +8951,11 @@ static void wifi_file_server_show_screen(void)
                      * it and removes it from the address bar. The code
                      * waits for the IP address: draftling.local does not
                      * resolve on most networks. */
-                    snprintf(qr_text, sizeof(qr_text), "http://%s/#pw=%s",
-                             ip, password);
+                    if (user_pw)
+                        snprintf(qr_text, sizeof(qr_text), "http://%s/", ip);
+                    else
+                        snprintf(qr_text, sizeof(qr_text), "http://%s/#pw=%s",
+                                 ip, password);
                 } else {
                     qr_text[0] = '\0';
                 }
@@ -10278,6 +10343,9 @@ static void menu_activate_item(int row)
         } else {
             editor_ui_set_status("Web file server: could not save a new password");
         }
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS:
+        show_websrv_password_prompt();
         break;
 #endif
     case MENU_ITEM_FORMAT_SD:

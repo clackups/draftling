@@ -19,6 +19,12 @@ OnePage Reader, whose ESP32-C61 has too little memory for it):
   time and kept in its settings.
 - **Generate a new password**: replaces it with a new random one, for
   example after showing it to someone who should not keep access.
+- **Set your own password...**: type a password of your own instead:
+  8 to 63 Latin letters, digits and symbols (spaces only inside it),
+  the rules of a WiFi password. Draftling never shows it again: the
+  menu and the screen say "user-defined", and the QR codes leave it
+  out, so join the access point and log in to the page by typing it.
+  "Generate a new password" goes back to a random one.
 
 While the server runs, Draftling shows the address, the password and a
 QR code. Scan the code with the phone's camera: it opens the page and
@@ -31,7 +37,9 @@ password. On the access point `http://draftling.local/` works as well.
 With the access point, the QR code first joins the phone to the
 `Draftling` WiFi network (the usual WiFi code phone cameras offer to
 join). As soon as the first phone or computer has joined, it is
-replaced by the code that opens the page.
+replaced by the code that opens the page. With a password of your
+own there is no joining code, and the page's code only opens the
+login page.
 
 A phone usually notices that the access point has no internet and
 offers to "Sign in to network" (as with a hotel WiFi): tap it, and the

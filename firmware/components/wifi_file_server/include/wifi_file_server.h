@@ -4,8 +4,9 @@
  * served over HTTP either on the configured WiFi network or on an access
  * point of its own. See docs/wifi-file-server.md.
  *
- * Access is always protected by a password: 8 characters of a-z / 0-9,
- * generated on the device and kept in NVS. The access point uses it as
+ * Access is always protected by a password kept in NVS: 8 characters of
+ * a-z / 0-9 generated on the device, or one the user typed (8..63
+ * printable ASCII characters, no space at either end). The access point uses it as
  * its WPA2 key too. Only peers on the local subnet may connect. */
 
 #include <stdbool.h>
@@ -44,11 +45,18 @@ void wifi_file_server_get_info(char *ip, size_t ip_size,
 /* Clients joined to the access point (0 in WiFi network mode). */
 int wifi_file_server_ap_client_count(void);
 
-/* The password (password_size > 8), generated and saved on first use. */
-esp_err_t wifi_file_server_get_password(char *password, size_t password_size);
+/* The generated password (password_size > 8), made and saved on first
+ * use. When the user set their own, *user_defined (if given) is true and
+ * password is empty: that one is never handed out for display. */
+esp_err_t wifi_file_server_get_password(char *password, size_t password_size,
+                                        bool *user_defined);
 /* Replace the password with a new random one. Refused while the server
  * runs. */
 esp_err_t wifi_file_server_new_password(void);
+/* Use the user's own password (8..63 printable ASCII characters, no
+ * space at either end; ESP_ERR_INVALID_ARG otherwise). Refused while
+ * the server runs. */
+esp_err_t wifi_file_server_set_password(const char *password);
 
 #ifdef __cplusplus
 }

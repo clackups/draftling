@@ -1660,7 +1660,8 @@ Connectivity...           WiFi... (Status, Connect to <SSID> | Disconnect,
                           with CONFIG_DRAFTLING_NO_BLUETOOTH)
                           Web file server... (Start on WiFi <SSID>,
                           Start an access point "Draftling", Password:
-                          <pw>, Generate a new password; only with
+                          <pw> | user-defined, Generate a new password,
+                          Set your own password...; only with
                           CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
 System & Storage...       Hardware information / SD card via USB /
                           Format SD card... / Files outside projects...
@@ -3073,7 +3074,15 @@ languidlost.
   `/api/stop`.
 - Password: 8 characters of `a-z0-9`, NVS namespace `websrv`, key
   `passwd`, made on first use (`load_password()`), replaced by
-  `wifi_file_server_new_password()` (refused while running). It is the
+  `wifi_file_server_new_password()` (refused while running); or the
+  user's own (`wifi_file_server_set_password()`, F1 -> ... -> "Set your
+  own password...", the WiFi password prompt with `s_wifi_pw_websrv`):
+  8..63 printable ASCII, no space at either end (WPA2 passphrase
+  rules; the page trims the field), key `pwuser` = 1. That one never
+  leaves the server: `wifi_file_server_get_password()` returns it empty
+  with `*user_defined` set, the menu and screen say "user-defined",
+  there is no join code, the page's QR code and the captive-portal
+  redirect carry no `#pw=`, and the login is not lower-cased. It is the
   page's login and the access point's WPA2 key. `random_below()` uses
   `esp_random()` (a true RNG while WiFi or Bluetooth runs) mixed with
   the cycle counter at the moment of the request, with rejection
@@ -3129,7 +3138,7 @@ languidlost.
 Public API: `wifi_file_server_start()`, `wifi_file_server_stop()`,
 `wifi_file_server_get_state()`, `wifi_file_server_get_active_mode()`,
 `wifi_file_server_get_info()`, `wifi_file_server_get_password()`,
-`wifi_file_server_new_password()`.
+`wifi_file_server_new_password()`, `wifi_file_server_set_password()`.
 
 ## Font Creation Process
 

@@ -16,7 +16,8 @@ in the git log.
   menu names it) or on an access point of its own, "Draftling". The
   page always asks for a password, which Draftling makes up and shows
   in the same menu and on its screen while the server runs; "Generate a
-  new password" replaces it. The QR code on the screen opens the page
+  new password" replaces it, and "Set your own password..." takes one
+  you type, which Draftling then never shows again. The QR code on the screen opens the page
   already logged in; with the access point, a first QR code joins the
   phone to its WiFi network, and phones offer to "sign in" to that
   network, which opens the page. Only devices on the local network can
