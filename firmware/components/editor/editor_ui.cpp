@@ -1193,7 +1193,6 @@ static lv_obj_t *s_wifi_file_server_button = NULL;
 static lv_obj_t *s_wifi_file_server_qr = NULL;
 static lv_timer_t *s_wifi_file_server_timer = NULL;
 static bool s_wifi_file_server_active = false;
-static bool s_wifi_file_server_returning = false;
 static bool s_wifi_file_server_qr_error = false;
 static char s_wifi_file_server_text[320] = "";
 static char s_wifi_file_server_qr_text[128] = "";
@@ -8740,8 +8739,8 @@ static void menu_select_item(menu_item_t item)
     }
 }
 
-/* After the page's "Stop server": back to F1 -> Connectivity -> Web
- * file server, where the server was started. */
+/* When the server has stopped: back to F1 -> Connectivity -> Web file
+ * server, where it was started. */
 static void wifi_file_server_return_to_menu(void)
 {
     show_menu();
@@ -8821,7 +8820,6 @@ static void wifi_file_server_show_screen(void)
         lv_obj_set_style_pad_ver(s_wifi_file_server_button, 4, 0);
         lv_obj_add_event_cb(s_wifi_file_server_button, [](lv_event_t *event) {
             (void)event;
-            s_wifi_file_server_returning = true;
             wifi_file_server_stop();
         }, LV_EVENT_CLICKED, NULL);
         lv_obj_t *button_label = lv_label_create(s_wifi_file_server_button);
@@ -8832,7 +8830,6 @@ static void wifi_file_server_show_screen(void)
 
     s_wifi_file_server_active = true;
     s_wifi_file_server_client_seen = false;
-    s_wifi_file_server_returning = false;
     s_wifi_file_server_qr_error = false;
     s_wifi_file_server_text[0] = '\0';
     s_wifi_file_server_qr_text[0] = '\0';
@@ -8841,18 +8838,15 @@ static void wifi_file_server_show_screen(void)
         s_wifi_file_server_timer = lv_timer_create(
             [](lv_timer_t *timer) {
                 wifi_file_server_state_t state = wifi_file_server_get_state();
-                /* Stopped on the device (Esc / Enter / F1, the button):
-                 * the file browser; stopped by the page's "Stop server":
-                 * back to the menu the server was started from. */
+                /* Stopped on the device (Esc / Enter / F1, the button)
+                 * or by the page's "Stop server": back to the menu the
+                 * server was started from. */
                 if (state == WIFI_FILE_SERVER_STOPPED) {
-                    bool from_device = s_wifi_file_server_returning;
                     lv_timer_delete(timer);
                     s_wifi_file_server_timer = NULL;
                     s_wifi_file_server_active = false;
-                    s_wifi_file_server_returning = false;
                     standby_set_inhibit(false);
-                    if (from_device) editor_ui_show_file_browser();
-                    else wifi_file_server_return_to_menu();
+                    wifi_file_server_return_to_menu();
                     return;
                 }
 
@@ -9021,7 +9015,6 @@ static void wifi_file_server_handle_key(const kb_event_t *ev)
 {
     if (ev->keycode == KB_KEY_ESCAPE || ev->keycode == KB_KEY_ENTER ||
         ev->keycode == KB_KEY_F1) {
-        s_wifi_file_server_returning = true;
         wifi_file_server_stop();
     }
 }

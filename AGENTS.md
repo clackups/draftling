@@ -3118,7 +3118,9 @@ languidlost.
   on every start in the current theme, its button styled like the
   editor's other touch buttons), which
   takes every key (`wifi_file_server_handle_key()`: Esc / Enter / F1
-  stop it) until the server has stopped.
+  stop it) until the server has stopped, then returns to F1 ->
+  Connectivity -> Web file server (`wifi_file_server_return_to_menu()`),
+  however it was stopped.
 
 Public API: `wifi_file_server_start()`, `wifi_file_server_stop()`,
 `wifi_file_server_get_state()`, `wifi_file_server_get_active_mode()`,
