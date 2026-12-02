@@ -8750,13 +8750,21 @@ static void wifi_file_server_show_screen(void)
         lv_obj_set_style_text_font(title, FONT_18, 0);
         lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
-        int qr_size = SCR_W < 280 ? 72 : 96;
+        /* A 29x29 code (about 35 characters) plus the 4-module quiet
+         * zone is 37 modules: at least 3 pixels each on small screens,
+         * leaving room for the text beside it. */
+        int qr_size = SCR_W * 2 / 5;
+        if (qr_size > 160) qr_size = 160;
         if (qr_size > SCR_H - 100) qr_size = SCR_H - 100;
         s_wifi_file_server_qr = lv_qrcode_create(s_scr_wifi_file_server);
         if (s_wifi_file_server_qr) {
             lv_qrcode_set_size(s_wifi_file_server_qr, qr_size);
-            lv_qrcode_set_dark_color(s_wifi_file_server_qr, theme_fg());
-            lv_qrcode_set_light_color(s_wifi_file_server_qr, theme_bg());
+            /* Black on white with a quiet zone, whatever the theme: the
+             * WiFi settings' QR scanner on Android reads nothing else
+             * (generic reader apps are more forgiving). */
+            lv_qrcode_set_dark_color(s_wifi_file_server_qr, lv_color_black());
+            lv_qrcode_set_light_color(s_wifi_file_server_qr, lv_color_white());
+            lv_qrcode_set_quiet_zone(s_wifi_file_server_qr, true);
             lv_obj_align(s_wifi_file_server_qr, LV_ALIGN_LEFT_MID, 12, -8);
         }
 
@@ -8845,12 +8853,13 @@ static void wifi_file_server_show_screen(void)
                 const char *ap_ssid = ssid[0] ? ssid : WIFI_FILE_SERVER_AP_SSID;
 
                 if (join_code) {
-                    /* The WiFi QR code format phones read from a camera
-                     * ("WIFI:T:WPA;S:<ssid>;P:<password>;;"). */
+                    /* The WiFi QR code format phones read from a camera, in
+                     * the field order Android's own "Share" code uses
+                     * ("WIFI:S:<ssid>;T:WPA;P:<password>;;"). */
                     char e_ssid[2 * 33], e_pw[2 * sizeof(password)];
                     wifi_qr_escape(ap_ssid, e_ssid, sizeof(e_ssid));
                     wifi_qr_escape(password, e_pw, sizeof(e_pw));
-                    snprintf(qr_text, sizeof(qr_text), "WIFI:T:WPA;S:%s;P:%s;;",
+                    snprintf(qr_text, sizeof(qr_text), "WIFI:S:%s;T:WPA;P:%s;;",
                              e_ssid, e_pw);
                     memset(e_pw, 0, sizeof(e_pw));
                 } else if (ip[0]) {

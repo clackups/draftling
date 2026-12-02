@@ -3100,10 +3100,12 @@ languidlost.
   shows `s_scr_wifi_file_server` (address, QR code, password; the QR
   code is `http://<ip>/#pw=<password>`, which the page reads, logs in
   with and strips with `history.replaceState()`; on the access point
-  it is first a `WIFI:T:WPA;S:..;P:..;;` join code, `wifi_qr_escape()`,
+  it is first a `WIFI:S:..;T:WPA;P:..;;` join code, `wifi_qr_escape()`,
   until `wifi_file_server_ap_client_count()` -- `wifi_manager_ap_
   station_count()`, `esp_wifi_ap_get_sta_list()` -- sees a client,
-  latched in `s_wifi_file_server_client_seen`; rebuilt
+  latched in `s_wifi_file_server_client_seen`; both codes black on
+  white with a quiet zone, whatever the theme, since the Android WiFi
+  settings scanner reads nothing else; rebuilt
   on every start in the current theme, its button styled like the
   editor's other touch buttons), which
   takes every key (`wifi_file_server_handle_key()`: Esc / Enter / F1
