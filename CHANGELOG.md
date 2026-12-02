@@ -8,6 +8,23 @@ in the git log.
 
 ### Added
 
+- **Manage device files over Wi-Fi**: start the file server from
+  F1 -> Sync -> "WiFi file server..." to browse, read, upload, download,
+  edit and save text and configuration files, rename, move, duplicate,
+  delete and zip files on the device. Uploads of 256 KiB or more show
+  their progress, with files streamed to the card. The server accepts
+  files up to 4 GiB minus 1 byte, subject to available storage. Upload
+  and file-move name conflicts offer overwrite, rename or cancel;
+  folders cannot be overwritten. It can create an access point or join a
+  saved Wi-Fi network; choose the connection mode before starting. The
+  access point is open by default, and the on-device screen shows a QR
+  code and connection address.
+  Stopping the server
+  turns off its access point, disconnects Wi-Fi it started, and keeps a
+  saved-network connection that was already active. The web interface
+  remembers its light or dark mode preference. See
+  [docs/wifi-file-server.md](docs/wifi-file-server.md).
+
 - **Belgian AZERTY layout**: the default firmware now includes BE,
   the Belgian keyboard layout as on Windows. Turn it on in F1 ->
   Settings -> Keyboard -> Active layouts. See docs/typing/default.md.
@@ -215,8 +232,14 @@ in the git log.
   Switzerland). The Swiss and Canadian layouts are now named "French
   (Switzerland)", "German (Switzerland)" and "French (Canada)" there.
   The layout codes in the title bar are unchanged.
+  
 ### Fixed
 
+- **Wi-Fi file server startup after using Wi-Fi**: starting an access
+  point now cleanly restarts Wi-Fi in access-point mode after disconnecting
+  from a network, mDNS setup can reuse an existing HTTP service, and
+  the server no longer attempts to bind its HTTP port again during its
+  periodic upload cleanup.
 - **Typing during a Git sync was lost**: when a sync finished, the open
   document was reloaded from the SD card, and anything typed while the
   sync ran was replaced. A document edited during the sync now keeps
@@ -248,7 +271,6 @@ in the git log.
   shown. It now has firmware of its own. The buttons D1 and D2 scroll
   a screen up and down, D4 wakes the device, and the battery level is
   shown.
-
 - **Word movement as on a desktop**: Ctrl+Left / Ctrl+Right (and
   Ctrl+Shift for selecting, Ctrl+Backspace, Ctrl+Delete) now stop
   where desktop text fields do: Ctrl+Right goes to the end of the next
