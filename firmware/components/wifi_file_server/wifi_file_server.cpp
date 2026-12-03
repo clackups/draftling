@@ -1884,43 +1884,58 @@ static esp_err_t redirect_to_page(httpd_req_t *req)
     return err;
 }
 
+/* The connectivity checks of phones, computers and browsers, with the
+ * exact answer each one takes as "online" (body NULL: 204 No Content).
+ * Anything else, a near miss included, counts as a captive portal and
+ * brings the sign-in window back. */
+typedef struct {
+    const char *path;
+    const char *type;
+    const char *body;
+} captive_probe_t;
+
+static const captive_probe_t CAPTIVE_PROBES[] = {
+    /* Android, ChromeOS, Chrome */
+    { "/generate_204", NULL, NULL },
+    { "/gen_204", NULL, NULL },
+    /* iOS, macOS (captive.apple.com, www.apple.com) */
+    { "/hotspot-detect.html", "text/html",
+      "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>" },
+    { "/library/test/success.html", "text/html",
+      "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>" },
+    /* Windows */
+    { "/connecttest.txt", "text/plain", "Microsoft Connect Test" },
+    { "/ncsi.txt", "text/plain", "Microsoft NCSI" },
+    /* Firefox (detectportal.firefox.com) */
+    { "/success.txt", "text/plain", "success\n" },
+    { "/canonical.html", "text/html",
+      "<meta http-equiv=\"refresh\" "
+      "content=\"0;url=https://support.mozilla.org/kb/captive-portal\"/>" },
+};
+
+static const captive_probe_t *find_captive_probe(const char *uri)
+{
+    size_t path_len = strcspn(uri, "?");
+    for (const captive_probe_t &p : CAPTIVE_PROBES)
+        if (strlen(p.path) == path_len && strncmp(uri, p.path, path_len) == 0)
+            return &p;
+    return NULL;
+}
+
 static bool is_captive_probe(const char *uri)
 {
-    static const char *const paths[] = {
-        "/generate_204", "/gen_204", "/hotspot-detect.html",
-        "/library/test/success.html", "/connecttest.txt",
-        "/ncsi.txt", "/canonical.html", "/success.txt"
-    };
-    size_t path_len = strcspn(uri, "?");
-    for (const char *path : paths)
-        if (strlen(path) == path_len && strncmp(uri, path, path_len) == 0)
-            return true;
-    return false;
+    return find_captive_probe(uri) != NULL;
 }
 
 static esp_err_t captive_probe_success(httpd_req_t *req)
 {
-    const char *uri = req->uri;
-    size_t path_len = strcspn(uri, "?");
-    if ((path_len == strlen("/hotspot-detect.html") &&
-         strncmp(uri, "/hotspot-detect.html", path_len) == 0) ||
-        (path_len == strlen("/library/test/success.html") &&
-         strncmp(uri, "/library/test/success.html", path_len) == 0)) {
-        httpd_resp_set_type(req, "text/plain");
-        return httpd_resp_sendstr(req, "Success");
+    const captive_probe_t *p = find_captive_probe(req->uri);
+    if (!p || !p->body) {
+        httpd_resp_set_status(req, "204 No Content");
+        return httpd_resp_send(req, NULL, 0);
     }
-    if (path_len == strlen("/connecttest.txt") &&
-        strncmp(uri, "/connecttest.txt", path_len) == 0) {
-        httpd_resp_set_type(req, "text/plain");
-        return httpd_resp_sendstr(req, "Microsoft Connect Test");
-    }
-    if (path_len == strlen("/ncsi.txt") &&
-        strncmp(uri, "/ncsi.txt", path_len) == 0) {
-        httpd_resp_set_type(req, "text/plain");
-        return httpd_resp_sendstr(req, "Microsoft NCSI");
-    }
-    httpd_resp_set_status(req, "204 No Content");
-    return httpd_resp_send(req, NULL, 0);
+    httpd_resp_set_type(req, p->type);
+    return httpd_resp_send(req, p->body, HTTPD_RESP_USE_STRLEN);
 }
 
 /* Unknown paths: the connectivity checks of phones and computers. */

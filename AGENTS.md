@@ -3068,7 +3068,9 @@ languidlost.
   sign-in window. A client with a session (`session_t::client_v4`,
   the IPv4 address it logged in from, `req_peer_v4()`,
   `peer_has_session()`) gets success answers to the known connectivity
-  probes (`is_captive_probe()`, `captive_probe_success()`) instead of
+  probes (`CAPTIVE_PROBES`: Android / Chrome 204, the exact Apple,
+  Windows and Firefox bodies, since anything else counts as a portal)
+  instead of
   the redirect, so its sign-in window does not come back; other clients
   are still redirected, and logout ends it. `server_task` (6 KB
   internal stack) brings the network up, mDNS `draftling.local` (always
