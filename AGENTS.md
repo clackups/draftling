@@ -3076,7 +3076,7 @@ languidlost.
   internal stack) brings the network up, mDNS `draftling.local` (always
   on the access point; on an existing network only with
   `wifi_file_server_get_mdns_on_wifi()`, NVS `websrv` / `mdnssta`, F1
-  -> ... -> "draftling.local on WiFi", off by default, since many
+  -> ... -> "draftling.local", the row under "Start on WiFi", off by default, since many
   clients there do not resolve `.local`; a failure is only logged,
   `wifi_file_server_has_mdns()` reports whether it runs) and
   `esp_http_server` on port 80

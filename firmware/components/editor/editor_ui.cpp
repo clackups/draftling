@@ -6289,7 +6289,7 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_WIFI_FILE_SERVER_AP: return 'a';  /* "Start an access point ..." */
     case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS: return 'g'; /* "Generate a new password" */
     case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS: return 'o'; /* "Set your own password..." */
-    case MENU_ITEM_WIFI_FILE_SERVER_MDNS: return 'd'; /* "draftling.local on WiFi: ..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_MDNS: return 'd'; /* "    draftling.local: ..." */
 #endif
     case MENU_ITEM_BLE_MENU:    return 'b';  /* "Bluetooth..." */
     case MENU_ITEM_WIFI_MENU:   return 'w';  /* "WiFi..." */
@@ -6510,6 +6510,12 @@ static void refresh_menu_items(void)
             else
                 snprintf(buf, sizeof(buf), "Start on WiFi (no network configured)");
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA, buf);
+            /* An option of the row above, indented under it: the
+             * access point always has draftling.local; on an existing
+             * network many phones cannot resolve it. */
+            snprintf(buf, sizeof(buf), "    draftling.local: %s  (Enter to change)",
+                     wifi_file_server_get_mdns_on_wifi() ? "on" : "off");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_MDNS, buf);
             snprintf(buf, sizeof(buf), "Start an access point \"%s\"",
                      WIFI_FILE_SERVER_AP_SSID);
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_AP, buf);
@@ -6525,11 +6531,6 @@ static void refresh_menu_items(void)
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_PASSWORD, buf);
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_NEWPASS, "Generate a new password");
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_OWNPASS, "Set your own password...");
-            /* The access point always has draftling.local; on an
-             * existing network many phones cannot resolve it. */
-            snprintf(buf, sizeof(buf), "draftling.local on WiFi: %s  (Enter to change)",
-                     wifi_file_server_get_mdns_on_wifi() ? "on" : "off");
-            menu_add(MENU_ITEM_WIFI_FILE_SERVER_MDNS, buf);
         }
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");

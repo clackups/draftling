@@ -21,9 +21,9 @@ in the git log.
   already logged in; with the access point, a first QR code joins the
   phone to its WiFi network, and phones offer to "sign in" to that
   network, which opens the page; once logged in, the sign-in prompt
-  does not come back on that phone. "draftling.local on WiFi" lets you
-  open the page by name on your WiFi network as well (on the access
-  point it always works). The page remembers its light or dark mode.
+  does not come back on that phone. The "draftling.local" option
+  under "Start on WiFi" lets you open the page by name on your WiFi
+  network as well (on the access point it always works). The page remembers its light or dark mode.
   Only devices on the local network can connect. Based on the work of
   languidlost. See
   [docs/wifi-file-server.md](docs/wifi-file-server.md).

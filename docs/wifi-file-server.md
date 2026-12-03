@@ -11,6 +11,13 @@ OnePage Reader, whose ESP32-C61 has too little memory for it):
   last in F1 -> Connectivity -> WiFi) and serves the page there. When no
   network is configured, connect to one in F1 -> Connectivity -> WiFi
   first.
+  - **draftling.local** (the row below it): off by default. Turned on,
+    Draftling also announces itself as `draftling.local` (mDNS) on
+    your WiFi network, and the screen and the QR code use that name
+    instead of the IP address, which can change from day to day. Many
+    phones cannot open `.local` names (Chrome on Android, or any phone
+    with Private DNS switched on): if the QR code does not open the
+    page, turn it off again. The IP address is always shown as well.
 - **Start an access point "Draftling"**: Draftling makes a WiFi network
   of its own, named `Draftling`, for places without one. Join it from
   the phone or computer with the password below.
@@ -25,13 +32,6 @@ OnePage Reader, whose ESP32-C61 has too little memory for it):
   menu and the screen say "user-defined", and the QR codes leave it
   out, so join the access point and log in to the page by typing it.
   "Generate a new password" goes back to a random one.
-- **draftling.local on WiFi**: off by default. Turned on, Draftling
-  also announces itself as `draftling.local` (mDNS) on your WiFi
-  network, and the screen and the QR code use that name instead of the
-  IP address, which can change from day to day. Many phones cannot open
-  `.local` names (Chrome on Android, or any phone with Private DNS
-  switched on): if the QR code does not open the page, turn it off
-  again. The IP address is always shown as well.
 
 While the server runs, Draftling shows the address, the password and a
 QR code. With a generated password, scan the code with the phone's
