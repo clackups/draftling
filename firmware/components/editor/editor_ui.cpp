@@ -1253,6 +1253,7 @@ enum menu_item_t {
     MENU_ITEM_WIFI_FILE_SERVER_PASSWORD,
     MENU_ITEM_WIFI_FILE_SERVER_NEWPASS,
     MENU_ITEM_WIFI_FILE_SERVER_OWNPASS,
+    MENU_ITEM_WIFI_FILE_SERVER_MDNS,
     /* Connectivity */
     MENU_ITEM_BLE_MENU,
     MENU_ITEM_WIFI_MENU,
@@ -6288,6 +6289,7 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_WIFI_FILE_SERVER_AP: return 'a';  /* "Start an access point ..." */
     case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS: return 'g'; /* "Generate a new password" */
     case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS: return 'o'; /* "Set your own password..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_MDNS: return 'd'; /* "draftling.local on WiFi: ..." */
 #endif
     case MENU_ITEM_BLE_MENU:    return 'b';  /* "Bluetooth..." */
     case MENU_ITEM_WIFI_MENU:   return 'w';  /* "WiFi..." */
@@ -6523,6 +6525,11 @@ static void refresh_menu_items(void)
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_PASSWORD, buf);
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_NEWPASS, "Generate a new password");
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_OWNPASS, "Set your own password...");
+            /* The access point always has draftling.local; on an
+             * existing network many phones cannot resolve it. */
+            snprintf(buf, sizeof(buf), "draftling.local on WiFi: %s  (Enter to change)",
+                     wifi_file_server_get_mdns_on_wifi() ? "on" : "off");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_MDNS, buf);
         }
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
@@ -10368,6 +10375,12 @@ static void menu_activate_item(int row)
         break;
     case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS:
         show_websrv_password_prompt();
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_MDNS:
+        if (wifi_file_server_set_mdns_on_wifi(!wifi_file_server_get_mdns_on_wifi()) == ESP_OK)
+            refresh_menu_items();
+        else
+            editor_ui_set_status("Web file server: could not save the setting");
         break;
 #endif
     case MENU_ITEM_FORMAT_SD:

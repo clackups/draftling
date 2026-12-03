@@ -60,6 +60,7 @@ static const char *NVS_NS = "websrv";
 static const char *NVS_KEY_PASSWORD = "passwd";
 static const char *NVS_KEY_USER = "pwuser";
 static const char *NVS_KEY_THEME = "theme";
+static const char *NVS_KEY_MDNS_STA = "mdnssta";
 
 /* Sessions: a random token in an HttpOnly, SameSite=Strict cookie.
  * SameSite=Strict keeps the browser from sending it with requests that
@@ -100,6 +101,10 @@ static bool s_password_user;   /* s_password is the user's own */
 typedef struct {
     char token[SESSION_TOKEN_LEN + 1];
     int64_t last_used_us;
+    /* The IPv4 address the session logged in from (0 = unknown). The
+     * phone's connectivity checks carry no cookie, so the access point
+     * answers them as "online" only for an address with a session. */
+    uint32_t client_v4;
 } session_t;
 
 /* Touched only by the HTTP server task (handlers run one at a time) and
@@ -107,7 +112,6 @@ typedef struct {
 static session_t s_sessions[SESSION_MAX];
 static int s_login_failures;
 static int64_t s_login_blocked_until_us;
-static bool s_captive_portal_authenticated;
 static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void stop_network(bool exiting);
@@ -1433,7 +1437,38 @@ static void clear_sessions(void)
     memset(s_sessions, 0, sizeof(s_sessions));
     s_login_failures = 0;
     s_login_blocked_until_us = 0;
-    s_captive_portal_authenticated = false;
+}
+
+/* The request's peer as an IPv4 address (also IPv4-mapped IPv6); 0 when
+ * it is not one. */
+static uint32_t req_peer_v4(httpd_req_t *req)
+{
+    struct sockaddr_storage ss = {};
+    socklen_t len = sizeof(ss);
+    if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *)&ss, &len) != 0)
+        return 0;
+    if (ss.ss_family == AF_INET)
+        return ((struct sockaddr_in *)&ss)->sin_addr.s_addr;
+#if CONFIG_LWIP_IPV6
+    if (ss.ss_family == AF_INET6) {
+        const uint32_t *w = ((struct sockaddr_in6 *)&ss)->sin6_addr.un.u32_addr;
+        if (w[0] == 0 && w[1] == 0 && w[2] == PP_HTONL(0xffffUL)) return w[3];
+    }
+#endif
+    return 0;
+}
+
+/* Has the device this request comes from logged in (a live session from
+ * its address)? Logging out or the session expiring ends it. */
+static bool peer_has_session(httpd_req_t *req)
+{
+    uint32_t v4 = req_peer_v4(req);
+    if (!v4) return false;
+    int64_t now = esp_timer_get_time();
+    for (const session_t &s : s_sessions)
+        if (s.token[0] && s.client_v4 == v4 && now - s.last_used_us <= SESSION_IDLE_US)
+            return true;
+    return false;
 }
 
 typedef struct {
@@ -1456,7 +1491,7 @@ static esp_err_t guarded_handler(httpd_req_t *req)
         /* A connectivity check for another host name that our DNS sent
          * here: point it at the page (no content of ours is served). */
         if (ap_mode_active() && req->method == HTTP_GET) {
-            if (!s_captive_portal_authenticated) return redirect_to_page(req);
+            if (!peer_has_session(req)) return redirect_to_page(req);
             if (is_captive_probe(req->uri)) return captive_probe_success(req);
         }
         return refuse(req, "421 Misdirected Request",
@@ -1568,7 +1603,6 @@ static esp_err_t login_handler(httpd_req_t *req)
     }
     s_login_failures = 0;
     s_login_blocked_until_us = 0;
-    s_captive_portal_authenticated = true;
 
     session_t *slot = &s_sessions[0];
     for (session_t &s : s_sessions) {
@@ -1580,6 +1614,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     for (size_t i = 0; i < sizeof(raw); i++)
         snprintf(slot->token + 2 * i, 3, "%02x", raw[i]);
     slot->last_used_us = now;
+    slot->client_v4 = req_peer_v4(req);
 
     /* httpd keeps the pointer until the response is sent; the handlers
      * run one at a time on the server task. */
@@ -1893,10 +1928,8 @@ static esp_err_t not_found_handler(httpd_req_t *req, httpd_err_code_t code)
 {
     (void)code;
     if (ap_mode_active()) {
-        if (s_captive_portal_authenticated && is_captive_probe(req->uri))
-            return captive_probe_success(req);
-        if (!s_captive_portal_authenticated)
-            return redirect_to_page(req);
+        if (!peer_has_session(req)) return redirect_to_page(req);
+        if (is_captive_probe(req->uri)) return captive_probe_success(req);
     }
     httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
     return ESP_FAIL;
@@ -1992,10 +2025,14 @@ static void start_network(void)
         return;
     }
 
-    /* mDNS advertises only the HTTP service on the local link. Access is
-     * still password-protected and restricted to that link; the IP is
-     * shown as a fallback if multicast discovery is unavailable. */
-    if (start_mdns() != ESP_OK)
+    /* draftling.local: always on the access point, where the device is
+     * the only one answering; on an existing network only when the user
+     * turned it on (wifi_file_server_set_mdns_on_wifi()), since many
+     * clients there (Chrome on Android, Private DNS) do not resolve
+     * .local names and it announces the device to the whole network.
+     * A failure is not fatal: the IP address still works. */
+    if ((mode == WIFI_FILE_SERVER_MODE_AP || wifi_file_server_get_mdns_on_wifi()) &&
+        start_mdns() != ESP_OK)
         ESP_LOGW(TAG, "mDNS unavailable; use the IP address");
     if (mode == WIFI_FILE_SERVER_MODE_AP) start_dns();
     err = start_http_server();
@@ -2155,5 +2192,28 @@ extern "C" esp_err_t wifi_file_server_set_password(const char *password)
     if (!password || !user_password_well_formed(password)) return ESP_ERR_INVALID_ARG;
     esp_err_t err = store_password(password, true);
     if (err == ESP_OK) set_password(password, true);
+    return err;
+}
+
+extern "C" bool wifi_file_server_get_mdns_on_wifi(void)
+{
+    nvs_handle_t handle;
+    uint8_t on = 0;
+    if (nvs_open(NVS_NS, NVS_READONLY, &handle) == ESP_OK) {
+        nvs_get_u8(handle, NVS_KEY_MDNS_STA, &on);
+        nvs_close(handle);
+    }
+    return on != 0;
+}
+
+extern "C" esp_err_t wifi_file_server_set_mdns_on_wifi(bool on)
+{
+    if (s_task) return ESP_ERR_INVALID_STATE;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(handle, NVS_KEY_MDNS_STA, on ? 1 : 0);
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
     return err;
 }

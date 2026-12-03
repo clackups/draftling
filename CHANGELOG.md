@@ -20,8 +20,12 @@ in the git log.
   you type, which Draftling then never shows again. The QR code on the screen opens the page
   already logged in; with the access point, a first QR code joins the
   phone to its WiFi network, and phones offer to "sign in" to that
-  network, which opens the page. Only devices on the local network can
-  connect. Based on the work of languidlost. See
+  network, which opens the page; once logged in, the sign-in prompt
+  does not come back on that phone. "draftling.local on WiFi" lets you
+  open the page by name on your WiFi network as well (on the access
+  point it always works). The page remembers its light or dark mode.
+  Only devices on the local network can connect. Based on the work of
+  languidlost. See
   [docs/wifi-file-server.md](docs/wifi-file-server.md).
 
 - **Belgian AZERTY layout**: the default firmware now includes BE,
@@ -233,13 +237,6 @@ in the git log.
   The layout codes in the title bar are unchanged.
 ### Fixed
 
-- **Web file server access**: after logging in through the access point,
-  connectivity checks no longer reopen the captive sign-in page.
-  `draftling.local` now works on both the access point and configured
-  WiFi when mDNS is available, with the IP address still shown as a
-  fallback. The web page also remembers its light or dark mode across
-  uses, including captive-portal windows that do not keep browser
-  preferences.
 - **Typing during a Git sync was lost**: when a sync finished, the open
   document was reloaded from the SD card, and anything typed while the
   sync ran was replaced. A document edited during the sync now keeps

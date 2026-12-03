@@ -41,7 +41,14 @@ wifi_file_server_mode_t wifi_file_server_get_active_mode(void);
 void wifi_file_server_get_info(char *ip, size_t ip_size,
                                char *ssid, size_t ssid_size,
                                char *error, size_t error_size);
+/* draftling.local is advertised (mDNS) by the running server. */
 bool wifi_file_server_has_mdns(void);
+
+/* Advertise draftling.local in WiFi network mode too (NVS, off by
+ * default; the access point always does). Refused while the server
+ * runs. */
+bool wifi_file_server_get_mdns_on_wifi(void);
+esp_err_t wifi_file_server_set_mdns_on_wifi(bool on);
 
 /* Clients joined to the access point (0 in WiFi network mode). */
 int wifi_file_server_ap_client_count(void);

@@ -3065,11 +3065,19 @@ languidlost.
   and GETs with a foreign Host get a 302 to `http://<ip>/#pw=<password>`
   (`redirect_to_page()`: every AP client has the password already), so
   the phone offers "Sign in to network" and opens the page in its
-  sign-in window. After a successful login,
-  `s_captive_portal_authenticated` makes known connectivity probes get
-  success responses instead of another redirect. `server_task` (6 KB
-  internal stack) brings the network up, advertises mDNS
-  `draftling.local` in either mode, and starts `esp_http_server` on port 80
+  sign-in window. A client with a session (`session_t::client_v4`,
+  the IPv4 address it logged in from, `req_peer_v4()`,
+  `peer_has_session()`) gets success answers to the known connectivity
+  probes (`is_captive_probe()`, `captive_probe_success()`) instead of
+  the redirect, so its sign-in window does not come back; other clients
+  are still redirected, and logout ends it. `server_task` (6 KB
+  internal stack) brings the network up, mDNS `draftling.local` (always
+  on the access point; on an existing network only with
+  `wifi_file_server_get_mdns_on_wifi()`, NVS `websrv` / `mdnssta`, F1
+  -> ... -> "draftling.local on WiFi", off by default, since many
+  clients there do not resolve `.local`; a failure is only logged,
+  `wifi_file_server_has_mdns()` reports whether it runs) and
+  `esp_http_server` on port 80
   (12 KB stack), then waits for `wifi_file_server_stop()` or the page's
   `/api/stop`.
 - Password: 8 characters of `a-z0-9`, NVS namespace `websrv`, key

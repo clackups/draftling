@@ -25,6 +25,13 @@ OnePage Reader, whose ESP32-C61 has too little memory for it):
   menu and the screen say "user-defined", and the QR codes leave it
   out, so join the access point and log in to the page by typing it.
   "Generate a new password" goes back to a random one.
+- **draftling.local on WiFi**: off by default. Turned on, Draftling
+  also announces itself as `draftling.local` (mDNS) on your WiFi
+  network, and the screen and the QR code use that name instead of the
+  IP address, which can change from day to day. Many phones cannot open
+  `.local` names (Chrome on Android, or any phone with Private DNS
+  switched on): if the QR code does not open the page, turn it off
+  again. The IP address is always shown as well.
 
 While the server runs, Draftling shows the address, the password and a
 QR code. With a generated password, scan the code with the phone's
@@ -32,9 +39,9 @@ camera: it opens the page and logs in, with no password to type. (The
 password travels in the part of the address after `#`, which the
 browser keeps to itself; the page removes it from the address bar at
 once.) With your own password, the code opens the login page and you
-type the password there. Type `http://draftling.local/` on a computer
-or phone on either network, or use the IP address shown on the device
-if the network does not support mDNS.
+type the password there. On a computer, type the address shown
+(`http://` and the IP address) and log in with the password. On the
+access point `http://draftling.local/` works as well.
 
 With the access point, the QR code first joins the phone to the
 `Draftling` WiFi network (the usual WiFi code phone cameras offer to
@@ -45,9 +52,12 @@ login page.
 
 A phone usually notices that the access point has no internet and
 offers to "Sign in to network" (as with a hotel WiFi): tap it, and the
-page opens in the sign-in window. After a successful login, Draftling
-answers later connectivity checks without redirecting them to the
-sign-in page again. A browser opened from the second QR code may still
+page opens in the sign-in window. After you log in, Draftling answers that
+phone's later connectivity checks as if the network had internet, so
+the sign-in page does not come back; other phones still get it until
+they log in themselves, and logging out brings it back. The phone may
+then send all its traffic to the Draftling network, so other apps are
+offline while it stays joined. A browser opened from the second QR code may still
 time out on a phone that sends everything over mobile data; then use
 the sign-in window, choose "Use this network as is" in its menu, or
 switch mobile data off while you use the page. The editor is
@@ -60,9 +70,6 @@ Draftling goes back to the Web file server menu.
 The page remembers its light or dark appearance in the browser. It
 also saves the latest choice on Draftling, so it is restored when using
 a captive-portal window that does not retain browser preferences.
-mDNS is advertised on both network modes; some routers and client
-networks block multicast discovery, so the displayed IP address remains
-available as a fallback.
 
 ## What the page can do
 
