@@ -587,7 +587,10 @@ components/                 Reusable IDF components
   sd_card/                  SD card (SDMMC 1-bit) file operations
   standby/                  Deep-sleep / standby inactivity timer
   tab5_kbd/                 M5Stack Tab5 attachable keyboard (I2C + INT)
-  wifi_manager/             WiFi STA connection manager
+  wifi_manager/             WiFi STA connection manager (+ the access
+                            point of the web file server)
+  wifi_file_server/         Web file server: browser file manager over
+                            WiFi, password-protected
   usb_kbd/                  USB HID keyboard host (boot protocol)
 ```
 
@@ -1655,6 +1658,11 @@ Connectivity...           WiFi... (Status, Connect to <SSID> | Disconnect,
                           Choose network...)
                           Bluetooth... (Status, Scan for keyboard; not
                           with CONFIG_DRAFTLING_NO_BLUETOOTH)
+                          Web file server... (Start on WiFi <SSID>,
+                          Start an access point "Draftling", Password:
+                          <pw> | user-defined, Generate a new password,
+                          Set your own password...; only with
+                          CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
 System & Storage...       Hardware information / SD card via USB /
                           Format SD card... / Files outside projects...
                           (only while documents lie in the root) /
@@ -3024,7 +3032,126 @@ program also counts a cable),
 `wifi_manager_get_configured()` (SSID + password Ctrl+W would use),
 `wifi_manager_forget()` (disconnect and erase the `wifi` NVS namespace
 plus the WiFi driver's own saved station config: `esp_wifi_restore()`
-once the driver is up, otherwise the `nvs.net80211` namespace).
+once the driver is up, otherwise the `nvs.net80211` namespace),
+`wifi_manager_start_ap()` / `wifi_manager_stop_ap()` /
+`wifi_manager_get_ap_ip()` (the web file server's access point: stops
+the station first, back to STA mode afterwards; `s_wifi_started`
+tracks whether `esp_wifi_start()` ran, so a connect or scan after it
+does not start the driver twice).
+
+### components/wifi_file_server/
+
+The web file server, F1 -> Connectivity -> Web file server
+(`MENU_LVL_WIFI_FILE_SERVER`; user docs `docs/wifi-file-server.md`).
+Built with the derived `CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER` (every
+device build except the ESP32-C61, whose internal RAM is too small for
+the HTTP server next to WiFi and Bluetooth -- it failed to start on the
+OnePage Reader; not Linux, the web client or the online demo, whose
+Kconfig sets `DRAFTLING_TARGET_ONLINE_DEMO`). Without it the component
+registers empty and its mdns dependency is left out
+(`target != esp32c61` in its `idf_component.yml`). Based on PR #127 by
+languidlost.
+
+- Modes: `WIFI_FILE_SERVER_MODE_STA` joins the network
+  `wifi_manager_connect()` uses (a connection that was up before is
+  kept at the end, one the server made is dropped);
+  `WIFI_FILE_SERVER_MODE_AP` starts the WPA2 access point
+  `WIFI_FILE_SERVER_AP_SSID` ("Draftling"), a captive portal: a phone
+  keeps mobile data as its default network on an access point without
+  internet, so its browser timed out on the AP's address. The DHCP
+  server offers the AP's address as DNS (`wifi_manager_start_ap()`),
+  `dns_task` answers every A query with it (other types: no records;
+  only clients of the AP subnet), and unknown paths (the 404 handler)
+  and GETs with a foreign Host get a 302 to `http://<ip>/#pw=<password>`
+  (`redirect_to_page()`: every AP client has the password already), so
+  the phone offers "Sign in to network" and opens the page in its
+  sign-in window. A client with a session (`session_t::client_v4`,
+  the IPv4 address it logged in from, `req_peer_v4()`,
+  `peer_has_session()`) gets success answers to the known connectivity
+  probes (`CAPTIVE_PROBES`: Android / Chrome 204, the exact Apple,
+  Windows and Firefox bodies, since anything else counts as a portal)
+  instead of
+  the redirect, so its sign-in window does not come back; other clients
+  are still redirected, and logout ends it. `server_task` (6 KB
+  internal stack) brings the network up, mDNS `draftling.local` (always
+  on the access point; on an existing network only with
+  `wifi_file_server_get_mdns_on_wifi()`, NVS `websrv` / `mdnssta`, F1
+  -> ... -> "draftling.local", the row under "Start on WiFi", off by default, since many
+  clients there do not resolve `.local`; a failure is only logged,
+  `wifi_file_server_has_mdns()` reports whether it runs) and
+  `esp_http_server` on port 80
+  (12 KB stack), then waits for `wifi_file_server_stop()` or the page's
+  `/api/stop`.
+- Password: 8 characters of `a-z0-9`, NVS namespace `websrv`, key
+  `passwd`, made on first use (`load_password()`), replaced by
+  `wifi_file_server_new_password()` (refused while running); or the
+  user's own (`wifi_file_server_set_password()`, F1 -> ... -> "Set your
+  own password...", the WiFi password prompt with `s_wifi_pw_websrv`):
+  8..63 printable ASCII, no space at either end (WPA2 passphrase
+  rules; the page trims the field), key `pwuser` = 1. That one never
+  leaves the server: `wifi_file_server_get_password()` returns it empty
+  with `*user_defined` set, the menu and screen say "user-defined",
+  there is no join code, the page's QR code and the captive-portal
+  redirect carry no `#pw=`, and the login is not lower-cased. It is the
+  page's login and the access point's WPA2 key. `random_below()` uses
+  `esp_random()` (a true RNG while WiFi or Bluetooth runs) mixed with
+  the cycle counter at the moment of the request, with rejection
+  sampling.
+- Every URI is registered with `guarded_handler()` and a `route_t` in
+  `user_ctx`: security headers (nosniff, frame DENY, no-store,
+  no-referrer); the Host header must be `draftling.local` or an IP
+  literal (`host_allowed()`, against DNS rebinding); a POST must not
+  come from another origin (`origin_allowed()`: `Sec-Fetch-Site` and
+  `Origin`); everything but `/` and `/api/login` needs a session.
+  Refusals close the connection (`refuse()`) so an upload body is not
+  read. Sessions: up to `SESSION_MAX` random 128-bit tokens in an
+  `HttpOnly; SameSite=Strict` cookie `dsid`, 12 h idle expiry, all
+  dropped when the server stops. Wrong passwords: from the third one a
+  2 s wait, from the tenth a minute (`429`).
+- `on_open()` (`httpd_config_t::open_fn`) closes connections whose
+  peer is not on the active interface's IPv4 subnet, its IPv6 /64
+  prefixes or IPv6 link-local (`peer_on_local_net()`).
+- Paths are relative to the mount point; `valid_relative_path()` /
+  `component_allowed()` refuse empty, `.` / `..`, hidden (leading
+  `.`) names, `\` (a FatFs separator, which would reach `.git`), `:`
+  and the other characters FAT forbids, control characters and the
+  leading / trailing spaces and trailing dots FAT drops. Uploads and
+  saves write a hidden temporary file next to the target and rename
+  it. ZIP downloads are stored (no compression), at most
+  `ZIP_MAX_ENTRIES` entries, `ZIP_MAX_DEPTH` levels.
+- The page is `www/index.html` (embedded, no external resources): a
+  login view, then the file list; the upload input has an `accept`
+  list with `*/*` and document types, since Chrome on Android opens the
+  photo picker (images and videos only) without one; it uses `textContent` only, never
+  `innerHTML`. There are no network settings on the page; the mode and
+  the password are chosen on the device.
+- In `editor_ui.cpp`, `wifi_file_server_start_ui()` refuses while the
+  card is handed off, no storage is mounted, a Git sync runs or an
+  untitled document has unsaved changes; it saves and closes every
+  titled document, collapses a split, holds `standby_set_inhibit()` and
+  shows `s_scr_wifi_file_server` (address, QR code, password; the QR
+  code is `http://draftling.local/#pw=<password>` when mDNS starts,
+  else the IP URL; the page reads the password, logs in with it and
+  strips it with `history.replaceState()`; the page stores its theme in
+  browser storage and in NVS for captive-portal windows that do not
+  retain browser preferences; on the access point
+  it is first a `WIFI:S:..;T:WPA;P:..;;` join code, `wifi_qr_escape()`,
+  until `wifi_file_server_ap_client_count()` -- `wifi_manager_ap_
+  station_count()`, `esp_wifi_ap_get_sta_list()` -- sees a client,
+  latched in `s_wifi_file_server_client_seen`; both codes black on
+  white with a quiet zone, whatever the theme, since the Android WiFi
+  settings scanner reads nothing else; rebuilt
+  on every start in the current theme, its button styled like the
+  editor's other touch buttons), which
+  takes every key (`wifi_file_server_handle_key()`: Esc / Enter / F1
+  stop it) until the server has stopped, then returns to F1 ->
+  Connectivity -> Web file server (`wifi_file_server_return_to_menu()`),
+  however it was stopped.
+
+Public API: `wifi_file_server_start()`, `wifi_file_server_stop()`,
+`wifi_file_server_get_state()`, `wifi_file_server_get_active_mode()`,
+`wifi_file_server_get_info()`, `wifi_file_server_get_password()`,
+`wifi_file_server_new_password()`, `wifi_file_server_set_password()`.
 
 ## Font Creation Process
 
@@ -4148,6 +4275,8 @@ in C / C++ code:
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
 | DRAFTLING_BATTERY_AXP2101         | Selects the AXP2101 PMIC backend (`battery_init_axp2101(shared_i2c_bus)`); real integrated charger, so charging state is reported directly. Same chip's ALDO3 output also powers the e-paper panel -- see `battery_axp2101_enable_display_rail()`, called from the display backend's `display_set_shared_i2c_bus()` before `display_init()` | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_BATTERY_M5PM1           | Selects the M5PM1 backend (`battery_init_m5pm1(shared_i2c_bus)`, called early in boot since the chip gates the board's rails); voltage-only, "charging" = on USB. Its PWM0 drives the front-light (`battery_m5pm1_set_frontlight()`) | M5Stack PaperMono |
+| DRAFTLING_HAS_WIFI_FILE_SERVER    | Builds the web file server into the editor (F1 -> Connectivity -> Web file server, `components/wifi_file_server/`) | every device build except the ESP32-C61 (not Linux, web or the online demo) |
+| DRAFTLING_TARGET_ONLINE_DEMO      | Set by `online_demo/tools/Kconfig.demo` only: the online demo, which reuses a device board's defaults, leaves hardware-only features out | online demo |
 | DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." / "over WiFi..." show only with a spare OTA slot; `DRAFTLING_FW_UPDATE_MANIFEST_URL` names the manifest the WiFi update reads | every device build (not Linux / web) |
 | DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`) |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |

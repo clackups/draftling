@@ -93,6 +93,12 @@ load the firmware quickly without having to compile it.
   its own documents and its own Git repository. See
   [Projects](#projects) below.
 
+- **Web file server**: browse and manage the documents from a browser
+  on a phone or computer on the same WiFi network (or on Draftling's
+  own access point), including uploads and ZIP downloads, behind a
+  password Draftling generates. See
+  [docs/wifi-file-server.md](docs/wifi-file-server.md).
+
 - **EPUB reader**: `.epub` books can be read from any folder of the
   card, the root included, with the fonts of the firmware. See
   [Reading books](#reading-books-epub) below.

@@ -61,6 +61,9 @@
 #endif
 #include "wifi_manager.h"
 #include "git_sync.h"
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+#include "wifi_file_server.h"
+#endif
 #if defined(CONFIG_DRAFTLING_HAS_KERMIT)
 #include "kermit.h"
 #endif
@@ -1182,6 +1185,24 @@ static lv_timer_t *s_status_clear_timer = NULL;
 static lv_obj_t *s_scr_ble_prompt  = NULL;
 static lv_obj_t *s_ble_prompt_lbl  = NULL;
 
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+static lv_obj_t *s_scr_wifi_file_server = NULL;
+static lv_obj_t *s_wifi_file_server_info = NULL;
+static lv_obj_t *s_wifi_file_server_status = NULL;
+static lv_obj_t *s_wifi_file_server_button = NULL;
+static lv_obj_t *s_wifi_file_server_qr = NULL;
+static lv_timer_t *s_wifi_file_server_timer = NULL;
+static bool s_wifi_file_server_active = false;
+static bool s_wifi_file_server_qr_error = false;
+static char s_wifi_file_server_text[320] = "";
+static char s_wifi_file_server_qr_text[128] = "";
+/* The mode the server was started in, and whether a client has joined
+ * its access point yet (the screen then swaps the WiFi join code for
+ * the page's code). */
+static wifi_file_server_mode_t s_wifi_file_server_mode = WIFI_FILE_SERVER_MODE_AP;
+static bool s_wifi_file_server_client_seen = false;
+#endif
+
 /* Menu overlay objects */
 static lv_obj_t *s_scr_menu     = NULL;
 static lv_obj_t *s_menu_list    = NULL;
@@ -1206,6 +1227,7 @@ enum menu_level_t {
     MENU_LVL_BLE,      /* under Connectivity */
     MENU_LVL_WIFI,     /* under Connectivity */
     MENU_LVL_SYSTEM,
+    MENU_LVL_WIFI_FILE_SERVER, /* under Connectivity */
 };
 
 enum menu_item_t {
@@ -1224,6 +1246,14 @@ enum menu_item_t {
     MENU_ITEM_GIT_SYNC,
     MENU_ITEM_DRAFTBOX,
     MENU_ITEM_KERMIT,        /* CONFIG_DRAFTLING_HAS_KERMIT */
+    /* Connectivity -> Web file server (CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER) */
+    MENU_ITEM_WIFI_FILE_SERVER,
+    MENU_ITEM_WIFI_FILE_SERVER_STA,
+    MENU_ITEM_WIFI_FILE_SERVER_AP,
+    MENU_ITEM_WIFI_FILE_SERVER_PASSWORD,
+    MENU_ITEM_WIFI_FILE_SERVER_NEWPASS,
+    MENU_ITEM_WIFI_FILE_SERVER_OWNPASS,
+    MENU_ITEM_WIFI_FILE_SERVER_MDNS,
     /* Connectivity */
     MENU_ITEM_BLE_MENU,
     MENU_ITEM_WIFI_MENU,
@@ -1585,6 +1615,9 @@ static lv_obj_t *s_wifi_pw_hdr_lbl  = NULL;
 static lv_obj_t *s_wifi_pw_name_lbl = NULL;   /* shows the password as typed */
 static lv_obj_t *s_wifi_pw_cur      = NULL;
 static bool      s_wifi_pw_open     = false;
+/* The prompt asks for the web file server's own password instead
+ * (F1 -> Connectivity -> Web file server -> Set your own password). */
+static bool      s_wifi_pw_websrv   = false;
 static char      s_wifi_pw_ssid[33] = "";     /* SSID this password is for */
 static char      s_wifi_pw_buf[65]  = "";     /* matches wifi_config_t.sta.password size */
 static int       s_wifi_pw_pos      = 0;      /* byte cursor into s_wifi_pw_buf */
@@ -4927,7 +4960,8 @@ static void show_leave_prompt(exit_purpose_t purpose);
 static void show_help(help_origin_t origin);
 static void show_hwinfo(help_origin_t origin);
 
-#if defined(CONFIG_DRAFTLING_HAS_USB_MSC) || defined(CONFIG_DRAFTLING_HAS_KERMIT)
+#if defined(CONFIG_DRAFTLING_HAS_USB_MSC) || defined(CONFIG_DRAFTLING_HAS_KERMIT) || \
+    defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
 /* Defined with the split-layout code further down (editor_ui_apply_split_mode);
  * commit_usb_msc_pending_mode() and kermit_start() collapse any split
  * before handing the SD card to USB / the Kermit server so no pane can
@@ -6249,6 +6283,14 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_GIT_SYNC:    return 's';  /* "Synchronize: ..." */
     case MENU_ITEM_DRAFTBOX:    return 'c';  /* "Connect a Draftbox repository..." */
     case MENU_ITEM_KERMIT:      return 'b';  /* "Sync via browser..." */
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    case MENU_ITEM_WIFI_FILE_SERVER: return 'f'; /* "Web file server..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_STA: return 's'; /* "Start on WiFi ..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_AP: return 'a';  /* "Start an access point ..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS: return 'g'; /* "Generate a new password" */
+    case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS: return 'o'; /* "Set your own password..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_MDNS: return 'd'; /* "    draftling.local: ..." */
+#endif
     case MENU_ITEM_BLE_MENU:    return 'b';  /* "Bluetooth..." */
     case MENU_ITEM_WIFI_MENU:   return 'w';  /* "WiFi..." */
     case MENU_ITEM_BLE_SCAN:    return 's';  /* "Scan for keyboard" */
@@ -6354,6 +6396,7 @@ static menu_level_t menu_parent_level(menu_level_t lvl)
     switch (lvl) {
     case MENU_LVL_BLE:
     case MENU_LVL_WIFI: return MENU_LVL_CONN;
+    case MENU_LVL_WIFI_FILE_SERVER: return MENU_LVL_CONN;
     default:            return MENU_LVL_ROOT;
     }
 }
@@ -6366,6 +6409,10 @@ static const char *menu_level_header(menu_level_t lvl)
     case MENU_LVL_BLE:    return "Menu > Connectivity > Bluetooth - Esc: back";
     case MENU_LVL_WIFI:   return "Menu > Connectivity > WiFi - Esc: back";
     case MENU_LVL_SYSTEM: return "Menu > System & Storage - Esc to go back";
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    case MENU_LVL_WIFI_FILE_SERVER:
+        return "Menu > Connectivity > Web file server - Esc: back";
+#endif
     default:              return MENU_HDR_TEXT;
     }
 }
@@ -6379,6 +6426,10 @@ static void menu_add(menu_item_t id, const char *label)
 }
 
 static void menu_activate_item(int row);
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+static void wifi_file_server_start_ui(wifi_file_server_mode_t mode);
+static void wifi_file_server_handle_key(const kb_event_t *ev);
+#endif
 
 /* Rebuild the rows of the current menu level (s_menu_level). */
 static void refresh_menu_items(void)
@@ -6448,6 +6499,43 @@ static void refresh_menu_items(void)
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
 
+    case MENU_LVL_WIFI_FILE_SERVER:
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+        {
+            /* The network the server joins is the one Ctrl+W uses
+             * (wifi.cfg or the last network connected to). */
+            char ssid[33] = "";
+            if (wifi_manager_get_configured_ssid(ssid, sizeof(ssid)))
+                snprintf(buf, sizeof(buf), "Start on WiFi %s", ssid);
+            else
+                snprintf(buf, sizeof(buf), "Start on WiFi (no network configured)");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA, buf);
+            /* An option of the row above, indented under it: the
+             * access point always has draftling.local; on an existing
+             * network many phones cannot resolve it. */
+            snprintf(buf, sizeof(buf), "    draftling.local: %s  (Enter to change)",
+                     wifi_file_server_get_mdns_on_wifi() ? "on" : "off");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_MDNS, buf);
+            snprintf(buf, sizeof(buf), "Start an access point \"%s\"",
+                     WIFI_FILE_SERVER_AP_SSID);
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_AP, buf);
+            char pw[16];
+            bool user_pw = false;
+            if (wifi_file_server_get_password(pw, sizeof(pw), &user_pw) != ESP_OK)
+                snprintf(buf, sizeof(buf), "Password: could not be saved");
+            else if (user_pw)  /* never shown */
+                snprintf(buf, sizeof(buf), "Password: user-defined");
+            else
+                snprintf(buf, sizeof(buf), "Password: %s", pw);
+            memset(pw, 0, sizeof(pw));
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_PASSWORD, buf);
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_NEWPASS, "Generate a new password");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_OWNPASS, "Set your own password...");
+        }
+#endif
+        menu_add(MENU_ITEM_BACK, "Back (Esc)");
+        break;
+
     case MENU_LVL_CONN:
 #if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
         /* The host's network (the Flatpak): nothing to control. */
@@ -6458,6 +6546,9 @@ static void refresh_menu_items(void)
          * USB, the Linux program's own keyboard) there is nothing to
          * show or scan for. */
         menu_add(MENU_ITEM_BLE_MENU, "Bluetooth...");
+#endif
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+        menu_add(MENU_ITEM_WIFI_FILE_SERVER, "Web file server...");
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
@@ -6602,6 +6693,7 @@ static void show_menu(void)
      * to the top-level menu. */
     s_wifi_scan_picker_open = false;
     s_wifi_pw_open = false;
+    s_wifi_pw_websrv = false;
     if (s_wifi_pw_panel) lv_obj_add_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
     s_dbx_open = false;
     if (s_dbx_panel) lv_obj_add_flag(s_dbx_panel, LV_OBJ_FLAG_HIDDEN);
@@ -7774,6 +7866,7 @@ static void show_wifi_password_prompt(const char *ssid)
     s_wifi_pw_ssid[sizeof(s_wifi_pw_ssid) - 1] = '\0';
     s_wifi_pw_buf[0] = '\0';
     s_wifi_pw_pos = 0;
+    s_wifi_pw_websrv = false;
 
     char hdr[64];
     snprintf(hdr, sizeof(hdr), "Password for %.32s (Enter/Esc):", s_wifi_pw_ssid);
@@ -7784,15 +7877,50 @@ static void show_wifi_password_prompt(const char *ssid)
     refresh_wifi_pw_prompt();
 }
 
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+/* The same prompt, for the user's own web file server / access point
+ * password. It is shown while typed, but never again afterwards. */
+static void show_websrv_password_prompt(void)
+{
+    s_wifi_pw_ssid[0] = '\0';
+    s_wifi_pw_buf[0] = '\0';
+    s_wifi_pw_pos = 0;
+    s_wifi_pw_websrv = true;
+    lv_label_set_text(s_wifi_pw_hdr_lbl, "Your own password (Enter/Esc):");
+    s_wifi_pw_open = true;
+    lv_obj_remove_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
+    refresh_wifi_pw_prompt();
+}
+#endif
+
 static void close_wifi_pw_prompt(void)
 {
     s_wifi_pw_open = false;
+    s_wifi_pw_websrv = false;
     lv_obj_add_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void wifi_pw_prompt_confirm(void)
 {
     if (s_wifi_pw_buf[0] == '\0') return; /* empty password -- keep editing */
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    if (s_wifi_pw_websrv) {
+        esp_err_t err = wifi_file_server_set_password(s_wifi_pw_buf);
+        if (err == ESP_ERR_INVALID_ARG) {
+            /* The WPA2 passphrase rules: keep editing. */
+            lv_label_set_text(s_wifi_pw_hdr_lbl,
+                              "8-63 Latin letters, digits, symbols:");
+            return;
+        }
+        memset(s_wifi_pw_buf, 0, sizeof(s_wifi_pw_buf));
+        s_wifi_pw_pos = 0;
+        close_wifi_pw_prompt();
+        refresh_menu_items();
+        if (err != ESP_OK)
+            editor_ui_set_status("Web file server: could not save the password");
+        return;
+    }
+#endif
     char ssid[33];
     strncpy(ssid, s_wifi_pw_ssid, sizeof(ssid) - 1);
     ssid[sizeof(ssid) - 1] = '\0';
@@ -7879,6 +8007,14 @@ static void handle_wifi_pw_prompt_key(const kb_event_t *ev)
         wifi_pw_prompt_confirm();
         return;
     case KB_KEY_ESCAPE:
+        if (s_wifi_pw_websrv) {
+            /* Back to the Web file server menu. */
+            memset(s_wifi_pw_buf, 0, sizeof(s_wifi_pw_buf));
+            s_wifi_pw_pos = 0;
+            close_wifi_pw_prompt();
+            refresh_menu_items();
+            return;
+        }
         /* Back to the SSID list, not out of the whole menu. */
         close_wifi_pw_prompt();
         refresh_wifi_scan_picker_items();
@@ -8617,6 +8753,367 @@ static void kermit_picker_activate(int idx)
     if (idx == 0) kermit_start();
 }
 #endif /* CONFIG_DRAFTLING_HAS_KERMIT */
+
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+static void wifi_file_server_save_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc) &&
+        editor_doc_save(doc) != ESP_OK) {
+        *(bool *)ctx = true;
+    }
+}
+
+static void wifi_file_server_untitled_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && !editor_doc_get_path(doc))
+        *(bool *)ctx = true;
+}
+
+static void wifi_file_server_close_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    (void)ctx;
+    if (editor_doc_get_path(doc)) {
+        editor_set_active(doc);
+        editor_close_file();
+    }
+}
+
+/* Escape a value for a WIFI: QR code: \ ; , : " get a backslash. */
+static void wifi_qr_escape(const char *in, char *out, size_t out_sz)
+{
+    size_t n = 0;
+    for (; *in && n + 2 < out_sz; in++) {
+        if (strchr("\\;,:\"", *in)) out[n++] = '\\';
+        out[n++] = *in;
+    }
+    out[n] = '\0';
+}
+
+/* Highlight the row of `item` on the current menu level. */
+static void menu_select_item(menu_item_t item)
+{
+    for (int i = 0; i < s_menu_item_count; i++) {
+        if (s_menu_items[i] == item) {
+            s_menu_sel = i;
+            refresh_menu_items();
+            return;
+        }
+    }
+}
+
+/* When the server has stopped: back to F1 -> Connectivity -> Web file
+ * server, where it was started. */
+static void wifi_file_server_return_to_menu(void)
+{
+    show_menu();
+    menu_select_item(MENU_ITEM_CONN_MENU);
+    menu_enter_level(MENU_LVL_CONN);
+    menu_select_item(MENU_ITEM_WIFI_FILE_SERVER);
+    menu_enter_level(MENU_LVL_WIFI_FILE_SERVER);
+}
+
+static void wifi_file_server_show_screen(void)
+{
+    /* Built anew every time, in the current color theme (the theme may
+     * have changed since the last run; rebuild_screens_for_theme() does
+     * not know this screen). It is never the active screen here. */
+    if (s_scr_wifi_file_server) {
+        lv_obj_delete(s_scr_wifi_file_server);
+        s_scr_wifi_file_server = NULL;
+    }
+    {
+        s_scr_wifi_file_server = lv_obj_create(NULL);
+        lv_obj_set_style_bg_color(s_scr_wifi_file_server, theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_scr_wifi_file_server, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(s_scr_wifi_file_server, 0, 0);
+        lv_obj_set_style_pad_all(s_scr_wifi_file_server, 12, 0);
+
+        lv_obj_t *title = lv_label_create(s_scr_wifi_file_server);
+        lv_label_set_text(title, "Draftling web file server");
+        lv_obj_set_style_text_color(title, theme_fg(), 0);
+        lv_obj_set_style_text_font(title, FONT_18, 0);
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
+
+        /* A 29x29 code (about 35 characters) plus the 4-module quiet
+         * zone is 37 modules: at least 3 pixels each on small screens,
+         * leaving room for the text beside it. */
+        int qr_size = SCR_W * 2 / 5;
+        if (qr_size > 160) qr_size = 160;
+        if (qr_size > SCR_H - 100) qr_size = SCR_H - 100;
+        s_wifi_file_server_qr = lv_qrcode_create(s_scr_wifi_file_server);
+        if (s_wifi_file_server_qr) {
+            lv_qrcode_set_size(s_wifi_file_server_qr, qr_size);
+            /* Black on white with a quiet zone, whatever the theme: the
+             * WiFi settings' QR scanner on Android reads nothing else
+             * (generic reader apps are more forgiving). */
+            lv_qrcode_set_dark_color(s_wifi_file_server_qr, lv_color_black());
+            lv_qrcode_set_light_color(s_wifi_file_server_qr, lv_color_white());
+            lv_qrcode_set_quiet_zone(s_wifi_file_server_qr, true);
+            lv_obj_align(s_wifi_file_server_qr, LV_ALIGN_LEFT_MID, 12, -8);
+        }
+
+        s_wifi_file_server_info = lv_label_create(s_scr_wifi_file_server);
+        lv_obj_set_width(s_wifi_file_server_info, SCR_W - qr_size - 48);
+        lv_label_set_long_mode(s_wifi_file_server_info, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_color(s_wifi_file_server_info, theme_fg(), 0);
+        lv_obj_set_style_text_font(s_wifi_file_server_info, FONT_11, 0);
+        lv_obj_align(s_wifi_file_server_info, LV_ALIGN_LEFT_MID, qr_size + 24, -8);
+
+        s_wifi_file_server_status = lv_label_create(s_scr_wifi_file_server);
+        lv_obj_set_width(s_wifi_file_server_status, SCR_W - 32);
+        lv_label_set_long_mode(s_wifi_file_server_status, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_color(s_wifi_file_server_status, theme_fg(), 0);
+        lv_obj_set_style_text_font(s_wifi_file_server_status, FONT_11, 0);
+        lv_obj_align(s_wifi_file_server_status, LV_ALIGN_BOTTOM_MID, 0, -52);
+
+        /* Styled like the editor's other touch buttons (BLE prompt,
+         * "Choose files..."), not with the LVGL theme's accent color. */
+        s_wifi_file_server_button = lv_button_create(s_scr_wifi_file_server);
+        lv_obj_set_size(s_wifi_file_server_button, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_align(s_wifi_file_server_button, LV_ALIGN_BOTTOM_MID, 0, -8);
+        lv_obj_set_style_bg_color(s_wifi_file_server_button, theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_wifi_file_server_button, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(s_wifi_file_server_button, theme_fg(), 0);
+        lv_obj_set_style_border_width(s_wifi_file_server_button, 1, 0);
+        lv_obj_set_style_border_opa(s_wifi_file_server_button, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(s_wifi_file_server_button, 4, 0);
+        lv_obj_set_style_shadow_width(s_wifi_file_server_button, 0, 0);
+        lv_obj_set_style_pad_hor(s_wifi_file_server_button, 8, 0);
+        lv_obj_set_style_pad_ver(s_wifi_file_server_button, 4, 0);
+        lv_obj_add_event_cb(s_wifi_file_server_button, [](lv_event_t *event) {
+            (void)event;
+            wifi_file_server_stop();
+        }, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *button_label = lv_label_create(s_wifi_file_server_button);
+        lv_obj_set_style_text_font(button_label, FONT_11, 0);
+        lv_obj_set_style_text_color(button_label, theme_fg(), 0);
+        lv_label_set_text(button_label, "Stop server and return");
+    }
+
+    s_wifi_file_server_active = true;
+    s_wifi_file_server_client_seen = false;
+    s_wifi_file_server_qr_error = false;
+    s_wifi_file_server_text[0] = '\0';
+    s_wifi_file_server_qr_text[0] = '\0';
+    lv_scr_load(s_scr_wifi_file_server);
+    if (!s_wifi_file_server_timer)
+        s_wifi_file_server_timer = lv_timer_create(
+            [](lv_timer_t *timer) {
+                wifi_file_server_state_t state = wifi_file_server_get_state();
+                /* Stopped on the device (Esc / Enter / F1, the button)
+                 * or by the page's "Stop server": back to the menu the
+                 * server was started from. */
+                if (state == WIFI_FILE_SERVER_STOPPED) {
+                    lv_timer_delete(timer);
+                    s_wifi_file_server_timer = NULL;
+                    s_wifi_file_server_active = false;
+                    standby_set_inhibit(false);
+                    wifi_file_server_return_to_menu();
+                    return;
+                }
+
+                char ip[20], ssid[34], error[96], password[16];
+                wifi_file_server_get_info(ip, sizeof(ip), ssid, sizeof(ssid),
+                                          error, sizeof(error));
+                /* The user's own password is never shown, neither here
+                 * nor in a QR code. */
+                bool user_pw = false;
+                if (wifi_file_server_get_password(password, sizeof(password),
+                                                  &user_pw) != ESP_OK)
+                    snprintf(password, sizeof(password), "?");
+                else if (user_pw)
+                    snprintf(password, sizeof(password), "user-defined");
+                const char *state_text = "Starting WiFi...";
+                if (state == WIFI_FILE_SERVER_RUNNING) state_text = "Server ready";
+                else if (state == WIFI_FILE_SERVER_STOPPING) state_text = "Stopping server...";
+                else if (state == WIFI_FILE_SERVER_STOPPED) state_text = "Server stopped";
+                else if (state == WIFI_FILE_SERVER_ERROR) state_text = error;
+
+                char text[sizeof(s_wifi_file_server_text)];
+                char qr_text[sizeof(s_wifi_file_server_qr_text)];
+                bool ap = s_wifi_file_server_mode == WIFI_FILE_SERVER_MODE_AP;
+                bool mdns = wifi_file_server_has_mdns();
+                const char *server_host = mdns ? "draftling.local" : ip;
+                /* Access point: first the code that joins our network;
+                 * once a phone or computer has joined, the page's code. */
+                if (ap && !s_wifi_file_server_client_seen &&
+                    state == WIFI_FILE_SERVER_RUNNING &&
+                    wifi_file_server_ap_client_count() > 0)
+                    s_wifi_file_server_client_seen = true;
+                /* No join code with the user's own password: it would
+                 * carry the password. */
+                bool join_code = ap && !user_pw && !s_wifi_file_server_client_seen;
+                const char *ap_ssid = ssid[0] ? ssid : WIFI_FILE_SERVER_AP_SSID;
+
+                if (join_code) {
+                    /* The WiFi QR code format phones read from a camera, in
+                     * the field order Android's own "Share" code uses
+                     * ("WIFI:S:<ssid>;T:WPA;P:<password>;;"). */
+                    char e_ssid[2 * 33], e_pw[2 * sizeof(password)];
+                    wifi_qr_escape(ap_ssid, e_ssid, sizeof(e_ssid));
+                    wifi_qr_escape(password, e_pw, sizeof(e_pw));
+                    snprintf(qr_text, sizeof(qr_text), "WIFI:S:%s;T:WPA;P:%s;;",
+                             e_ssid, e_pw);
+                    memset(e_pw, 0, sizeof(e_pw));
+                } else if (ip[0]) {
+                    if (user_pw)
+                        snprintf(qr_text, sizeof(qr_text), "http://%s/", server_host);
+                    else
+                        snprintf(qr_text, sizeof(qr_text), "http://%s/#pw=%s",
+                                 server_host, password);
+                } else {
+                    qr_text[0] = '\0';
+                }
+                if (!s_wifi_file_server_qr) {
+                    s_wifi_file_server_qr_error = true;
+                } else if (!qr_text[0]) {
+                    /* nothing to show yet */
+                } else if (strcmp(qr_text, s_wifi_file_server_qr_text) != 0) {
+                    s_wifi_file_server_qr_error =
+                        lv_qrcode_update(s_wifi_file_server_qr, qr_text,
+                                         (uint32_t)strlen(qr_text)) != LV_RESULT_OK;
+                    snprintf(s_wifi_file_server_qr_text,
+                             sizeof(s_wifi_file_server_qr_text), "%s", qr_text);
+                }
+                memset(qr_text, 0, sizeof(qr_text));
+
+                /* One password: the web page's, and in access-point
+                 * mode the WiFi network's (WPA2) as well. */
+                if (join_code) {
+                    snprintf(text, sizeof(text),
+                             "1. Scan the code to join\n"
+                             "WiFi: %s\n"
+                             "Password: %s\n\n"
+                             "2. Then a code for the page\n"
+                             "appears here.\n"
+                             "Editor paused",
+                             ap_ssid, password);
+                } else if (ap) {
+                    if (mdns) {
+                        snprintf(text, sizeof(text),
+                                 "Tap \"Sign in\" on the phone,\n"
+                                 "or scan the code to open the page\n"
+                                 "http://draftling.local/\n"
+                                 "IP: http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s\n"
+                                 "Editor paused",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ap_ssid, password);
+                    } else {
+                        snprintf(text, sizeof(text),
+                                 "Tap \"Sign in\" on the phone,\n"
+                                 "or open the page at\n"
+                                 "http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s\n"
+                                 "Editor paused",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ap_ssid, password);
+                    }
+                } else {
+                    if (mdns) {
+                        snprintf(text, sizeof(text),
+                                 "Scan the code or open\n"
+                                 "http://draftling.local/\n"
+                                 "IP: http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s\n"
+                                 "Editor paused",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ssid[0] ? ssid : "waiting for network",
+                                 password);
+                    } else {
+                        snprintf(text, sizeof(text),
+                                 "Scan the code or open\n"
+                                 "http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s\n"
+                                 "Editor paused",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ssid[0] ? ssid : "waiting for network",
+                                 password);
+                    }
+                }
+                memset(password, 0, sizeof(password));
+                if (strcmp(text, s_wifi_file_server_text) != 0) {
+                    snprintf(s_wifi_file_server_text,
+                             sizeof(s_wifi_file_server_text), "%s", text);
+                    lv_label_set_text(s_wifi_file_server_info, text);
+                }
+                lv_label_set_text(s_wifi_file_server_status,
+                                  s_wifi_file_server_qr_error
+                                      ? "Could not generate the QR code"
+                                      : state_text);
+            }, 500, NULL);
+
+    lv_label_set_text(s_wifi_file_server_info,
+                      "Starting the WiFi file server...");
+    lv_label_set_text(s_wifi_file_server_status, "Please wait");
+}
+
+static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
+{
+    if (const char *busy = sd_handed_off_msg()) {
+        editor_ui_set_status(busy);
+        return;
+    }
+    if (!sd_card_is_ready()) {
+        editor_ui_set_status("Web file server: no storage is mounted");
+        return;
+    }
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
+        editor_ui_set_status("Web file server: wait for Git sync to finish");
+        return;
+    }
+    if (mode == WIFI_FILE_SERVER_MODE_STA) {
+        char ssid[33] = "";
+        if (!wifi_manager_get_configured_ssid(ssid, sizeof(ssid))) {
+            editor_ui_set_status(
+                "No WiFi network configured: connect in F1 -> Connectivity -> WiFi");
+            return;
+        }
+    }
+    bool modified_untitled = false;
+    editor_doc_foreach(wifi_file_server_untitled_cb, &modified_untitled);
+    if (modified_untitled) {
+        editor_ui_set_status("Save or discard the untitled document first");
+        return;
+    }
+    bool save_failed = false;
+    editor_doc_foreach(wifi_file_server_save_doc_cb, &save_failed);
+    if (save_failed) {
+        editor_ui_set_status("Web file server: could not save an open document");
+        return;
+    }
+
+    s_wifi_file_server_mode = mode;
+    esp_err_t err = wifi_file_server_start(mode);
+    if (err != ESP_OK) {
+        char message[96];
+        snprintf(message, sizeof(message), "Web file server: could not start (%s)",
+                 esp_err_to_name(err));
+        editor_ui_set_status(message);
+        return;
+    }
+
+    editor_ui_apply_split_mode(SPLIT_NONE);
+    editor_doc_foreach(wifi_file_server_close_doc_cb, NULL);
+    pane_bind_focus();
+    s_editor_screen_active = false;
+    s_menu_open = false;
+    standby_set_inhibit(true);
+    wifi_file_server_show_screen();
+}
+
+static void wifi_file_server_handle_key(const kb_event_t *ev)
+{
+    if (ev->keycode == KB_KEY_ESCAPE || ev->keycode == KB_KEY_ENTER ||
+        ev->keycode == KB_KEY_F1) {
+        wifi_file_server_stop();
+    }
+}
+#endif /* CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER */
 
 /* ---- "Files outside projects" list ----
  *
@@ -9856,6 +10353,35 @@ static void menu_activate_item(int row)
         s_kermit_picker_open = true;
         s_kermit_picker_sel = 0;
         refresh_kermit_picker_items();
+        break;
+#endif
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    case MENU_ITEM_WIFI_FILE_SERVER:
+        menu_enter_level(MENU_LVL_WIFI_FILE_SERVER);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_AP:
+        wifi_file_server_start_ui(WIFI_FILE_SERVER_MODE_AP);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_STA:
+        wifi_file_server_start_ui(WIFI_FILE_SERVER_MODE_STA);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_PASSWORD:  /* no action */
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS:
+        if (wifi_file_server_new_password() == ESP_OK) {
+            refresh_menu_items();
+        } else {
+            editor_ui_set_status("Web file server: could not save a new password");
+        }
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS:
+        show_websrv_password_prompt();
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_MDNS:
+        if (wifi_file_server_set_mdns_on_wifi(!wifi_file_server_get_mdns_on_wifi()) == ESP_OK)
+            refresh_menu_items();
+        else
+            editor_ui_set_status("Web file server: could not save the setting");
         break;
 #endif
     case MENU_ITEM_FORMAT_SD:
@@ -15283,6 +15809,11 @@ static void process_key_event(const kb_event_t *ev)
 
     const kb_event_t *e = &norm;
 
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    if (s_wifi_file_server_active) {
+        wifi_file_server_handle_key(e);
+    } else
+#endif
     if (s_msg_open) {
         /* Modal over whatever screen it was raised on. */
         handle_msg_popup_key(e);

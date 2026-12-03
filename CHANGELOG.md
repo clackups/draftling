@@ -8,6 +8,26 @@ in the git log.
 
 ### Added
 
+- **Web file server**: F1 -> Connectivity -> Web file server serves the
+  documents to a browser on a phone or computer (not on the OnePage
+  Reader, which has too little memory for it): browse, read and edit
+  text files, upload, download (several files as one ZIP), rename, move,
+  duplicate and delete. It runs on the configured WiFi network (the
+  menu names it) or on an access point of its own, "Draftling". The
+  page always asks for a password, which Draftling makes up and shows
+  in the same menu and on its screen while the server runs; "Generate a
+  new password" replaces it, and "Set your own password..." takes one
+  you type, which Draftling then never shows again. The QR code on the screen opens the page
+  already logged in; with the access point, a first QR code joins the
+  phone to its WiFi network, and phones offer to "sign in" to that
+  network, which opens the page; once logged in, the sign-in prompt
+  does not come back on that phone. The "draftling.local" option
+  under "Start on WiFi" lets you open the page by name on your WiFi
+  network as well (on the access point it always works). The page remembers its light or dark mode.
+  Only devices on the local network can connect. Based on the work of
+  languidlost. See
+  [docs/wifi-file-server.md](docs/wifi-file-server.md).
+
 - **Belgian AZERTY layout**: the default firmware now includes BE,
   the Belgian keyboard layout as on Windows. Turn it on in F1 ->
   Settings -> Keyboard -> Active layouts. See docs/typing/default.md.
