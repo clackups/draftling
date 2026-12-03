@@ -234,6 +234,7 @@ load the firmware quickly without having to compile it.
 | Ctrl+R | Force full e-paper refresh (clears ghosting; e-paper boards only) |
 | Ctrl+B | Cycle backlight / front-light brightness (boards with a controllable backlight) |
 | Ctrl+Home/End | Start / end of the paragraph |
+| Ctrl+PgUp/PgDn | Start / end of the document (with Shift: select to there) |
 | Ctrl+Left/Right | Word movement |
 | Ctrl+1 | Single-pane mode (full editor) |
 | Ctrl+2 | Split into two equal panes (left/right in landscape, top/bottom in portrait) |

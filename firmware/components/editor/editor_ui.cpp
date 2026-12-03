@@ -10783,6 +10783,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of paragraph");
         help_row(out, cols, kc, "PgUp / PgDn", "Page up / down");
         help_row(out, cols, kc, "Ctrl+Up/Down", "Page up / down, same as PgUp / PgDn");
+        help_row(out, cols, kc, "Ctrl+PgUp/PgDn", "Start / end of the document");
         help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split)");
         help_row(out, cols, kc, "Ctrl+L", "Next keyboard layout (also Win+Space)");
         help_row(out, cols, kc, "Alt+I", "File and project information: words, size, Git status");
@@ -14866,6 +14867,20 @@ static void handle_editor_key_main(const kb_event_t *ev)
             if (shift) editor_set_selection_anchor();
             else editor_clear_selection();
             editor_move_page_up(page_line_count());
+            ensure_cursor_visible();
+            if (s_pane_count > 1) refresh_focused_pane_and_title();
+            else                  editor_ui_refresh();
+            return;
+        }
+        /* Ctrl+PgUp / Ctrl+PgDn: start / end of the document (Shift
+         * extends the selection). A book never gets here: its reader
+         * keys use them for the previous / next chapter. */
+        if (ev->keycode == KB_KEY_PAGEUP || ev->keycode == KB_KEY_PAGEDOWN) {
+            s_visual_goal_x = -1;             /* see Ctrl+Down comment above */
+            if (shift) editor_set_selection_anchor();
+            else editor_clear_selection();
+            if (ev->keycode == KB_KEY_PAGEUP) editor_move_doc_start();
+            else                              editor_move_doc_end();
             ensure_cursor_visible();
             if (s_pane_count > 1) refresh_focused_pane_and_title();
             else                  editor_ui_refresh();

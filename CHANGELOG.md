@@ -8,6 +8,9 @@ in the git log.
 
 ### Added
 
+- **Jump to the start or end of the document**: Ctrl+PgUp moves the
+  cursor to the beginning of the document and Ctrl+PgDn to its end
+  (add Shift to select). In a book they still change chapter.
 - **Web file server**: F1 -> Connectivity -> Web file server serves the
   documents to a browser on a phone or computer (not on the OnePage
   Reader, which has too little memory for it): browse, read and edit
