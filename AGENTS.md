@@ -3065,11 +3065,11 @@ languidlost.
   and GETs with a foreign Host get a 302 to `http://<ip>/#pw=<password>`
   (`redirect_to_page()`: every AP client has the password already), so
   the phone offers "Sign in to network" and opens the page in its
-  sign-in window. `server_task` (6 KB
-  internal stack) brings the network up, mDNS `draftling.local` (only
-  on the access point: on an existing network it does not resolve for
-  most clients, so the screen, the QR code and the page show the IP
-  address; a failure is only logged) and `esp_http_server` on port 80
+  sign-in window. After a successful login,
+  `s_captive_portal_authenticated` makes known connectivity probes get
+  success responses instead of another redirect. `server_task` (6 KB
+  internal stack) brings the network up, advertises mDNS
+  `draftling.local` in either mode, and starts `esp_http_server` on port 80
   (12 KB stack), then waits for `wifi_file_server_stop()` or the page's
   `/api/stop`.
 - Password: 8 characters of `a-z0-9`, NVS namespace `websrv`, key
@@ -3120,8 +3120,11 @@ languidlost.
   untitled document has unsaved changes; it saves and closes every
   titled document, collapses a split, holds `standby_set_inhibit()` and
   shows `s_scr_wifi_file_server` (address, QR code, password; the QR
-  code is `http://<ip>/#pw=<password>`, which the page reads, logs in
-  with and strips with `history.replaceState()`; on the access point
+  code is `http://draftling.local/#pw=<password>` when mDNS starts,
+  else the IP URL; the page reads the password, logs in with it and
+  strips it with `history.replaceState()`; the page stores its theme in
+  browser storage and in NVS for captive-portal windows that do not
+  retain browser preferences; on the access point
   it is first a `WIFI:S:..;T:WPA;P:..;;` join code, `wifi_qr_escape()`,
   until `wifi_file_server_ap_client_count()` -- `wifi_manager_ap_
   station_count()`, `esp_wifi_ap_get_sta_list()` -- sees a client,

@@ -8924,6 +8924,8 @@ static void wifi_file_server_show_screen(void)
                 char text[sizeof(s_wifi_file_server_text)];
                 char qr_text[sizeof(s_wifi_file_server_qr_text)];
                 bool ap = s_wifi_file_server_mode == WIFI_FILE_SERVER_MODE_AP;
+                bool mdns = wifi_file_server_has_mdns();
+                const char *server_host = mdns ? "draftling.local" : ip;
                 /* Access point: first the code that joins our network;
                  * once a phone or computer has joined, the page's code. */
                 if (ap && !s_wifi_file_server_client_seen &&
@@ -8946,16 +8948,11 @@ static void wifi_file_server_show_screen(void)
                              e_ssid, e_pw);
                     memset(e_pw, 0, sizeof(e_pw));
                 } else if (ip[0]) {
-                    /* The password rides in the fragment, which the
-                     * browser never sends anywhere; the page logs in with
-                     * it and removes it from the address bar. The code
-                     * waits for the IP address: draftling.local does not
-                     * resolve on most networks. */
                     if (user_pw)
-                        snprintf(qr_text, sizeof(qr_text), "http://%s/", ip);
+                        snprintf(qr_text, sizeof(qr_text), "http://%s/", server_host);
                     else
                         snprintf(qr_text, sizeof(qr_text), "http://%s/#pw=%s",
-                                 ip, password);
+                                 server_host, password);
                 } else {
                     qr_text[0] = '\0';
                 }
@@ -8984,26 +8981,51 @@ static void wifi_file_server_show_screen(void)
                              "Editor paused",
                              ap_ssid, password);
                 } else if (ap) {
-                    snprintf(text, sizeof(text),
-                             "Tap \"Sign in\" on the phone,\n"
-                             "or scan the code to open the page\n"
-                             "http://%s/\n"
-                             "http://draftling.local/\n\n"
-                             "WiFi: %s\n"
-                             "Password: %s\n"
-                             "Editor paused",
-                             ip[0] ? ip : "waiting for IP address",
-                             ap_ssid, password);
+                    if (mdns) {
+                        snprintf(text, sizeof(text),
+                                 "Tap \"Sign in\" on the phone,\n"
+                                 "or scan the code to open the page\n"
+                                 "http://draftling.local/\n"
+                                 "IP: http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s\n"
+                                 "Editor paused",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ap_ssid, password);
+                    } else {
+                        snprintf(text, sizeof(text),
+                                 "Tap \"Sign in\" on the phone,\n"
+                                 "or open the page at\n"
+                                 "http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s\n"
+                                 "Editor paused",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ap_ssid, password);
+                    }
                 } else {
-                    snprintf(text, sizeof(text),
-                             "Scan the code to open the page\n"
-                             "http://%s/\n\n"
-                             "WiFi: %s\n"
-                             "Password: %s\n"
-                             "Editor paused",
-                             ip[0] ? ip : "waiting for IP address",
-                             ssid[0] ? ssid : "waiting for network",
-                             password);
+                    if (mdns) {
+                        snprintf(text, sizeof(text),
+                                 "Scan the code or open\n"
+                                 "http://draftling.local/\n"
+                                 "IP: http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s\n"
+                                 "Editor paused",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ssid[0] ? ssid : "waiting for network",
+                                 password);
+                    } else {
+                        snprintf(text, sizeof(text),
+                                 "Scan the code or open\n"
+                                 "http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s\n"
+                                 "Editor paused",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ssid[0] ? ssid : "waiting for network",
+                                 password);
+                    }
                 }
                 memset(password, 0, sizeof(password));
                 if (strcmp(text, s_wifi_file_server_text) != 0) {

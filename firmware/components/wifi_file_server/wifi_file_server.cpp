@@ -59,6 +59,7 @@ static const char PASSWORD_ALPHABET[] = "abcdefghijklmnopqrstuvwxyz0123456789";
 static const char *NVS_NS = "websrv";
 static const char *NVS_KEY_PASSWORD = "passwd";
 static const char *NVS_KEY_USER = "pwuser";
+static const char *NVS_KEY_THEME = "theme";
 
 /* Sessions: a random token in an HttpOnly, SameSite=Strict cookie.
  * SameSite=Strict keeps the browser from sending it with requests that
@@ -83,6 +84,7 @@ typedef struct {
 static httpd_handle_t s_httpd;
 static bool s_mdns_initialized_here;
 static bool s_mdns_service_added_here;
+static bool s_mdns_available;
 static TaskHandle_t s_task;
 static EventGroupHandle_t s_events;
 static volatile wifi_file_server_state_t s_state = WIFI_FILE_SERVER_STOPPED;
@@ -105,11 +107,15 @@ typedef struct {
 static session_t s_sessions[SESSION_MAX];
 static int s_login_failures;
 static int64_t s_login_blocked_until_us;
+static bool s_captive_portal_authenticated;
 static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void stop_network(bool exiting);
 static bool ap_mode_active(void);
 static esp_err_t redirect_to_page(httpd_req_t *req);
+static esp_err_t captive_probe_success(httpd_req_t *req);
+static bool is_captive_probe(const char *uri);
+static char *read_form_body(httpd_req_t *req);
 
 static void set_state(wifi_file_server_state_t state, const char *error = NULL)
 {
@@ -702,10 +708,8 @@ static esp_err_t info_handler(httpd_req_t *req)
 {
     char ip[20], ssid[34];
     wifi_file_server_get_info(ip, sizeof(ip), ssid, sizeof(ssid), NULL, 0);
-    /* The address to show: draftling.local only on the access point
-     * (see start_network()). */
     char url[40];
-    if (wifi_file_server_get_active_mode() == WIFI_FILE_SERVER_MODE_AP)
+    if (wifi_file_server_has_mdns())
         snprintf(url, sizeof(url), "http://draftling.local/");
     else
         snprintf(url, sizeof(url), "http://%s/", ip);
@@ -718,6 +722,58 @@ static esp_err_t info_handler(httpd_req_t *req)
         send_json_string(req, ssid) != ESP_OK ||
         httpd_resp_send_chunk(req, "}", 1) != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(req, "", 0);
+}
+
+static esp_err_t theme_get_handler(httpd_req_t *req)
+{
+    char theme[8] = "light";
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+        size_t size = sizeof(theme);
+        err = nvs_get_str(handle, NVS_KEY_THEME, theme, &size);
+        nvs_close(handle);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            snprintf(theme, sizeof(theme), "light");
+        } else if (err != ESP_OK) {
+            return send_json_error(req, "500 Internal Server Error",
+                                   "Could not read the saved appearance");
+        }
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        return send_json_error(req, "500 Internal Server Error",
+                               "Could not read the saved appearance");
+    }
+    if (strcmp(theme, "light") && strcmp(theme, "dark"))
+        snprintf(theme, sizeof(theme), "light");
+    httpd_resp_set_type(req, "application/json");
+    char body[24];
+    snprintf(body, sizeof(body), "{\"theme\":\"%s\"}", theme);
+    return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t theme_post_handler(httpd_req_t *req)
+{
+    char *form = read_form_body(req);
+    char theme[8];
+    bool valid = !form || !get_form_value(form, "theme", theme,
+                                          sizeof(theme), true) ||
+                 (strcmp(theme, "light") && strcmp(theme, "dark"));
+    free(form);
+    if (valid)
+        return send_json_error(req, "400 Bad Request", "Invalid appearance");
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &handle);
+    if (err != ESP_OK)
+        return send_json_error(req, "500 Internal Server Error",
+                               "Could not save the appearance");
+    err = nvs_set_str(handle, NVS_KEY_THEME, theme);
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    if (err != ESP_OK)
+        return send_json_error(req, "500 Internal Server Error",
+                               "Could not save the appearance");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
 static esp_err_t stop_handler(httpd_req_t *req)
@@ -1377,6 +1433,7 @@ static void clear_sessions(void)
     memset(s_sessions, 0, sizeof(s_sessions));
     s_login_failures = 0;
     s_login_blocked_until_us = 0;
+    s_captive_portal_authenticated = false;
 }
 
 typedef struct {
@@ -1398,8 +1455,10 @@ static esp_err_t guarded_handler(httpd_req_t *req)
         !host_allowed(host)) {
         /* A connectivity check for another host name that our DNS sent
          * here: point it at the page (no content of ours is served). */
-        if (ap_mode_active() && req->method == HTTP_GET)
-            return redirect_to_page(req);
+        if (ap_mode_active() && req->method == HTTP_GET) {
+            if (!s_captive_portal_authenticated) return redirect_to_page(req);
+            if (is_captive_probe(req->uri)) return captive_probe_success(req);
+        }
         return refuse(req, "421 Misdirected Request",
                       "Open the page at the address shown on the Draftling screen");
     }
@@ -1509,6 +1568,7 @@ static esp_err_t login_handler(httpd_req_t *req)
     }
     s_login_failures = 0;
     s_login_blocked_until_us = 0;
+    s_captive_portal_authenticated = true;
 
     session_t *slot = &s_sessions[0];
     for (session_t &s : s_sessions) {
@@ -1551,6 +1611,8 @@ static esp_err_t root_handler(httpd_req_t *req)
 
 static const route_t ROUTE_ROOT     = { root_handler, false };
 static const route_t ROUTE_LOGIN    = { login_handler, false };
+static const route_t ROUTE_THEME_GET = { theme_get_handler, false };
+static const route_t ROUTE_THEME_POST = { theme_post_handler, true };
 static const route_t ROUTE_LOGOUT   = { logout_handler, true };
 static const route_t ROUTE_INFO     = { info_handler, true };
 static const route_t ROUTE_LIST     = { list_handler, true };
@@ -1571,6 +1633,8 @@ static esp_err_t register_handlers(httpd_handle_t server)
     struct { const char *uri; httpd_method_t method; const route_t *route; } table[] = {
         { "/",             HTTP_GET,  &ROUTE_ROOT },
         { "/api/login",    HTTP_POST, &ROUTE_LOGIN },
+        { "/api/theme",    HTTP_GET,  &ROUTE_THEME_GET },
+        { "/api/theme",    HTTP_POST, &ROUTE_THEME_POST },
         { "/api/logout",   HTTP_POST, &ROUTE_LOGOUT },
         { "/api/info",     HTTP_GET,  &ROUTE_INFO },
         { "/api/list",     HTTP_GET,  &ROUTE_LIST },
@@ -1586,7 +1650,7 @@ static esp_err_t register_handlers(httpd_handle_t server)
         { "/api/delete",   HTTP_POST, &ROUTE_DELETE },
         { "/api/stop",     HTTP_POST, &ROUTE_STOP },
     };
-    static_assert(sizeof(table) / sizeof(table[0]) == 16, "update max_uri_handlers");
+    static_assert(sizeof(table) / sizeof(table[0]) == 18, "update max_uri_handlers");
     for (const auto &t : table) {
         httpd_uri_t uri = {};
         uri.uri = t.uri;
@@ -1601,6 +1665,9 @@ static esp_err_t register_handlers(httpd_handle_t server)
 
 static void stop_mdns(void)
 {
+    portENTER_CRITICAL(&s_state_mux);
+    s_mdns_available = false;
+    portEXIT_CRITICAL(&s_state_mux);
     if (s_mdns_service_added_here) {
         esp_err_t err = mdns_service_remove_for_host(
             "Draftling File Server", "_http", "_tcp", "draftling");
@@ -1652,6 +1719,9 @@ static esp_err_t start_mdns(void)
         stop_mdns();
         return err;
     }
+    portENTER_CRITICAL(&s_state_mux);
+    s_mdns_available = true;
+    portEXIT_CRITICAL(&s_state_mux);
     return ESP_OK;
 }
 
@@ -1779,11 +1849,55 @@ static esp_err_t redirect_to_page(httpd_req_t *req)
     return err;
 }
 
+static bool is_captive_probe(const char *uri)
+{
+    static const char *const paths[] = {
+        "/generate_204", "/gen_204", "/hotspot-detect.html",
+        "/library/test/success.html", "/connecttest.txt",
+        "/ncsi.txt", "/canonical.html", "/success.txt"
+    };
+    size_t path_len = strcspn(uri, "?");
+    for (const char *path : paths)
+        if (strlen(path) == path_len && strncmp(uri, path, path_len) == 0)
+            return true;
+    return false;
+}
+
+static esp_err_t captive_probe_success(httpd_req_t *req)
+{
+    const char *uri = req->uri;
+    size_t path_len = strcspn(uri, "?");
+    if ((path_len == strlen("/hotspot-detect.html") &&
+         strncmp(uri, "/hotspot-detect.html", path_len) == 0) ||
+        (path_len == strlen("/library/test/success.html") &&
+         strncmp(uri, "/library/test/success.html", path_len) == 0)) {
+        httpd_resp_set_type(req, "text/plain");
+        return httpd_resp_sendstr(req, "Success");
+    }
+    if (path_len == strlen("/connecttest.txt") &&
+        strncmp(uri, "/connecttest.txt", path_len) == 0) {
+        httpd_resp_set_type(req, "text/plain");
+        return httpd_resp_sendstr(req, "Microsoft Connect Test");
+    }
+    if (path_len == strlen("/ncsi.txt") &&
+        strncmp(uri, "/ncsi.txt", path_len) == 0) {
+        httpd_resp_set_type(req, "text/plain");
+        return httpd_resp_sendstr(req, "Microsoft NCSI");
+    }
+    httpd_resp_set_status(req, "204 No Content");
+    return httpd_resp_send(req, NULL, 0);
+}
+
 /* Unknown paths: the connectivity checks of phones and computers. */
 static esp_err_t not_found_handler(httpd_req_t *req, httpd_err_code_t code)
 {
     (void)code;
-    if (ap_mode_active()) return redirect_to_page(req);
+    if (ap_mode_active()) {
+        if (s_captive_portal_authenticated && is_captive_probe(req->uri))
+            return captive_probe_success(req);
+        if (!s_captive_portal_authenticated)
+            return redirect_to_page(req);
+    }
     httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
     return ESP_FAIL;
 }
@@ -1793,7 +1907,7 @@ static esp_err_t start_http_server(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
     config.max_open_sockets = 5;
-    config.max_uri_handlers = 16;
+    config.max_uri_handlers = 18;
     config.max_resp_headers = 10;
     config.recv_wait_timeout = 60;
     config.stack_size = 12288;
@@ -1878,12 +1992,10 @@ static void start_network(void)
         return;
     }
 
-    /* draftling.local only on the access point, where the device is
-     * the only one answering: on an existing network it would not
-     * resolve for most clients (and would announce the device to the
-     * whole network), so the IP address is what the user is given. A
-     * failure is not fatal either: the IP address still works. */
-    if (mode == WIFI_FILE_SERVER_MODE_AP && start_mdns() != ESP_OK)
+    /* mDNS advertises only the HTTP service on the local link. Access is
+     * still password-protected and restricted to that link; the IP is
+     * shown as a fallback if multicast discovery is unavailable. */
+    if (start_mdns() != ESP_OK)
         ESP_LOGW(TAG, "mDNS unavailable; use the IP address");
     if (mode == WIFI_FILE_SERVER_MODE_AP) start_dns();
     err = start_http_server();
@@ -1991,6 +2103,14 @@ extern "C" wifi_file_server_mode_t wifi_file_server_get_active_mode(void)
     wifi_file_server_mode_t mode = s_active_mode;
     portEXIT_CRITICAL(&s_state_mux);
     return mode;
+}
+
+extern "C" bool wifi_file_server_has_mdns(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    bool available = s_mdns_available;
+    portEXIT_CRITICAL(&s_state_mux);
+    return available;
 }
 
 extern "C" int wifi_file_server_ap_client_count(void)

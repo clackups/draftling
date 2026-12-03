@@ -81,9 +81,10 @@ iframe{display:none}
 <script>
 const $=s=>document.querySelector(s), state={path:"",items:[],readerPath:"",readerOriginal:""};
 const UPLOAD_PROGRESS_THRESHOLD=256*1024;
+let loggedIn=false;
 const api=async(url,options)=>{
  const r=await fetch(url,options);
- if(r.status===401&&url!=="/api/login")showLogin();
+ if(r.status===401&&url!=="/api/login"){loggedIn=false;showLogin()}
  if(!r.ok){
   const text=await r.text();let message=text||r.statusText;
   try{message=JSON.parse(text).error||message}catch{}
@@ -137,7 +138,12 @@ function applyTheme(theme,persist){
  document.documentElement.dataset.theme=dark?"dark":"light";
  $("#theme").textContent=dark?"Light mode":"Dark mode";
  $("#theme").setAttribute("aria-pressed",String(dark));
- if(persist){try{localStorage.setItem("draftling-theme",dark?"dark":"light")}catch(_){status("Theme changed, but the preference could not be saved")}}
+ if(persist){
+  try{localStorage.setItem("draftling-theme",dark?"dark":"light")}
+  catch(_){status("Theme changed, but the browser preference could not be saved")}
+  if(loggedIn)post("/api/theme",{theme:dark?"dark":"light"})
+   .catch(err=>status("Theme changed, but the device preference could not be saved: "+err.message));
+ }
 }
 applyTheme(savedTheme==="dark"?"dark":"light",false);
 $("#theme").onclick=()=>applyTheme(document.documentElement.dataset.theme==="dark"?"light":"dark",true);
@@ -346,18 +352,29 @@ function uploadFile(file,path,index,total,overwrite){
 }
 $("#stop").onclick=async()=>{try{await post("/api/stop",{});status("Server stopping...")}catch(e){status(e.message)}};
 function showLogin(){
+ loggedIn=false;
  $("#filesTab").hidden=true;$("#loginTab").hidden=false;$("#logout").hidden=true;$("#stop").hidden=true;
  $("#network").textContent="";for(const d of document.querySelectorAll("dialog[open]"))d.close();
  $("#password").focus();
 }
 async function showFiles(){
+ loggedIn=true;
  $("#loginTab").hidden=true;$("#filesTab").hidden=false;$("#logout").hidden=false;$("#stop").hidden=false;
  api("/api/info").then(r=>r.json()).then(x=>{$("#network").textContent=x.url+" | IP "+x.ip+(x.ssid?" | "+x.ssid:"")}).catch(()=>{});
  await load("");
 }
 $("#login").onsubmit=async e=>{
  e.preventDefault();$("#loginStatus").textContent="Checking...";
- try{await post("/api/login",{password:$("#password").value.trim()});$("#password").value="";$("#loginStatus").textContent="";await showFiles()}
+ try{
+  await post("/api/login",{password:$("#password").value.trim()});
+  $("#password").value="";$("#loginStatus").textContent="";
+  loggedIn=true;
+  let themeError="";
+  try{await post("/api/theme",{theme:document.documentElement.dataset.theme})}
+  catch(err){themeError=err.message}
+  await showFiles();
+  if(themeError)status("Logged in, but the device appearance could not be saved: "+themeError);
+ }
  catch(err){$("#loginStatus").textContent=err.message}
 };
 $("#logout").onclick=async()=>{try{await post("/api/logout",{})}catch(_){}showLogin()};
@@ -380,17 +397,34 @@ $("#copyText").onclick=async()=>{
  try{await navigator.clipboard.writeText(text);status("Copied to clipboard")}
  catch(_){const ta=document.createElement("textarea");ta.value=text;document.body.append(ta);ta.select();const ok=document.execCommand("copy");ta.remove();status(ok?"Copied to clipboard":"Clipboard access is unavailable")}
 };
-/* The QR code on the device screen opens http://<ip>/#pw=<password>.
+/* The QR code on the device screen opens http://draftling.local/#pw=<password>.
    The fragment never leaves the browser; take the password from it,
    drop it from the address bar and history entry, and log in. */
 const qrPassword=(location.hash.match(/^#pw=([a-z0-9]{8})$/i)||[])[1];
 if(location.hash)history.replaceState(null,"",location.pathname+location.search);
-if(qrPassword){
- post("/api/login",{password:qrPassword}).then(()=>showFiles())
-  .catch(err=>{showLogin();$("#loginStatus").textContent=err.message});
-}else{
- api("/api/info").then(()=>showFiles()).catch(()=>showLogin());
+async function initializePage(){
+ try{
+  const saved=await api("/api/theme").then(r=>r.json());
+  if(!savedTheme&&(saved.theme==="light"||saved.theme==="dark"))applyTheme(saved.theme,false);
+ }catch(err){
+  $("#loginStatus").textContent="Could not read the saved appearance: "+err.message;
+ }
+ if(qrPassword){
+  try{
+   await post("/api/login",{password:qrPassword});
+   loggedIn=true;
+   let themeError="";
+   try{await post("/api/theme",{theme:document.documentElement.dataset.theme})}
+   catch(err){themeError=err.message}
+   await showFiles();
+   if(themeError)status("Logged in, but the device appearance could not be saved: "+themeError);
+  }catch(err){showLogin();$("#loginStatus").textContent=err.message}
+ }else{
+  try{await api("/api/info");await showFiles()}
+  catch(_){showLogin()}
+ }
 }
+initializePage();
 </script>
 </body>
 </html>

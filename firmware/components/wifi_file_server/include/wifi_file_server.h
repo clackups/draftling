@@ -41,6 +41,7 @@ wifi_file_server_mode_t wifi_file_server_get_active_mode(void);
 void wifi_file_server_get_info(char *ip, size_t ip_size,
                                char *ssid, size_t ssid_size,
                                char *error, size_t error_size);
+bool wifi_file_server_has_mdns(void);
 
 /* Clients joined to the access point (0 in WiFi network mode). */
 int wifi_file_server_ap_client_count(void);

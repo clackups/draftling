@@ -27,12 +27,14 @@ OnePage Reader, whose ESP32-C61 has too little memory for it):
   "Generate a new password" goes back to a random one.
 
 While the server runs, Draftling shows the address, the password and a
-QR code. Scan the code with the phone's camera: it opens the page and
-logs in, with no password to type. (The password travels in the part of
-the address after `#`, which the browser keeps to itself; the page
-removes it from the address bar at once.) On a computer, type the
-address shown (`http://` and the IP address) and log in with the
-password. On the access point `http://draftling.local/` works as well.
+QR code. With a generated password, scan the code with the phone's
+camera: it opens the page and logs in, with no password to type. (The
+password travels in the part of the address after `#`, which the
+browser keeps to itself; the page removes it from the address bar at
+once.) With your own password, the code opens the login page and you
+type the password there. Type `http://draftling.local/` on a computer
+or phone on either network, or use the IP address shown on the device
+if the network does not support mDNS.
 
 With the access point, the QR code first joins the phone to the
 `Draftling` WiFi network (the usual WiFi code phone cameras offer to
@@ -43,16 +45,24 @@ login page.
 
 A phone usually notices that the access point has no internet and
 offers to "Sign in to network" (as with a hotel WiFi): tap it, and the
-page opens in the sign-in window, already logged in. A browser opened
-from the second QR code may instead time out on such a phone, because
-it still sends everything over mobile data; then use the sign-in
-window, choose "Use this network as is" in its menu, or switch mobile
-data off while you use the page. The editor is
+page opens in the sign-in window. After a successful login, Draftling
+answers later connectivity checks without redirecting them to the
+sign-in page again. A browser opened from the second QR code may still
+time out on a phone that sends everything over mobile data; then use
+the sign-in window, choose "Use this network as is" in its menu, or
+switch mobile data off while you use the page. The editor is
 paused meanwhile: open documents are saved and closed first, and the
 device stays awake.
 Press Esc, Enter or F1 (or tap "Stop server and return") to stop the
 server; the page's "Stop server" button stops it too. Either way
 Draftling goes back to the Web file server menu.
+
+The page remembers its light or dark appearance in the browser. It
+also saves the latest choice on Draftling, so it is restored when using
+a captive-portal window that does not retain browser preferences.
+mDNS is advertised on both network modes; some routers and client
+networks block multicast discovery, so the displayed IP address remains
+available as a fallback.
 
 ## What the page can do
 
