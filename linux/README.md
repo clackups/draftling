@@ -256,7 +256,7 @@ nothing else installed. NetworkManager (`nmcli`) is used when present.
 cd linux
 make -j8                          # build/bin/draftling: every language, Wayland + X11
 make -j8 PACKS="all default"      # also build/bin/draftling-default (smaller)
-make -j8 PACKS=japanese MAIN_PACK=japanese  # build/bin/draftling: Japanese only
+make -j8 PACKS=jkv MAIN_PACK=jkv  # build/bin/draftling: Japanese, Korean, Vietnamese only
 make -j8 IO=x11                   # only some I/O backends
 make run ARGS="-v"                # build and run
 make install PREFIX=/usr/local    # also DESTDIR=... for staging
@@ -267,8 +267,8 @@ make clean                        # build output (keeps fetched sources)
 make distclean                    # everything not in git
 ```
 
-**Language packs** are the firmware's (`default`, `vietnamese`,
-`korean`, `japanese`, `chinese`, `indic`; `firmware/
+**Language packs** are the firmware's (`default`, `jkv`, `chinese`,
+`indic`; `firmware/
 sdkconfig.defaults.lang_<pack>`) plus **`all`**, one program each
 (`PACKS`, default `all`): `draftling` for `MAIN_PACK` (default `all`),
 `draftling-<pack>` for the others. `all` is a pack only the Linux
@@ -278,7 +278,8 @@ active-layout set starts with US only, the others are switched on in
 F1 -> Settings -> Keyboard), about 15 MB stripped where `default` is
 about 9 MB. Its CJK font
 is the ja, zh and ko sets merged at build time by
-`tools/merge_cjk_fonts.py` (kana from ja, bopomofo from zh, Hangul
+`firmware/components/fonts/tools/merge_cjk_fonts.py` (the jkv pack's
+the ja and ko sets; kana from ja, bopomofo from zh, Hangul
 from ko, Han characters in the Japanese style where the Japanese set
 has them, else the Chinese one).
 

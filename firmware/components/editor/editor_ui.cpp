@@ -938,12 +938,8 @@ static void save_open_pos_to_nvs(void)
 /* The bit order of the mask follows the compiled-in layouts, so each
  * language pack keeps its own key: flashing a different pack must not
  * reinterpret the other pack's bits. */
-#if defined(CONFIG_DRAFTLING_LANG_PACK_VIETNAMESE)
-#define NVS_KEY_ACTIVE_LAYOUTS "actlay_vi"
-#elif defined(CONFIG_DRAFTLING_LANG_PACK_KOREAN)
-#define NVS_KEY_ACTIVE_LAYOUTS "actlay_ko"
-#elif defined(CONFIG_DRAFTLING_LANG_PACK_JAPANESE)
-#define NVS_KEY_ACTIVE_LAYOUTS "actlay_ja"
+#if defined(CONFIG_DRAFTLING_LANG_PACK_JKV)
+#define NVS_KEY_ACTIVE_LAYOUTS "actlay_jkv"
 #elif defined(CONFIG_DRAFTLING_LANG_PACK_CHINESE)
 #define NVS_KEY_ACTIVE_LAYOUTS "actlay_zh"
 #elif defined(CONFIG_DRAFTLING_LANG_PACK_INDIC)

@@ -27,11 +27,9 @@
 set -u
 cd "$(dirname "$0")"
 
-ALL_PACKS="default vietnamese korean japanese chinese indic"
+ALL_PACKS="default jkv chinese indic"
 # Boards that get every language pack; the others get only "default".
 ALL_PACK_BOARDS="seeed_reterminal_sticky freenove_fnk0104a freenove_fnk0104s"
-# Packs too large for a 4 MB flash (CMakeLists.txt refuses them there).
-LARGE_PACKS="indic"
 # One line per dependency set.
 DEP_GROUPS=(
     "xteink_x4_pro xteink_x4_classic waveshare_rlcd42 waveshare_epaper_397 seeed_reterminal_e1001 seeed_trmnl_75_og_diy seeed_reterminal_sticky m5stack_papermono freenove_fnk0104a freenove_fnk0104s"
@@ -86,7 +84,9 @@ for group in "${DEP_GROUPS[@]}"; do
             packs=default
             case " $ALL_PACK_BOARDS " in *" $b "*) packs=$ALL_PACKS ;; esac
             for p in $packs; do
-                if flash_4mb "$b" && [[ " $LARGE_PACKS " == *" $p "* ]]; then
+                # Only the default pack fits a 4 MB flash
+                # (CMakeLists.txt refuses the others there).
+                if flash_4mb "$b" && [ "$p" != default ]; then
                     echo "skip    $b $p (does not fit 4 MB flash)"
                     continue
                 fi

@@ -6,6 +6,19 @@ in the git log.
 
 ## [Unreleased]
 
+### Changed
+
+- **Japanese, Korean and Vietnamese in one language pack**: the
+  separate Vietnamese, Korean and Japanese firmware images are replaced
+  by one, "jkv", with all three input methods and the Japanese and
+  Korean characters. VI, KO and JA are all active at first; Ctrl+L
+  cycles through them, and F1 -> Settings -> Keyboard -> Active layouts
+  turns off the ones you do not need. After installing it, choose your
+  active layouts again. Boards with 4 MB of flash (Elecrow CrowPanel
+  5.0", Guition JC4827W543C) now take only the default pack, the only
+  one that fits them. See
+  [docs/language-packs.md](docs/language-packs.md).
+
 ### Added
 
 - **Jump to the start or end of the document**: Ctrl+PgUp moves the

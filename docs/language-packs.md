@@ -1,4 +1,4 @@
-# Language packs: Vietnamese, Korean, Japanese, Chinese, Indic
+# Language packs: Japanese, Korean, Vietnamese, Chinese, Indic
 
 Draftling firmware comes in several language packs. Each one is a
 separate firmware image with US-English plus the layouts, input
@@ -7,19 +7,20 @@ methods and fonts of its languages:
 | Pack | Layouts (Ctrl+L / Win+Space cycles) |
 |------|-------------------------------------|
 | Default | US, UA (Ukrainian), DE (German), FR (French), HE (Hebrew) |
-| Vietnamese | US, VI |
-| Korean | US, KO |
-| Japanese | US, JA |
+| Japanese, Korean, Vietnamese (jkv) | US, VI, KO, JA |
 | Chinese | US, ZH (Simplified Chinese) |
 | Indic | US, HI-IN (Hindi InScript), MR-IN (Marathi InScript), NE-TR (Nepali Traditional), NE-RO (Nepali Romanized), BN-IN (Bengali InScript), BN-PR (Bengali Probhat), BN-NJ (Bengali National / Jatiya), TE-IN (Telugu InScript), TE-SA (Telugu Sarala), TE-RT (Telugu RTS), TE-PO (Telugu Pothana), TE-AP (Telugu Apple), TA99 (Tamil 99), TA-TW (Tamil Typewriter), TA-IN (Tamil InScript), TA-TV (Taravinyas) |
 
 How to build an image for a pack is described in
-[BUILDING.md](../BUILDING.md#language-packs).
+[BUILDING.md](../BUILDING.md#language-packs). Boards with 4 MB of flash
+(Elecrow CrowPanel 5.0", Guition JC4827W543C) take only the default
+pack.
 
-Brief typing guides, one per pack:
+Brief typing guides:
 [default](typing/default.md) (European and Canadian layouts),
-[Vietnamese](typing/vietnamese.md), [Korean](typing/korean.md),
-[Japanese](typing/japanese.md), [Chinese](typing/chinese.md),
+[Japanese](typing/japanese.md), [Korean](typing/korean.md) and
+[Vietnamese](typing/vietnamese.md) (all three in the jkv pack),
+[Chinese](typing/chinese.md),
 [Indic](typing/indic.md) (Devanagari, Bengali, Telugu and Tamil). The sections below
 have the full details.
 
@@ -379,12 +380,13 @@ dotted circle.
 
 Hangul, kana, kanji and hanzi come from the pixel fonts Fusion Pixel
 Font (10 and 12 px) and GNU Unifont (16 px), in the glyph style of the
-pack's language (Japanese kanji in the Japanese pack, simplified hanzi
-in the Chinese pack). For the larger font sizes they are scaled up by
-2x or 3x, which keeps their pixels sharp. These characters take two
-character cells. Each pack carries only its own language's characters:
-Japanese has the kanji of JIS X 0208, Chinese the hanzi of GB 2312,
-plus every character of their dictionaries.
+pack's language (Japanese kanji in the jkv pack, simplified hanzi in
+the Chinese pack). For the larger font sizes they are scaled up by 2x
+or 3x, which keeps their pixels sharp. These characters take two
+character cells. Each pack carries only its own languages' characters:
+jkv has the kana, the kanji of JIS X 0208 and all Hangul syllables,
+Chinese the hanzi of GB 2312, plus every character of their
+dictionaries.
 
 Vietnamese letters, curly quotes and dashes come from Greybeard, or on
 high-density screens from Noto Sans Mono.

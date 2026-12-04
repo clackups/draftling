@@ -12,8 +12,8 @@ is the firmware image that device would run:
 | 4.0" color LCD | **Freenove FNK0104S** (ESP32-S3, ST7796 480x320 color LCD, FT6336U touch) |
 | 3.97" e-paper | **Seeed reTerminal Sticky** (ESP32-S3, SSD1677 800x480 e-paper, GT911 touch) |
 
-Language packs: `default` (European layouts), `vietnamese`, `korean`,
-`japanese`, `chinese`, `indic` -- the same packs as
+Language packs: `default` (European layouts), `jkv` (Japanese, Korean,
+Vietnamese), `chinese`, `indic` -- the same packs as
 `idf.py --lang-pack`, with their fonts, input methods and (Indic)
 HarfBuzz shaping.
 
@@ -73,7 +73,7 @@ quicker work, build only some; the page offers only the variants found
 in `dist/fw/`:
 
 ```bash
-make -j8 BOARDS=seeed_reterminal_sticky PACKS="default japanese"
+make -j8 BOARDS=seeed_reterminal_sticky PACKS="default jkv"
 ```
 
 `make clean` removes the build output, `make distclean` also the

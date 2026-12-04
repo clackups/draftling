@@ -538,9 +538,9 @@ sdkconfig.defaults.bluetooth  BLE keyboard host (Bluedroid) defaults, in
 sdkconfig.defaults.<board>  Per-board target + hardware-model defaults, one
                             per CMakePresets.json preset (e.g.
                             sdkconfig.defaults.waveshare_rlcd42)
-sdkconfig.defaults.lang_<pack>  Language-pack defaults (vietnamese,
-                            korean, japanese, chinese, indic; all, Linux
-                            and web only), appended by
+sdkconfig.defaults.lang_<pack>  Language-pack defaults (jkv,
+                            chinese, indic; all, Linux and web only),
+                            appended by
                             idf.py --lang-pack
 idf_ext.py                  idf.py extension: --lang-pack option /
                             DRAFTLING_LANG_PACK variable (see
@@ -2415,7 +2415,8 @@ in F1 -> Settings -> Keyboard (rows: US first, then by
 mapping a row to a layout id; long names start with the language, e.g.
 "French (Switzerland)", so a language's layouts sort together); it
 defaults to US only, plus the
-input-method layout of a VI / KO / JA / ZH pack. The title bar only
+input-method layouts of the jkv pack (VI, KO, JA), the ZH of the
+chinese pack, and TA99 / HI-IN of the indic pack. The title bar only
 shows the `[XX]` layout tag when `kb_layout_active_count() > 1`.
 The current layout itself survives restarts and deep sleep: every
 `kb_layout_next()` call (and removing the current layout from the
@@ -2784,8 +2785,8 @@ file I/O must not take a PSRAM stack either. Partition tables:
 `sdkconfig.defaults.storage_flash_<size>` appended to a preset (the
 `seeed_trmnl_75_og_diy` preset: the TRMNL 7.5" (OG) DIY Kit, 16 MB). The top-level `CMakeLists.txt` parses the table at
 configure time and stops when the partition is missing, not data/fat
-or smaller than 1 MB, and refuses every pack but default / Vietnamese
-on a 4 MB flash with storage. The editor caps the document size at a
+or smaller than 1 MB, and refuses the jkv pack on an 8 MB flash with
+storage (every pack but default is refused on any 4 MB flash). The editor caps the document size at a
 fraction of the volume (see `editor.cpp` under components/editor/).
 
 Public API: `sd_card_init()`, `sd_card_init_flash()`,
@@ -3438,9 +3439,10 @@ A language pack is the set of layouts, input methods and font subsets
 of one firmware image: `default` (US, UA, DE, FR, HE, DE-CH, FR-CH,
 IT, PT, ES, GB, SE/FI, NO, DK, PL, CZ, SK, HU, RO, HR/SI, TR,
 FR-CA, CRH, CRH-B, BR, DV, BEPO, FR-AF, FR-LX, BE),
-`vietnamese`
-(US, VI), `korean` (US, KO), `japanese` (US, JA), `chinese` (US,
-ZH) and `indic` (US, HI-IN, MR-IN, NE-TR, NE-RO, BN-IN, BN-PR, BN-NJ,
+`jkv`
+(US, VI, KO, JA: Japanese, Korean and Vietnamese in one image, which
+replaced the separate `vietnamese`, `korean` and `japanese` packs),
+`chinese` (US, ZH) and `indic` (US, HI-IN, MR-IN, NE-TR, NE-RO, BN-IN, BN-PR, BN-NJ,
 TE-IN, TE-SA, TE-RT, TE-PO, TE-AP, TA99, TA-TW, TA-IN, TA-TV), plus `all` (every one of them; the Linux
 program and the web client only, see "Linux application"). Each is a separate image; the board preset picks the hardware and
 the pack is chosen independently.
@@ -3455,10 +3457,10 @@ non-default pack moves the build directory from `build/<board>` to
 (command-line `-D` overrides the preset's `cacheVariables`). It always
 passes `-DDRAFTLING_LANG_PACK=<pack>`; the top-level `CMakeLists.txt`
 stops with "Language pack mismatch" when that differs from
-`CONFIG_DRAFTLING_LANG_PACK_NAME`, and with "The Indic language pack
-does not fit boards with ..." when the indic pack meets a 4 MB (or
-2 MB) flash (`CONFIG_ESPTOOLPY_FLASHSIZE_4MB`), at configure time;
-`build_release.sh` skips the packs in its `LARGE_PACKS` on such boards
+`CONFIG_DRAFTLING_LANG_PACK_NAME`, and with "The <pack> language pack
+does not fit boards with ..." when any pack but default meets a 4 MB
+(or 2 MB) flash (`CONFIG_ESPTOOLPY_FLASHSIZE_4MB`), at configure time;
+`build_release.sh` builds only the default pack on such boards
 (`flash_4mb()` reads `sdkconfig.defaults.<board>`). The default pack keeps
 `build/<board>` (release steps and the web flasher rely on it). idf.py
 does no macro expansion in `CMakePresets.json` and does not support
@@ -3470,13 +3472,13 @@ and `DRAFTLING_LANG_PACK_NAME` default in
 name in `LANG_PACKS` in `idf_ext.py`, and an NVS key for the active
 layouts in `editor_ui.cpp` (`NVS_KEY_ACTIVE_LAYOUTS`).
 
-Image sizes on the Waveshare RLCD-4.2 (default pack 2.3 MB): vietnamese
-2.3 MB, korean 3.1 MB, japanese 4.2 MB, chinese 3.9 MB (3.8 MB on the
-Xteink X4 Pro), indic 3.6 MB (measured on the Freenove FNK0104A; 4.8 MB
-on the hi-res Seeed reTerminal Sticky; too large for the 3.88 MB app
-partition of the 4 MB-flash boards, which the build refuses). All fit
-the 7.5 MB app partition of the 8 MB CrowPanel and the 8.1 MB OTA
-slots.
+Image sizes: default 2.7 MB (Guition JC4827W543C), jkv 5.3 MB
+(Freenove FNK0104B; a Japanese-only image was already 4.45 MB, over the
+3.88 MB app partition of the 4 MB-flash boards), chinese 3.9 MB on the
+RLCD-4.2 (3.8 MB on the Xteink X4 Pro), indic 3.6 MB (measured on the
+Freenove FNK0104A; 4.8 MB on the hi-res Seeed reTerminal Sticky). Only
+the default pack fits a 4 MB flash; all fit the 7.5 MB app partition
+of the 8 MB CrowPanel and the 8.1 MB OTA slots.
 
 **Font chain.** `lowres_init()` / `hires_init()` chain, per slot:
 base -> `_ext` router -> Hebrew -> `_he_next` router -> Latin
@@ -3529,7 +3531,14 @@ keeps only full-width glyphs of the set's repertoire (ja: kana, JIS X
 bopomofo, GB 2312 hanzi via the gb2312 codec, every character of
 `zh.bin`; ko: all Hangul syllables and compatibility jamo; all:
 U+3000..U+303F and fullwidth forms) and writes "DCJK" blobs (u16 code
-points + fixed N x N 1 bpp cells), embedded with `EMBED_FILES`. The
+points + fixed N x N 1 bpp cells), embedded with `EMBED_FILES`. A pack
+with more than one CJK language gets a merged set from
+`components/fonts/tools/merge_cjk_fonts.py <cjk dir> <out> [sets]`
+(kana from ja, bopomofo from zh, Hangul from ko, other code points
+from ja, then zh, then ko): `jako` (ja ko, the jkv pack), merged by
+`components/fonts/CMakeLists.txt` at configure time into the build
+directory (and by `linux/draftling.mk` / `online_demo/variant.mk`),
+and `all` (Linux / web). Neither is committed. The
 driver creates one `lv_font_t` per slot (`cjk_font_create()`, called
 from the chain init with the base font's line height, baseline and
 cell width): advance = two cells, the native glyph scaled by a whole
@@ -4346,8 +4355,8 @@ backends now always run their 1:1 (SCALE == 1) path.
 ### components/kb_layout/Kconfig.projbuild -- Language Pack and Keyboard Layouts
 
 This file defines the **DRAFTLING Language Pack and Keyboard Layouts**
-menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
-`_KOREAN`, `_JAPANESE`, `_CHINESE`, `_INDIC`, and the Linux-only
+menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_JKV`,
+`_CHINESE`, `_INDIC`, and the Linux-only
 `_ALL`; its name is the string `DRAFTLING_LANG_PACK_NAME`) and one
 `bool` per layout, whose default follows the pack (every layout is
 `y` in the `all` pack):
@@ -4379,9 +4388,9 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
 | KB_LAYOUT_ENABLE_FR_CA | Canadian French, traditional (QWERTY) | y in the default pack |
 | KB_LAYOUT_ENABLE_CRH | Crimean Tatar, Latin (QWERTY) | y in the default pack |
 | KB_LAYOUT_ENABLE_CRH_B | Crimean Tatar, Latin, variant B (QWERTY) | y in the default pack |
-| KB_LAYOUT_ENABLE_VI | Vietnamese (Telex) | y in the vietnamese pack |
-| KB_LAYOUT_ENABLE_KO | Korean (2-set Hangul) | y in the korean pack |
-| KB_LAYOUT_ENABLE_JA | Japanese (romaji, kana-kanji) | y in the japanese pack |
+| KB_LAYOUT_ENABLE_VI | Vietnamese (Telex) | y in the jkv pack |
+| KB_LAYOUT_ENABLE_KO | Korean (2-set Hangul) | y in the jkv pack |
+| KB_LAYOUT_ENABLE_JA | Japanese (romaji, kana-kanji) | y in the jkv pack |
 | KB_LAYOUT_ENABLE_ZH | Chinese (pinyin) | y in the chinese pack |
 | KB_LAYOUT_ENABLE_TA99 | Tamil 99 | y in the indic pack |
 | KB_LAYOUT_ENABLE_TA_TW | Tamil Typewriter | y in the indic pack |
@@ -4410,8 +4419,10 @@ CRH, CRH-B, BEPO, FR-AF or FR-LX enabled) compiles the Latin Extended-A font sub
 `DRAFTLING_HAS_LATIN_EXT_X` (VI, KO, JA, ZH or BEPO enabled) the Latin
 extension subset;
 `DRAFTLING_HAS_CJK` (KO, JA or ZH enabled) compiles the CJK
-fonts; `DRAFTLING_CJK_FONT_SET` (`ja` / `zh` / `ko`, the first enabled
-of JA, ZH, KO) picks the font set under `components/fonts/cjk/`;
+fonts; `DRAFTLING_CJK_FONT_SET` picks the font set under
+`components/fonts/cjk/` (`jako`, the merged ja and ko sets, when JA and
+KO are both on; else `ja` / `zh` / `ko`, the first enabled of JA, ZH,
+KO; `all` in the all pack);
 `DRAFTLING_HAS_TAMIL` (any Tamil layout) compiles the Tamil fonts;
 `DRAFTLING_HAS_DEVANAGARI` (any Devanagari layout) the Devanagari
 fonts, `DRAFTLING_HAS_BENGALI` (any Bengali layout) the Bengali fonts,
@@ -4432,7 +4443,8 @@ Which of the *compiled-in* layouts actually get cycled through at
 runtime is a separate, user-facing "Active layouts" setting (F1 ->
 Settings -> Keyboard), independent of this Kconfig menu -- see the `kb_layout`
 component writeup above. Its NVS key differs per pack (`actlayouts`,
-`actlay_vi`, `actlay_ko`, `actlay_ja`, `actlay_zh`, `actlay_in`, `actlay_all`), because the bit
+`actlay_jkv`, `actlay_zh`, `actlay_in`, `actlay_all`; the retired
+`actlay_vi` / `actlay_ko` / `actlay_ja` must not be reused), because the bit
 order follows the compiled-in layouts. The mask is 64 bits
 (`kb_layout_get_active_mask()`); the packs with at most 32 layouts keep
 storing it as a `u32`, only `actlay_all` is a `u64`.
@@ -4442,8 +4454,9 @@ IDF_TARGET_LINUX || IDF_TARGET_WEB`, `sdkconfig.defaults.lang_all`, not
 in `idf_ext.py`'s `LANG_PACKS`): every layout, input method and font of
 the other packs, about 40 layouts, for the Linux program and the web
 client only -- too large for a device's flash. Its default active set is US only.
-`DRAFTLING_CJK_FONT_SET` is `"all"`: `linux/tools/merge_cjk_fonts.py`
-merges the ja, zh and ko blobs at build time (kana from ja, bopomofo
+`DRAFTLING_CJK_FONT_SET` is `"all"`:
+`firmware/components/fonts/tools/merge_cjk_fonts.py` merges the ja, zh
+and ko blobs at build time (kana from ja, bopomofo
 from zh, Hangul from ko, other code points from ja, then zh, then ko),
 so there is no committed `cjk/all/`.
 
@@ -4515,7 +4528,7 @@ A language pack other than the default is selected with `--lang-pack`
 "Language packs":
 
 ```bash
-idf.py --preset waveshare_rlcd42 --lang-pack japanese build
+idf.py --preset waveshare_rlcd42 --lang-pack jkv build
 ```
 
 If you pull new changes that touch `sdkconfig.defaults` or a board's

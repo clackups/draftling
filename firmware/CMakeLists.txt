@@ -64,16 +64,16 @@ if(DEFINED DRAFTLING_LANG_PACK AND NOT DRAFTLING_LANG_PACK STREQUAL CONFIG_DRAFT
         "Delete that sdkconfig (or the whole build directory) and build again.")
 endif()
 
-# The Indic language pack (Devanagari, Bengali, Telugu and Tamil fonts,
-# HarfBuzz) does not fit the app partition of a 4 MB flash
-# (partitions_4mb.csv, ~3.9 MB): refuse it there before compiling
-# anything, instead of failing at the end on the image size check.
-if(CONFIG_DRAFTLING_LANG_PACK_INDIC AND
+# Only the default language pack fits the app partition of a 4 MB flash
+# (partitions_4mb.csv, ~3.9 MB; the Japanese part of jkv alone overflows
+# it): refuse the others there before compiling anything, instead of
+# failing at the end on the image size check.
+if(NOT CONFIG_DRAFTLING_LANG_PACK_DEFAULT AND
    (CONFIG_ESPTOOLPY_FLASHSIZE_4MB OR CONFIG_ESPTOOLPY_FLASHSIZE_2MB))
     message(FATAL_ERROR
-        "The Indic language pack does not fit boards with "
-        "${CONFIG_ESPTOOLPY_FLASHSIZE} of flash. Build another language "
-        "pack for this board.")
+        "The ${CONFIG_DRAFTLING_LANG_PACK_NAME} language pack does not fit "
+        "boards with ${CONFIG_ESPTOOLPY_FLASHSIZE} of flash. Build the "
+        "default pack for this board.")
 endif()
 
 # Internal-flash document storage (CONFIG_DRAFTLING_STORAGE_FLASH): the
@@ -156,15 +156,13 @@ if(CONFIG_DRAFTLING_STORAGE_FLASH)
             "'${_dl_label}' partition.")
     endif()
 
-    # A 4 MB flash with 1 MB of storage leaves a 2.94 MB app slot
-    # (partitions_storage_4mb.csv): only the default and Vietnamese
-    # packs fit. Refuse the others before compiling anything.
-    if(CONFIG_ESPTOOLPY_FLASHSIZE_4MB AND
-       NOT (CONFIG_DRAFTLING_LANG_PACK_DEFAULT OR CONFIG_DRAFTLING_LANG_PACK_VIETNAMESE))
+    # An 8 MB flash with 3 MB of storage leaves a 4.94 MB app slot
+    # (partitions_storage_8mb.csv): the jkv pack (~5.3 MB) does not fit.
+    # (A 4 MB flash takes only the default pack, see above.)
+    if(CONFIG_ESPTOOLPY_FLASHSIZE_8MB AND CONFIG_DRAFTLING_LANG_PACK_JKV)
         message(FATAL_ERROR
-            "The ${CONFIG_DRAFTLING_LANG_PACK_NAME} language pack does not fit a "
-            "4 MB flash that also holds the document storage. Build the "
-            "default or the Vietnamese pack for this board.")
+            "The jkv language pack does not fit an 8 MB flash that also "
+            "holds the document storage. Build another pack for this board.")
     endif()
 endif()
 

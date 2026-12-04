@@ -3,9 +3,9 @@
 #   make -j8                    fetch the pinned dependencies, build
 #                               build/bin/draftling: every language
 #                               (the "all" pack) and every I/O backend
-#   make -j8 PACKS="all japanese"
+#   make -j8 PACKS="all jkv"
 #                               one program per language pack:
-#                               draftling (all), draftling-japanese, ...
+#                               draftling (all), draftling-jkv, ...
 #   make IO=x11                 only some of the I/O backends
 #                               (default: wayland x11)
 #   make run ARGS="-v"          build and run build/bin/draftling

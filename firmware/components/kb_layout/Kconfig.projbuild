@@ -10,36 +10,31 @@ choice DRAFTLING_LANG_PACK
         "idf.py --preset <board> --lang-pack <pack> build" (see
         BUILDING.md). The pack only sets the defaults of the layout
         options below -- each layout can still be switched on or off
-        individually.
+        individually. Boards with 4 MB of flash take only the default
+        pack.
 
     config DRAFTLING_LANG_PACK_DEFAULT
         bool "Default (US, Ukrainian, German, French, Hebrew and 17 more European and Canadian layouts)"
 
-    config DRAFTLING_LANG_PACK_VIETNAMESE
-        bool "Vietnamese (US, Vietnamese Telex)"
-        help
-            US-English plus Vietnamese typed with the Telex input
-            method, and the Vietnamese letters of the fonts.
-
-    config DRAFTLING_LANG_PACK_KOREAN
-        bool "Korean (US, Korean 2-set Hangul)"
-        help
-            US-English plus Korean (Dubeolsik), with the Hangul pixel
-            fonts (all 11,172 syllables).
-
-    config DRAFTLING_LANG_PACK_JAPANESE
-        bool "Japanese (US, romaji -> kana -> kanji)"
+    config DRAFTLING_LANG_PACK_JKV
+        bool "Japanese, Korean, Vietnamese (US, romaji -> kana -> kanji, 2-set Hangul, Telex)"
         help
             US-English plus Japanese input with kana-kanji conversion
-            (Mozc-derived dictionary, about 1 MB), with the kana and
-            JIS X 0208 kanji pixel fonts in Japanese glyph style.
+            (Mozc-derived dictionary, about 1 MB), Korean (Dubeolsik)
+            and Vietnamese typed with the Telex input method. The CJK
+            pixel fonts are the Japanese set (kana and JIS X 0208 kanji
+            in Japanese glyph style) merged with the Korean one (all
+            11,172 Hangul syllables): DRAFTLING_CJK_FONT_SET "jako",
+            built by components/fonts/tools/merge_cjk_fonts.py. Too
+            large for boards with 4 MB of flash.
 
     config DRAFTLING_LANG_PACK_CHINESE
         bool "Chinese (US, Simplified Chinese pinyin)"
         help
             US-English plus Simplified Chinese pinyin input (AOSP
             PinyinIME dictionary, about 1 MB), with the GB 2312 hanzi
-            pixel fonts in Simplified Chinese glyph style.
+            pixel fonts in Simplified Chinese glyph style. Too large
+            for boards with 4 MB of flash.
 
     config DRAFTLING_LANG_PACK_INDIC
         bool "Indic (US, Devanagari, Bengali, Telugu, Tamil)"
@@ -63,18 +58,16 @@ choice DRAFTLING_LANG_PACK
             packs in one program: the European layouts, Vietnamese,
             Korean, Japanese, Chinese and the Indic scripts. The CJK
             fonts are the three sets merged (DRAFTLING_CJK_FONT_SET
-            "all", built by linux/tools/merge_cjk_fonts.py). Only for
-            the Linux application and the web client: the image does not
-            fit a device's flash.
+            "all", built by components/fonts/tools/
+            merge_cjk_fonts.py). Only for the Linux application and the
+            web client: the image does not fit a device's flash.
 
 endchoice
 
 config DRAFTLING_LANG_PACK_NAME
     string
     default "default" if DRAFTLING_LANG_PACK_DEFAULT
-    default "vietnamese" if DRAFTLING_LANG_PACK_VIETNAMESE
-    default "korean" if DRAFTLING_LANG_PACK_KOREAN
-    default "japanese" if DRAFTLING_LANG_PACK_JAPANESE
+    default "jkv" if DRAFTLING_LANG_PACK_JKV
     default "chinese" if DRAFTLING_LANG_PACK_CHINESE
     default "indic" if DRAFTLING_LANG_PACK_INDIC
     default "all" if DRAFTLING_LANG_PACK_ALL
@@ -300,7 +293,7 @@ config KB_LAYOUT_ENABLE_CRH_B
 config KB_LAYOUT_ENABLE_VI
     bool "Vietnamese (Telex input)"
     default y if DRAFTLING_LANG_PACK_ALL
-    default y if DRAFTLING_LANG_PACK_VIETNAMESE
+    default y if DRAFTLING_LANG_PACK_JKV
     help
         Enable Vietnamese typing with the Telex input method on a
         US-English keyboard (aa -> a-circumflex, dd -> d-stroke,
@@ -311,7 +304,7 @@ config KB_LAYOUT_ENABLE_VI
 config KB_LAYOUT_ENABLE_KO
     bool "Korean (2-set Hangul)"
     default y if DRAFTLING_LANG_PACK_ALL
-    default y if DRAFTLING_LANG_PACK_KOREAN
+    default y if DRAFTLING_LANG_PACK_JKV
     help
         Enable the Korean Dubeolsik (2-set) layout. Jamo are composed
         into Hangul syllables as they are typed. Pulls in the CJK
@@ -320,7 +313,7 @@ config KB_LAYOUT_ENABLE_KO
 config KB_LAYOUT_ENABLE_JA
     bool "Japanese (romaji, kana-kanji conversion)"
     default y if DRAFTLING_LANG_PACK_ALL
-    default y if DRAFTLING_LANG_PACK_JAPANESE
+    default y if DRAFTLING_LANG_PACK_JKV
     help
         Enable Japanese input: romaji typed on a US-English keyboard
         become hiragana, and Space converts the reading to kanji with
@@ -618,15 +611,18 @@ config DRAFTLING_HAS_CJK
     default y if KB_LAYOUT_ENABLE_KO || KB_LAYOUT_ENABLE_JA || KB_LAYOUT_ENABLE_ZH
 
 # Which CJK font set is compiled in (components/fonts/cjk/<set>/): the
-# glyph repertoire and regional glyph style of one language. With more
-# than one CJK layout enabled by hand, the first of ja, zh, ko wins.
-# "all" (the Linux-only "all" pack) is the three merged: kana from ja,
-# bopomofo from zh, Hangul from ko, Han characters in the Japanese
-# style where ja has them, else the Chinese one.
+# glyph repertoire and regional glyph style of one language, or a merge
+# of several made at build time by components/fonts/tools/
+# merge_cjk_fonts.py. "jako" (Japanese and Korean, as in the jkv pack)
+# is ja and ko merged; "all" (the Linux-only "all" pack) is all three:
+# kana from ja, bopomofo from zh, Hangul from ko, Han characters in the
+# Japanese style where ja has them, else the Chinese one. With other
+# CJK layouts enabled by hand, the first of ja, zh, ko wins.
 config DRAFTLING_CJK_FONT_SET
     string
     depends on DRAFTLING_HAS_CJK
     default "all" if DRAFTLING_LANG_PACK_ALL
+    default "jako" if KB_LAYOUT_ENABLE_JA && KB_LAYOUT_ENABLE_KO
     default "ja" if KB_LAYOUT_ENABLE_JA
     default "zh" if KB_LAYOUT_ENABLE_ZH
     default "ko"

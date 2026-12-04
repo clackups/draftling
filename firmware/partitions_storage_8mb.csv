@@ -8,8 +8,9 @@
 # beyond today's ~2.7 MB default-pack image; the top-level
 # CMakeLists.txt refuses a storage partition smaller than 1 MB.
 #
-# 8 MB: the app slot fits every language pack (the largest, Indic on a
-# high-density board, is ~4.8 MB).
+# 8 MB: the app slot fits the default, Chinese and Indic language packs
+# (Indic on a high-density board is ~4.8 MB), not jkv (~5.3 MB), which
+# the CMakeLists.txt refuses.
 #
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x6000,

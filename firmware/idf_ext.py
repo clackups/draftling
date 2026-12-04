@@ -4,11 +4,11 @@ A language pack is the set of keyboard layouts, input methods and font
 subsets built into the firmware (see the "Language pack" choice in
 components/kb_layout/Kconfig.projbuild). Together with a board preset:
 
-    idf.py --preset waveshare_rlcd42 --lang-pack japanese build
+    idf.py --preset waveshare_rlcd42 --lang-pack jkv build
 
 or, equivalently, with the environment variable:
 
-    DRAFTLING_LANG_PACK=japanese idf.py --preset waveshare_rlcd42 build
+    DRAFTLING_LANG_PACK=jkv idf.py --preset waveshare_rlcd42 build
 
 For any pack other than "default" this
   * moves the build directory from build/<board> to
@@ -26,7 +26,7 @@ import json
 import os
 from typing import Any
 
-LANG_PACKS = ('default', 'vietnamese', 'korean', 'japanese', 'chinese', 'indic')
+LANG_PACKS = ('default', 'jkv', 'chinese', 'indic')
 ENV_VAR = 'DRAFTLING_LANG_PACK'
 
 

@@ -36,7 +36,7 @@ plain text. On top of that it has:
   browser, where the board's USB port allows it
   ([docs/sync-via-browser.md](sync-via-browser.md));
 - 25 keyboard layouts in the default firmware, and language packs for
-  Vietnamese, Korean, Japanese, Chinese and the Indic scripts
+  Japanese, Korean and Vietnamese, Chinese and the Indic scripts
   ([docs/language-packs.md](language-packs.md));
 - an EPUB book viewer, for notes next to a book in the split screen.
 

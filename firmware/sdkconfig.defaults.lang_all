@@ -1,6 +1,7 @@
 # "All languages" pack (Linux only): every keyboard layout, input
 # method and font of the other packs in one program. The CJK fonts are
-# the ja, zh and ko sets merged (linux/tools/merge_cjk_fonts.py). Too
+# the ja, zh and ko sets merged
+# (components/fonts/tools/merge_cjk_fonts.py). Too
 # large for a device's flash: the Kconfig choice exists only for
 # IDF_TARGET_LINUX, and idf_ext.py does not offer it.
 #

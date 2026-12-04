@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Merge the ja, zh and ko CJK font sets into the "all" set.
+"""Merge committed CJK font sets into one.
 
-Usage: merge_cjk_fonts.py <components/fonts/cjk dir> <out dir>
+Usage: merge_cjk_fonts.py <components/fonts/cjk dir> <out dir> [set ...]
 
-The "all" language pack (Linux only) has the Japanese, Chinese and
-Korean input methods at once, but components/fonts/cjk_font.c embeds
-one set (cjk10.bin, cjk12.bin, cjk16.bin). This writes that set from
-the three committed ones, size by size: every code point of any set,
-taken from the first set that has it in this order --
+The sets default to ja zh ko. A language pack with more than one CJK
+input method -- jkv (ja ko: the "jako" set, merged by
+components/fonts/CMakeLists.txt) or the Linux / web "all" pack (ja zh
+ko) -- needs their glyphs at once, but components/fonts/cjk_font.c
+embeds one set (cjk10.bin, cjk12.bin, cjk16.bin). This writes that set
+from the committed ones named, size by size: every code point of any
+of them, taken from the first set that has it in this order (sets not
+named are skipped) --
 
   kana (U+3040..U+30FF, U+31F0..U+31FF)   ja
   bopomofo (U+3100..U+312F)                zh
@@ -50,12 +53,16 @@ def order(cp):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
-    src, out = sys.argv[1:]
+    src, out = sys.argv[1:3]
+    names = sys.argv[3:] or ["ja", "zh", "ko"]
+    for n in names:
+        if n not in ("ja", "zh", "ko"):
+            sys.exit("unknown CJK font set %r" % n)
     os.makedirs(out, exist_ok=True)
     for size in SIZES:
-        sets = {s: load(os.path.join(src, s, "cjk%d.bin" % size)) for s in ("ja", "zh", "ko")}
+        sets = {s: load(os.path.join(src, s, "cjk%d.bin" % size)) for s in names}
         cells = {v[0] for v in sets.values()}
         ascents = {v[1] for v in sets.values()}
         if len(cells) != 1 or len(ascents) != 1:
@@ -64,7 +71,7 @@ def main():
         all_cps = sorted(set().union(*(v[2].keys() for v in sets.values())))
         bitmaps = []
         for cp in all_cps:
-            for s in order(cp):
+            for s in (s for s in order(cp) if s in sets):
                 g = sets[s][2].get(cp)
                 if g is not None:
                     bitmaps.append(g)
@@ -72,6 +79,10 @@ def main():
         blob = b"DCJK" + bytes([1, n_cell, ascent, 0]) + struct.pack("<I", len(all_cps))
         blob += struct.pack("<%dH" % len(all_cps), *all_cps) + b"".join(bitmaps)
         path = os.path.join(out, "cjk%d.bin" % size)
+        # Keep an unchanged file (and its time stamp): the firmware
+        # build runs this at every CMake configure.
+        if os.path.exists(path) and open(path, "rb").read() == blob:
+            continue
         tmp = "%s.tmp%d" % (path, os.getpid())
         with open(tmp, "wb") as f:
             f.write(blob)

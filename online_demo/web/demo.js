@@ -57,19 +57,12 @@
            "Turn on the ones you want in F1 \u2192 Settings \u2192 Keyboard \u2192 Active layouts, " +
            "then switch with Ctrl+L.",
     },
-    vietnamese: {
-      option: "Vietnamese",
-      tip: "Vietnamese pack: switch to VI with Ctrl+L and type Telex (aa = \u00e2, aw = \u0103, " +
-           "dd = \u0111, s f r x j = tones).",
-    },
-    korean: {
-      option: "Korean",
-      tip: "Korean pack: switch to KO with Ctrl+L; the keys type Dubeolsik Hangul and compose syllables.",
-    },
-    japanese: {
-      option: "Japanese",
-      tip: "Japanese pack: switch to JA with Ctrl+L, type romaji; Space converts to kanji, " +
-           "Enter accepts.",
+    jkv: {
+      option: "Japanese, Korean, Vietnamese",
+      tip: "Japanese, Korean and Vietnamese pack: switch layouts with Ctrl+L. JA: type romaji; " +
+           "Space converts to kanji, Enter accepts. KO: the keys type Dubeolsik Hangul and " +
+           "compose syllables. VI: type Telex (aa = \u00e2, aw = \u0103, dd = \u0111, " +
+           "s f r x j = tones).",
     },
     chinese: {
       option: "Chinese",

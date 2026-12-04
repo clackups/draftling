@@ -336,8 +336,8 @@ the board's flash size) to the end of the preset's
 | 16 MB | `partitions_storage_16mb.csv` | 7.94 MB | 8 MB |
 
 The storage is formatted on first boot. The build refuses a storage
-partition smaller than 1 MB. On a 4 MB flash only the default and
-Vietnamese language packs fit next to the storage.
+partition smaller than 1 MB. On a 4 MB flash only the default language
+pack fits, and on an 8 MB flash every pack but jkv.
 
 
 ## Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI Display
@@ -446,7 +446,7 @@ JC4827W543C](https://www.atomic14.com/esp32/boards/guition-jc4827w543/):
 - No battery level: the board has a battery connector and a charger,
   but the battery is not measured.
 - No SD card via USB or Sync via browser.
-- 4 MB flash: the Japanese, Chinese and Indic language packs do not fit.
+- 4 MB flash: only the default language pack fits.
 - Source: the vendor IO table in
   [profi-max/JC4827W543_4.3inch_ESP32S3_board](https://github.com/profi-max/JC4827W543_4.3inch_ESP32S3_board).
 
@@ -481,7 +481,7 @@ the pins and panel timings.
   device; forget the paired keyboards with the "Forget KB" button on
   the keyboard prompt.
 - No SD card via USB or Sync via browser.
-- 4 MB flash: the Japanese, Chinese and Indic language packs do not fit.
+- 4 MB flash: only the default language pack fits.
 - Standby current about 48 mA: not suited to portable designs.
 
 

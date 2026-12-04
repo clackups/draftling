@@ -19,7 +19,7 @@ DIST     := dist
 
 # Simulated boards (firmware presets) and language packs.
 BOARDS ?= freenove_fnk0104s seeed_reterminal_sticky
-PACKS  ?= default vietnamese korean japanese chinese indic
+PACKS  ?= default jkv chinese indic
 
 # Pinned dependencies. LVGL matches what the ESP-IDF component manager
 # resolves "lvgl/lvgl ^9.2" (main/idf_component.yml) to.

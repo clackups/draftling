@@ -62,13 +62,37 @@ endif()
 
 # CJK pixel fonts: the runtime driver plus one font set (see
 # cjk/LICENSE.txt): the glyphs of the language pack's language, in its
-# regional style, at the three native sizes.
+# regional style, at the three native sizes. "jako" (the jkv pack) is
+# the ja and ko sets merged here, at configure time, into the build
+# directory (tools/merge_cjk_fonts.py; the file names, and so the
+# embedded symbols, stay the same).
 set(embed_files)
 if(CONFIG_DRAFTLING_HAS_CJK)
     list(APPEND srcs "cjk_font.c")
     set(cjk_set "${CONFIG_DRAFTLING_CJK_FONT_SET}")
-    list(APPEND embed_files "cjk/${cjk_set}/cjk10.bin" "cjk/${cjk_set}/cjk12.bin"
-                            "cjk/${cjk_set}/cjk16.bin")
+    if(cjk_set STREQUAL "jako")
+        set(cjk_dir "${CMAKE_CURRENT_BINARY_DIR}/cjk-jako")
+        set(cjk_merge "${CMAKE_CURRENT_SOURCE_DIR}/tools/merge_cjk_fonts.py")
+        execute_process(
+            COMMAND ${PYTHON} "${cjk_merge}" "${CMAKE_CURRENT_SOURCE_DIR}/cjk"
+                    "${cjk_dir}" ja ko
+            RESULT_VARIABLE cjk_merge_rc)
+        if(NOT cjk_merge_rc EQUAL 0)
+            message(FATAL_ERROR "merge_cjk_fonts.py failed (${cjk_merge_rc})")
+        endif()
+        # Merge again when the script or a source set changes.
+        foreach(l ja ko)
+            foreach(n 10 12 16)
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                             "${CMAKE_CURRENT_SOURCE_DIR}/cjk/${l}/cjk${n}.bin")
+            endforeach()
+        endforeach()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cjk_merge}")
+    else()
+        set(cjk_dir "cjk/${cjk_set}")
+    endif()
+    list(APPEND embed_files "${cjk_dir}/cjk10.bin" "${cjk_dir}/cjk12.bin"
+                            "${cjk_dir}/cjk16.bin")
 endif()
 
 # Tamil cluster glyphs (see tamil/LICENSE.txt): the runtime driver plus

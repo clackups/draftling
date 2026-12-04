@@ -87,24 +87,22 @@ variable:
 | Pack | Layouts | Image size (RLCD-4.2) |
 |------|---------|-----------------------|
 | `default` | US-English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese, Spanish, United Kingdom, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish, Canadian French, Crimean Tatar (Latin, two variants) | 2.3 MB |
-| `vietnamese` | US-English, Vietnamese (Telex) | 2.3 MB |
-| `korean` | US-English, Korean (2-set Hangul) | 3.1 MB |
-| `japanese` | US-English, Japanese (romaji -> kana -> kanji) | 4.2 MB |
+| `jkv` | US-English, Japanese (romaji -> kana -> kanji), Korean (2-set Hangul), Vietnamese (Telex) | 5.3 MB |
 | `chinese` | US-English, Simplified Chinese (pinyin) | 3.9 MB |
 | `indic` | US-English, Hindi and Marathi InScript, Nepali Traditional and Romanized (Devanagari), Bengali InScript, Probhat and National (Jatiya), Telugu InScript, Sarala, RTS, Pothana and Apple, Tamil 99, Tamil Typewriter, Tamil InScript, Taravinyas | 3.6 MB |
 
-Every pack fits every board with 8 MB of flash or more. On the 4 MB-flash
-boards (Elecrow CrowPanel 5.0", Guition JC4827W543C) only the default,
-Vietnamese and Korean packs fit; the build refuses the Indic pack there
-(the Japanese and Chinese ones fail on the image size).
+Every pack fits every board with 8 MB of flash or more (with flash
+document storage on an 8 MB flash, all but `jkv`). The 4 MB-flash
+boards (Elecrow CrowPanel 5.0", Guition JC4827W543C) take only the
+default pack; the build refuses the others there.
 
 ```bash
 cd firmware
-idf.py --preset waveshare_rlcd42 --lang-pack japanese build
-idf.py --preset waveshare_rlcd42 --lang-pack japanese -p /dev/ttyACM0 flash
+idf.py --preset waveshare_rlcd42 --lang-pack jkv build
+idf.py --preset waveshare_rlcd42 --lang-pack jkv -p /dev/ttyACM0 flash
 
 # the same, with environment variables
-export IDF_PRESET=waveshare_rlcd42 DRAFTLING_LANG_PACK=japanese
+export IDF_PRESET=waveshare_rlcd42 DRAFTLING_LANG_PACK=jkv
 idf.py build
 ```
 
@@ -112,7 +110,7 @@ idf.py build
 on a non-default pack, including `flash` and `monitor`, because it
 selects the build directory: the `default` pack builds in
 `build/<board>` as before, any other pack in `build/<pack>/<board>`
-(e.g. `build/japanese/waveshare_rlcd42`), with its own `sdkconfig`.
+(e.g. `build/jkv/waveshare_rlcd42`), with its own `sdkconfig`.
 So images for different regions can be built side by side and never
 share a build tree. The option is added to `idf.py` by
 [`firmware/idf_ext.py`](firmware/idf_ext.py); it also appends
@@ -121,10 +119,11 @@ share a build tree. The option is added to `idf.py` by
 with a hand-picked `-B` directory), the build stops with a "Language
 pack mismatch" error; delete that `sdkconfig` and build again.
 
-The Korean, Japanese and Chinese packs draw their characters with
-pixel fonts (Fusion Pixel Font 10 / 12 px and GNU Unifont 16 px, all
-SIL OFL 1.1) in that language's glyph style, scaled by whole numbers to
-the editor's font sizes. The generated fonts and dictionaries are
+The jkv and Chinese packs draw Korean, Japanese and Chinese characters
+with pixel fonts (Fusion Pixel Font 10 / 12 px and GNU Unifont 16 px,
+all SIL OFL 1.1) in that language's glyph style, scaled by whole
+numbers to the editor's font sizes. The jkv pack's font is the Japanese
+and Korean sets merged at build time. The generated fonts and dictionaries are
 committed; the scripts that make them and their sources are listed in
 [`AGENTS.md`](AGENTS.md) ("Language packs").
 

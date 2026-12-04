@@ -95,7 +95,13 @@ FW_SRCS += $(F)/$(SET).c $(foreach n,$(SLOTS),$(F)/$(SET)_$(n).c) \
 ifdef CONFIG_DRAFTLING_HAS_CJK
 CJK_SET := $(subst ",,$(CONFIG_DRAFTLING_CJK_FONT_SET))
 FW_SRCS += $(F)/cjk_font.c
-EMBED   += $(foreach n,10 12 16,$(F)/cjk/$(CJK_SET)/cjk$(n).bin)
+ifeq ($(CJK_SET),jako)
+# The jkv pack: the ja and ko sets merged at build time.
+CJK_DIR := $(VDIR)/cjk-jako
+else
+CJK_DIR := $(F)/cjk/$(CJK_SET)
+endif
+EMBED   += $(foreach n,10 12 16,$(CJK_DIR)/cjk$(n).bin)
 endif
 
 ifdef CONFIG_DRAFTLING_HAS_TAMIL
@@ -179,6 +185,10 @@ $(ODIR)/draftling.js: $(OBJS) $(LVGL_LIB) $(shell find samples -type f)
 	@mkdir -p $(dir $@)
 	@echo "LD  $@"
 	@$(CXX) $(OBJS) $(LVGL_LIB) $(LDFLAGS) -o $@
+
+# One run writes all three (a grouped target, GNU make 4.3+).
+$(foreach n,10 12 16,$(VDIR)/cjk-jako/cjk$(n).bin) &: $(F)/tools/merge_cjk_fonts.py $(wildcard $(F)/cjk/*/cjk*.bin)
+	python3 $(F)/tools/merge_cjk_fonts.py $(F)/cjk $(VDIR)/cjk-jako ja ko
 
 $(EMBED_S): $(EMBED) tools/gen_embed.py $(VDIR)/config.mk
 	python3 tools/gen_embed.py $@ $(EMBED)

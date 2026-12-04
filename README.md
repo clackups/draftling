@@ -78,7 +78,7 @@ load the firmware quickly without having to compile it.
 
 - **Many languages**: 25 European, Canadian and Brazilian keyboard layouts in the
   default firmware, and separate firmware images (language packs) for
-  Vietnamese, Korean, Japanese, Chinese and the Indic scripts
+  Japanese, Korean and Vietnamese (one image), Chinese and the Indic scripts
   (Devanagari, Bengali, Telugu and Tamil), with their input methods and fonts. See
   [Keyboard Layouts](#keyboard-layouts) below.
 
@@ -578,9 +578,7 @@ offers the packs available for each board; to build one yourself, see
 | Language pack | Keyboard layouts | Typing guide |
 |---------------|------------------|--------------|
 | Default | US-English and 24 European, Canadian and Brazilian layouts (below) | [default](docs/typing/default.md) |
-| Vietnamese | US, Vietnamese (Telex input) | [Vietnamese](docs/typing/vietnamese.md) |
-| Korean | US, Korean (2-set Hangul) | [Korean](docs/typing/korean.md) |
-| Japanese | US, Japanese (romaji to kana and kanji) | [Japanese](docs/typing/japanese.md) |
+| Japanese, Korean, Vietnamese | US, Japanese (romaji to kana and kanji), Korean (2-set Hangul), Vietnamese (Telex input) | [Japanese](docs/typing/japanese.md), [Korean](docs/typing/korean.md), [Vietnamese](docs/typing/vietnamese.md) |
 | Chinese | US, Simplified Chinese (pinyin) | [Chinese](docs/typing/chinese.md) |
 | Indic | US; Devanagari: Hindi and Marathi InScript, Nepali Traditional and Romanized; Bengali: InScript, Probhat, National (Jatiya); Telugu: InScript, Sarala, RTS (phonetic), Pothana, Apple; Tamil: Tamil 99, Tamil Typewriter, Tamil InScript, Taravinyas | [Indic](docs/typing/indic.md) |
 
