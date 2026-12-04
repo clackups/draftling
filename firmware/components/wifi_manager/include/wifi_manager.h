@@ -35,6 +35,15 @@ typedef struct {
 
 esp_err_t wifi_manager_init(void);
 esp_err_t wifi_manager_connect(void);
+/* Start an open or WPA2 access point without blocking. When the station
+ * is already connected it remains connected in AP+STA mode. */
+esp_err_t wifi_manager_start_ap(const char *ssid, const char *password);
+/* Stop the access point and restore the station mode that was active
+ * before wifi_manager_start_ap(). */
+esp_err_t wifi_manager_stop_ap(void);
+const char *wifi_manager_get_ap_ip(void);
+/* Stations associated with the access point (0 when it is not up). */
+int wifi_manager_ap_station_count(void);
 /* Blocking (up to ~30 s). Returns ESP_ERR_INVALID_STATE without doing
  * anything when another connect or scan is already running. On failure
  * the driver is left stopped, so the next attempt starts clean. */

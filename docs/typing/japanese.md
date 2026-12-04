@@ -1,8 +1,10 @@
-# Typing guide: Japanese pack
+# Typing guide: Japanese (jkv pack)
 
-Layouts: US and JA (romaji input with kana-kanji conversion). Use a
-US-English keyboard. JA is active from the start; **Ctrl+L** or
-**Win+Space** switches between US and JA.
+Layout: JA (romaji input with kana-kanji conversion). Use a
+US-English keyboard. The jkv pack has US, VI (Vietnamese), KO (Korean) and JA
+(Japanese), all active from the start; **Ctrl+L** or **Win+Space**
+cycles through them (turn off the ones you do not need in F1 ->
+Settings -> Keyboard -> Active layouts).
 
 ## 1. Type romaji
 

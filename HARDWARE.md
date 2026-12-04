@@ -144,6 +144,8 @@ different board.
 Pi Pico running QMK, connected to the T5's USB-C port). The
 `microjournal_rev7` preset is the T5 firmware with the USB-C port as a
 USB keyboard host.
+See [docs/microjournal.md](docs/microjournal.md) for installing and
+using Draftling on the Micro Journal.
 
 All Micro Journal revisions, for users:
 [docs/microjournal.md](docs/microjournal.md).
@@ -307,14 +309,20 @@ a 7.5" e-paper terminal, 32 MB flash.
 
 ## Seeed Studio TRMNL 7.5" (OG) DIY Kit
 
-The same 7.5" e-paper and buttons as the reTerminal E1001, 16 MB
-flash, no MicroSD slot. The `seeed_trmnl_75_og_diy` preset is the
-E1001 build with the documents kept in the internal flash (see
-"Boards without a MicroSD slot" below): 8 MB of document storage.
+[Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html):
+a XIAO ESP32-S3 Plus on Seeed's XIAO ePaper driver board with the
+reTerminal E1001's 7.5" e-paper, 16 MB flash, no MicroSD slot. The
+documents are kept in the internal flash (see "Boards without a
+MicroSD slot" below): 8 MB of document storage.
 
-- Everything else as on the reTerminal E1001 above.
+- 7.5" 800x480 e-paper (UC8179), as on the reTerminal E1001.
+- No touch, no front-light.
+- Battery level.
+- Buttons D1 and D2 scroll a screen up / down (Page Up / Page Down);
+  D4 wakes the device and forgets the paired keyboards on a 2 s hold.
+- The console log is on the XIAO's USB-C port.
 - F1 -> System & Storage -> "Format internal storage..." erases the
-  documents; there is no SD card via USB.
+  documents; there is no SD card via USB or Sync via browser.
 
 
 ## Boards without a MicroSD slot
@@ -333,8 +341,8 @@ the board's flash size) to the end of the preset's
 | 16 MB | `partitions_storage_16mb.csv` | 7.94 MB | 8 MB |
 
 The storage is formatted on first boot. The build refuses a storage
-partition smaller than 1 MB. On a 4 MB flash only the default and
-Vietnamese language packs fit next to the storage.
+partition smaller than 1 MB. On a 4 MB flash only the default language
+pack fits, and on an 8 MB flash every pack but jkv.
 
 The `seeed_trmnl_75_og_diy`, `microjournal_rev8` and
 `microjournal_rev8_type1` presets are built this way.
@@ -446,7 +454,7 @@ JC4827W543C](https://www.atomic14.com/esp32/boards/guition-jc4827w543/):
 - No battery level: the board has a battery connector and a charger,
   but the battery is not measured.
 - No SD card via USB or Sync via browser.
-- 4 MB flash: the Japanese, Chinese and Indic language packs do not fit.
+- 4 MB flash: only the default language pack fits.
 - Source: the vendor IO table in
   [profi-max/JC4827W543_4.3inch_ESP32S3_board](https://github.com/profi-max/JC4827W543_4.3inch_ESP32S3_board).
 
@@ -481,7 +489,7 @@ the pins and panel timings.
   device; forget the paired keyboards with the "Forget KB" button on
   the keyboard prompt.
 - No SD card via USB or Sync via browser.
-- 4 MB flash: the Japanese, Chinese and Indic language packs do not fit.
+- 4 MB flash: only the default language pack fits.
 - Standby current about 48 mA: not suited to portable designs.
 
 
@@ -534,6 +542,8 @@ stock panel is not supported).
 
 [Micro Journal](https://github.com/unkyulee/micro-journal) revisions
 5.0 and 5.1, an ESP32-S3 writerdeck. One firmware for both.
+See [docs/microjournal.md](docs/microjournal.md) for installing and
+using Draftling on the Micro Journal.
 
 All Micro Journal revisions, for users:
 [docs/microjournal.md](docs/microjournal.md).
@@ -677,6 +687,7 @@ body.
   front keys = Esc / Left / Right / Enter.
 - No SD card via USB or Sync via browser: the ESP32-C61 has no USB
   device support (the USB-C port is its serial / debug port).
+- No web file server: the ESP32-C61 has too little internal RAM for it.
 - The microphone is not used.
 - Sources: the vendor's
   [Arduino board support](https://github.com/MoveCall/onepage-reader-sdk-arduino)

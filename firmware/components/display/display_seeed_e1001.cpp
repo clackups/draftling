@@ -2,19 +2,19 @@
 #if defined(CONFIG_DRAFTLING_DISPLAY_SEEED_E1001)
 
 /*
- * Seeed Studio reTerminal E1001 SPI e-paper backend.
+ * UC8179 SPI e-paper backend: the Seeed Studio reTerminal E1001 and
+ * the Seeed Studio TRMNL 7.5" (OG) DIY Kit.
  *
  * 7.5-inch 800x480 monochrome e-paper display driven over SPI by the
  * UltraChip UC8179 controller (Good Display GDEY075T7 panel).
  *
- * Pin assignments:
- *   - SCLK: GPIO7
- *   - MISO: GPIO8  (shared with MicroSD)
- *   - MOSI: GPIO9  (shared with MicroSD)
- *   - CS:   GPIO10 (active low)
- *   - DC:   GPIO11
- *   - RST:  GPIO12 (active low; also gates load switch U10 power to display)
- *   - BUSY: GPIO13 (active low: 0 while busy, 1 when ready)
+ * The pins come from the board header through display_uc8179_config()
+ * (display_uc8179_config_t), called by main.cpp before display_init().
+ * BUSY is active low (0 while busy, 1 when ready). On the E1001 RST
+ * also gates load switch U10, the panel's supply, and a MicroSD card
+ * shares the bus (MISO, sd_cs, sd_en); the TRMNL kit's XIAO ePaper
+ * driver board has no MISO and switches the panel's supply with its
+ * own enable pin (power_en).
  *
  * Waveforms and commands match the official Seeed_GxEPD2 driver
  * (GxEPD2_750_GDEY075T7):
@@ -46,18 +46,20 @@ static const char *TAG = "DisplayE1001";
 #define PANEL_WIDTH_BYTES   (PANEL_WIDTH / 8)
 #define FRAMEBUFFER_BYTES   (PANEL_WIDTH_BYTES * PANEL_HEIGHT)
 
-/* ---- Hardware pins ---- */
-#define EPD_SCLK_PIN        7
-#define EPD_MISO_PIN        8
-#define EPD_MOSI_PIN        9
-#define EPD_CS_PIN          10
-#define EPD_DC_PIN          11
-#define EPD_RST_PIN         12
-#define EPD_BUSY_PIN        13
-
-/* MicroSD slot sharing the same SPI bus */
-#define SD_SPI_CS_PIN       14
-#define SD_EN_PIN           16
+/* ---- Hardware pins (display_uc8179_config()) ---- */
+static display_uc8179_config_t s_pins = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+};
+#define EPD_SCLK_PIN        (s_pins.sclk)
+#define EPD_MISO_PIN        (s_pins.miso)
+#define EPD_MOSI_PIN        (s_pins.mosi)
+#define EPD_CS_PIN          (s_pins.cs)
+#define EPD_DC_PIN          (s_pins.dc)
+#define EPD_RST_PIN         (s_pins.rst)
+#define EPD_BUSY_PIN        (s_pins.busy)
+#define EPD_POWER_EN_PIN    (s_pins.power_en)
+#define SD_SPI_CS_PIN       (s_pins.sd_cs)
+#define SD_EN_PIN           (s_pins.sd_en)
 
 #define E1001_SPI_HOST      SPI2_HOST
 /* Use 2 MHz clock matching Seeed GxEPD2 demo (SPISettings 2000000) */
@@ -332,11 +334,22 @@ static void uc8179_deep_sleep(void)
 
 /* ---- Public API ---- */
 
+extern "C" void display_uc8179_config(const display_uc8179_config_t *cfg)
+{
+    if (cfg) s_pins = *cfg;
+}
+
 extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
                              int /*pin_d*/, int /*pin_e*/, int /*pin_f*/,
                              int width, int height)
 {
     if (s_initialized) return;
+
+    if (EPD_SCLK_PIN < 0 || EPD_MOSI_PIN < 0 || EPD_CS_PIN < 0 ||
+        EPD_DC_PIN < 0 || EPD_RST_PIN < 0 || EPD_BUSY_PIN < 0) {
+        ESP_LOGE(TAG, "display_uc8179_config() was not called");
+        return;
+    }
 
     if (width > 0 && height > 0 && (width != s_width || height != s_height)) {
         ESP_LOGW(TAG, "Requested geometry %dx%d does not match physical panel %dx%d",
@@ -351,19 +364,35 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     assert(s_fb && s_scratch);
     memset(s_fb, 0xFF, FRAMEBUFFER_BYTES); /* default white */
 
-    /* First, safely initialize SD card pins:
-     * MicroSD slot shares SCK (GPIO7) and MOSI (GPIO9) with the display.
-     * SD_EN (GPIO16) gates U13 power to the slot. If left off/floating,
-     * an inserted card clamps the SPI bus lines via its ESD diodes.
-     * SD_CS (GPIO14) must be driven HIGH to deselect the card. */
-    gpio_config_t sd_cfg = {};
-    sd_cfg.intr_type    = GPIO_INTR_DISABLE;
-    sd_cfg.mode         = GPIO_MODE_OUTPUT;
-    sd_cfg.pin_bit_mask = (1ULL << SD_SPI_CS_PIN) | (1ULL << SD_EN_PIN);
-    gpio_config(&sd_cfg);
-    gpio_set_level((gpio_num_t)SD_SPI_CS_PIN, 1);
-    gpio_set_level((gpio_num_t)SD_EN_PIN, 1);
-    vTaskDelay(pdMS_TO_TICKS(50));
+    /* First, safely initialize SD card pins (E1001):
+     * the MicroSD slot shares SCK and MOSI with the display. SD_EN
+     * gates U13 power to the slot. If left off/floating, an inserted
+     * card clamps the SPI bus lines via its ESD diodes. SD_CS must be
+     * driven HIGH to deselect the card. */
+    if (SD_SPI_CS_PIN >= 0 || SD_EN_PIN >= 0) {
+        gpio_config_t sd_cfg = {};
+        sd_cfg.intr_type    = GPIO_INTR_DISABLE;
+        sd_cfg.mode         = GPIO_MODE_OUTPUT;
+        if (SD_SPI_CS_PIN >= 0) sd_cfg.pin_bit_mask |= 1ULL << SD_SPI_CS_PIN;
+        if (SD_EN_PIN >= 0)     sd_cfg.pin_bit_mask |= 1ULL << SD_EN_PIN;
+        gpio_config(&sd_cfg);
+        if (SD_SPI_CS_PIN >= 0) gpio_set_level((gpio_num_t)SD_SPI_CS_PIN, 1);
+        if (SD_EN_PIN >= 0)     gpio_set_level((gpio_num_t)SD_EN_PIN, 1);
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+
+    /* Panel supply switch (TRMNL kit driver board), HIGH = on. The
+     * pad may still be held from the last deep sleep. */
+    if (EPD_POWER_EN_PIN >= 0) {
+        gpio_hold_dis((gpio_num_t)EPD_POWER_EN_PIN);
+        gpio_config_t pw_cfg = {};
+        pw_cfg.intr_type    = GPIO_INTR_DISABLE;
+        pw_cfg.mode         = GPIO_MODE_OUTPUT;
+        pw_cfg.pin_bit_mask = 1ULL << EPD_POWER_EN_PIN;
+        gpio_config(&pw_cfg);
+        gpio_set_level((gpio_num_t)EPD_POWER_EN_PIN, 1);
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
 
     /* Initialize control output pins: CS HIGH, DC HIGH, RST HIGH */
     gpio_config_t out_cfg = {};
@@ -384,10 +413,10 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     gpio_config(&busy_cfg);
 
     /* Initialize SPI bus (SPI2_HOST) BEFORE reset so bus signals are stable.
-     * EPD and MicroSD slot share this bus (MOSI=9, SCLK=7, MISO=8). */
+     * On the E1001 the EPD and MicroSD slot share this bus. */
     spi_bus_config_t bus_cfg = {};
     bus_cfg.mosi_io_num     = EPD_MOSI_PIN;
-    bus_cfg.miso_io_num     = EPD_MISO_PIN; /* Shared with MicroSD */
+    bus_cfg.miso_io_num     = EPD_MISO_PIN; /* MicroSD; -1 if not wired */
     bus_cfg.sclk_io_num     = EPD_SCLK_PIN;
     bus_cfg.quadwp_io_num   = -1;
     bus_cfg.quadhd_io_num   = -1;
@@ -396,7 +425,9 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_ERROR_CHECK(ret);
     }
-    gpio_set_pull_mode((gpio_num_t)EPD_MISO_PIN, GPIO_PULLUP_ONLY);
+    if (EPD_MISO_PIN >= 0) {
+        gpio_set_pull_mode((gpio_num_t)EPD_MISO_PIN, GPIO_PULLUP_ONLY);
+    }
 
     esp_lcd_panel_io_spi_config_t io_cfg = {};
     io_cfg.dc_gpio_num       = (gpio_num_t)EPD_DC_PIN;
@@ -420,8 +451,9 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
 
-    ESP_LOGI(TAG, "Seeed reTerminal E1001 e-paper initialized (%dx%d, UC8179 at 2 MHz)",
-             s_width, s_height);
+    ESP_LOGI(TAG, "UC8179 e-paper initialized (%dx%d, 2 MHz; CS=%d DC=%d "
+                  "RST=%d BUSY=%d)", s_width, s_height, EPD_CS_PIN,
+             EPD_DC_PIN, EPD_RST_PIN, EPD_BUSY_PIN);
 }
 
 extern "C" void display_clear(uint8_t color)
@@ -539,6 +571,13 @@ extern "C" void display_deep_sleep_prepare(void)
 {
     if (s_initialized) {
         uc8179_deep_sleep();
+        if (EPD_POWER_EN_PIN >= 0) {
+            /* Let the last command go out, then cut the panel's
+             * supply (the image stays) and keep it off in sleep. */
+            vTaskDelay(pdMS_TO_TICKS(10));
+            gpio_set_level((gpio_num_t)EPD_POWER_EN_PIN, 0);
+            gpio_hold_en((gpio_num_t)EPD_POWER_EN_PIN);
+        }
     }
     s_initialized = false;
 }

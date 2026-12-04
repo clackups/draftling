@@ -80,7 +80,8 @@ typedef struct {
 void cands_clear(ime_cands_t *cl);
 /* Append unless already present. Returns false when full. */
 bool cands_add(ime_cands_t *cl, const char *text, size_t len, uint8_t span);
-/* Split into pages fitting `cells` with the prefix shown first. */
+/* Split into pages that fit g_status_cells with the prefix (of
+ * prefix_cells) shown first. */
 void cands_paginate(ime_cands_t *cl, int prefix_cells);
 int  cands_page_of(const ime_cands_t *cl, int idx);
 /* Format "prefix 1.xx 2.yy ..." for the page holding sel into out. */

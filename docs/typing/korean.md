@@ -1,9 +1,11 @@
-# Typing guide: Korean pack
+# Typing guide: Korean (jkv pack)
 
-Layouts: US and KO (Korean, 2-set Hangul / Dubeolsik). Use a keyboard
-with the Dubeolsik jamo printed on it, or a US keyboard and the
-standard Dubeolsik positions. KO is active from the start;
-**Ctrl+L** or **Win+Space** switches between US and KO.
+Layout: KO (Korean, 2-set Hangul / Dubeolsik). Use a keyboard with
+the Dubeolsik jamo printed on it, or a US keyboard and the standard
+Dubeolsik positions. The jkv pack has US, VI (Vietnamese), KO (Korean) and JA
+(Japanese), all active from the start; **Ctrl+L** or **Win+Space**
+cycles through them (turn off the ones you do not need in F1 ->
+Settings -> Keyboard -> Active layouts).
 
 ## How it works
 

@@ -122,7 +122,7 @@ card).
 | Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI | 5.79-inch e-paper (SSD1683 x2), 792x272, no touch |
 | Waveshare ESP32-S3-ePaper-3.97 | 3.97-inch e-paper (SSD1677-compatible), 800x480, no touch |
 | Seeed Studio reTerminal E1001 | 7.5-inch e-paper (UC8179), 800x480, no touch |
-| Seeed Studio TRMNL 7.5" (OG) DIY Kit | the reTerminal E1001 build without a MicroSD slot: documents in internal flash (16 MB) |
+| Seeed Studio TRMNL 7.5" (OG) DIY Kit | the reTerminal E1001's 7.5" UC8179 e-paper, 800x480, on a XIAO ESP32-S3 Plus + XIAO ePaper driver board EE04, no MicroSD slot: documents in internal flash (16 MB) |
 | Seeed reTerminal Sticky | 3.97-inch e-paper (SSD1677/SSD2677, auto-detected), 800x480, GT911 touch |
 | M5Stack PaperMono / PaperMono-Lite | 3.97-inch e-paper (SSD1677), 800x480, FT6336G touch |
 | NiceMCU-C5E-DEV_2.8IPS (ESP32-C5) | 2.8-inch ST7789 IPS color LCD over PARLIO, 320x240, CST816D / FT6336G touch |
@@ -540,9 +540,9 @@ sdkconfig.defaults.bluetooth  BLE keyboard host (Bluedroid) defaults, in
 sdkconfig.defaults.<board>  Per-board target + hardware-model defaults, one
                             per CMakePresets.json preset (e.g.
                             sdkconfig.defaults.waveshare_rlcd42)
-sdkconfig.defaults.lang_<pack>  Language-pack defaults (vietnamese,
-                            korean, japanese, chinese, indic; all, Linux
-                            and web only), appended by
+sdkconfig.defaults.lang_<pack>  Language-pack defaults (jkv,
+                            chinese, indic; all, Linux and web only),
+                            appended by
                             idf.py --lang-pack
 idf_ext.py                  idf.py extension: --lang-pack option /
                             DRAFTLING_LANG_PACK variable (see
@@ -591,7 +591,10 @@ components/                 Reusable IDF components
   matrix_kbd/               Keyboard matrix on GPIO pins (MicroJournal
                             Rev.6, Rev.8)
   tab5_kbd/                 M5Stack Tab5 attachable keyboard (I2C + INT)
-  wifi_manager/             WiFi STA connection manager
+  wifi_manager/             WiFi STA connection manager (+ the access
+                            point of the web file server)
+  wifi_file_server/         Web file server: browser file manager over
+                            WiFi, password-protected
   usb_kbd/                  USB HID keyboard host (boot protocol)
 ```
 
@@ -604,9 +607,17 @@ subsystem in order: NVS flash, display hardware, LVGL, battery monitor,
 editor UI, SD card, BLE keyboard, WiFi manager, Git sync, and standby
 timer. It also registers an auto-save callback (`pre_sleep_autosave()`,
 run from every board's pre-sleep hook) that persists every open document
-before entering deep sleep. A user-initiated sleep that chose "Sleep
-without saving" first calls `editor_discard_all_changes()`, so by the
-time this callback runs there is nothing left to save; an automatic
+before entering deep sleep through `editor_ui_save_all_docs()` (also
+used by the Linux / web / demo pre-sleep hooks and before every
+`esp_restart()` of the editor: restart to apply settings, factory
+reset, and SD card via USB, whose end restarts): a titled document is
+saved to its file, an untitled one with text under a new
+`draft_NNN.<ext>` name in the last project (`generate_default_name()`;
+deep sleep and restarts are reboots, nothing else would keep it), and
+every sidecar is written. A user-initiated sleep that chose "Sleep
+without saving" first calls `editor_discard_changes()` on the focused
+document, the one the prompt asked about, so this callback has nothing
+of it to save (the other pane's document is still saved); an automatic
 (inactivity-timeout) sleep never discards. It also calls
 `editor_ui_save_session()`, which stores the path of a book the
 focused pane shows (NVS `editor` / `lastbook`, erased otherwise); the
@@ -1033,12 +1044,19 @@ Per-board display backends behind a single C API:
   see `components/battery/battery.cpp`'s
   `battery_axp2101_enable_display_rail()`, called from this hook.
 - **display_seeed_e1001.cpp** -- from-scratch SPI e-paper backend for
-  the Seeed Studio reTerminal E1001, gated on
-  `CONFIG_DRAFTLING_DISPLAY_SEEED_E1001`. Drives the 7.5-inch 800x480
-  monochrome panel directly over SPI (SPI2_HOST, shared with the on-board
-  MicroSD slot) using the UltraChip UC8179 controller and OTP waveforms.
+  the Seeed Studio reTerminal E1001 and the TRMNL 7.5" (OG) DIY Kit,
+  gated on `CONFIG_DRAFTLING_DISPLAY_SEEED_E1001`. Drives the 7.5-inch
+  800x480 monochrome panel directly over SPI (SPI2_HOST; on the E1001
+  shared with the on-board MicroSD slot) using the UltraChip UC8179
+  controller and OTP waveforms.
   Supports full refresh (~1.2 s, TSSET 0x5A) and fast partial windowed
   updates (~450 ms, TSSET 0x6E, PARTIAL_IN/WINDOW/OUT). No backlight.
+  The pins come from the board header: main.cpp fills a
+  `display_uc8179_config_t` (SPI, CS / DC / RST / BUSY, the panel
+  supply enable `power_en`, the MicroSD card's CS / power enable; -1
+  when not wired) and passes it to `display_uc8179_config()` before
+  `display_init()`. `power_en` is driven HIGH at init and LOW, held,
+  after the deep-sleep command.
 - **display_reterminal_sticky.cpp** -- from-scratch SPI e-paper
   backend for the Seeed reTerminal Sticky, gated on
   `CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY`. Sticky units carry
@@ -1382,7 +1400,9 @@ The largest component. Contains:
   Right / Left / Ctrl+Down / Ctrl+Up a page (the pane less a row; past
   the last / first page the next chapter's start / the previous one's
   last page), Home / End the chapter's start / last page
-  (`book_view_start()` / `book_view_end()`); N / P and Ctrl+PgDn /
+  (`book_view_start()` / `book_view_end()`); Down / Up go on into the
+  next chapter's start / the previous one's last page like the page
+  keys; N / P and Ctrl+PgDn /
   PgUp change chapter (`book_show_chapter()`: every pane on the book
   adopts the new view, e-paper full refresh), C opens the contents
   picker (`s_toc_open`, `TOC_MAX_ROWS`). Editing and selecting keys
@@ -1522,12 +1542,13 @@ in the original project. The project name leads the default status of
 both screens (`browser_status_hint()`, `editor_default_status()`, fitted
 by `fit_status_text()`).
 
-**New file.** `Ctrl+N` in the editor and `N` / `Ctrl+N` in either file
-browser raise the format picker overlay (`s_newfmt_panel`,
+**New file.** `N` / `Ctrl+N` in either file browser (not in the
+editor, where replacing the document would drop unsaved changes) raise
+the format picker overlay (`s_newfmt_panel`,
 `show_newfmt_prompt()` / `handle_newfmt_prompt_key()`): Markdown,
 Fountain screenplay or plain text, chosen with Up/Down + Enter or the
 M / F / T accelerators. A `newdoc_target_t` remembers where it was
-raised (full-screen browser, split-mode in-pane selector, or editor)
+raised (full-screen browser or split-mode in-pane selector)
 so `newfmt_prompt_activate()` creates the untitled document in the
 right place and then applies the format.
 
@@ -1661,6 +1682,11 @@ Connectivity...           WiFi... (Status, Connect to <SSID> | Disconnect,
                           Choose network...)
                           Bluetooth... (Status, Scan for keyboard; not
                           with CONFIG_DRAFTLING_NO_BLUETOOTH)
+                          Web file server... (Start on WiFi <SSID>,
+                          Start an access point "Draftling", Password:
+                          <pw> | user-defined, Generate a new password,
+                          Set your own password...; only with
+                          CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
 System & Storage...       Hardware information / SD card via USB /
                           Format SD card... / Files outside projects...
                           (only while documents lie in the root) /
@@ -1686,7 +1712,17 @@ Ctrl+G and Sync -> Synchronize (`start_project_sync()`) connect WiFi
 first when it is down (`wifi_connect_async()`, as Ctrl+W does) and
 leaves the project in `s_sync_after_wifi`; `sync_wifi_done()`, called
 from `wifi_state_cb()` / `wifi_connect_task()`, starts the sync on
-CONNECTED and drops it on failure. The header
+CONNECTED and drops it on failure. `sync_project()` never saves
+silently: while a document of the project has unsaved changes
+(`project_unsaved_docs()`, both panes; untitled documents and other
+projects' are not synced and do not count) it raises the leave prompt
+with `EXIT_PURPOSE_SYNC` (`show_sync_save_prompt()`, the project in
+`s_sync_prompt_project`): two rows, "Save and sync" / "Save both and
+sync" and "Cancel (do not sync)" (the "without saving" row hidden, the
+panel moved onto the active screen, since Ctrl+G also works in the
+browser and the menu). Save saves those documents and calls
+`sync_project()` again; the check runs before the WiFi connection and
+again when it is up. The header
 (`s_lbl_menu_hdr`) names the level's path (`menu_level_header()`).
 Pickers rendered into `s_menu_list` (WiFi scan, SD card via USB, Sync
 via browser, Format SD card) return to the level they were opened from.
@@ -1915,9 +1951,10 @@ The keyboard layout is cycled with `Ctrl+L` or, equivalently, with
 first raises the exit/sleep overlay (`show_sleep_prompt()`; the same
 LVGL objects as the Esc prompt, with `s_exit_purpose = EXIT_PURPOSE_SLEEP`
 and relabelled rows). "Sleep without saving" calls
-`editor_discard_all_changes()` -- which reloads every modified titled
-document from the SD card and clears every modified untitled one -- so
-the pre-sleep auto-save then has nothing to persist. From the F1 menu
+`editor_discard_changes()` on the focused document -- reloaded from the
+SD card when titled, cleared when untitled -- so the pre-sleep auto-save
+has nothing of it to persist; it still saves every other open
+document (`editor_ui_save_all_docs()`, untitled ones as drafts). From the F1 menu
 the item first `close_menu()`s so the overlay is drawn on the editor
 screen it belongs to. `Ctrl+P` also works from the full-screen file
 browser (`handle_browser_key()`); there it just calls
@@ -2128,8 +2165,10 @@ Behaviour:
   server returns a minimal pack.
 - Divergent histories are rebased commit-by-commit onto the remote tip.
   Conflicts are committed with markers; the commit message gets a
-  `[draftling] N conflict(s)` note. The editor UI reloads the open
-  buffer on `GIT_SYNC_SUCCESS`.
+  `[draftling] N conflict(s)` note. On `GIT_SYNC_SUCCESS` the editor
+  UI reloads every open document of the project (`editor_reload_path()`,
+  both panes) -- except one edited while the sync ran, which keeps its
+  text (reloading threw that typing away) and is named in the summary.
 - Push is a fast-forward ref update; a race (remote moved mid-sync) is
   reported and the user re-syncs. When the remote branch does not
   exist yet (brand-new / empty repo), the push's "old oid" baseline is
@@ -2322,7 +2361,8 @@ unmodified and Shift layers plus Shift + the key left of 1 =
 superscript 3, every AltGr / AltGr + Shift character and dead key of
 XKB, and L_CAPS for the accented letters as libxkbcommon capitalises
 them; the arrows, dot operator and division slash are left out, not in
-the fonts) and
+the fonts), Belgian AZERTY (`BE`, the Windows layout, after `FR-LX`:
+L_CAPS on the number row and punctuation keys) and
 the US-based Vietnamese, Japanese, Chinese, Tamil 99 / Tamil
 Typewriter / Taravinyas (`TA99`, `TA-TW`, `TA-TV`) and Telugu RTS /
 Pothana / Apple (`TE-RT`, `TE-PO`, `TE-AP`; the last two with an
@@ -2399,7 +2439,8 @@ in F1 -> Settings -> Keyboard (rows: US first, then by
 mapping a row to a layout id; long names start with the language, e.g.
 "French (Switzerland)", so a language's layouts sort together); it
 defaults to US only, plus the
-input-method layout of a VI / KO / JA / ZH pack. The title bar only
+input-method layouts of the jkv pack (VI, KO, JA), the ZH of the
+chinese pack, and TA99 / HI-IN of the indic pack. The title bar only
 shows the `[XX]` layout tag when `kb_layout_active_count() > 1`.
 The current layout itself survives restarts and deep sleep: every
 `kb_layout_next()` call (and removing the current layout from the
@@ -2461,7 +2502,9 @@ language packs (user docs: `docs/language-packs.md`). Plain C with no
 ESP-IDF dependency outside `ime_builtin.c` (the embedded dictionaries),
 so the engines can be compiled and tested on a host with a fake
 document (`test/host/run.sh` does that for the Tamil, Bengali and
-Telugu engines; run it after changing them). Built only when
+Telugu engines, and checks with the real dictionaries that every
+pinyin / kana status line fits the status bar, which the editor hides
+when it does not; run it after changing them). Built only when
 KB_LAYOUT_ENABLE_VI / _KO / _JA / _ZH / _TA99 / _TA_TW / _TA_TV /
 _BN_NJ / _TE_RTS / _TE_PO / _TE_AP is set (an empty
 component otherwise; the editor requires it through
@@ -2764,11 +2807,11 @@ file I/O must not take a PSRAM stack either. Partition tables:
 `partitions_storage_4mb.csv` (2.94 MB app / 1 MB storage),
 `_8mb.csv` (4.94 / 3 MB), `_16mb.csv` (7.94 / 8 MB), selected with
 `sdkconfig.defaults.storage_flash_<size>` appended to a preset (the
-`seeed_trmnl_75_og_diy` preset: the E1001 build on the 16 MB TRMNL
-7.5" (OG) DIY Kit; `microjournal_rev8`). The top-level `CMakeLists.txt` parses the table at
+`seeed_trmnl_75_og_diy` preset: the TRMNL 7.5" (OG) DIY Kit, 16 MB;
+`microjournal_rev8`). The top-level `CMakeLists.txt` parses the table at
 configure time and stops when the partition is missing, not data/fat
-or smaller than 1 MB, and refuses every pack but default / Vietnamese
-on a 4 MB flash with storage. The editor caps the document size at a
+or smaller than 1 MB, and refuses the jkv pack on an 8 MB flash with
+storage (every pack but default is refused on any 4 MB flash). The editor caps the document size at a
 fraction of the volume (see `editor.cpp` under components/editor/).
 
 Public API: `sd_card_init()`, `sd_card_init_flash()`,
@@ -3057,7 +3100,130 @@ program also counts a cable),
 `wifi_manager_get_configured()` (SSID + password Ctrl+W would use),
 `wifi_manager_forget()` (disconnect and erase the `wifi` NVS namespace
 plus the WiFi driver's own saved station config: `esp_wifi_restore()`
-once the driver is up, otherwise the `nvs.net80211` namespace).
+once the driver is up, otherwise the `nvs.net80211` namespace),
+`wifi_manager_start_ap()` / `wifi_manager_stop_ap()` /
+`wifi_manager_get_ap_ip()` (the web file server's access point: stops
+the station first, back to STA mode afterwards; `s_wifi_started`
+tracks whether `esp_wifi_start()` ran, so a connect or scan after it
+does not start the driver twice).
+
+### components/wifi_file_server/
+
+The web file server, F1 -> Connectivity -> Web file server
+(`MENU_LVL_WIFI_FILE_SERVER`; user docs `docs/wifi-file-server.md`).
+Built with the derived `CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER` (every
+device build except the ESP32-C61, whose internal RAM is too small for
+the HTTP server next to WiFi and Bluetooth -- it failed to start on the
+OnePage Reader; not Linux, the web client or the online demo, whose
+Kconfig sets `DRAFTLING_TARGET_ONLINE_DEMO`). Without it the component
+registers empty and its mdns dependency is left out
+(`target != esp32c61` in its `idf_component.yml`). Based on PR #127 by
+languidlost.
+
+- Modes: `WIFI_FILE_SERVER_MODE_STA` joins the network
+  `wifi_manager_connect()` uses (a connection that was up before is
+  kept at the end, one the server made is dropped);
+  `WIFI_FILE_SERVER_MODE_AP` starts the WPA2 access point
+  `WIFI_FILE_SERVER_AP_SSID` ("Draftling"), a captive portal: a phone
+  keeps mobile data as its default network on an access point without
+  internet, so its browser timed out on the AP's address. The DHCP
+  server offers the AP's address as DNS (`wifi_manager_start_ap()`),
+  `dns_task` answers every A query with it (other types: no records;
+  only clients of the AP subnet), and unknown paths (the 404 handler)
+  and GETs with a foreign Host get a 302 to `http://<ip>/#pw=<password>`
+  (`redirect_to_page()`: every AP client has the password already), so
+  the phone offers "Sign in to network" and opens the page in its
+  sign-in window. A client with a session (`session_t::client_v4`,
+  the IPv4 address it logged in from, `req_peer_v4()`,
+  `peer_has_session()`) gets success answers to the known connectivity
+  probes (`CAPTIVE_PROBES`: Android / Chrome 204, the exact Apple,
+  Windows and Firefox bodies, since anything else counts as a portal)
+  instead of
+  the redirect, so its sign-in window does not come back; other clients
+  are still redirected, and logout ends it. `server_task` (6 KB
+  internal stack) brings the network up, mDNS `draftling.local` (always
+  on the access point; on an existing network only with
+  `wifi_file_server_get_mdns_on_wifi()`, NVS `websrv` / `mdnssta`, F1
+  -> ... -> "draftling.local", the row under "Start on WiFi", off by default, since many
+  clients there do not resolve `.local`; a failure is only logged,
+  `wifi_file_server_has_mdns()` reports whether it runs) and
+  `esp_http_server` on port 80
+  (12 KB stack), then waits for `wifi_file_server_stop()` or the page's
+  `/api/stop`.
+- Password: 8 characters of `a-z0-9`, NVS namespace `websrv`, key
+  `passwd`, made on first use (`load_password()`), replaced by
+  `wifi_file_server_new_password()` (refused while running); or the
+  user's own (`wifi_file_server_set_password()`, F1 -> ... -> "Set your
+  own password...", the WiFi password prompt with `s_wifi_pw_websrv`):
+  8..63 printable ASCII, no space at either end (WPA2 passphrase
+  rules; the page trims the field), key `pwuser` = 1. That one never
+  leaves the server: `wifi_file_server_get_password()` returns it empty
+  with `*user_defined` set, the menu and screen say "user-defined",
+  there is no join code, the page's QR code and the captive-portal
+  redirect carry no `#pw=`, and the login is not lower-cased. It is the
+  page's login and the access point's WPA2 key. `random_below()` uses
+  `esp_random()` (a true RNG while WiFi or Bluetooth runs) mixed with
+  the cycle counter at the moment of the request, with rejection
+  sampling.
+- Every URI is registered with `guarded_handler()` and a `route_t` in
+  `user_ctx`: security headers (nosniff, frame DENY, no-store,
+  no-referrer); the Host header must be `draftling.local` or an IP
+  literal (`host_allowed()`, against DNS rebinding); a POST must not
+  come from another origin (`origin_allowed()`: `Sec-Fetch-Site` and
+  `Origin`); everything but `/` and `/api/login` needs a session.
+  Refusals close the connection (`refuse()`) so an upload body is not
+  read. Sessions: up to `SESSION_MAX` random 128-bit tokens in an
+  `HttpOnly; SameSite=Strict` cookie `dsid`, 12 h idle expiry, all
+  dropped when the server stops. Wrong passwords: from the third one a
+  2 s wait, from the tenth a minute (`429`).
+- `on_open()` (`httpd_config_t::open_fn`) closes connections whose
+  peer is not on the active interface's IPv4 subnet, its IPv6 /64
+  prefixes or IPv6 link-local (`peer_on_local_net()`).
+- Paths are relative to the mount point; `valid_relative_path()` /
+  `component_allowed()` refuse empty, `.` / `..`, hidden (leading
+  `.`) names, `\` (a FatFs separator, which would reach `.git`), `:`
+  and the other characters FAT forbids, control characters and the
+  leading / trailing spaces and trailing dots FAT drops. Uploads and
+  saves write a hidden temporary file next to the target and rename
+  it. ZIP downloads are stored (no compression), at most
+  `ZIP_MAX_ENTRIES` entries, `ZIP_MAX_DEPTH` levels.
+- The page is `www/index.html` (embedded, no external resources): a
+  login view, then the file list; the upload input has an `accept`
+  list with `*/*` and document types, since Chrome on Android opens the
+  photo picker (images and videos only) without one; it uses `textContent` only, never
+  `innerHTML`. There are no network settings on the page; the mode and
+  the password are chosen on the device.
+- In `editor_ui.cpp`, `wifi_file_server_start_ui()` refuses while the
+  card is handed off, no storage is mounted, a Git sync runs or an
+  untitled document has unsaved changes; it saves and closes every
+  titled document, collapses a split, holds `standby_set_inhibit()` and
+  shows `s_scr_wifi_file_server` (address, QR code, password; the QR
+  code is `http://draftling.local/#pw=<password>` when mDNS starts,
+  else the IP URL; the page reads the password, logs in with it and
+  strips it with `history.replaceState()`; the page stores its theme in
+  browser storage and in NVS for captive-portal windows that do not
+  retain browser preferences; on the access point
+  it is first a `WIFI:S:..;T:WPA;P:..;;` join code, `wifi_qr_escape()`,
+  until `wifi_file_server_ap_client_count()` -- `wifi_manager_ap_
+  station_count()`, `esp_wifi_ap_get_sta_list()` -- sees a client,
+  latched in `s_wifi_file_server_client_seen`, then a blank timer
+  period (`s_wifi_file_server_pausing`, 500 ms) so the two codes do
+  not look alike; the join code sits left of the text, the page's
+  code right of it (`wifi_file_server_place_qr()`), and the page
+  text says the phone's sign-in page already shows the files; both codes black on
+  white with a quiet zone, whatever the theme, since the Android WiFi
+  settings scanner reads nothing else; rebuilt
+  on every start in the current theme, its button styled like the
+  editor's other touch buttons), which
+  takes every key (`wifi_file_server_handle_key()`: Esc / Enter / F1
+  stop it) until the server has stopped, then returns to F1 ->
+  Connectivity -> Web file server (`wifi_file_server_return_to_menu()`),
+  however it was stopped.
+
+Public API: `wifi_file_server_start()`, `wifi_file_server_stop()`,
+`wifi_file_server_get_state()`, `wifi_file_server_get_active_mode()`,
+`wifi_file_server_get_info()`, `wifi_file_server_get_password()`,
+`wifi_file_server_new_password()`, `wifi_file_server_set_password()`.
 
 ## Font Creation Process
 
@@ -3339,10 +3505,11 @@ since HIDPI's base font sizes top out at 20 px.
 A language pack is the set of layouts, input methods and font subsets
 of one firmware image: `default` (US, UA, DE, FR, HE, DE-CH, FR-CH,
 IT, PT, ES, GB, SE/FI, NO, DK, PL, CZ, SK, HU, RO, HR/SI, TR,
-FR-CA, CRH, CRH-B, BR, DV, BEPO, FR-AF, FR-LX),
-`vietnamese`
-(US, VI), `korean` (US, KO), `japanese` (US, JA), `chinese` (US,
-ZH) and `indic` (US, HI-IN, MR-IN, NE-TR, NE-RO, BN-IN, BN-PR, BN-NJ,
+FR-CA, CRH, CRH-B, BR, DV, BEPO, FR-AF, FR-LX, BE),
+`jkv`
+(US, VI, KO, JA: Japanese, Korean and Vietnamese in one image, which
+replaced the separate `vietnamese`, `korean` and `japanese` packs),
+`chinese` (US, ZH) and `indic` (US, HI-IN, MR-IN, NE-TR, NE-RO, BN-IN, BN-PR, BN-NJ,
 TE-IN, TE-SA, TE-RT, TE-PO, TE-AP, TA99, TA-TW, TA-IN, TA-TV), plus `all` (every one of them; the Linux
 program and the web client only, see "Linux application"). Each is a separate image; the board preset picks the hardware and
 the pack is chosen independently.
@@ -3357,10 +3524,10 @@ non-default pack moves the build directory from `build/<board>` to
 (command-line `-D` overrides the preset's `cacheVariables`). It always
 passes `-DDRAFTLING_LANG_PACK=<pack>`; the top-level `CMakeLists.txt`
 stops with "Language pack mismatch" when that differs from
-`CONFIG_DRAFTLING_LANG_PACK_NAME`, and with "The Indic language pack
-does not fit boards with ..." when the indic pack meets a 4 MB (or
-2 MB) flash (`CONFIG_ESPTOOLPY_FLASHSIZE_4MB`), at configure time;
-`build_release.sh` skips the packs in its `LARGE_PACKS` on such boards
+`CONFIG_DRAFTLING_LANG_PACK_NAME`, and with "The <pack> language pack
+does not fit boards with ..." when any pack but default meets a 4 MB
+(or 2 MB) flash (`CONFIG_ESPTOOLPY_FLASHSIZE_4MB`), at configure time;
+`build_release.sh` builds only the default pack on such boards
 (`flash_4mb()` reads `sdkconfig.defaults.<board>`). The default pack keeps
 `build/<board>` (release steps and the web flasher rely on it). idf.py
 does no macro expansion in `CMakePresets.json` and does not support
@@ -3372,13 +3539,13 @@ and `DRAFTLING_LANG_PACK_NAME` default in
 name in `LANG_PACKS` in `idf_ext.py`, and an NVS key for the active
 layouts in `editor_ui.cpp` (`NVS_KEY_ACTIVE_LAYOUTS`).
 
-Image sizes on the Waveshare RLCD-4.2 (default pack 2.3 MB): vietnamese
-2.3 MB, korean 3.1 MB, japanese 4.2 MB, chinese 3.9 MB (3.8 MB on the
-Xteink X4 Pro), indic 3.6 MB (measured on the Freenove FNK0104A; 4.8 MB
-on the hi-res Seeed reTerminal Sticky; too large for the 3.88 MB app
-partition of the 4 MB-flash boards, which the build refuses). All fit
-the 7.5 MB app partition of the 8 MB CrowPanel and the 8.1 MB OTA
-slots.
+Image sizes: default 2.7 MB (Guition JC4827W543C), jkv 5.3 MB
+(Freenove FNK0104B; a Japanese-only image was already 4.45 MB, over the
+3.88 MB app partition of the 4 MB-flash boards), chinese 3.9 MB on the
+RLCD-4.2 (3.8 MB on the Xteink X4 Pro), indic 3.6 MB (measured on the
+Freenove FNK0104A; 4.8 MB on the hi-res Seeed reTerminal Sticky). Only
+the default pack fits a 4 MB flash; all fit the 7.5 MB app partition
+of the 8 MB CrowPanel and the 8.1 MB OTA slots.
 
 **Font chain.** `lowres_init()` / `hires_init()` chain, per slot:
 base -> `_ext` router -> Hebrew -> `_he_next` router -> Latin
@@ -3431,7 +3598,14 @@ keeps only full-width glyphs of the set's repertoire (ja: kana, JIS X
 bopomofo, GB 2312 hanzi via the gb2312 codec, every character of
 `zh.bin`; ko: all Hangul syllables and compatibility jamo; all:
 U+3000..U+303F and fullwidth forms) and writes "DCJK" blobs (u16 code
-points + fixed N x N 1 bpp cells), embedded with `EMBED_FILES`. The
+points + fixed N x N 1 bpp cells), embedded with `EMBED_FILES`. A pack
+with more than one CJK language gets a merged set from
+`components/fonts/tools/merge_cjk_fonts.py <cjk dir> <out> [sets]`
+(kana from ja, bopomofo from zh, Hangul from ko, other code points
+from ja, then zh, then ko): `jako` (ja ko, the jkv pack), merged by
+`components/fonts/CMakeLists.txt` at configure time into the build
+directory (and by `linux/draftling.mk` / `online_demo/variant.mk`),
+and `all` (Linux / web). Neither is committed. The
 driver creates one `lv_font_t` per slot (`cjk_font_create()`, called
 from the chain init with the base font's line height, baseline and
 cell width): advance = two cells, the native glyph scaled by a whole
@@ -3835,6 +4009,25 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   Battery and the e-paper panel's own supply rail are both managed by
   an on-board AXP2101 PMIC on I2C. On-board MicroSD on SDMMC 1-bit.
   *Requires ESP32-S3.*
+- **DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY** -- Seeed Studio TRMNL
+  7.5" (OG) DIY Kit (`main/boards/seeed_trmnl_75_og_diy.h`): a XIAO
+  ESP32-S3 Plus (16 MB flash, 8 MB octal PSRAM) on Seeed's XIAO ePaper
+  Display Board EE04 with the reTerminal E1001's 7.5" 800x480 UC8179
+  panel, driven by `display_seeed_e1001.cpp` with this board's pins
+  (SCK=7, MOSI=9, no MISO, CS=44, DC=10, RST=38, BUSY=4, panel supply
+  enable GPIO43 HIGH; as in Seeed's TRMNL firmware and Seeed_GFX
+  `USE_XIAO_EPAPER_DISPLAY_BOARD_EE04`). The preset was first the
+  E1001 build, whose pins this board does not share: the panel showed
+  nothing. GPIO43 / GPIO44 are the UART0 pins, so the console is on
+  the native USB (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`). No MicroSD
+  slot: the preset appends `sdkconfig.defaults.storage_flash_16mb`.
+  Battery ADC GPIO1, 1:2 divider enabled by GPIO6. Buttons D1 (GPIO2)
+  / D2 (GPIO3) = Page Up / Page Down (`trmnl_btn_init()`), D4 (GPIO5,
+  "KEY3") the wake source and 2 s forget-keyboards hold.
+  `pre_sleep_seeed_trmnl_75_og_diy_deinit()` sends the panel to deep
+  sleep, switches its supply off and arms `gpio_deep_sleep_hold_en()`;
+  `app_main()` calls `gpio_deep_sleep_hold_dis()` first thing. No USB
+  MSC / Kermit (documents in flash). *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY** -- Seeed reTerminal
   Sticky: the same 3.97" 800x480 panel class as the Waveshare
   ESP32-S3-ePaper-3.97 above, driven by
@@ -4164,7 +4357,7 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2, MicroJournal Rev.8 |
 | DRAFTLING_RLCD_PANEL_YDP420       | `display_rlcd.cpp` uses the Osptek YDP420H001-V3 init sequence instead of the Waveshare panel's | MicroJournal Rev.8 |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
-| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono |
+| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono |
 | DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
 | DRAFTLING_DISPLAY_T5_47_EPD       | Compiles `display_h752.cpp` (FastEPD shift-register backend, shared with the original H752) for FastEPD panel `BB_PANEL_LILYGO_T5_47_S3`, without the H752's front-light (GPIO40 is STH here) | LilyGO T5 4.7" S3 |
 | DRAFTLING_EPDIY_BOARD_PAPERS3     | Switches `display_epdiy.cpp` to the PaperS3 board definition (no VCOM, no shared I2C) | PaperS3 |
@@ -4204,13 +4397,15 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_TRANSFLECTIVE   | Selects the separate transflective-panel copy of `COLOR_THEMES` in `editor_ui.cpp` (these panels render colors differently) | Viewe UEDX24320028E-WB-A + UEED035HV |
 | DRAFTLING_DISPLAY_HAS_BACKLIGHT   | Adds the "Backlight: NN%" entry to F1 -> Settings -> Display, enables the Ctrl+B cycle shortcut, and calls `display_set_backlight()` at boot from NVS (with no saved level: `display_get_backlight()` if it reports one, else `DRAFTLING_BACKLIGHT_DEFAULT_PCT`, 50 / Linux and web 100) -- unless DRAFTLING_DISPLAY_BACKLIGHT_BINARY is also set (see below). The web client calls it "Brightness" (`BACKLIGHT_LABEL`) | AXS15231B boards, Tab5, LilyGO T5 E-Paper S3 Pro / Pro Lite, RGB boards, Freenove FNK0104 family, Xteink X4 Pro, M5Stack PaperMono, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client |
 | DRAFTLING_DISPLAY_BACKLIGHT_BINARY | Suppresses the entire backlight Settings entry / Ctrl+B feature (no PWM dimming is physically possible, so a brightness control would be misleading); the backlight is left at the display backend's own default (on) | Waveshare Touch-LCD-7 (any CH422G board) |
-| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client |
-| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono, Linux |
+| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client |
+| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux |
 | DRAFTLING_BATTERY_BQ27220         | Selects the BQ27220 fuel-gauge backend (`battery_init_bq27220(bus)`) instead of the GPIO ADC backend. On the Seeed reTerminal Sticky the bus passed in is a second, dedicated one main.cpp creates just for the gauge, not `shared_i2c_bus` | T5 E-Paper S3 Pro / Pro Lite, Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_BQ27220_GAUGE_SOC | BQ27220 percentage comes from the gauge's StateOfCharge (0x2C) instead of the voltage LUT; only for gauges whose Data Memory is programmed for the pack | Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
 | DRAFTLING_BATTERY_AXP2101         | Selects the AXP2101 PMIC backend (`battery_init_axp2101(shared_i2c_bus)`); real integrated charger, so charging state is reported directly. Same chip's ALDO3 output also powers the e-paper panel -- see `battery_axp2101_enable_display_rail()`, called from the display backend's `display_set_shared_i2c_bus()` before `display_init()` | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_BATTERY_M5PM1           | Selects the M5PM1 backend (`battery_init_m5pm1(shared_i2c_bus)`, called early in boot since the chip gates the board's rails); voltage-only, "charging" = on USB. Its PWM0 drives the front-light (`battery_m5pm1_set_frontlight()`) | M5Stack PaperMono |
+| DRAFTLING_HAS_WIFI_FILE_SERVER    | Builds the web file server into the editor (F1 -> Connectivity -> Web file server, `components/wifi_file_server/`) | every device build except the ESP32-C61 (not Linux, web or the online demo) |
+| DRAFTLING_TARGET_ONLINE_DEMO      | Set by `online_demo/tools/Kconfig.demo` only: the online demo, which reuses a device board's defaults, leaves hardware-only features out | online demo |
 | DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." / "over WiFi..." show only with a spare OTA slot; `DRAFTLING_FW_UPDATE_MANIFEST_URL` names the manifest the WiFi update reads | every device build (not Linux / web) |
 | DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`) |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |
@@ -4277,8 +4472,8 @@ backends now always run their 1:1 (SCALE == 1) path.
 ### components/kb_layout/Kconfig.projbuild -- Language Pack and Keyboard Layouts
 
 This file defines the **DRAFTLING Language Pack and Keyboard Layouts**
-menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
-`_KOREAN`, `_JAPANESE`, `_CHINESE`, `_INDIC`, and the Linux-only
+menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_JKV`,
+`_CHINESE`, `_INDIC`, and the Linux-only
 `_ALL`; its name is the string `DRAFTLING_LANG_PACK_NAME`) and one
 `bool` per layout, whose default follows the pack (every layout is
 `y` in the `all` pack):
@@ -4310,9 +4505,9 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
 | KB_LAYOUT_ENABLE_FR_CA | Canadian French, traditional (QWERTY) | y in the default pack |
 | KB_LAYOUT_ENABLE_CRH | Crimean Tatar, Latin (QWERTY) | y in the default pack |
 | KB_LAYOUT_ENABLE_CRH_B | Crimean Tatar, Latin, variant B (QWERTY) | y in the default pack |
-| KB_LAYOUT_ENABLE_VI | Vietnamese (Telex) | y in the vietnamese pack |
-| KB_LAYOUT_ENABLE_KO | Korean (2-set Hangul) | y in the korean pack |
-| KB_LAYOUT_ENABLE_JA | Japanese (romaji, kana-kanji) | y in the japanese pack |
+| KB_LAYOUT_ENABLE_VI | Vietnamese (Telex) | y in the jkv pack |
+| KB_LAYOUT_ENABLE_KO | Korean (2-set Hangul) | y in the jkv pack |
+| KB_LAYOUT_ENABLE_JA | Japanese (romaji, kana-kanji) | y in the jkv pack |
 | KB_LAYOUT_ENABLE_ZH | Chinese (pinyin) | y in the chinese pack |
 | KB_LAYOUT_ENABLE_TA99 | Tamil 99 | y in the indic pack |
 | KB_LAYOUT_ENABLE_TA_TW | Tamil Typewriter | y in the indic pack |
@@ -4334,14 +4529,17 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_VIETNAMESE`,
 | KB_LAYOUT_ENABLE_BEPO | French (BEPO) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR_AFNOR | French (AZERTY, AFNOR) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR_LINUX | French (AZERTY, Linux) | y in the default pack |
+| KB_LAYOUT_ENABLE_BE | French (Belgium) | y in the default pack |
 
 Derived: `DRAFTLING_HAS_LATIN_EXT_A` (PL, CZ, SK, HU, RO, HR, TR,
 CRH, CRH-B, BEPO, FR-AF or FR-LX enabled) compiles the Latin Extended-A font subset;
 `DRAFTLING_HAS_LATIN_EXT_X` (VI, KO, JA, ZH or BEPO enabled) the Latin
 extension subset;
 `DRAFTLING_HAS_CJK` (KO, JA or ZH enabled) compiles the CJK
-fonts; `DRAFTLING_CJK_FONT_SET` (`ja` / `zh` / `ko`, the first enabled
-of JA, ZH, KO) picks the font set under `components/fonts/cjk/`;
+fonts; `DRAFTLING_CJK_FONT_SET` picks the font set under
+`components/fonts/cjk/` (`jako`, the merged ja and ko sets, when JA and
+KO are both on; else `ja` / `zh` / `ko`, the first enabled of JA, ZH,
+KO; `all` in the all pack);
 `DRAFTLING_HAS_TAMIL` (any Tamil layout) compiles the Tamil fonts;
 `DRAFTLING_HAS_DEVANAGARI` (any Devanagari layout) the Devanagari
 fonts, `DRAFTLING_HAS_BENGALI` (any Bengali layout) the Bengali fonts,
@@ -4362,7 +4560,8 @@ Which of the *compiled-in* layouts actually get cycled through at
 runtime is a separate, user-facing "Active layouts" setting (F1 ->
 Settings -> Keyboard), independent of this Kconfig menu -- see the `kb_layout`
 component writeup above. Its NVS key differs per pack (`actlayouts`,
-`actlay_vi`, `actlay_ko`, `actlay_ja`, `actlay_zh`, `actlay_in`, `actlay_all`), because the bit
+`actlay_jkv`, `actlay_zh`, `actlay_in`, `actlay_all`; the retired
+`actlay_vi` / `actlay_ko` / `actlay_ja` must not be reused), because the bit
 order follows the compiled-in layouts. The mask is 64 bits
 (`kb_layout_get_active_mask()`); the packs with at most 32 layouts keep
 storing it as a `u32`, only `actlay_all` is a `u64`.
@@ -4372,8 +4571,9 @@ IDF_TARGET_LINUX || IDF_TARGET_WEB`, `sdkconfig.defaults.lang_all`, not
 in `idf_ext.py`'s `LANG_PACKS`): every layout, input method and font of
 the other packs, about 40 layouts, for the Linux program and the web
 client only -- too large for a device's flash. Its default active set is US only.
-`DRAFTLING_CJK_FONT_SET` is `"all"`: `linux/tools/merge_cjk_fonts.py`
-merges the ja, zh and ko blobs at build time (kana from ja, bopomofo
+`DRAFTLING_CJK_FONT_SET` is `"all"`:
+`firmware/components/fonts/tools/merge_cjk_fonts.py` merges the ja, zh
+and ko blobs at build time (kana from ja, bopomofo
 from zh, Hangul from ko, other code points from ja, then zh, then ko),
 so there is no committed `cjk/all/`.
 
@@ -4446,7 +4646,7 @@ A language pack other than the default is selected with `--lang-pack`
 "Language packs":
 
 ```bash
-idf.py --preset waveshare_rlcd42 --lang-pack japanese build
+idf.py --preset waveshare_rlcd42 --lang-pack jkv build
 ```
 
 If you pull new changes that touch `sdkconfig.defaults` or a board's

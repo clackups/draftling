@@ -82,21 +82,11 @@ static void seed_sd_card(void)
     demo_host_storage_dirty();
 }
 
-/* Same as pre_sleep_autosave() / pre_sleep_freenove_deinit() in main.cpp. */
-static void pre_sleep_save_doc_cb(editor_doc_t *doc, void *ctx)
-{
-    (void)ctx;
-    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc)) {
-        esp_err_t err = editor_doc_save(doc);
-        if (err != ESP_OK) ESP_LOGE(TAG, "Auto-save failed: %s", esp_err_to_name(err));
-    }
-    editor_doc_save_meta(doc);
-}
-
+/* Same as pre_sleep_autosave() in main.cpp. */
 static void pre_sleep_demo(void)
 {
     usb_msc_set_mode(USB_MSC_MODE_OFF);
-    editor_doc_foreach(pre_sleep_save_doc_cb, nullptr);
+    editor_ui_save_all_docs();
     display_deep_sleep_prepare();
 }
 

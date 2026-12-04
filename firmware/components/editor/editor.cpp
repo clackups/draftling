@@ -40,8 +40,10 @@ typedef struct {
     bool   ins;           /* true: insertion, false: deletion */
     size_t pos;           /* logical byte offset */
     size_t len;
-    char  *data;          /* the inserted / deleted bytes (PSRAM) */
-    size_t cap;
+    char  *data;          /* the inserted / deleted bytes, inside mem */
+    char  *mem;           /* the allocation (PSRAM); room before data
+                           * takes a Backspace run's bytes */
+    size_t cap;           /* size of mem */
 } undo_op_t;
 
 /* What an action was, for merging the next operation into it. */
@@ -292,7 +294,7 @@ static void undo_free_action(editor_doc_t *d, undo_action_t *a)
 {
     for (int i = 0; i < a->nops; i++) {
         d->undo_bytes -= a->ops[i].cap;
-        free(a->ops[i].data);
+        free(a->ops[i].mem);
     }
     free(a->ops);
     memset(a, 0, sizeof(*a));
@@ -403,23 +405,50 @@ static bool undo_reserve(editor_doc_t *d, size_t more)
     return d->undo_bytes + more <= UNDO_MAX_BYTES;
 }
 
-/* Grow an operation's buffer to hold need bytes. */
-static bool undo_op_grow(editor_doc_t *d, undo_op_t *op, size_t need)
+/* Make room in an operation's buffer for more bytes: after its data,
+ * or before it (front, a Backspace run). The buffer grows by doubling,
+ * so a long run costs amortised constant time per key; a new operation
+ * gets exactly its size (a paste, a deleted selection), and so does a
+ * growth the budget has no room to double for. */
+static bool undo_op_grow(editor_doc_t *d, undo_op_t *op, size_t more, bool front)
 {
-    if (need <= op->cap) return true;
-    /* Doubling for typing runs; a large block (a paste, a deleted
-     * selection) gets exactly its size. */
-    size_t cap = op->cap ? op->cap : 16;
-    while (cap < need) cap *= 2;
-    if (need > 64 * 1024) cap = need;
+    size_t head = op->mem ? (size_t)(op->data - op->mem) : 0;
+    size_t tail = op->cap - head - op->len;
+    if (front ? head >= more : tail >= more) return true;
+    size_t need = op->len + more;
+    size_t cap = need;
+    if (op->cap) {
+        cap = op->cap * 2;
+        while (cap < need) cap *= 2;
+    } else if (cap < 16) {
+        cap = 16;
+    }
     if (!undo_reserve(d, cap - op->cap)) {
         cap = need;
-        if (!undo_reserve(d, cap - op->cap)) return false;
+        if (!undo_reserve(d, cap > op->cap ? cap - op->cap : 0)) return false;
     }
-    char *p = (char *)heap_caps_realloc(op->data, cap, MALLOC_CAP_SPIRAM);
-    if (!p) return false;
+    char *p;
+    size_t at;
+    if (front) {
+        /* The data goes to the end of the new buffer: the room is in
+         * front of it. */
+        p = (char *)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+        if (!p) return false;
+        at = cap - op->len;
+        if (op->len) memcpy(p + at, op->data, op->len);
+        free(op->mem);
+    } else {
+        if (head) {               /* front room no longer needed */
+            memmove(op->mem, op->data, op->len);
+            if (op->cap >= need) { op->data = op->mem; return true; }
+        }
+        p = (char *)heap_caps_realloc(op->mem, cap, MALLOC_CAP_SPIRAM);
+        if (!p) { op->data = op->mem; return false; }
+        at = 0;
+    }
     d->undo_bytes += cap - op->cap;
-    op->data = p;
+    op->mem = p;
+    op->data = p + at;
     op->cap = cap;
     return true;
 }
@@ -455,15 +484,15 @@ static void undo_rec_del(size_t pos, size_t len)
         last->len -= len;
         if (last->len == 0) {
             d->undo_bytes -= last->cap;
-            free(last->data);
+            free(last->mem);
             a->nops--;
         }
         return;
     }
     if (last && !last->ins && pos + len == last->pos) {
         /* Backspace: the new bytes go in front. */
-        if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
-        memmove(last->data + len, last->data, last->len);
+        if (!undo_op_grow(d, last, len, true)) { undo_fail(); return; }
+        last->data -= len;
         copy_range(pos, pos + len, last->data);
         last->len += len;
         last->pos = pos;
@@ -471,13 +500,13 @@ static void undo_rec_del(size_t pos, size_t len)
     }
     if (last && !last->ins && pos == last->pos) {
         /* Delete: the new bytes go after. */
-        if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
+        if (!undo_op_grow(d, last, len, false)) { undo_fail(); return; }
         copy_range(pos, pos + len, last->data + last->len);
         last->len += len;
         return;
     }
     undo_op_t *op = undo_new_op(a, false, pos);
-    if (!op || !undo_op_grow(d, op, len)) { undo_fail(); return; }
+    if (!op || !undo_op_grow(d, op, len, false)) { undo_fail(); return; }
     copy_range(pos, pos + len, op->data);
     op->len = len;
 }
@@ -494,7 +523,7 @@ static void undo_rec_ins(size_t pos, size_t len)
         last = undo_new_op(a, true, pos);
         if (!last) { undo_fail(); return; }
     }
-    if (!undo_op_grow(d, last, last->len + len)) { undo_fail(); return; }
+    if (!undo_op_grow(d, last, len, false)) { undo_fail(); return; }
     memcpy(last->data + last->len, s_buf + pos, len);   /* pos + len <= gap start */
     last->len += len;
 }
@@ -1532,6 +1561,37 @@ extern "C" void editor_doc_foreach(void (*cb)(editor_doc_t *doc, void *ctx),
     }
 }
 
+/* Drop the unsaved changes of the active document (see
+ * editor_discard_changes()). */
+static void discard_active(void)
+{
+    editor_doc_t *d = s_active;
+    if (!d || !d->in_use || !d->modified) return;
+    if (d->path[0]) {
+        /* editor_open_file() reads d->path (aliased as s_path) and
+         * rewrites the buffer from disk, clearing d->modified. Copy
+         * the path first: on success the string is unchanged, but
+         * keeping a local copy is clearer than relying on that. */
+        char path[sizeof(d->path)];
+        strncpy(path, d->path, sizeof(path));
+        path[sizeof(path) - 1] = '\0';
+        if (editor_open_file(path) != ESP_OK) {
+            ESP_LOGW(TAG, "Discard: could not reload %s -- keeping edits",
+                     path);
+        }
+    } else {
+        editor_doc_format_t format = d->format;
+        editor_new_file();
+        d->format = format;
+    }
+}
+
+extern "C" void editor_discard_changes(void)
+{
+    discard_active();
+    invalidate_caches();
+}
+
 extern "C" void editor_discard_all_changes(void)
 {
     editor_doc_t *prev = s_active;
@@ -1539,23 +1599,7 @@ extern "C" void editor_discard_all_changes(void)
         editor_doc_t *d = &s_docs[i];
         if (!d->in_use || !d->modified) continue;
         s_active = d;
-        if (d->path[0]) {
-            /* editor_open_file() reads d->path (aliased as s_path) and
-             * rewrites the buffer from disk, clearing d->modified. Copy
-             * the path first: on success the string is unchanged, but
-             * keeping a local copy is clearer than relying on that. */
-            char path[sizeof(d->path)];
-            strncpy(path, d->path, sizeof(path));
-            path[sizeof(path) - 1] = '\0';
-            if (editor_open_file(path) != ESP_OK) {
-                ESP_LOGW(TAG, "Discard: could not reload %s -- keeping edits",
-                         path);
-            }
-        } else {
-            editor_doc_format_t format = d->format;
-            editor_new_file();
-            d->format = format;
-        }
+        discard_active();
     }
     s_active = (prev && prev->in_use) ? prev : pick_any_active();
     invalidate_caches();
@@ -1960,29 +2004,60 @@ extern "C" void editor_move_doc_end(void)
     move_gap_to(content_len());
 }
 
-extern "C" void editor_move_word_left(void)
+/* Word movement and deletion follow desktop text fields (Chromium /
+ * GTK on Linux): letters, digits and '_' make words, any other
+ * printable ASCII character is punctuation, and a run of punctuation
+ * is a stop of its own ("Hello|! World" -> "Hello!| World"). Bytes
+ * from 0x80 up (letters of other scripts) count as word characters,
+ * so a class change always falls on a character boundary. */
+enum { WC_SPACE, WC_BREAK, WC_WORD, WC_PUNCT };
+
+static int word_class(char ch)
 {
-    if (s_gap_start == 0) return;
-    editor_move_left();
-    /* Skip whitespace */
-    while (s_gap_start > 0 && (s_buf[s_gap_start - 1] == ' ' || s_buf[s_gap_start - 1] == '\t'))
-        editor_move_left();
-    /* Skip word chars */
-    while (s_gap_start > 0 && s_buf[s_gap_start - 1] != ' ' &&
-           s_buf[s_gap_start - 1] != '\t' && s_buf[s_gap_start - 1] != '\n')
-        editor_move_left();
+    unsigned char c = (unsigned char)ch;
+    if (c == ' ' || c == '\t' || c == '\r') return WC_SPACE;
+    if (c == '\n') return WC_BREAK;
+    if (c >= 0x80 || c == '_' || (c >= '0' && c <= '9') ||
+        ((c | 0x20) >= 'a' && (c | 0x20) <= 'z')) return WC_WORD;
+    return WC_PUNCT;
 }
 
+/* Start of the run of word_class(s_buf[p - 1]) that ends at p (p is
+ * before the gap). */
+static size_t run_start(size_t p)
+{
+    int k = word_class(s_buf[p - 1]);
+    while (p > 0 && word_class(s_buf[p - 1]) == k) p--;
+    return p;
+}
+
+/* End of the run of word_class(s_buf[q]) that starts at q (q is after
+ * the gap). */
+static size_t run_end(size_t q)
+{
+    int k = word_class(s_buf[q]);
+    while (q < s_buf_size && word_class(s_buf[q]) == k) q++;
+    return q;
+}
+
+/* Ctrl+Left: over spaces and line breaks, then to the start of the
+ * word or punctuation run before them. */
+extern "C" void editor_move_word_left(void)
+{
+    size_t p = s_gap_start;
+    while (p > 0 && word_class(s_buf[p - 1]) <= WC_BREAK) p--;
+    if (p > 0) p = run_start(p);
+    move_gap_to(p);
+}
+
+/* Ctrl+Right: over spaces and line breaks, then to the end of the
+ * word or punctuation run after them. */
 extern "C" void editor_move_word_right(void)
 {
-    if (s_gap_end >= s_buf_size) return;
-    /* Skip word chars */
-    while (s_gap_end < s_buf_size && s_buf[s_gap_end] != ' ' &&
-           s_buf[s_gap_end] != '\t' && s_buf[s_gap_end] != '\n')
-        editor_move_right();
-    /* Skip whitespace */
-    while (s_gap_end < s_buf_size && (s_buf[s_gap_end] == ' ' || s_buf[s_gap_end] == '\t'))
-        editor_move_right();
+    size_t q = s_gap_end;
+    while (q < s_buf_size && word_class(s_buf[q]) <= WC_BREAK) q++;
+    if (q < s_buf_size) q = run_end(q);
+    move_gap_to(s_gap_start + (q - s_gap_end));
 }
 
 /* ---- Editing ---- */
@@ -2079,10 +2154,11 @@ extern "C" void editor_delete_back(void)
     undo_end();
 }
 
-/* Ctrl+Backspace: delete the spaces before the cursor and the word
- * before them (up to a space, a tab or the start of the line), or only
- * the line break when the cursor is at the start of a line. Recorded
- * like Backspace, so a run of both is undone as one action. */
+/* Ctrl+Backspace: delete the spaces before the cursor and the word or
+ * punctuation run before them (as Ctrl+Left moves, but not past the
+ * start of the line), or only the line break when the cursor is at the
+ * start of a line. Recorded like Backspace, so a run of both is undone
+ * as one action. */
 extern "C" void editor_delete_word_back(void)
 {
     if (READ_ONLY()) return;
@@ -2091,16 +2167,34 @@ extern "C" void editor_delete_word_back(void)
     if (s_buf[ns - 1] == '\n') {
         ns--;                     /* at the start of a line: the break only */
     } else {
-        while (ns > 0 && (s_buf[ns - 1] == ' ' || s_buf[ns - 1] == '\t'))
-            ns--;
-        while (ns > 0 && s_buf[ns - 1] != ' ' &&
-               s_buf[ns - 1] != '\t' && s_buf[ns - 1] != '\n')
-            ns--;
+        while (ns > 0 && word_class(s_buf[ns - 1]) == WC_SPACE) ns--;
+        if (ns > 0 && s_buf[ns - 1] != '\n') ns = run_start(ns);
     }
     undo_begin(UNDO_K_BACK, false);
     undo_rec_del(ns, s_gap_start - ns);
     remove_before_gap(ns);
     content_changed(ns);
+    undo_end();
+}
+
+/* Ctrl+Delete: the same forwards -- the spaces after the cursor and the
+ * word or punctuation run after them, or only the line break at the end
+ * of a line. Recorded like Delete. */
+extern "C" void editor_delete_word_forward(void)
+{
+    if (READ_ONLY()) return;
+    if (s_gap_end >= s_buf_size) return;
+    size_t ne = s_gap_end;
+    if (s_buf[ne] == '\n') {
+        ne++;                     /* at the end of a line: the break only */
+    } else {
+        while (ne < s_buf_size && word_class(s_buf[ne]) == WC_SPACE) ne++;
+        if (ne < s_buf_size && s_buf[ne] != '\n') ne = run_end(ne);
+    }
+    undo_begin(UNDO_K_FWD, false);
+    undo_rec_del(s_gap_start, ne - s_gap_end);
+    remove_after_gap(ne);
+    content_changed(s_gap_start);
     undo_end();
 }
 

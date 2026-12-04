@@ -12,7 +12,8 @@ you can click or tap the screen like the touch panel.
 - Type anything: the Markdown styling appears as you write.
 - **F1** opens the menu: settings, color themes, WiFi, sync.
 - **Esc** goes back to the file browser.
-- **Ctrl+N** starts a new document (Markdown, Fountain or plain text).
+- **Ctrl+N** in the file browser starts a new document (Markdown,
+  Fountain or plain text).
 - **Ctrl+2** splits the screen, **Ctrl+1** joins it again.
 - **Ctrl+F** finds text, **Ctrl+H** finds and replaces.
 - **Alt+I** shows word and line counts.

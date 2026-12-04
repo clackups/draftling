@@ -32,7 +32,7 @@ plain text. On top of that it has:
   browser, where the board's USB port allows it
   ([docs/sync-via-browser.md](sync-via-browser.md));
 - 25 keyboard layouts in the default firmware, and language packs for
-  Vietnamese, Korean, Japanese, Chinese and the Indic scripts
+  Japanese, Korean and Vietnamese, Chinese and the Indic scripts
   ([docs/language-packs.md](language-packs.md));
 - an EPUB book viewer, for notes next to a book in the split screen.
 
@@ -368,7 +368,8 @@ The keys Draftling uses most:
 | Fn + 0 | F10: help, with every shortcut |
 | Fn + 2 | F2: rename a file in the file browser |
 | Esc | leave the editor for the file browser; close dialogs |
-| Ctrl+S / Ctrl+N / Ctrl+O | save / new document / open |
+| Ctrl+S / Ctrl+O | save / open |
+| N or Ctrl+N | new document (in the file browser) |
 | Ctrl+P | sleep (asks first about unsaved changes) |
 | Ctrl+L or Win+Space | next keyboard layout |
 | Ctrl+G | Git sync |

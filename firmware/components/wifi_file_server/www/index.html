@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Draftling files</title>
+<style>
+:root{color-scheme:light;font:16px system-ui,sans-serif;--bg:#f4f5f7;--fg:#20242a;--panel:#fff;--line:#8b929b;--button:#e8ebef;--button-hover:#dce1e7;--muted:#626b75}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#15181d;--fg:#e6e9ed;--panel:#20252c;--line:#525c68;--button:#303741;--button-hover:#3b4551;--muted:#aab3be}
+body{margin:0 auto;padding:1rem;max-width:70rem;background:var(--bg);color:var(--fg)}
+header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+h1{font-size:1.5rem;margin:.2rem 0}
+nav{display:flex;gap:.5rem;margin:1rem 0}
+button,.button,input,select,textarea{font:inherit;padding:.45rem .7rem}
+button,.button{cursor:pointer;border:1px solid var(--line);border-radius:.35rem;background:var(--button);color:var(--fg);text-decoration:none}
+button:hover,.button:hover{background:var(--button-hover)}
+.button{display:inline-flex;align-items:center}
+button:disabled{opacity:.5;cursor:default}
+#path{overflow-wrap:anywhere;font-family:monospace;margin:.8rem 0}
+#actions{display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0}
+#files{padding:0;list-style:none}
+.entry{display:flex;align-items:center;gap:.6rem;padding:.55rem .25rem;border-bottom:1px solid var(--line)}
+.entry-name{flex:1;text-align:left;overflow-wrap:anywhere}
+.size{opacity:.7;white-space:nowrap;font-size:.85rem}
+.panel{border:1px solid var(--line);border-radius:.5rem;padding:1rem;margin-top:1rem;background:var(--panel)}
+.field{display:grid;grid-template-columns:minmax(8rem,12rem) minmax(10rem,1fr);gap:.7rem;align-items:center;margin:.6rem 0}
+.field input,.field select{width:100%;box-sizing:border-box}
+#uploadProgressBox{display:grid;grid-template-columns:1fr auto;gap:.3rem;align-items:center;margin:.6rem 0}
+#uploadProgressBox[hidden]{display:none}
+#uploadProgress{grid-column:1/-1;width:100%;height:1rem}
+.hint,#status{color:var(--muted)}
+dialog{max-width:min(90vw,60rem);width:100%;max-height:85vh;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:.5rem}
+dialog::backdrop{background:#0009}
+#conflictDialog{max-width:min(90vw,32rem)}
+.conflictActions{display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end}
+#reader header>div{display:flex;gap:.4rem;flex-wrap:wrap}
+#readerText{display:block;width:100%;height:65vh;min-height:12rem;box-sizing:border-box;resize:vertical;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;font:.95rem ui-monospace,monospace;background:var(--bg);color:var(--fg)}
+iframe{display:none}
+@media(max-width:600px){body{padding:.7rem}.entry{gap:.3rem}.size{display:none}.field{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div><h1>Draftling</h1><div id="network" class="hint"></div></div><div><button id="theme" type="button" aria-pressed="false">Dark mode</button> <button id="logout" hidden>Log out</button> <button id="stop" hidden>Stop server</button></div></header>
+<main id="loginTab" hidden>
+<section class="panel">
+<form id="login">
+<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" maxlength="63" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+<button type="submit">Log in</button>
+</form>
+<p class="hint">The password is shown on the Draftling screen and in F1 -&gt; Connectivity -&gt; Web file server, unless you set your own there.</p>
+<div id="loginStatus" class="hint" role="status"></div>
+</section>
+</main>
+<main id="filesTab" hidden>
+<div id="path"></div>
+<div id="actions">
+<button id="up">Up</button><button id="selectAll">Select all</button>
+<button id="download" disabled>Download selected (.zip)</button>
+<button id="move" disabled>Move selected</button><button id="copy" disabled>Duplicate selected</button>
+<button id="rename" disabled>Rename selected</button><button id="delete" disabled>Delete selected</button><button id="mkdir">New folder</button>
+<!-- accept: without it (or with only image / video types) Chrome on Android opens the photo picker, which offers images and videos only; any other type opens the document picker. Desktop browsers still allow every file. -->
+<label class="button">Upload files<input id="upload" type="file" multiple hidden accept="*/*,.md,.txt,.fountain,.cfg,.epub,text/plain,text/markdown,application/epub+zip,application/octet-stream"></label>
+</div>
+<div id="uploadProgressBox" hidden aria-live="polite">
+<span id="uploadProgressLabel"></span><span id="uploadProgressValue">0%</span>
+<progress id="uploadProgress" max="100" value="0"></progress>
+</div>
+<div id="status" role="status"></div>
+<ul id="files"></ul>
+</main>
+<dialog id="reader"><header><strong id="readerTitle"></strong><div><button id="copyText">Copy text</button><button id="saveText" disabled>Save changes</button><button id="closeReader">Close</button></div></header><textarea id="readerText" spellcheck="false" aria-label="File contents"></textarea></dialog>
+<dialog id="conflictDialog" aria-labelledby="conflictTitle">
+<h2 id="conflictTitle">Name conflict</h2><p id="conflictMessage"></p>
+<div class="conflictActions">
+<button id="conflictOverwrite" type="button">Overwrite existing file</button>
+<button id="conflictRename" type="button">Rename new file</button>
+<button id="conflictCancel" type="button">Cancel</button>
+</div>
+</dialog>
+<iframe name="downloadFrame"></iframe>
+<script>
+const $=s=>document.querySelector(s), state={path:"",items:[],readerPath:"",readerOriginal:""};
+const UPLOAD_PROGRESS_THRESHOLD=256*1024;
+let loggedIn=false;
+const api=async(url,options)=>{
+ const r=await fetch(url,options);
+ if(r.status===401&&url!=="/api/login"){loggedIn=false;showLogin()}
+ if(!r.ok){
+  const text=await r.text();let message=text||r.statusText;
+  try{message=JSON.parse(text).error||message}catch{}
+  const error=Error(message);error.status=r.status;throw error;
+ }
+ return r;
+};
+const enc=s=>encodeURIComponent(s);
+function status(s){$("#status").textContent=s||""}
+function askConflict(message,allowOverwrite,renameLabel){
+ const dialog=$("#conflictDialog");
+ $("#conflictMessage").textContent=message;
+ $("#conflictOverwrite").hidden=!allowOverwrite;
+ $("#conflictRename").textContent=renameLabel||"Rename new file";
+ dialog.returnValue="";
+ return new Promise(resolve=>{
+  dialog.addEventListener("close",()=>resolve(dialog.returnValue||"cancel"),{once:true});
+  dialog.showModal();
+ });
+}
+$("#conflictOverwrite").onclick=()=>$("#conflictDialog").close("overwrite");
+$("#conflictRename").onclick=()=>$("#conflictDialog").close("rename");
+$("#conflictCancel").onclick=()=>$("#conflictDialog").close("cancel");
+async function targetFolderItems(path){
+ const slash=path.lastIndexOf("/"),folder=slash<0?"":path.slice(0,slash);
+ const name=slash<0?path:path.slice(slash+1);
+ const data=await api("/api/list?path="+enc(folder)).then(r=>r.json());
+ return {name,items:data.items,existing:data.items.find(item=>item.name.toLowerCase()===name.toLowerCase())};
+}
+function suggestedName(name,items){
+ const dot=name.lastIndexOf("."),stem=dot>0?name.slice(0,dot):name,ext=dot>0?name.slice(dot):"";
+ const names=new Set(items.map(item=>item.name.toLowerCase()));
+ let number=2,candidate;
+ do{candidate=stem+" ("+number+")"+ext;number++}while(names.has(candidate.toLowerCase()));
+ return candidate;
+}
+function promptNewName(name,items){
+ const suggestion=suggestedName(name,items);
+ const value=prompt("Enter a new name:",suggestion);
+ if(value===null)return null;
+ if(!value||value==="."||value===".."||/[\\/]/.test(value)){
+  status("Enter a file or folder name without a path");
+  return null;
+ }
+ return value;
+}
+let savedTheme="";
+try{savedTheme=localStorage.getItem("draftling-theme")||""}catch(_){}
+function applyTheme(theme,persist){
+ const dark=theme==="dark";
+ document.documentElement.dataset.theme=dark?"dark":"light";
+ $("#theme").textContent=dark?"Light mode":"Dark mode";
+ $("#theme").setAttribute("aria-pressed",String(dark));
+ if(persist){
+  try{localStorage.setItem("draftling-theme",dark?"dark":"light")}
+  catch(_){status("Theme changed, but the browser preference could not be saved")}
+  if(loggedIn)post("/api/theme",{theme:dark?"dark":"light"})
+   .catch(err=>status("Theme changed, but the device preference could not be saved: "+err.message));
+ }
+}
+applyTheme(savedTheme==="dark"?"dark":"light",false);
+$("#theme").onclick=()=>applyTheme(document.documentElement.dataset.theme==="dark"?"light":"dark",true);
+function size(n){if(n<1024)return n+" B";if(n<1048576)return (n/1024).toFixed(1)+" KB";return (n/1048576).toFixed(1)+" MB"}
+function join(a,b){return a?a+"/"+b:b}
+function selected(){return [...document.querySelectorAll(".pick:checked")].map(e=>e.value)}
+function updateActions(){
+ const paths=selected(),n=paths.length;
+ for(const id of ["download","move","copy","delete"])$("#"+id).disabled=!n;
+ const item=n===1?state.items.find(x=>x.path===paths[0]):null;
+ $("#rename").disabled=!item||item.dir;
+}
+async function load(path=state.path){
+ state.path=path;$("#path").textContent="SD card / "+(path||"");status("Loading...");
+ try{
+  const data=await api("/api/list?path="+enc(path)).then(r=>r.json());state.items=data.items;
+  const ul=$("#files");ul.replaceChildren();
+  for(const item of data.items){
+   const li=document.createElement("li");li.className="entry";
+   const check=document.createElement("input");check.type="checkbox";check.className="pick";check.value=item.path;check.addEventListener("change",updateActions);li.append(check);
+   const name=document.createElement("button");name.className="entry-name";name.textContent=(item.dir?"[Folder] ":"")+item.name;
+   name.addEventListener("click",()=>item.dir?load(item.path):readOrDownload(item));li.append(name);
+   const sz=document.createElement("span");sz.className="size";sz.textContent=item.dir?"":size(item.size);li.append(sz);
+   if(item.dir){const zip=document.createElement("button");zip.textContent="ZIP";zip.title="Download this folder";zip.onclick=()=>downloadZip([item.path]);li.append(zip)}
+   else {const dl=document.createElement("a");dl.className="button";dl.textContent="Download";dl.href="/api/download?path="+enc(item.path);li.append(dl)}
+   ul.append(li);
+  }
+  status(data.items.length?data.items.length+" items":"This folder is empty");updateActions();
+ }catch(e){status(e.message)}
+}
+async function readOrDownload(item){
+ if(!/\.(txt|md|fountain|cfg)$/i.test(item.name)){location.href="/api/download?path="+enc(item.path);return}
+ try{
+  const text=await api("/api/read?path="+enc(item.path)).then(r=>r.text());
+  state.readerPath=item.path;
+  $("#readerTitle").textContent=item.name;$("#readerText").value=text;
+  state.readerOriginal=$("#readerText").value;updateSaveButton();
+  $("#reader").showModal()
+ }
+ catch(e){status(e.message)}
+}
+function updateSaveButton(){$("#saveText").disabled=$("#readerText").value===state.readerOriginal}
+function closeReader(){
+ if($("#readerText").value!==state.readerOriginal&&!confirm("Discard unsaved changes?"))return;
+ $("#reader").close();
+}
+function downloadZip(paths){
+ const form=document.createElement("form");form.method="post";form.action="/api/zip";form.target="downloadFrame";
+ const input=document.createElement("input");input.type="hidden";input.name="paths";input.value=paths.join("\n");form.append(input);
+ document.body.append(form);form.submit();form.remove();
+}
+async function post(path,values){
+ const body=new URLSearchParams(values);
+ return api(path,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body});
+}
+async function mutateForSelection(action){
+ const paths=selected();if(!paths.length)return;
+ if(action==="delete"&&!confirm("Delete "+paths.length+" selected item(s)?"))return;
+ if(action==="rename"){
+  const item=state.items.find(x=>x.path===paths[0]);
+  if(paths.length!==1||!item||item.dir)return;
+  const oldName=item.name,name=prompt("Rename file:",oldName);
+  if(name===null||!name||name===oldName)return;
+  const slash=item.path.lastIndexOf("/"),target=join(slash<0?"":item.path.slice(0,slash),name);
+  status("Renaming...");
+  try{await post("/api/rename",{src:item.path,dst:target});await load()}
+  catch(e){status(e.message);await load()}
+  return;
+ }
+ let dest="";
+ if(action==="move"||action==="copy"){
+  dest=prompt("Destination folder path, relative to the SD card root:",state.path);
+  if(dest===null)return;
+ }
+ status("Working...");
+ let cancelled=false;
+ try{
+  for(const p of paths){
+   if(action==="delete")await post("/api/delete",{path:p});
+   else if(action==="move"){
+    const source=state.items.find(item=>item.path===p),sourceName=p.split("/").pop();
+    const targetFolder=dest.replace(/^\/|\/$/g,"");
+    let target=join(targetFolder,sourceName),overwrite=false;
+    while(true){
+     if(p.toLowerCase()===target.toLowerCase())break;
+     try{
+      await post("/api/move",{src:p,dst:target,overwrite:overwrite?"1":"0"});
+      break;
+     }catch(e){
+      if(e.status!==409)throw e;
+      const listing=await targetFolderItems(target);
+      if(!listing.existing)throw e;
+      const allowOverwrite=!!source&&!source.dir&&!listing.existing.dir;
+      const choice=await askConflict(
+       "A "+(listing.existing.dir?"folder":"file")+" named \""+listing.existing.name+"\" already exists.",
+       allowOverwrite,source&&source.dir?"Rename folder":"Rename new file"
+      );
+      if(choice==="cancel"){cancelled=true;break}
+      if(choice==="overwrite"){overwrite=true;continue}
+      const name=promptNewName(listing.name,listing.items);
+      if(name===null){cancelled=true;break}
+      target=join(targetFolder,name);overwrite=false;
+     }
+    }
+    if(cancelled)break;
+   }
+   else {
+    let name=p.split("/").pop();
+    const targetFolder=dest.replace(/^\/|\/$/g,"");
+    if(action==="copy"){
+     const listing=await api("/api/list?path="+enc(targetFolder)).then(r=>r.json());
+     const names=new Set(listing.items.map(x=>x.name.toLowerCase()));
+     const dot=name.lastIndexOf("."), stem=dot>0?name.slice(0,dot):name, ext=dot>0?name.slice(dot):"";
+     let candidate=stem+" (copy)"+ext, index=2;
+     while(names.has(candidate.toLowerCase())){candidate=stem+" (copy "+index+")"+ext;index++}
+     name=candidate;
+    }
+    const target=join(targetFolder,name);
+    await post("/api/"+action,{src:p,dst:target});
+   }
+  }
+  await load();if(cancelled)status("Operation cancelled");
+ }catch(e){await load();status(e.message)}
+}
+$("#up").onclick=()=>load(state.path.split("/").slice(0,-1).join("/"));
+$("#selectAll").onclick=()=>{const all=[...document.querySelectorAll(".pick")];const on=all.some(x=>!x.checked);all.forEach(x=>x.checked=on);updateActions()};
+$("#download").onclick=()=>downloadZip(selected());
+$("#move").onclick=()=>mutateForSelection("move");
+$("#copy").onclick=()=>mutateForSelection("copy");
+$("#rename").onclick=()=>mutateForSelection("rename");
+$("#delete").onclick=()=>mutateForSelection("delete");
+$("#mkdir").onclick=async()=>{const name=prompt("New folder name:");if(!name)return;try{await post("/api/mkdir",{path:join(state.path,name)});await load()}catch(e){status(e.message)}};
+$("#upload").onchange=async e=>{
+ const files=[...e.target.files];e.target.value="";
+ let cancelled=false;
+ try{
+  for(let i=0;i<files.length;i++){
+   const file=files[i];
+   status("Uploading "+(i+1)+" of "+files.length+": "+file.name);
+   const completed=await uploadSelectedFile(file,i+1,files.length);
+   if(!completed){cancelled=true;break}
+  }
+  $("#uploadProgressBox").hidden=true;
+  await load();status(cancelled?"Upload cancelled":"Upload complete");
+ }catch(err){
+  $("#uploadProgressBox").hidden=true;
+  await load();status(err.message);
+ }
+};
+async function uploadSelectedFile(file,index,total){
+ let path=join(state.path,file.name),overwrite=false;
+ let conflict=state.items.find(item=>item.name.toLowerCase()===file.name.toLowerCase());
+ let conflictItems=state.items;
+ while(true){
+  if(conflict){
+   const choice=await askConflict(
+    "A "+(conflict.dir?"folder":"file")+" named \""+conflict.name+"\" already exists.",
+    !conflict.dir
+   );
+   if(choice==="cancel")return false;
+   if(choice==="overwrite"){overwrite=true;conflict=null;continue}
+   const name=promptNewName(conflict.name,conflictItems);
+   if(name===null)return false;
+   path=join(state.path,name);overwrite=false;conflict=null;continue;
+  }
+  try{
+   await uploadFile(file,path,index,total,overwrite);
+   return true;
+  }catch(e){
+   if(e.status!==409)throw e;
+   const listing=await targetFolderItems(path);
+   if(!listing.existing)throw e;
+   conflict=listing.existing;conflictItems=listing.items;
+  }
+ }
+}
+function uploadFile(file,path,index,total,overwrite){
+ return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest(),showProgress=file.size>=UPLOAD_PROGRESS_THRESHOLD;
+  const box=$("#uploadProgressBox"),bar=$("#uploadProgress");
+  if(showProgress){
+   box.hidden=false;bar.value=0;
+   $("#uploadProgressLabel").textContent="Uploading "+index+" of "+total+": "+path.split("/").pop();
+   $("#uploadProgressValue").textContent="0%";
+  }else box.hidden=true;
+  xhr.upload.addEventListener("progress",event=>{
+   if(!showProgress||!event.lengthComputable||!event.total)return;
+   const percent=Math.min(100,Math.round(event.loaded/event.total*100));
+   bar.value=percent;$("#uploadProgressValue").textContent=percent+"%";
+   status("Uploading "+index+" of "+total+": "+path.split("/").pop()+" ("+percent+"%)");
+  });
+  xhr.addEventListener("load",()=>{
+   if(xhr.status>=200&&xhr.status<300)resolve();
+   else{
+    let message=xhr.responseText;
+    try{message=JSON.parse(message).error||message}catch{}
+    const error=Error(message||"Upload failed ("+xhr.status+")");error.status=xhr.status;reject(error);
+   }
+  });
+  xhr.addEventListener("error",()=>{const error=Error("Upload connection failed");error.status=xhr.status;reject(error)});
+  xhr.addEventListener("abort",()=>{const error=Error("Upload was cancelled");error.status=xhr.status;reject(error)});
+  xhr.open("POST","/api/upload?path="+enc(path)+(overwrite?"&overwrite=1":""));
+  xhr.setRequestHeader("Content-Type","application/octet-stream");
+  xhr.send(file);
+ });
+}
+$("#stop").onclick=async()=>{try{await post("/api/stop",{});status("Server stopping...")}catch(e){status(e.message)}};
+function showLogin(){
+ loggedIn=false;
+ $("#filesTab").hidden=true;$("#loginTab").hidden=false;$("#logout").hidden=true;$("#stop").hidden=true;
+ $("#network").textContent="";for(const d of document.querySelectorAll("dialog[open]"))d.close();
+ $("#password").focus();
+}
+async function showFiles(){
+ loggedIn=true;
+ $("#loginTab").hidden=true;$("#filesTab").hidden=false;$("#logout").hidden=false;$("#stop").hidden=false;
+ api("/api/info").then(r=>r.json()).then(x=>{$("#network").textContent=x.url+" | IP "+x.ip+(x.ssid?" | "+x.ssid:"")}).catch(()=>{});
+ await load("");
+}
+$("#login").onsubmit=async e=>{
+ e.preventDefault();$("#loginStatus").textContent="Checking...";
+ try{
+  await post("/api/login",{password:$("#password").value.trim()});
+  $("#password").value="";$("#loginStatus").textContent="";
+  loggedIn=true;
+  let themeError="";
+  try{await post("/api/theme",{theme:document.documentElement.dataset.theme})}
+  catch(err){themeError=err.message}
+  await showFiles();
+  if(themeError)status("Logged in, but the device appearance could not be saved: "+themeError);
+ }
+ catch(err){$("#loginStatus").textContent=err.message}
+};
+$("#logout").onclick=async()=>{try{await post("/api/logout",{})}catch(_){}showLogin()};
+$("#readerText").addEventListener("input",updateSaveButton);
+$("#saveText").onclick=async()=>{
+ const button=$("#saveText");button.disabled=true;status("Saving...");
+ try{
+  await api("/api/save?path="+enc(state.readerPath),{
+   method:"POST",headers:{"Content-Type":"text/plain; charset=utf-8"},body:$("#readerText").value
+  });
+  state.readerOriginal=$("#readerText").value;updateSaveButton();status("File saved");
+ }catch(e){status(e.message);updateSaveButton()}
+};
+$("#closeReader").onclick=closeReader;
+$("#reader").addEventListener("cancel",e=>{
+ if($("#readerText").value!==state.readerOriginal&&!confirm("Discard unsaved changes?"))e.preventDefault();
+});
+$("#copyText").onclick=async()=>{
+ const text=$("#readerText").value;
+ try{await navigator.clipboard.writeText(text);status("Copied to clipboard")}
+ catch(_){const ta=document.createElement("textarea");ta.value=text;document.body.append(ta);ta.select();const ok=document.execCommand("copy");ta.remove();status(ok?"Copied to clipboard":"Clipboard access is unavailable")}
+};
+/* The QR code on the device screen opens http://<address>/#pw=<password>.
+   The fragment never leaves the browser; take the password from it,
+   drop it from the address bar and history entry, and log in. */
+const qrPassword=(location.hash.match(/^#pw=([a-z0-9]{8})$/i)||[])[1];
+if(location.hash)history.replaceState(null,"",location.pathname+location.search);
+async function initializePage(){
+ try{
+  const saved=await api("/api/theme").then(r=>r.json());
+  if(!savedTheme&&(saved.theme==="light"||saved.theme==="dark"))applyTheme(saved.theme,false);
+ }catch(err){
+  $("#loginStatus").textContent="Could not read the saved appearance: "+err.message;
+ }
+ if(qrPassword){
+  try{
+   await post("/api/login",{password:qrPassword});
+   loggedIn=true;
+   let themeError="";
+   try{await post("/api/theme",{theme:document.documentElement.dataset.theme})}
+   catch(err){themeError=err.message}
+   await showFiles();
+   if(themeError)status("Logged in, but the device appearance could not be saved: "+themeError);
+  }catch(err){showLogin();$("#loginStatus").textContent=err.message}
+ }else{
+  try{await api("/api/info");await showFiles()}
+  catch(_){showLogin()}
+ }
+}
+initializePage();
+</script>
+</body>
+</html>

@@ -6,6 +6,19 @@ in the git log.
 
 ## [Unreleased]
 
+### Changed
+
+- **Japanese, Korean and Vietnamese in one language pack**: the
+  separate Vietnamese, Korean and Japanese firmware images are replaced
+  by one, "jkv", with all three input methods and the Japanese and
+  Korean characters. VI, KO and JA are all active at first; Ctrl+L
+  cycles through them, and F1 -> Settings -> Keyboard -> Active layouts
+  turns off the ones you do not need. After installing it, choose your
+  active layouts again. Boards with 4 MB of flash (Elecrow CrowPanel
+  5.0", Guition JC4827W543C) now take only the default pack, the only
+  one that fits them. See
+  [docs/language-packs.md](docs/language-packs.md).
+
 ### Added
 
 - **MicroJournal Rev.8**: the reflective-LCD writerdeck with a built-in
@@ -16,6 +29,35 @@ in the git log.
   port. Both display modules are supported, with one image each: the
   current one ("type 2") and the older one ("type 1"). See
   HARDWARE.md.
+
+- **Jump to the start or end of the document**: Ctrl+PgUp moves the
+  cursor to the beginning of the document and Ctrl+PgDn to its end
+  (add Shift to select). In a book they still change chapter.
+- **Web file server**: F1 -> Connectivity -> Web file server serves the
+  documents to a browser on a phone or computer (not on the OnePage
+  Reader, which has too little memory for it): browse, read and edit
+  text files, upload, download (several files as one ZIP), rename, move,
+  duplicate and delete. It runs on the configured WiFi network (the
+  menu names it) or on an access point of its own, "Draftling". The
+  page always asks for a password, which Draftling makes up and shows
+  in the same menu and on its screen while the server runs; "Generate a
+  new password" replaces it, and "Set your own password..." takes one
+  you type, which Draftling then never shows again. The QR code on the screen opens the page
+  already logged in; with the access point, a first QR code joins the
+  phone to its WiFi network, and phones offer to "sign in" to that
+  network, which opens the page (the second code, shown after a short
+  blank pause with the code on the other side, is only needed if you
+  closed that sign-in page); once logged in, the sign-in prompt
+  does not come back on that phone. The "draftling.local" option
+  under "Start on WiFi" lets you open the page by name on your WiFi
+  network as well (on the access point it always works). The page remembers its light or dark mode.
+  Only devices on the local network can connect. Based on the work of
+  languidlost. See
+  [docs/wifi-file-server.md](docs/wifi-file-server.md).
+
+- **Belgian AZERTY layout**: the default firmware now includes BE,
+  the Belgian keyboard layout as on Windows. Turn it on in F1 ->
+  Settings -> Keyboard -> Active layouts. See docs/typing/default.md.
 
 - **Firmware update from the SD card or over WiFi**: on the
   MicroJournal Rev.7, F1 -> System & Storage -> "Update firmware from
@@ -35,11 +77,12 @@ in the git log.
   Reloading the open document after a Git sync now keeps the cursor
   where it is.
 
-- **Ctrl+Backspace deletes a word**: in the editor, Ctrl+Backspace
-  deletes the word to the left of the cursor, together with the spaces
-  between it and the cursor (at the start of a line it joins the line
-  with the one above). With a selection it deletes the selection. Undo
-  brings the word back.
+- **Ctrl+Backspace and Ctrl+Delete delete a word**: in the editor,
+  Ctrl+Backspace deletes the word to the left of the cursor, together
+  with the spaces between it and the cursor, and Ctrl+Delete the word
+  to the right with the spaces before it (at the start or end of a line
+  they join the line with its neighbour). With a selection they delete
+  the selection. Undo brings the word back.
 
 - **Undo and redo**: Ctrl+Z takes back the last change in the editor,
   up to the last 10, and Ctrl+Y (or Ctrl+Shift+Z) puts it back. A
@@ -200,6 +243,25 @@ in the git log.
 
 ### Changed
 
+- **Git sync asks before saving**: Ctrl+G (or F1 -> Sync ->
+  Synchronize) saved every open document without asking. When a
+  document of the project being synced has unsaved changes (in either
+  pane), a dialog now offers "Save and sync" or "Cancel (do not sync)".
+- **Up / Down read through the whole book**: in the book reader, Down
+  at the end of a chapter now goes on to the start of the next one,
+  and Up at the start of a chapter back to the last page of the
+  previous one, as the page keys do. Before, they stopped at the
+  chapter's edge.
+
+- **Home / End on the line you see; Ctrl+Home / Ctrl+End on the
+  paragraph**: in a paragraph that wraps over several lines, Home and
+  End now go to the start or end of the line on screen, and Ctrl+Home
+  and Ctrl+End to the start or end of the whole paragraph (before, Home
+  and End did that, and Ctrl+Home / Ctrl+End jumped to the start or end
+  of the document). With Shift they select, as before. To reach the
+  top or bottom of the document, use PgUp / PgDn (or Ctrl+Up /
+  Ctrl+Down) repeatedly.
+
 - **Active layouts sorted by language**: F1 -> Settings -> Keyboard ->
   Active layouts lists US-English first and then every other layout
   in alphabetical order of its name, so the layouts of one language
@@ -209,6 +271,51 @@ in the git log.
   The layout codes in the title bar are unchanged.
 ### Fixed
 
+- **Typing during a Git sync was lost**: when a sync finished, the open
+  document was reloaded from the SD card, and anything typed while the
+  sync ran was replaced. A document edited during the sync now keeps
+  its text, and the sync summary says it was not reloaded. Documents
+  open in the other pane of a split are now reloaded after a sync too.
+- **New, never-saved documents were lost on sleep**: going to sleep
+  after the standby timeout, with the power or sleep button, or by
+  closing the Linux window threw away a new document that had not been
+  saved yet (and one open in the other pane of a split even with
+  Ctrl+P). It is now saved as `draft_NNN.md` (or `.fountain` / `.txt`)
+  in the project you worked in last.
+- **Sleep without saving dropped the other pane's changes**: in a split,
+  choosing "Sleep without saving" (or "Quit without saving") also threw
+  away the unsaved changes of the other pane, which the question was
+  not about. Only the document the dialog asks about is dropped now;
+  the other one is saved.
+- **Restarting lost unsaved changes**: "Restart now to apply changes"
+  in the display settings, a factory reset and switching "SD card via
+  USB" off restart the device without saving the open documents. They
+  are now saved first (new documents as drafts, as above).
+- **Ctrl+N in the editor discarded unsaved changes**: pressing Ctrl+N
+  while editing replaced the document with a new, empty one without
+  asking, and its unsaved changes were lost. Ctrl+N now does nothing in
+  the editor; start a new file from the file browser (Esc, then N or
+  Ctrl+N), where Esc first asks whether to save the changes.
+- **Seeed Studio TRMNL 7.5" (OG) DIY Kit: blank screen**: the firmware
+  for this kit was the reTerminal E1001 firmware, but the kit's driver
+  board connects the screen to different pins, so nothing was ever
+  shown. It now has firmware of its own. The buttons D1 and D2 scroll
+  a screen up and down, D4 wakes the device, and the battery level is
+  shown.
+
+- **Word movement as on a desktop**: Ctrl+Left / Ctrl+Right (and
+  Ctrl+Shift for selecting, Ctrl+Backspace, Ctrl+Delete) now stop
+  where desktop text fields do: Ctrl+Right goes to the end of the next
+  word instead of the start of the one after it, and punctuation is a
+  stop of its own, so in "Hello! World!" Ctrl+Right goes from the start
+  to "Hello", then past the "!", and Ctrl+Left from the end stops
+  before the last "!". Letters, digits and "_" make up words.
+- **Chinese and Japanese candidates no longer vanish**: on smaller
+  screens the candidate list in the status bar could disappear while
+  typing pinyin or kana -- for example after the eighth letter of
+  "changshi" -- so the word could not be chosen. The list now always
+  fits the status bar: it is split into more pages where needed, and a
+  long run of letters is shown by its end.
 - **Garbled screen at some window sizes**: in the web client and the
   Linux program, a window of certain widths (often in portrait: a
   phone held upright, or Orientation set to portrait) showed a sheared,

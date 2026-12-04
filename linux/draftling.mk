@@ -120,6 +120,11 @@ FW_SRCS += $(F)/cjk_font.c
 ifeq ($(CJK_SET),all)
 # The "all" pack: the ja, zh and ko sets merged at build time.
 CJK_DIR := $(PDIR)/cjk-all
+CJK_MERGE := ja zh ko
+else ifeq ($(CJK_SET),jako)
+# The jkv pack: the ja and ko sets merged at build time.
+CJK_DIR := $(PDIR)/cjk-jako
+CJK_MERGE := ja ko
 else
 CJK_DIR := $(F)/cjk/$(CJK_SET)
 endif
@@ -304,8 +309,10 @@ endif
 GEN_HDRS := $(SDKCONFIG) $(WL_HDRS) $(FLAGS_STAMP)
 
 # One run writes all three (a grouped target, GNU make 4.3+).
-$(foreach n,10 12 16,$(PDIR)/cjk-all/cjk$(n).bin) &: tools/merge_cjk_fonts.py $(wildcard $(F)/cjk/*/cjk*.bin)
-	python3 tools/merge_cjk_fonts.py $(F)/cjk $(PDIR)/cjk-all
+ifdef CJK_MERGE
+$(foreach n,10 12 16,$(CJK_DIR)/cjk$(n).bin) &: $(F)/tools/merge_cjk_fonts.py $(wildcard $(F)/cjk/*/cjk*.bin)
+	python3 $(F)/tools/merge_cjk_fonts.py $(F)/cjk $(CJK_DIR) $(CJK_MERGE)
+endif
 
 $(EMBED_S): $(EMBED) tools/gen_embed.py $(PDIR)/config.mk
 	python3 tools/gen_embed.py $@ $(EMBED)

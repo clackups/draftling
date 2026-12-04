@@ -1,8 +1,10 @@
-# Typing guide: Vietnamese pack
+# Typing guide: Vietnamese (jkv pack)
 
-Layouts: US and VI (Vietnamese, Telex input). Use a US-English
-keyboard. VI is active from the start; **Ctrl+L** or **Win+Space**
-switches between US and VI.
+Layout: VI (Vietnamese, Telex input). Use a US-English keyboard.
+The jkv pack has US, VI (Vietnamese), KO (Korean) and JA
+(Japanese), all active from the start; **Ctrl+L** or **Win+Space**
+cycles through them (turn off the ones you do not need in F1 ->
+Settings -> Keyboard -> Active layouts).
 
 ## Telex in one minute
 

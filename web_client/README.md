@@ -149,7 +149,8 @@ fetched sources. `build/` and `dist/` stay out of git.
 (`tools/gen_sdkconfig.py`, root `tools/Kconfig.web`), reads the
 `CONFIG_*` values back into make and picks the sources, font data and
 input methods the way `linux/draftling.mk` does. The `all` pack's CJK
-font is merged by `linux/tools/merge_cjk_fonts.py`; font and dictionary
+font is merged by `firmware/components/fonts/tools/merge_cjk_fonts.py`;
+font and dictionary
 blobs are linked in with `.incbin` (`tools/gen_embed.py`).
 
 ## Deploying

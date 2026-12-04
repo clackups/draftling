@@ -10,8 +10,8 @@
 #
 # 4 MB: storage is kept at the 1 MB minimum so the app slot stays as
 # large as possible (about 300 KB above the largest default-pack image).
-# The default and Vietnamese language packs fit; the CMakeLists.txt
-# refuses the larger ones.
+# Only the default language pack fits; the CMakeLists.txt refuses the
+# others on every 4 MB flash.
 #
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x6000,

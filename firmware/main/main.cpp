@@ -202,24 +202,6 @@ static void log_boot_power_telemetry(void)
 }
 #endif /* CONFIG_DRAFTLING_DEBUG_POWER */
 
-/* Save one open document (called for every in-use doc via
- * editor_doc_foreach) before deep sleep. Persists the body if it has
- * unsaved changes and a path, and always persists the cursor/scroll
- * sidecar so reopening resumes at the last position. */
-static void pre_sleep_save_doc_cb(editor_doc_t *doc, void *ctx)
-{
-    (void)ctx;
-    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc)) {
-        ESP_LOGI(TAG, "Auto-saving %s before deep sleep...",
-                 editor_doc_get_path(doc));
-        esp_err_t err = editor_doc_save(doc);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Auto-save failed: %s", esp_err_to_name(err));
-        }
-    }
-    editor_doc_save_meta(doc);
-}
-
 /* Called by standby just before entering deep sleep */
 static void pre_sleep_autosave(void)
 {
@@ -234,9 +216,13 @@ static void pre_sleep_autosave(void)
     usb_msc_set_mode(USB_MSC_MODE_OFF);
 #endif
     /* Persist every open document (both panes when split), not just the
-     * active one. Each callback saves the body if modified and always
-     * writes the cursor/scroll sidecar so reopening resumes in place. */
-    editor_doc_foreach(pre_sleep_save_doc_cb, NULL);
+     * active one: the body if modified -- an untitled one under a new
+     * draft name, since deep sleep ends in a reboot -- and always the
+     * cursor/scroll sidecar so reopening resumes in place. The LVGL
+     * lock keeps the UI task out while the documents are saved. */
+    bool doc_locked = draftling_lvgl_port_lock(5000);
+    editor_ui_save_all_docs();
+    if (doc_locked) draftling_lvgl_port_unlock();
     /* A book being read is opened again on the next start. */
     editor_ui_save_session();
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
@@ -1176,6 +1162,20 @@ static void pre_sleep_seeed_reterminal_e1001_deinit(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_E1001 */
 
+#if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+static void pre_sleep_seeed_trmnl_75_og_diy_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: Seeed TRMNL 7.5in (OG) DIY Kit teardown");
+
+    pre_sleep_autosave();
+    /* Deep-sleep command, then the panel supply (GPIO43) off and held
+     * (display_deep_sleep_prepare()); the chip-wide digital-pad hold
+     * keeps it off through deep sleep. app_main() releases it. */
+    display_deep_sleep_prepare();
+    gpio_deep_sleep_hold_en();
+}
+#endif /* CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY */
+
 #if defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
 static void pre_sleep_crowpanel_50_deinit(void)
 {
@@ -1969,6 +1969,46 @@ static void reterminal_sticky_btn_init(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY */
 
+#if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+/* ---- Seeed TRMNL 7.5" (OG) DIY Kit buttons D1 / D2 ----
+ *
+ * D1 and D2 (active-low, internal pull-ups) inject Page Up / Page
+ * Down on release, as on the reTerminal Sticky. D4 (WAKEUP_GPIO_NUM)
+ * keeps the generic wakeup_btn_init() path (wake source, 2 s hold =
+ * forget BLE keyboards). */
+
+static void trmnl_btn_poll_cb(void *arg)
+{
+    (void)arg;
+    static const btn_key_t kButtons[] = {
+        { BTN_UP_PIN,   KB_KEY_PAGEUP },
+        { BTN_DOWN_PIN, KB_KEY_PAGEDOWN },
+    };
+    static btn_state_t st[2];
+    btn_keys_poll(kButtons, st, 2, 2);
+}
+
+static void trmnl_btn_init(void)
+{
+    gpio_config_t g = {};
+    g.intr_type    = GPIO_INTR_DISABLE;
+    g.mode         = GPIO_MODE_INPUT;
+    g.pin_bit_mask = (1ULL << BTN_UP_PIN) | (1ULL << BTN_DOWN_PIN);
+    g.pull_up_en   = GPIO_PULLUP_ENABLE;
+    g.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    gpio_config(&g);
+
+    esp_timer_create_args_t targs = {};
+    targs.callback = trmnl_btn_poll_cb;
+    targs.name     = "trmnl_btn";
+    esp_timer_handle_t t = NULL;
+    ESP_ERROR_CHECK(esp_timer_create(&targs, &t));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(t, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    ESP_LOGI(TAG, "TRMNL kit D1/D2 button poller started (GPIO%d/GPIO%d)",
+             BTN_UP_PIN, BTN_DOWN_PIN);
+}
+#endif /* CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY */
+
 #if defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
 /* ---- M5Stack PaperMono Button A / Button B ----
  *
@@ -2276,6 +2316,13 @@ static void pre_sleep_tab5_deinit(void)
 
 extern "C" void app_main(void)
 {
+#if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+    /* The pre-sleep hook armed the chip-wide digital-pad hold to keep
+     * the panel supply (GPIO43) off; on the ESP32-S3 it survives the
+     * wake reset and would freeze the panel pins. display_init()
+     * releases GPIO43's own hold. */
+    gpio_deep_sleep_hold_dis();
+#endif
 #if defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     /* Power-rail latch (D flip-flop, D = PWR_HOLD=GPIO45, clock =
      * PWR_LOCK=GPIO46): must be set as early as possible. The
@@ -3020,8 +3067,26 @@ extern "C" void app_main(void)
     gpio_set_drive_capability((gpio_num_t)EPD_MOSI_PIN, GPIO_DRIVE_CAP_1);
 #endif
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SEEED_E1001)
-    /* Seeed Studio reTerminal E1001 (7.5" 800x480 UC8179 e-paper).
-     * Owns all panel GPIOs internally (see display_seeed_e1001.cpp). */
+    /* 7.5" 800x480 UC8179 e-paper: Seeed Studio reTerminal E1001 and
+     * TRMNL 7.5" (OG) DIY Kit, pins from the board header. */
+    {
+        display_uc8179_config_t uc = {};
+        uc.sclk     = EPD_SCK_PIN;
+        uc.mosi     = EPD_MOSI_PIN;
+        uc.miso     = EPD_MISO_PIN;
+        uc.cs       = EPD_CS_PIN;
+        uc.dc       = EPD_DC_PIN;
+        uc.rst      = EPD_RST_PIN;
+        uc.busy     = EPD_BUSY_PIN;
+#if defined(EPD_POWER_EN_PIN)
+        uc.power_en = EPD_POWER_EN_PIN;
+#else
+        uc.power_en = -1;
+#endif
+        uc.sd_cs    = SD_SPI_CS_PIN;
+        uc.sd_en    = SD_EN_PIN;
+        display_uc8179_config(&uc);
+    }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
     /* Seeed reTerminal Sticky SPI e-paper backend. Owns all panel
@@ -3902,6 +3967,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_ws_epaper397_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_E1001)
     standby_set_pre_sleep_cb(pre_sleep_seeed_reterminal_e1001_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+    standby_set_pre_sleep_cb(pre_sleep_seeed_trmnl_75_og_diy_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     standby_set_pre_sleep_cb(pre_sleep_reterminal_sticky_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
@@ -3978,6 +4045,10 @@ extern "C" void app_main(void)
      * Down), alongside (not instead of) the generic Power/wakeup
      * handler above. */
     reterminal_sticky_btn_init();
+#elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+    /* D1 / D2 = Page Up / Page Down, alongside the generic D4 /
+     * wakeup handler above. */
+    trmnl_btn_init();
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
     /* Button A / B short presses = Page Up / Page Down, alongside the
      * generic handler above (A held 2 s forgets BLE keyboards) and the

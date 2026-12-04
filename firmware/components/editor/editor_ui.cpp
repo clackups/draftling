@@ -64,6 +64,9 @@
 #endif
 #include "wifi_manager.h"
 #include "git_sync.h"
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+#include "wifi_file_server.h"
+#endif
 #if defined(CONFIG_DRAFTLING_HAS_KERMIT)
 #include "kermit.h"
 #endif
@@ -938,12 +941,8 @@ static void save_open_pos_to_nvs(void)
 /* The bit order of the mask follows the compiled-in layouts, so each
  * language pack keeps its own key: flashing a different pack must not
  * reinterpret the other pack's bits. */
-#if defined(CONFIG_DRAFTLING_LANG_PACK_VIETNAMESE)
-#define NVS_KEY_ACTIVE_LAYOUTS "actlay_vi"
-#elif defined(CONFIG_DRAFTLING_LANG_PACK_KOREAN)
-#define NVS_KEY_ACTIVE_LAYOUTS "actlay_ko"
-#elif defined(CONFIG_DRAFTLING_LANG_PACK_JAPANESE)
-#define NVS_KEY_ACTIVE_LAYOUTS "actlay_ja"
+#if defined(CONFIG_DRAFTLING_LANG_PACK_JKV)
+#define NVS_KEY_ACTIVE_LAYOUTS "actlay_jkv"
 #elif defined(CONFIG_DRAFTLING_LANG_PACK_CHINESE)
 #define NVS_KEY_ACTIVE_LAYOUTS "actlay_zh"
 #elif defined(CONFIG_DRAFTLING_LANG_PACK_INDIC)
@@ -1185,6 +1184,35 @@ static lv_timer_t *s_status_clear_timer = NULL;
 static lv_obj_t *s_scr_ble_prompt  = NULL;
 static lv_obj_t *s_ble_prompt_lbl  = NULL;
 
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+static lv_obj_t *s_scr_wifi_file_server = NULL;
+static lv_obj_t *s_wifi_file_server_info = NULL;
+static lv_obj_t *s_wifi_file_server_status = NULL;
+static lv_obj_t *s_wifi_file_server_button = NULL;
+static lv_obj_t *s_wifi_file_server_qr = NULL;
+static lv_timer_t *s_wifi_file_server_timer = NULL;
+static bool s_wifi_file_server_active = false;
+static bool s_wifi_file_server_qr_error = false;
+static char s_wifi_file_server_text[320] = "";
+static char s_wifi_file_server_qr_text[128] = "";
+/* The mode the server was started in, and whether a client has joined
+ * its access point yet (the screen then swaps the WiFi join code for
+ * the page's code). */
+static wifi_file_server_mode_t s_wifi_file_server_mode = WIFI_FILE_SERVER_MODE_AP;
+static bool s_wifi_file_server_client_seen = false;
+/* Set for one timer period (500 ms) after the first client joined: the
+ * code and text are hidden, so the page's code does not look like the
+ * join code still on the screen. */
+static bool s_wifi_file_server_pausing = false;
+/* Side of the QR code: left for the WiFi join code, right for the
+ * page's code (-1: not placed yet). */
+static int s_wifi_file_server_qr_right = -1;
+static int s_wifi_file_server_qr_size = 0;
+/* Vertical offset of the code and the text from the middle: the
+ * middle of the band between the title and the status line. */
+static int s_wifi_file_server_band_y = 0;
+#endif
+
 /* Menu overlay objects */
 static lv_obj_t *s_scr_menu     = NULL;
 static lv_obj_t *s_menu_list    = NULL;
@@ -1209,6 +1237,7 @@ enum menu_level_t {
     MENU_LVL_BLE,      /* under Connectivity */
     MENU_LVL_WIFI,     /* under Connectivity */
     MENU_LVL_SYSTEM,
+    MENU_LVL_WIFI_FILE_SERVER, /* under Connectivity */
 };
 
 enum menu_item_t {
@@ -1227,6 +1256,14 @@ enum menu_item_t {
     MENU_ITEM_GIT_SYNC,
     MENU_ITEM_DRAFTBOX,
     MENU_ITEM_KERMIT,        /* CONFIG_DRAFTLING_HAS_KERMIT */
+    /* Connectivity -> Web file server (CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER) */
+    MENU_ITEM_WIFI_FILE_SERVER,
+    MENU_ITEM_WIFI_FILE_SERVER_STA,
+    MENU_ITEM_WIFI_FILE_SERVER_AP,
+    MENU_ITEM_WIFI_FILE_SERVER_PASSWORD,
+    MENU_ITEM_WIFI_FILE_SERVER_NEWPASS,
+    MENU_ITEM_WIFI_FILE_SERVER_OWNPASS,
+    MENU_ITEM_WIFI_FILE_SERVER_MDNS,
     /* Connectivity */
     MENU_ITEM_BLE_MENU,
     MENU_ITEM_WIFI_MENU,
@@ -1588,6 +1625,9 @@ static lv_obj_t *s_wifi_pw_hdr_lbl  = NULL;
 static lv_obj_t *s_wifi_pw_name_lbl = NULL;   /* shows the password as typed */
 static lv_obj_t *s_wifi_pw_cur      = NULL;
 static bool      s_wifi_pw_open     = false;
+/* The prompt asks for the web file server's own password instead
+ * (F1 -> Connectivity -> Web file server -> Set your own password). */
+static bool      s_wifi_pw_websrv   = false;
 static char      s_wifi_pw_ssid[33] = "";     /* SSID this password is for */
 static char      s_wifi_pw_buf[65]  = "";     /* matches wifi_config_t.sta.password size */
 static int       s_wifi_pw_pos      = 0;      /* byte cursor into s_wifi_pw_buf */
@@ -1676,6 +1716,9 @@ typedef enum {
     EXIT_PURPOSE_BROWSER,   /* Esc: leave the editor for the file browser */
     EXIT_PURPOSE_SLEEP,     /* Ctrl+P / "Sleep now": enter deep sleep */
     EXIT_PURPOSE_QUIT,      /* "Quit Draftling" (CONFIG_DRAFTLING_HAS_QUIT) */
+    EXIT_PURPOSE_SYNC,      /* Ctrl+G / Synchronize: save the project's
+                             * documents first, or do not sync (two rows:
+                             * the "without saving" row is hidden) */
 } exit_purpose_t;
 
 static lv_obj_t *s_exit_panel    = NULL;
@@ -1702,6 +1745,15 @@ static const char *const SLEEP_OPT_LABELS[EXIT_OPT_COUNT] = {
     "Cancel (keep editing)",
 };
 
+static const char *const SYNC_OPT_LABELS[EXIT_OPT_COUNT] = {
+    "Save and sync",
+    "",
+    "Cancel (do not sync)",
+};
+
+/* The project the sync prompt (EXIT_PURPOSE_SYNC) is about. */
+static project_name_t s_sync_prompt_project = "";
+
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
 static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
     "Save and quit",
@@ -1711,14 +1763,14 @@ static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
 #endif
 
 /* ---- New-document format picker ----
- * Ctrl+N (and N in the file browser) asks which format the new
- * untitled document is written in. The overlay is moved onto the
- * active screen when shown: the editor screen for Ctrl+N in the editor
- * and the split-mode in-pane selector, the browser screen otherwise. */
+ * N / Ctrl+N in a file browser asks which format the new untitled
+ * document is written in. Not in the editor: replacing the document
+ * there would drop its unsaved changes. The overlay is moved onto the
+ * active screen when shown: the editor screen for the split-mode
+ * in-pane selector, the browser screen otherwise. */
 typedef enum {
     NEWDOC_BROWSER,   /* full-screen file browser: replace the document */
     NEWDOC_INPANE,    /* split-mode in-pane selector: the focused pane */
-    NEWDOC_EDITOR,    /* Ctrl+N in the editor: the focused pane */
 } newdoc_target_t;
 
 #define NEWFMT_COUNT 3
@@ -4683,6 +4735,74 @@ static bool ui_point_to_offset(int x, int y, size_t *out_off)
  * any non-vertical key. */
 static int s_visual_goal_x = -1;
 
+/* Home / End: the start or end of the visual row the cursor is on (a
+ * soft-wrapped paragraph has several). The row is found in the
+ * cursor line's rendered label: rows hold contiguous runs of display
+ * characters (bidi reorders within a row only), so the y of
+ * lv_label_get_letter_pos() never decreases with the index and the
+ * row's first character and the next row's first one are found by
+ * binary search. End stops before the next row's first character
+ * (on the space the row wraps at), since an offset at the very start
+ * of the next row is drawn there; on the paragraph's last row it goes
+ * to the end of the paragraph. Without a rendered cursor line it
+ * falls back to the paragraph start / end. */
+static void editor_ui_move_row_edge(bool to_end)
+{
+    int cur_line, cur_col;
+    editor_get_cursor_pos(&cur_line, &cur_col);
+    (void)cur_col;
+    int slot = cur_line - editor_get_scroll_line();
+    lv_obj_t *lbl = (s_cursor && s_cursor_on_screen && slot >= 0 &&
+                     slot < MAX_LINE_LABELS && s_prev_line_visible[slot])
+                    ? s_line_labels[slot] : NULL;
+    size_t ll = 0, line_off = 0;
+    if (!lbl || !editor_get_line_off(cur_line, &ll, &line_off)) {
+        if (to_end) editor_move_end(); else editor_move_home();
+        return;
+    }
+    const line_view_t *v = &s_rp->view[slot];
+    const char *txt = lv_label_get_text(lbl);
+    int n = 0;                       /* characters (UTF-8) */
+    for (const char *q = txt; q && *q; q++)
+        if (((unsigned char)*q & 0xC0) != 0x80) n++;
+    size_t raw = editor_get_cursor() - line_off;
+    if (raw > ll) raw = ll;
+    int d = view_raw_to_disp(v, raw);
+    if (d < 0) d = 0;
+    if (d > n) d = n;
+
+    lv_point_t p;
+    lv_label_get_letter_pos(lbl, (uint32_t)d, &p);
+    int row_y = p.y;
+    int target;
+    if (!to_end) {
+        int lo = 0, hi = d;          /* first index on this row */
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            lv_label_get_letter_pos(lbl, (uint32_t)mid, &p);
+            if (p.y < row_y) lo = mid + 1; else hi = mid;
+        }
+        target = lo;
+    } else {
+        int lo = d, hi = n;          /* first index on a later row */
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            lv_label_get_letter_pos(lbl, (uint32_t)mid, &p);
+            if (p.y > row_y) hi = mid; else lo = mid + 1;
+        }
+        lv_label_get_letter_pos(lbl, (uint32_t)lo, &p);
+        target = (lo >= n && p.y <= row_y) ? n : lo - 1;
+        if (target < d) target = d;
+    }
+    size_t traw = (target >= n) ? ll : view_disp_to_raw(v, target);
+    if (traw > ll) traw = ll;
+    editor_set_cursor(line_off + traw);
+    /* Never inside a cluster (Tamil, Indic). */
+    for (int k = 0; k < 4 && cursor_mid_cluster(); k++) {
+        if (to_end) editor_move_left(); else editor_move_right();
+    }
+}
+
 static void editor_ui_move_visual(int direction)
 {
     /* direction: -1 = up, +1 = down */
@@ -4850,7 +4970,8 @@ static void show_leave_prompt(exit_purpose_t purpose);
 static void show_help(help_origin_t origin);
 static void show_hwinfo(help_origin_t origin);
 
-#if defined(CONFIG_DRAFTLING_HAS_USB_MSC) || defined(CONFIG_DRAFTLING_HAS_KERMIT)
+#if defined(CONFIG_DRAFTLING_HAS_USB_MSC) || defined(CONFIG_DRAFTLING_HAS_KERMIT) || \
+    defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
 /* Defined with the split-layout code further down (editor_ui_apply_split_mode);
  * commit_usb_msc_pending_mode() and kermit_start() collapse any split
  * before handing the SD card to USB / the Kermit server so no pane can
@@ -6172,6 +6293,14 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_GIT_SYNC:    return 's';  /* "Synchronize: ..." */
     case MENU_ITEM_DRAFTBOX:    return 'c';  /* "Connect a Draftbox repository..." */
     case MENU_ITEM_KERMIT:      return 'b';  /* "Sync via browser..." */
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    case MENU_ITEM_WIFI_FILE_SERVER: return 'f'; /* "Web file server..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_STA: return 's'; /* "Start on WiFi ..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_AP: return 'a';  /* "Start an access point ..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS: return 'g'; /* "Generate a new password" */
+    case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS: return 'o'; /* "Set your own password..." */
+    case MENU_ITEM_WIFI_FILE_SERVER_MDNS: return 'd'; /* "    draftling.local: ..." */
+#endif
     case MENU_ITEM_BLE_MENU:    return 'b';  /* "Bluetooth..." */
     case MENU_ITEM_WIFI_MENU:   return 'w';  /* "WiFi..." */
     case MENU_ITEM_BLE_SCAN:    return 's';  /* "Scan for keyboard" */
@@ -6277,6 +6406,7 @@ static menu_level_t menu_parent_level(menu_level_t lvl)
     switch (lvl) {
     case MENU_LVL_BLE:
     case MENU_LVL_WIFI: return MENU_LVL_CONN;
+    case MENU_LVL_WIFI_FILE_SERVER: return MENU_LVL_CONN;
     default:            return MENU_LVL_ROOT;
     }
 }
@@ -6289,6 +6419,10 @@ static const char *menu_level_header(menu_level_t lvl)
     case MENU_LVL_BLE:    return "Menu > Connectivity > Bluetooth - Esc: back";
     case MENU_LVL_WIFI:   return "Menu > Connectivity > WiFi - Esc: back";
     case MENU_LVL_SYSTEM: return "Menu > System & Storage - Esc to go back";
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    case MENU_LVL_WIFI_FILE_SERVER:
+        return "Menu > Connectivity > Web file server - Esc: back";
+#endif
     default:              return MENU_HDR_TEXT;
     }
 }
@@ -6302,6 +6436,10 @@ static void menu_add(menu_item_t id, const char *label)
 }
 
 static void menu_activate_item(int row);
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+static void wifi_file_server_start_ui(wifi_file_server_mode_t mode);
+static void wifi_file_server_handle_key(const kb_event_t *ev);
+#endif
 
 /* Rebuild the rows of the current menu level (s_menu_level). */
 static void refresh_menu_items(void)
@@ -6371,6 +6509,43 @@ static void refresh_menu_items(void)
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
 
+    case MENU_LVL_WIFI_FILE_SERVER:
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+        {
+            /* The network the server joins is the one Ctrl+W uses
+             * (wifi.cfg or the last network connected to). */
+            char ssid[33] = "";
+            if (wifi_manager_get_configured_ssid(ssid, sizeof(ssid)))
+                snprintf(buf, sizeof(buf), "Start on WiFi %s", ssid);
+            else
+                snprintf(buf, sizeof(buf), "Start on WiFi (no network configured)");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA, buf);
+            /* An option of the row above, indented under it: the
+             * access point always has draftling.local; on an existing
+             * network many phones cannot resolve it. */
+            snprintf(buf, sizeof(buf), "    draftling.local: %s  (Enter to change)",
+                     wifi_file_server_get_mdns_on_wifi() ? "on" : "off");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_MDNS, buf);
+            snprintf(buf, sizeof(buf), "Start an access point \"%s\"",
+                     WIFI_FILE_SERVER_AP_SSID);
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_AP, buf);
+            char pw[16];
+            bool user_pw = false;
+            if (wifi_file_server_get_password(pw, sizeof(pw), &user_pw) != ESP_OK)
+                snprintf(buf, sizeof(buf), "Password: could not be saved");
+            else if (user_pw)  /* never shown */
+                snprintf(buf, sizeof(buf), "Password: user-defined");
+            else
+                snprintf(buf, sizeof(buf), "Password: %s", pw);
+            memset(pw, 0, sizeof(pw));
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_PASSWORD, buf);
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_NEWPASS, "Generate a new password");
+            menu_add(MENU_ITEM_WIFI_FILE_SERVER_OWNPASS, "Set your own password...");
+        }
+#endif
+        menu_add(MENU_ITEM_BACK, "Back (Esc)");
+        break;
+
     case MENU_LVL_CONN:
 #if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
         /* The host's network (the Flatpak): nothing to control. */
@@ -6381,6 +6556,9 @@ static void refresh_menu_items(void)
          * USB, the Linux program's own keyboard) there is nothing to
          * show or scan for. */
         menu_add(MENU_ITEM_BLE_MENU, "Bluetooth...");
+#endif
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+        menu_add(MENU_ITEM_WIFI_FILE_SERVER, "Web file server...");
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
@@ -6525,6 +6703,7 @@ static void show_menu(void)
      * to the top-level menu. */
     s_wifi_scan_picker_open = false;
     s_wifi_pw_open = false;
+    s_wifi_pw_websrv = false;
     if (s_wifi_pw_panel) lv_obj_add_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
     s_dbx_open = false;
     if (s_dbx_panel) lv_obj_add_flag(s_dbx_panel, LV_OBJ_FLAG_HIDDEN);
@@ -6607,13 +6786,17 @@ static void commit_usb_msc_pending_mode(void)
 
     if (cur == USB_MSC_MODE_OFF) {
         /* Taking the card away from local editing for the first time:
-         * auto-save whatever is open and collapse any split so no
+         * save whatever is open and collapse any split so no
          * pane is left trying to save into the now-USB-owned card,
          * then force the file browser -- close_menu() routes there
          * whenever s_editor_screen_active is false, once the user
          * eventually leaves the F1 menu too. */
-        if (editor_is_modified() && editor_get_file_path()) {
-            editor_save_file();
+        /* Every document, the other pane's and untitled ones too:
+         * turning SD card via USB off again restarts the device. */
+        if (editor_ui_save_all_docs()) {
+            s_usbmsc_pending_mode = cur;
+            editor_ui_set_status("SD card via USB: a document could not be saved");
+            return;
         }
         editor_ui_apply_split_mode(SPLIT_NONE);
         s_editor_screen_active = false;
@@ -7462,6 +7645,8 @@ static void settings_activate_item(int row)
         /* Factory reset -- requires double-press confirmation */
         if (s_factory_reset_confirm) {
             ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
+            /* A restart skips the pre-sleep auto-save. */
+            editor_ui_save_all_docs();
             nvs_flash_erase();
             esp_restart();
             /* does not return */
@@ -7486,6 +7671,8 @@ static void handle_settings_key(const kb_event_t *ev)
         case KB_KEY_ENTER:
             if (s_restart_confirm_sel == 0) {
                 ESP_LOGI(TAG, "Restarting to apply new display settings");
+                /* A restart skips the pre-sleep auto-save. */
+                editor_ui_save_all_docs();
                 esp_restart();
                 /* does not return */
             }
@@ -7689,6 +7876,7 @@ static void show_wifi_password_prompt(const char *ssid)
     s_wifi_pw_ssid[sizeof(s_wifi_pw_ssid) - 1] = '\0';
     s_wifi_pw_buf[0] = '\0';
     s_wifi_pw_pos = 0;
+    s_wifi_pw_websrv = false;
 
     char hdr[64];
     snprintf(hdr, sizeof(hdr), "Password for %.32s (Enter/Esc):", s_wifi_pw_ssid);
@@ -7699,15 +7887,50 @@ static void show_wifi_password_prompt(const char *ssid)
     refresh_wifi_pw_prompt();
 }
 
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+/* The same prompt, for the user's own web file server / access point
+ * password. It is shown while typed, but never again afterwards. */
+static void show_websrv_password_prompt(void)
+{
+    s_wifi_pw_ssid[0] = '\0';
+    s_wifi_pw_buf[0] = '\0';
+    s_wifi_pw_pos = 0;
+    s_wifi_pw_websrv = true;
+    lv_label_set_text(s_wifi_pw_hdr_lbl, "Your own password (Enter/Esc):");
+    s_wifi_pw_open = true;
+    lv_obj_remove_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
+    refresh_wifi_pw_prompt();
+}
+#endif
+
 static void close_wifi_pw_prompt(void)
 {
     s_wifi_pw_open = false;
+    s_wifi_pw_websrv = false;
     lv_obj_add_flag(s_wifi_pw_panel, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void wifi_pw_prompt_confirm(void)
 {
     if (s_wifi_pw_buf[0] == '\0') return; /* empty password -- keep editing */
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    if (s_wifi_pw_websrv) {
+        esp_err_t err = wifi_file_server_set_password(s_wifi_pw_buf);
+        if (err == ESP_ERR_INVALID_ARG) {
+            /* The WPA2 passphrase rules: keep editing. */
+            lv_label_set_text(s_wifi_pw_hdr_lbl,
+                              "8-63 Latin letters, digits, symbols:");
+            return;
+        }
+        memset(s_wifi_pw_buf, 0, sizeof(s_wifi_pw_buf));
+        s_wifi_pw_pos = 0;
+        close_wifi_pw_prompt();
+        refresh_menu_items();
+        if (err != ESP_OK)
+            editor_ui_set_status("Web file server: could not save the password");
+        return;
+    }
+#endif
     char ssid[33];
     strncpy(ssid, s_wifi_pw_ssid, sizeof(ssid) - 1);
     ssid[sizeof(ssid) - 1] = '\0';
@@ -7794,6 +8017,14 @@ static void handle_wifi_pw_prompt_key(const kb_event_t *ev)
         wifi_pw_prompt_confirm();
         return;
     case KB_KEY_ESCAPE:
+        if (s_wifi_pw_websrv) {
+            /* Back to the Web file server menu. */
+            memset(s_wifi_pw_buf, 0, sizeof(s_wifi_pw_buf));
+            s_wifi_pw_pos = 0;
+            close_wifi_pw_prompt();
+            refresh_menu_items();
+            return;
+        }
         /* Back to the SSID list, not out of the whole menu. */
         close_wifi_pw_prompt();
         refresh_wifi_scan_picker_items();
@@ -8532,6 +8763,414 @@ static void kermit_picker_activate(int idx)
     if (idx == 0) kermit_start();
 }
 #endif /* CONFIG_DRAFTLING_HAS_KERMIT */
+
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+static void wifi_file_server_save_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc) &&
+        editor_doc_save(doc) != ESP_OK) {
+        *(bool *)ctx = true;
+    }
+}
+
+static void wifi_file_server_untitled_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && !editor_doc_get_path(doc))
+        *(bool *)ctx = true;
+}
+
+static void wifi_file_server_close_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    (void)ctx;
+    if (editor_doc_get_path(doc)) {
+        editor_set_active(doc);
+        editor_close_file();
+    }
+}
+
+/* Escape a value for a WIFI: QR code: \ ; , : " get a backslash. */
+static void wifi_qr_escape(const char *in, char *out, size_t out_sz)
+{
+    size_t n = 0;
+    for (; *in && n + 2 < out_sz; in++) {
+        if (strchr("\\;,:\"", *in)) out[n++] = '\\';
+        out[n++] = *in;
+    }
+    out[n] = '\0';
+}
+
+/* Highlight the row of `item` on the current menu level. */
+static void menu_select_item(menu_item_t item)
+{
+    for (int i = 0; i < s_menu_item_count; i++) {
+        if (s_menu_items[i] == item) {
+            s_menu_sel = i;
+            refresh_menu_items();
+            return;
+        }
+    }
+}
+
+/* When the server has stopped: back to F1 -> Connectivity -> Web file
+ * server, where it was started. */
+static void wifi_file_server_return_to_menu(void)
+{
+    show_menu();
+    menu_select_item(MENU_ITEM_CONN_MENU);
+    menu_enter_level(MENU_LVL_CONN);
+    menu_select_item(MENU_ITEM_WIFI_FILE_SERVER);
+    menu_enter_level(MENU_LVL_WIFI_FILE_SERVER);
+}
+
+/* The WiFi join code goes left of the text, the page's code right of
+ * it, so the two screens look different. */
+static void wifi_file_server_place_qr(bool right)
+{
+    if (s_wifi_file_server_qr_right == (int)right) return;
+    s_wifi_file_server_qr_right = right;
+    int qr_size = s_wifi_file_server_qr_size;
+    if (s_wifi_file_server_qr)
+        lv_obj_align(s_wifi_file_server_qr,
+                     right ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID,
+                     right ? -12 : 12, s_wifi_file_server_band_y);
+    lv_obj_align(s_wifi_file_server_info, LV_ALIGN_LEFT_MID,
+                 right ? 12 : qr_size + 24, s_wifi_file_server_band_y);
+}
+
+static void wifi_file_server_show_screen(void)
+{
+    /* Built anew every time, in the current color theme (the theme may
+     * have changed since the last run; rebuild_screens_for_theme() does
+     * not know this screen). It is never the active screen here. */
+    if (s_scr_wifi_file_server) {
+        lv_obj_delete(s_scr_wifi_file_server);
+        s_scr_wifi_file_server = NULL;
+    }
+    {
+        s_scr_wifi_file_server = lv_obj_create(NULL);
+        lv_obj_set_style_bg_color(s_scr_wifi_file_server, theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_scr_wifi_file_server, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(s_scr_wifi_file_server, 0, 0);
+        lv_obj_set_style_pad_all(s_scr_wifi_file_server, 12, 0);
+
+        lv_obj_t *title = lv_label_create(s_scr_wifi_file_server);
+        lv_label_set_text(title, "Draftling web file server");
+        lv_obj_set_style_text_color(title, theme_fg(), 0);
+        lv_obj_set_style_text_font(title, FONT_18, 0);
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
+
+        /* A 29x29 code (about 35 characters) plus the 4-module quiet
+         * zone is 37 modules: at least 3 pixels each on small screens,
+         * leaving room for the text beside it. */
+        /* The band between the title (8 px from the top) and the
+         * status line (52 px above the bottom), in the screen's
+         * content area (12 px padding all round). */
+        int content_h = SCR_H - 24;
+        int band_top = 8 + lv_font_get_line_height(FONT_18) + 4;
+        int band_bottom = content_h - 52 - lv_font_get_line_height(FONT_11) - 4;
+        s_wifi_file_server_band_y = (band_top + band_bottom) / 2 - content_h / 2;
+        int qr_size = SCR_W * 2 / 5;
+        if (qr_size > 160) qr_size = 160;
+        if (qr_size > band_bottom - band_top) qr_size = band_bottom - band_top;
+        s_wifi_file_server_qr = lv_qrcode_create(s_scr_wifi_file_server);
+        if (s_wifi_file_server_qr) {
+            lv_qrcode_set_size(s_wifi_file_server_qr, qr_size);
+            /* Black on white with a quiet zone, whatever the theme: the
+             * WiFi settings' QR scanner on Android reads nothing else
+             * (generic reader apps are more forgiving). */
+            lv_qrcode_set_dark_color(s_wifi_file_server_qr, lv_color_black());
+            lv_qrcode_set_light_color(s_wifi_file_server_qr, lv_color_white());
+            lv_qrcode_set_quiet_zone(s_wifi_file_server_qr, true);
+        }
+        s_wifi_file_server_qr_size = qr_size;
+
+        s_wifi_file_server_info = lv_label_create(s_scr_wifi_file_server);
+        lv_obj_set_width(s_wifi_file_server_info, SCR_W - qr_size - 48);
+        lv_label_set_long_mode(s_wifi_file_server_info, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_color(s_wifi_file_server_info, theme_fg(), 0);
+        lv_obj_set_style_text_font(s_wifi_file_server_info, FONT_11, 0);
+        s_wifi_file_server_qr_right = -1;
+        wifi_file_server_place_qr(false);
+
+        s_wifi_file_server_status = lv_label_create(s_scr_wifi_file_server);
+        lv_obj_set_width(s_wifi_file_server_status, SCR_W - 32);
+        lv_label_set_long_mode(s_wifi_file_server_status, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_color(s_wifi_file_server_status, theme_fg(), 0);
+        lv_obj_set_style_text_font(s_wifi_file_server_status, FONT_11, 0);
+        lv_obj_align(s_wifi_file_server_status, LV_ALIGN_BOTTOM_MID, 0, -52);
+
+        /* Styled like the editor's other touch buttons (BLE prompt,
+         * "Choose files..."), not with the LVGL theme's accent color. */
+        s_wifi_file_server_button = lv_button_create(s_scr_wifi_file_server);
+        lv_obj_set_size(s_wifi_file_server_button, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_align(s_wifi_file_server_button, LV_ALIGN_BOTTOM_MID, 0, -8);
+        lv_obj_set_style_bg_color(s_wifi_file_server_button, theme_bg(), 0);
+        lv_obj_set_style_bg_opa(s_wifi_file_server_button, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(s_wifi_file_server_button, theme_fg(), 0);
+        lv_obj_set_style_border_width(s_wifi_file_server_button, 1, 0);
+        lv_obj_set_style_border_opa(s_wifi_file_server_button, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(s_wifi_file_server_button, 4, 0);
+        lv_obj_set_style_shadow_width(s_wifi_file_server_button, 0, 0);
+        lv_obj_set_style_pad_hor(s_wifi_file_server_button, 8, 0);
+        lv_obj_set_style_pad_ver(s_wifi_file_server_button, 4, 0);
+        lv_obj_add_event_cb(s_wifi_file_server_button, [](lv_event_t *event) {
+            (void)event;
+            wifi_file_server_stop();
+        }, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *button_label = lv_label_create(s_wifi_file_server_button);
+        lv_obj_set_style_text_font(button_label, FONT_11, 0);
+        lv_obj_set_style_text_color(button_label, theme_fg(), 0);
+        lv_label_set_text(button_label, "Stop server and return");
+    }
+
+    s_wifi_file_server_active = true;
+    s_wifi_file_server_client_seen = false;
+    s_wifi_file_server_pausing = false;
+    s_wifi_file_server_qr_error = false;
+    s_wifi_file_server_text[0] = '\0';
+    s_wifi_file_server_qr_text[0] = '\0';
+    lv_scr_load(s_scr_wifi_file_server);
+    if (!s_wifi_file_server_timer)
+        s_wifi_file_server_timer = lv_timer_create(
+            [](lv_timer_t *timer) {
+                wifi_file_server_state_t state = wifi_file_server_get_state();
+                /* Stopped on the device (Esc / Enter / F1, the button)
+                 * or by the page's "Stop server": back to the menu the
+                 * server was started from. */
+                if (state == WIFI_FILE_SERVER_STOPPED) {
+                    lv_timer_delete(timer);
+                    s_wifi_file_server_timer = NULL;
+                    s_wifi_file_server_active = false;
+                    standby_set_inhibit(false);
+                    wifi_file_server_return_to_menu();
+                    return;
+                }
+
+                char ip[20], ssid[34], error[96], password[16];
+                wifi_file_server_get_info(ip, sizeof(ip), ssid, sizeof(ssid),
+                                          error, sizeof(error));
+                /* The user's own password is never shown, neither here
+                 * nor in a QR code. */
+                bool user_pw = false;
+                if (wifi_file_server_get_password(password, sizeof(password),
+                                                  &user_pw) != ESP_OK)
+                    snprintf(password, sizeof(password), "?");
+                else if (user_pw)
+                    snprintf(password, sizeof(password), "user-defined");
+                const char *state_text = "Starting WiFi...";
+                if (state == WIFI_FILE_SERVER_RUNNING) state_text = "Server ready";
+                else if (state == WIFI_FILE_SERVER_STOPPING) state_text = "Stopping server...";
+                else if (state == WIFI_FILE_SERVER_STOPPED) state_text = "Server stopped";
+                else if (state == WIFI_FILE_SERVER_ERROR) state_text = error;
+
+                char text[sizeof(s_wifi_file_server_text)];
+                char qr_text[sizeof(s_wifi_file_server_qr_text)];
+                bool ap = s_wifi_file_server_mode == WIFI_FILE_SERVER_MODE_AP;
+                bool mdns = wifi_file_server_has_mdns();
+                const char *server_host = mdns ? "draftling.local" : ip;
+                /* Access point: first the code that joins our network;
+                 * once a phone or computer has joined, the page's code. */
+                if (ap && !s_wifi_file_server_client_seen &&
+                    state == WIFI_FILE_SERVER_RUNNING &&
+                    wifi_file_server_ap_client_count() > 0) {
+                    s_wifi_file_server_client_seen = true;
+                    /* A blank moment between the join code and the
+                     * page's code: hide both until the next tick, a
+                     * full period from now. */
+                    if (!user_pw) {
+                        s_wifi_file_server_pausing = true;
+                        if (s_wifi_file_server_qr)
+                            lv_obj_add_flag(s_wifi_file_server_qr, LV_OBJ_FLAG_HIDDEN);
+                        lv_obj_add_flag(s_wifi_file_server_info, LV_OBJ_FLAG_HIDDEN);
+                        lv_label_set_text(s_wifi_file_server_status, "WiFi joined");
+                        lv_timer_reset(timer);
+                        memset(password, 0, sizeof(password));
+                        return;
+                    }
+                }
+                if (s_wifi_file_server_pausing) {
+                    s_wifi_file_server_pausing = false;
+                    if (s_wifi_file_server_qr)
+                        lv_obj_remove_flag(s_wifi_file_server_qr, LV_OBJ_FLAG_HIDDEN);
+                    lv_obj_remove_flag(s_wifi_file_server_info, LV_OBJ_FLAG_HIDDEN);
+                }
+                /* No join code with the user's own password: it would
+                 * carry the password. */
+                bool join_code = ap && !user_pw && !s_wifi_file_server_client_seen;
+                const char *ap_ssid = ssid[0] ? ssid : WIFI_FILE_SERVER_AP_SSID;
+                wifi_file_server_place_qr(!join_code);
+
+                if (join_code) {
+                    /* The WiFi QR code format phones read from a camera, in
+                     * the field order Android's own "Share" code uses
+                     * ("WIFI:S:<ssid>;T:WPA;P:<password>;;"). */
+                    char e_ssid[2 * 33], e_pw[2 * sizeof(password)];
+                    wifi_qr_escape(ap_ssid, e_ssid, sizeof(e_ssid));
+                    wifi_qr_escape(password, e_pw, sizeof(e_pw));
+                    snprintf(qr_text, sizeof(qr_text), "WIFI:S:%s;T:WPA;P:%s;;",
+                             e_ssid, e_pw);
+                    memset(e_pw, 0, sizeof(e_pw));
+                } else if (ip[0]) {
+                    if (user_pw)
+                        snprintf(qr_text, sizeof(qr_text), "http://%s/", server_host);
+                    else
+                        snprintf(qr_text, sizeof(qr_text), "http://%s/#pw=%s",
+                                 server_host, password);
+                } else {
+                    qr_text[0] = '\0';
+                }
+                if (!s_wifi_file_server_qr) {
+                    s_wifi_file_server_qr_error = true;
+                } else if (!qr_text[0]) {
+                    /* nothing to show yet */
+                } else if (strcmp(qr_text, s_wifi_file_server_qr_text) != 0) {
+                    s_wifi_file_server_qr_error =
+                        lv_qrcode_update(s_wifi_file_server_qr, qr_text,
+                                         (uint32_t)strlen(qr_text)) != LV_RESULT_OK;
+                    snprintf(s_wifi_file_server_qr_text,
+                             sizeof(s_wifi_file_server_qr_text), "%s", qr_text);
+                }
+                memset(qr_text, 0, sizeof(qr_text));
+
+                /* One password: the web page's, and in access-point
+                 * mode the WiFi network's (WPA2) as well. */
+                if (join_code) {
+                    snprintf(text, sizeof(text),
+                             "1. Scan the code to join\n"
+                             "WiFi: %s\n"
+                             "Password: %s\n\n"
+                             "2. Then sign in to the\n"
+                             "network on the phone.",
+                             ap_ssid, password);
+                } else if (ap) {
+                    /* The phone's network sign-in page (captive portal)
+                     * is this server's page already: the code is only
+                     * for getting back to it. */
+                    if (mdns) {
+                        snprintf(text, sizeof(text),
+                                 "The sign-in page on the\n"
+                                 "phone shows the files.\n"
+                                 "Closed? Scan the code.\n"
+                                 "http://draftling.local/\n"
+                                 "IP: http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ap_ssid, password);
+                    } else {
+                        snprintf(text, sizeof(text),
+                                 "The sign-in page on the\n"
+                                 "phone shows the files.\n"
+                                 "Closed? Scan the code.\n"
+                                 "http://%s/\n\n"
+                                 "WiFi: %s\n"
+                                 "Password: %s",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ap_ssid, password);
+                    }
+                } else {
+                    if (mdns) {
+                        snprintf(text, sizeof(text),
+                                 "Scan the code or open\n"
+                                 "http://draftling.local/\n"
+                                 "IP: http://%s/\n\n"
+                                 "%s%s\n"
+                                 "Password: %s",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ssid[0] ? "Connected to " : "",
+                                 ssid[0] ? ssid : "Connecting to WiFi...",
+                                 password);
+                    } else {
+                        snprintf(text, sizeof(text),
+                                 "Scan the code or open\n"
+                                 "http://%s/\n\n"
+                                 "%s%s\n"
+                                 "Password: %s",
+                                 ip[0] ? ip : "waiting for IP address",
+                                 ssid[0] ? "Connected to " : "",
+                                 ssid[0] ? ssid : "Connecting to WiFi...",
+                                 password);
+                    }
+                }
+                memset(password, 0, sizeof(password));
+                if (strcmp(text, s_wifi_file_server_text) != 0) {
+                    snprintf(s_wifi_file_server_text,
+                             sizeof(s_wifi_file_server_text), "%s", text);
+                    lv_label_set_text(s_wifi_file_server_info, text);
+                }
+                lv_label_set_text(s_wifi_file_server_status,
+                                  s_wifi_file_server_qr_error
+                                      ? "Could not generate the QR code"
+                                      : state_text);
+            }, 500, NULL);
+
+    lv_label_set_text(s_wifi_file_server_info,
+                      "Starting the WiFi file server...");
+    lv_label_set_text(s_wifi_file_server_status, "Please wait");
+}
+
+static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
+{
+    if (const char *busy = sd_handed_off_msg()) {
+        editor_ui_set_status(busy);
+        return;
+    }
+    if (!sd_card_is_ready()) {
+        editor_ui_set_status("Web file server: no storage is mounted");
+        return;
+    }
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
+        editor_ui_set_status("Web file server: wait for Git sync to finish");
+        return;
+    }
+    if (mode == WIFI_FILE_SERVER_MODE_STA) {
+        char ssid[33] = "";
+        if (!wifi_manager_get_configured_ssid(ssid, sizeof(ssid))) {
+            editor_ui_set_status(
+                "No WiFi network configured: connect in F1 -> Connectivity -> WiFi");
+            return;
+        }
+    }
+    bool modified_untitled = false;
+    editor_doc_foreach(wifi_file_server_untitled_cb, &modified_untitled);
+    if (modified_untitled) {
+        editor_ui_set_status("Save or discard the untitled document first");
+        return;
+    }
+    bool save_failed = false;
+    editor_doc_foreach(wifi_file_server_save_doc_cb, &save_failed);
+    if (save_failed) {
+        editor_ui_set_status("Web file server: could not save an open document");
+        return;
+    }
+
+    s_wifi_file_server_mode = mode;
+    esp_err_t err = wifi_file_server_start(mode);
+    if (err != ESP_OK) {
+        char message[96];
+        snprintf(message, sizeof(message), "Web file server: could not start (%s)",
+                 esp_err_to_name(err));
+        editor_ui_set_status(message);
+        return;
+    }
+
+    editor_ui_apply_split_mode(SPLIT_NONE);
+    editor_doc_foreach(wifi_file_server_close_doc_cb, NULL);
+    pane_bind_focus();
+    s_editor_screen_active = false;
+    s_menu_open = false;
+    standby_set_inhibit(true);
+    wifi_file_server_show_screen();
+}
+
+static void wifi_file_server_handle_key(const kb_event_t *ev)
+{
+    if (ev->keycode == KB_KEY_ESCAPE || ev->keycode == KB_KEY_ENTER ||
+        ev->keycode == KB_KEY_F1) {
+        wifi_file_server_stop();
+    }
+}
+#endif /* CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER */
 
 /* ---- "Files outside projects" list ----
  *
@@ -9510,11 +10149,46 @@ extern "C" void editor_ui_firmware_update_notice(bool rolled_back, const char *v
 }
 #endif
 
-static void save_modified_doc_cb(editor_doc_t *doc, void *ctx);
+static void show_sync_save_prompt(const char *p, int n);
+
+/* Open documents of a project with unsaved changes (the files a sync
+ * reads, and rewrites with what it pulls). */
+typedef struct {
+    const char *dir;
+    size_t dl;
+    int n;
+    bool save, failed;
+} proj_docs_ctx_t;
+
+static void proj_unsaved_cb(editor_doc_t *doc, void *ctx)
+{
+    proj_docs_ctx_t *c = (proj_docs_ctx_t *)ctx;
+    const char *p = editor_doc_get_path(doc);
+    if (!p || !editor_doc_is_modified(doc) || editor_doc_is_read_only(doc) ||
+        strncmp(p, c->dir, c->dl) != 0 || p[c->dl] != '/')
+        return;
+    c->n++;
+    if (c->save && editor_doc_save(doc) != ESP_OK) c->failed = true;
+}
+
+/* Count (save = false) or save the project's unsaved documents; false
+ * when saving one failed. */
+static bool project_unsaved_docs(const char *p, bool save, int *n)
+{
+    char dir[64];
+    project_dir(p, dir, sizeof(dir));
+    proj_docs_ctx_t c = {};
+    c.dir = dir;
+    c.dl = strlen(dir);
+    c.save = save;
+    editor_doc_foreach(proj_unsaved_cb, &c);
+    if (n) *n = c.n;
+    return !c.failed;
+}
 
 /* Ctrl+G and F1 -> Git Sync: sync the project the user works in (see
- * context_project()), after saving every open document so the sync
- * task (which reads the files) picks up the latest edits. */
+ * context_project()). With unsaved changes in the project's open
+ * documents it first asks to save them or not to sync. */
 /* Project that Ctrl+G / F1 -> Sync -> Synchronize will sync once the WiFi
  * connection it started is up ("" = none pending). Resolved by
  * sync_wifi_done() from wifi_state_cb() / wifi_connect_task(). */
@@ -9533,6 +10207,20 @@ static void sync_project(const char *p, bool connect_wifi)
         editor_ui_set_status(sbuf);
         return;
     }
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
+        editor_ui_set_status("Git: a sync is already running");
+        return;
+    }
+    /* Unsaved text of the project's files stays in memory while the
+     * sync rewrites the files: ask to save it first, or not to sync.
+     * Asked again when the WiFi connection this starts is up and more
+     * was typed meanwhile. */
+    int unsaved = 0;
+    project_unsaved_docs(p, false, &unsaved);
+    if (unsaved) {
+        show_sync_save_prompt(p, unsaved);
+        return;
+    }
     if (!wifi_manager_network_up()) {
         if (!connect_wifi) {
             editor_ui_set_status("Git: connect WiFi first (F1)");
@@ -9546,8 +10234,6 @@ static void sync_project(const char *p, bool connect_wifi)
         }
         return;
     }
-    editor_doc_foreach(save_modified_doc_cb, NULL);
-    pane_bind_focus();
     if (git_sync_start(dir, GIT_SYNC_BOTH) == ESP_OK) {
         snprintf(sbuf, sizeof(sbuf), "Git: syncing %.32s...", p);
         editor_ui_set_status(sbuf);
@@ -9724,6 +10410,35 @@ static void menu_activate_item(int row)
         s_kermit_picker_open = true;
         s_kermit_picker_sel = 0;
         refresh_kermit_picker_items();
+        break;
+#endif
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    case MENU_ITEM_WIFI_FILE_SERVER:
+        menu_enter_level(MENU_LVL_WIFI_FILE_SERVER);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_AP:
+        wifi_file_server_start_ui(WIFI_FILE_SERVER_MODE_AP);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_STA:
+        wifi_file_server_start_ui(WIFI_FILE_SERVER_MODE_STA);
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_PASSWORD:  /* no action */
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_NEWPASS:
+        if (wifi_file_server_new_password() == ESP_OK) {
+            refresh_menu_items();
+        } else {
+            editor_ui_set_status("Web file server: could not save a new password");
+        }
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_OWNPASS:
+        show_websrv_password_prompt();
+        break;
+    case MENU_ITEM_WIFI_FILE_SERVER_MDNS:
+        if (wifi_file_server_set_mdns_on_wifi(!wifi_file_server_get_mdns_on_wifi()) == ESP_OK)
+            refresh_menu_items();
+        else
+            editor_ui_set_status("Web file server: could not save the setting");
         break;
 #endif
     case MENU_ITEM_FORMAT_SD:
@@ -10078,7 +10793,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_heading(out, "Reading a book");
         help_row(out, cols, kc, "PgDn, Space, Right, Ctrl+Down", "Next page; on the last page of a chapter, the next chapter");
         help_row(out, cols, kc, "PgUp, Shift+Space, Left, Ctrl+Up", "Previous page; on the first page of a chapter, the last page of the previous one");
-        help_row(out, cols, kc, "Down / Up", "Scroll one line of text");
+        help_row(out, cols, kc, "Down / Up", "Scroll one line of text, on into the next / previous chapter");
         help_row(out, cols, kc, "Home / End", "Start / last page of the chapter");
         help_row(out, cols, kc, "N, Ctrl+PgDn", "Next chapter");
         help_row(out, cols, kc, "P, Ctrl+PgUp", "Previous chapter");
@@ -10111,7 +10826,6 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Esc", "Back to the file browser (asks to save changes)");
         help_row(out, cols, kc, "Ctrl+S", "Save / save as");
         help_row(out, cols, kc, "Ctrl+O", "Open another file");
-        help_row(out, cols, kc, "Ctrl+N", "New file");
         help_row(out, cols, kc, "Ctrl+F", "Find");
         help_row(out, cols, kc, "Ctrl+H", "Find and replace (Tab: switch field, Ctrl+Enter: replace)");
         help_row(out, cols, kc, "Shift+arrows", "Select text");
@@ -10121,10 +10835,12 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Ctrl+Y", "Redo (also Ctrl+Shift+Z)");
         help_row(out, cols, kc, "Ctrl+Left/Right", "Previous / next word");
         help_row(out, cols, kc, "Ctrl+Backspace", "Delete the word before the cursor");
-        help_row(out, cols, kc, "Home / End", "Start / end of line");
-        help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of document");
+        help_row(out, cols, kc, "Ctrl+Delete", "Delete the word after the cursor");
+        help_row(out, cols, kc, "Home / End", "Start / end of the line on screen");
+        help_row(out, cols, kc, "Ctrl+Home/End", "Start / end of paragraph");
         help_row(out, cols, kc, "PgUp / PgDn", "Page up / down");
         help_row(out, cols, kc, "Ctrl+Up/Down", "Page up / down, same as PgUp / PgDn");
+        help_row(out, cols, kc, "Ctrl+PgUp/PgDn", "Start / end of the document");
         help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split)");
         help_row(out, cols, kc, "Ctrl+L", "Next keyboard layout (also Win+Space)");
         help_row(out, cols, kc, "Alt+I", "File and project information: words, size, Git status");
@@ -10936,6 +11652,46 @@ static bool generate_default_name(char *buf, size_t buf_size)
     return false;
 }
 
+/* editor_doc_foreach callback of editor_ui_save_all_docs(). */
+static void save_all_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    int *failed = (int *)ctx;
+    if (editor_doc_is_modified(doc) && !editor_doc_is_read_only(doc)) {
+        if (editor_doc_get_path(doc)) {
+            if (editor_doc_save(doc) != ESP_OK) (*failed)++;
+        } else {
+            /* Untitled: nothing else keeps it over a deep sleep or a
+             * restart, so give it a draft name in the last project. */
+            editor_doc_t *prev = editor_get_active();
+            editor_set_active(doc);
+            char mp[64], name[64], path[256];
+            if (editor_get_length() == 0) {
+                /* Typed and deleted again: nothing to keep. */
+            } else if (!sd_card_is_ready() || sd_handed_off_msg() ||
+                       !new_doc_dir(mp, sizeof(mp)) ||
+                       !generate_default_name(name, sizeof(name))) {
+                (*failed)++;
+            } else {
+                snprintf(path, sizeof(path), "%s/%s", mp, name);
+                if (editor_save_file_as(path) == ESP_OK)
+                    ESP_LOGI(TAG, "Untitled document saved as %s", path);
+                else
+                    (*failed)++;
+            }
+            editor_set_active(prev);
+        }
+    }
+    editor_doc_save_meta(doc);
+}
+
+extern "C" int editor_ui_save_all_docs(void)
+{
+    int failed = 0;
+    editor_doc_foreach(save_all_doc_cb, &failed);
+    if (failed) ESP_LOGE(TAG, "Save all: %d document(s) not saved", failed);
+    return failed;
+}
+
 static void refresh_save_prompt(void)
 {
     if (!s_save_panel) return;
@@ -11638,21 +12394,6 @@ static void newfmt_prompt_activate(void)
         close_inpane_browser();
         ensure_cursor_visible();
         editor_ui_show_editor();
-        break;
-    case NEWDOC_EDITOR:
-        /* In single-pane mode this is the historical "replace current
-         * doc" behavior; while split it only affects the focused pane. */
-        pane_bind_focus();
-        if (s_pane_count <= 1) {
-            editor_new_file();
-            s_panes[0].doc = editor_get_active();
-            s_panes[0].has_saved_view = false;   /* adopt the new doc's view */
-        } else {
-            open_into_pane(s_focus, NULL);
-        }
-        editor_set_format(f);
-        ensure_cursor_visible();
-        editor_ui_refresh();
         break;
     }
 }
@@ -12597,14 +13338,52 @@ static void show_leave_prompt(exit_purpose_t purpose)
         hdr = "Unsaved changes -- quit anyway?";
     }
 #endif
+    bool sync = (purpose == EXIT_PURPOSE_SYNC);
+    if (sync) {
+        labels = SYNC_OPT_LABELS;
+        hdr = "Unsaved changes -- save before Git sync?";
+    }
     for (int i = 0; i < EXIT_OPT_COUNT; i++) {
         if (s_exit_opt_lbl[i]) lv_label_set_text(s_exit_opt_lbl[i], labels[i]);
     }
     if (s_exit_hdr_lbl) lv_label_set_text(s_exit_hdr_lbl, hdr);
+    /* The sync prompt has no "without saving" row: hide it and move
+     * Cancel up into its place. */
+    int rows = sync ? EXIT_OPT_COUNT - 1 : EXIT_OPT_COUNT;
+    int row_y = overlay_row_y();
+    int panel_h = row_y + rows * (LINE_H + 2) + 2 * OVERLAY_PAD;
+    if (s_exit_opt_lbl[EXIT_OPT_DISCARD]) {
+        if (sync) lv_obj_add_flag(s_exit_opt_lbl[EXIT_OPT_DISCARD], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_exit_opt_lbl[EXIT_OPT_DISCARD], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_exit_opt_lbl[EXIT_OPT_CANCEL])
+        lv_obj_set_pos(s_exit_opt_lbl[EXIT_OPT_CANCEL], 0,
+                       row_y + (rows - 1) * (LINE_H + 2));
+    lv_obj_set_height(s_exit_panel, panel_h);
+    lv_obj_set_pos(s_exit_panel, 10, (SCR_H - panel_h) / 2);
+    /* Ctrl+G also comes from the file browser and the F1 menu. */
+    lv_obj_set_parent(s_exit_panel, lv_scr_act());
     s_exit_open = true;
     s_exit_sel  = EXIT_OPT_SAVE;
     lv_obj_remove_flag(s_exit_panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_exit_panel);
     refresh_exit_prompt();
+}
+
+/* Ask to save the n unsaved documents of project p before syncing it,
+ * or not to sync. Another dialog already open wins: the sync is then
+ * dropped with a note. */
+static void show_sync_save_prompt(const char *p, int n)
+{
+    if (s_exit_open || s_save_open || s_del_open || s_newfmt_open ||
+        s_msg_open || !s_exit_panel) {
+        editor_ui_set_status("Git: not synced, save the open documents first");
+        return;
+    }
+    snprintf(s_sync_prompt_project, sizeof(s_sync_prompt_project), "%s", p);
+    show_leave_prompt(EXIT_PURPOSE_SYNC);
+    if (n > 1 && s_exit_opt_lbl[EXIT_OPT_SAVE])
+        lv_label_set_text(s_exit_opt_lbl[EXIT_OPT_SAVE], "Save both and sync");
 }
 
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
@@ -12637,6 +13416,24 @@ static void exit_prompt_activate(void)
 {
     exit_purpose_t purpose = s_exit_purpose;
 
+    if (purpose == EXIT_PURPOSE_SYNC) {
+        close_exit_prompt();
+        project_name_t p;
+        snprintf(p, sizeof(p), "%s", s_sync_prompt_project);
+        s_sync_prompt_project[0] = '\0';
+        if (s_exit_sel != EXIT_OPT_SAVE) {
+            editor_ui_set_status("Git: sync cancelled");
+            return;
+        }
+        if (!project_unsaved_docs(p, true, NULL)) {
+            editor_ui_set_status("Git: save failed, not synced");
+            return;
+        }
+        if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+        if (project_exists(p)) sync_project(p, true);
+        return;
+    }
+
     switch (s_exit_sel) {
     case EXIT_OPT_SAVE:
         close_exit_prompt();
@@ -12657,11 +13454,14 @@ static void exit_prompt_activate(void)
     case EXIT_OPT_DISCARD:
         close_exit_prompt();
         if (purpose == EXIT_PURPOSE_SLEEP || purpose == EXIT_PURPOSE_QUIT) {
-            /* Really drop the edits: reload every modified document from
-             * disk so the standby pre-sleep auto-save has nothing to
-             * write. (The Esc/browser path keeps the in-memory edits --
-             * the document is still open, just not visible.) */
-            editor_discard_all_changes();
+            /* Really drop the edits of the document the prompt asked
+             * about: reload it from disk so the pre-sleep auto-save has
+             * nothing of it to write. The other pane's document was not
+             * asked about, so the auto-save keeps its changes. (The
+             * Esc/browser path keeps the in-memory edits -- the
+             * document is still open, just not visible.) */
+            pane_bind_focus();
+            editor_discard_changes();
         }
         leave_prompt_proceed(purpose);
         return;
@@ -12690,10 +13490,14 @@ static void handle_exit_prompt_key(const kb_event_t *ev)
     switch (ev->keycode) {
     case KB_KEY_UP:
         s_exit_sel = (s_exit_sel + EXIT_OPT_COUNT - 1) % EXIT_OPT_COUNT;
+        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+            s_exit_sel = EXIT_OPT_SAVE;
         refresh_exit_prompt();
         return;
     case KB_KEY_DOWN:
         s_exit_sel = (s_exit_sel + 1) % EXIT_OPT_COUNT;
+        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+            s_exit_sel = EXIT_OPT_CANCEL;
         refresh_exit_prompt();
         return;
     case KB_KEY_ENTER:
@@ -13431,15 +14235,25 @@ static editor_doc_t *open_into_pane(int target, const char *path)
     return d;
 }
 
-/* editor_doc_foreach callback: save a document's body if it has unsaved
- * changes and a path. Used by the Ctrl+G "save before git sync" path so
- * every open pane's edits reach disk before the sync task runs. */
-static void save_modified_doc_cb(editor_doc_t *doc, void *ctx)
+/* Paths of the open documents in the project a Git sync just
+ * finished (git_sync_cb()); at most one per document slot. */
+typedef struct {
+    const char *dir;
+    size_t dl;
+    char paths[2][256];
+    int n;
+} sync_reload_ctx_t;
+
+static void sync_reload_collect_cb(editor_doc_t *doc, void *ctx)
 {
-    (void)ctx;
-    if (editor_doc_is_modified(doc) && editor_doc_get_path(doc)) {
-        editor_doc_save(doc);
-    }
+    sync_reload_ctx_t *rc = (sync_reload_ctx_t *)ctx;
+    const char *p = editor_doc_get_path(doc);
+    if (!p || rc->n >= 2 || strncmp(p, rc->dir, rc->dl) != 0 ||
+        p[rc->dl] != '/')
+        return;
+    for (int i = 0; i < rc->n; i++)
+        if (strcmp(rc->paths[i], p) == 0) return;
+    snprintf(rc->paths[rc->n++], sizeof(rc->paths[0]), "%s", p);
 }
 
 #ifdef DRAFTLING_HAS_IME
@@ -13851,7 +14665,12 @@ static bool book_editor_key(const kb_event_t *ev, bool ctrl)
     }
     if (plain && !shift && (ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_UP)) {
         bool down = ev->keycode == KB_KEY_DOWN;
+        /* At the end of a chapter on into the next one, at its start
+         * back to the last page of the previous one, as the page keys. */
         if (book_scroll(down ? LINE_H : -LINE_H, down)) book_view_changed();
+        else if (down && cur + 1 < n) book_show_chapter(cur + 1, false);
+        else if (!down && cur > 0) book_show_chapter(cur - 1, true);
+        else editor_ui_set_status(down ? "The end of the book" : "The start of the book");
         return true;
     }
     if (!alt && !gui && !shift && (ev->keycode == KB_KEY_HOME || ev->keycode == KB_KEY_END)) {
@@ -14082,6 +14901,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
             editor_ui_refresh();
             return;
         }
+        if (ev->keycode == KB_KEY_DELETE) {   /* Ctrl+Delete: delete word */
+            if (s_append_only) {
+                editor_ui_set_status("Append-only: deletion disabled");
+                return;
+            }
+            if (!editor_delete_selection()) editor_delete_word_forward();
+            s_visual_goal_x = -1;
+            ensure_cursor_visible();
+            editor_ui_refresh();
+            return;
+        }
         if (ev->keycode == KB_KEY_DOWN) {     /* Ctrl+Down: same as PgDn */
             /* Keycode matches plain Down, which the goal_x reset above
              * skips -- clear it here so a following bare Up/Down starts
@@ -14105,6 +14935,20 @@ static void handle_editor_key_main(const kb_event_t *ev)
             else                  editor_ui_refresh();
             return;
         }
+        /* Ctrl+PgUp / Ctrl+PgDn: start / end of the document (Shift
+         * extends the selection). A book never gets here: its reader
+         * keys use them for the previous / next chapter. */
+        if (ev->keycode == KB_KEY_PAGEUP || ev->keycode == KB_KEY_PAGEDOWN) {
+            s_visual_goal_x = -1;             /* see Ctrl+Down comment above */
+            if (shift) editor_set_selection_anchor();
+            else editor_clear_selection();
+            if (ev->keycode == KB_KEY_PAGEUP) editor_move_doc_start();
+            else                              editor_move_doc_end();
+            ensure_cursor_visible();
+            if (s_pane_count > 1) refresh_focused_pane_and_title();
+            else                  editor_ui_refresh();
+            return;
+        }
 
         switch (ch) {
         case 'z':
@@ -14117,11 +14961,6 @@ static void handle_editor_key_main(const kb_event_t *ev)
         case 's':
             show_save_prompt();
             break;
-        case 'n':
-            /* New empty document in the focused pane, in the format
-             * picked from the overlay (see newfmt_prompt_activate()). */
-            show_newfmt_prompt(NEWDOC_EDITOR);
-            return;
         case 't':
             /* Ctrl+T: start / stop the writing timer or word goal. */
             show_ptimer_prompt();
@@ -14261,7 +15100,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #endif
         default: break;
         }
-        /* Ctrl+arrow / Ctrl+Home / Ctrl+End for word/doc movement.
+        /* Ctrl+arrow / Ctrl+Home / Ctrl+End for word / paragraph movement.
          * On RTL paragraphs the Left / Right arrows are swapped so
          * that the visual right arrow walks the cursor to the visual
          * right (which is the logical previous word in an RTL line). */
@@ -14280,15 +15119,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
             else editor_clear_selection();
             editor_move_word_right();
         }
+        /* Ctrl+Home / Ctrl+End: start / end of the paragraph (the
+         * logical line); plain Home / End work on the visual row. */
         if (ev->keycode == KB_KEY_HOME) {
             if (shift) editor_set_selection_anchor();
             else editor_clear_selection();
-            editor_move_doc_start();
+            editor_move_home();
         }
         if (ev->keycode == KB_KEY_END) {
             if (shift) editor_set_selection_anchor();
             else editor_clear_selection();
-            editor_move_doc_end();
+            editor_move_end();
         }
         ensure_cursor_visible();
         /* Ctrl word / document moves are pure navigation: repaint only
@@ -14337,9 +15178,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
      * right arrow always advances the cursor to the visual right.
      * In an RTL line that means moving logically backward, and vice
      * versa. The other cases (Up / Down / Home / End / etc.) are
-     * unaffected because Home / End already map to logical line
-     * boundaries which coincide with the correct visual edges in
-     * either direction. */
+     * unaffected: Home / End go to the first / last character of the
+     * row in logical order (editor_ui_move_row_edge()), the row's
+     * reading start / end in either direction. */
     int nav_kc = ev->keycode;
     if ((nav_kc == KB_KEY_LEFT || nav_kc == KB_KEY_RIGHT) &&
         cursor_line_is_rtl()) {
@@ -14375,12 +15216,12 @@ static void handle_editor_key_main(const kb_event_t *ev)
     case KB_KEY_HOME:
         if (shift) editor_set_selection_anchor();
         else editor_clear_selection();
-        editor_move_home();
+        editor_ui_move_row_edge(false);
         break;
     case KB_KEY_END:
         if (shift) editor_set_selection_anchor();
         else editor_clear_selection();
-        editor_move_end();
+        editor_ui_move_row_edge(true);
         break;
     case KB_KEY_PAGEUP:
         if (shift) editor_set_selection_anchor();
@@ -15046,6 +15887,11 @@ static void process_key_event(const kb_event_t *ev)
 
     const kb_event_t *e = &norm;
 
+#if defined(CONFIG_DRAFTLING_HAS_WIFI_FILE_SERVER)
+    if (s_wifi_file_server_active) {
+        wifi_file_server_handle_key(e);
+    } else
+#endif
     if (s_msg_open) {
         /* Modal over whatever screen it was raised on. */
         handle_msg_popup_key(e);
@@ -16040,24 +16886,34 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
         char buf[128];
         snprintf(buf, sizeof(buf), "Git: %s",
                  message ? message : "sync complete");
-        /* If a file is currently open in the editor, reload it from disk
-         * so the user sees any changes that were pulled from the remote. */
-        const char *sdir = git_sync_get_project_dir();
-        size_t sdl = strlen(sdir);
-        const char *apath = editor_get_file_path();
-        if (s_editor_screen_active && apath && sdl &&
-            strncmp(apath, sdir, sdl) == 0 && apath[sdl] == '/') {
-            const char *path = apath;
-            esp_err_t rerr = editor_open_file(path);
-            if (rerr == ESP_ERR_NO_MEM) {
-                char msg[96];
-                snprintf(msg, sizeof(msg),
-                         "Reload failed: file too large (limit %u KB)",
-                         (unsigned)(editor_get_max_doc_size() / 1024));
-                editor_ui_set_status(msg);
-            }
-            editor_ui_refresh();
+        /* Reload the project's open documents from the card so the
+         * user sees the changes pulled from the server -- except those
+         * edited while the sync ran: reloading would throw that typing
+         * away, so they keep their text and the summary says so. */
+        sync_reload_ctx_t rc = {};
+        rc.dir = git_sync_get_project_dir();
+        rc.dl = strlen(rc.dir);
+        if (rc.dl) editor_doc_foreach(sync_reload_collect_cb, &rc);
+        int kept = 0;
+        bool failed = false;
+        for (int i = 0; i < rc.n; i++) {
+            esp_err_t rerr = editor_reload_path(rc.paths[i]);
+            if (rerr == ESP_ERR_INVALID_STATE) kept++;
+            else if (rerr != ESP_OK) failed = true;
         }
+        if (rc.n) {
+            invalidate_all_render_caches();
+            if (s_editor_screen_active) {
+                pane_bind_focus();
+                editor_ui_refresh();
+            }
+        }
+        if (kept)
+            snprintf(buf, sizeof(buf),
+                     "Git: synced; not reloaded, edited during the sync: "
+                     "%d file(s)", kept);
+        else if (failed)
+            snprintf(buf, sizeof(buf), "Git: synced; reloading a file failed");
         /* If the file browser is the active screen (sync was triggered
          * from there), rebuild its file list so newly pulled files
          * appear and deleted ones disappear. */

@@ -1,10 +1,9 @@
 # Variant of partitions.csv sized for 4 MB flash -- used by the
 # Elecrow CrowPanel ESP32 HMI 5.0" and the Guition JC4827W543C (both
 # ESP32-S3-WROOM-1-N4R8: 4 MB flash, 8 MB PSRAM). factory takes everything after the 64 KB boot area up to
-# the last 64 KB block (0x3E0000, ~3.9 MB): enough for the default and
-# Vietnamese / Korean language-pack images (~2.4 / ~3.2 MB), not for
-# the Japanese / Chinese / Indic ones (the top-level CMakeLists.txt
-# refuses the Indic pack on 4 MB boards).
+# the last 64 KB block (0x3E0000, ~3.9 MB): enough for the default
+# language-pack image (~2.7 MB); the top-level CMakeLists.txt refuses
+# every other pack on 4 MB boards.
 # Name,   Type, SubType, Offset,  Size, Flags
 nvs,      data, nvs,     ,        0x6000,
 phy_init, data, phy,     ,        0x1000,

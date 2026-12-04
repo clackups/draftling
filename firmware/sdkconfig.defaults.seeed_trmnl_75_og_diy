@@ -1,0 +1,12 @@
+# CMakePresets.json board defaults: Seeed Studio TRMNL 7.5" (OG) DIY Kit
+# Sets the hardware model and IDF target used by the
+# "seeed_trmnl_75_og_diy" preset (which also appends
+# sdkconfig.defaults.storage_flash_16mb: no MicroSD slot).
+
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY=y
+
+# Console on the XIAO ESP32-S3's native USB (its USB-C port). The
+# UART0 pins GPIO43 / GPIO44 are the e-paper's supply enable and CS
+# on this driver board, so nothing may print there.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
