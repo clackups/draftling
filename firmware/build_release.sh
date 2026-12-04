@@ -30,10 +30,13 @@ cd "$(dirname "$0")"
 ALL_PACKS="default jkv chinese indic"
 # Boards that get every language pack; the others get only "default".
 ALL_PACK_BOARDS="seeed_reterminal_sticky freenove_fnk0104a freenove_fnk0104s"
+# Boards that get some packs besides "default" (board:pack ...).
+EXTRA_PACKS="microjournal_rev8_type2:jkv"
 # One line per dependency set.
 DEP_GROUPS=(
-    "xteink_x4_pro xteink_x4_classic waveshare_rlcd42 waveshare_epaper_397 seeed_reterminal_e1001 seeed_trmnl_75_og_diy seeed_reterminal_sticky m5stack_papermono freenove_fnk0104a freenove_fnk0104s"
+    "xteink_x4_pro xteink_x4_classic waveshare_rlcd42 waveshare_epaper_397 seeed_reterminal_e1001 seeed_trmnl_75_og_diy seeed_reterminal_sticky m5stack_papermono freenove_fnk0104a freenove_fnk0104s microjournal_rev8_type2 microjournal_rev8_type1"
     "microjournal_rev5 microjournal_rev7"
+    "microjournal_rev6"
     "m5stack_tab5"
 )
 
@@ -82,6 +85,9 @@ for group in "${DEP_GROUPS[@]}"; do
     for b in $group; do
         if wanted "$b"; then
             packs=default
+            for e in $EXTRA_PACKS; do
+                [ "${e%%:*}" = "$b" ] && packs="$packs ${e#*:}"
+            done
             case " $ALL_PACK_BOARDS " in *" $b "*) packs=$ALL_PACKS ;; esac
             for p in $packs; do
                 # Only the default pack fits a 4 MB flash
