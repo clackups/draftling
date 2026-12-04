@@ -200,12 +200,12 @@
             }
         },
         {
-            "name": "microjournal_rev8",
-            "displayName": "MicroJournal Rev.8 (ESP32-S3 N16R8, 4.2in ST7306 reflective LCD, built-in keyboard, documents in flash)",
-            "binaryDir": "build/microjournal_rev8",
+            "name": "microjournal_rev8_type2",
+            "displayName": "MicroJournal Rev.8 with the type 2 display module (ESP32-S3 N16R8, 4.2in ST7306 reflective LCD, built-in keyboard, documents in flash)",
+            "binaryDir": "build/microjournal_rev8_type2",
             "cacheVariables": {
                 "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.microjournal_rev8;sdkconfig.defaults.storage_flash_16mb",
-                "SDKCONFIG": "build/microjournal_rev8/sdkconfig"
+                "SDKCONFIG": "build/microjournal_rev8_type2/sdkconfig"
             }
         },
         {

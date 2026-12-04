@@ -63,7 +63,7 @@ Features used in the table:
 | [Viewe UEDX24320028E-WB-A + UEED035HV](#viewe-uedx24320028e-wb-a-with-ueed035hv-rx40-l001-display) | `viewe_uedx24320028_ueed035hv` | 3.5" 480x320 transflective | yes | yes | - | yes |
 | [MicroJournal Rev 5.0 / 5.1](#microjournal-rev-50--51) | `microjournal_rev5` | 2.8" 320x240 LCD | - | - | - | - |
 | [MicroJournal Rev.6](#microjournal-rev6) | `microjournal_rev6` | 2.8" 320x240 LCD | - | - | - | - |
-| [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8`, `microjournal_rev8_type1` | 4.2" 400x300 reflective LCD | - | - | - | yes |
+| [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8_type2`, `microjournal_rev8_type1` | 4.2" 400x300 reflective LCD | - | - | - | yes |
 | [NiceMCU-C5E-DEV_2.8IPS](#nicemcu-c5e-dev_28ips) | `nicemcu_c5_28ips` | 2.8" 320x240 IPS | yes | yes | - | - |
 | [OnePage Reader](#onepage-reader) | `onepage_c61` | 4.26" 800x480 e-paper | - | - | yes | - |
 
@@ -344,7 +344,7 @@ The storage is formatted on first boot. The build refuses a storage
 partition smaller than 1 MB. On a 4 MB flash only the default language
 pack fits, and on an 8 MB flash every pack but jkv.
 
-The `seeed_trmnl_75_og_diy`, `microjournal_rev8` and
+The `seeed_trmnl_75_og_diy`, `microjournal_rev8_type2` and
 `microjournal_rev8_type1` presets are built this way.
 
 
@@ -626,7 +626,7 @@ All Micro Journal revisions, for users:
 - 4.2" 400x300 reflective LCD: no backlight, readable in daylight.
   Two display modules exist, which the firmware cannot tell apart: the
   current Osptek YDP420H001-V3 (ST7306), which the upstream firmware
-  calls "type 2" (preset `microjournal_rev8`), and the older "type 1"
+  calls "type 2" (preset `microjournal_rev8_type2`), and the older "type 1"
   module (preset `microjournal_rev8_type1`). Flash the image for your
   module: with the other one the picture fills only a band in the
   middle of the screen. On the type 1 module two neighbouring columns

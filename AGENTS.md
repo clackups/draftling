@@ -2808,7 +2808,7 @@ file I/O must not take a PSRAM stack either. Partition tables:
 `_8mb.csv` (4.94 / 3 MB), `_16mb.csv` (7.94 / 8 MB), selected with
 `sdkconfig.defaults.storage_flash_<size>` appended to a preset (the
 `seeed_trmnl_75_og_diy` preset: the TRMNL 7.5" (OG) DIY Kit, 16 MB;
-`microjournal_rev8`). The top-level `CMakeLists.txt` parses the table at
+`microjournal_rev8_type2`). The top-level `CMakeLists.txt` parses the table at
 configure time and stops when the partition is missing, not data/fat
 or smaller than 1 MB, and refuses the jkv pack on an 8 MB flash with
 storage (every pack but default is refused on any 4 MB flash). The editor caps the document size at a
@@ -4622,7 +4622,7 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `guition_jc3248w535`, `sunton_8048s070`, `sunton_8048s043`,
 `waveshare_touch_lcd_7`, `elecrow_crowpanel_50`, `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_lcd_316`, `freenove_fnk0104a`, `freenove_fnk0104b`,
 `freenove_fnk0104s`, `freenove_fnk0104n`, `microjournal_rev5`,
-`microjournal_rev6`, `microjournal_rev8`, `microjournal_rev8_type1`,
+`microjournal_rev6`, `microjournal_rev8_type2`, `microjournal_rev8_type1`,
 `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
@@ -4680,9 +4680,10 @@ GitHub release assets. Currently: `xteink_x4_pro`, `xteink_x4_classic`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `freenove_fnk0104a`, `freenove_fnk0104s`,
 `microjournal_rev5`, `microjournal_rev6`, `microjournal_rev7`,
-`microjournal_rev8`, `microjournal_rev8_type1` and `m5stack_tab5`, each with the default language pack. Only `seeed_reterminal_sticky`, `freenove_fnk0104a` and
+`microjournal_rev8_type2`, `microjournal_rev8_type1` and `m5stack_tab5`, each with the default language pack. Only `seeed_reterminal_sticky`, `freenove_fnk0104a` and
 `freenove_fnk0104s` (`ALL_PACK_BOARDS` in `firmware/build_release.sh`)
-also get one image per non-default pack, listed in the release's
+also get one image per non-default pack, and `microjournal_rev8_type2`
+a `jkv` image (`EXTRA_PACKS`), listed in the release's
 `languagePacks` array in `manifest.json`.
 The Linux program is not in `manifest.json`: the flasher's own page
 `linux.html` (static, linked from the header of `index.html`) has the

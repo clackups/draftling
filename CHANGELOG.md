@@ -22,12 +22,13 @@ in the git log.
 ### Added
 
 - **MicroJournal Rev.8**: the reflective-LCD writerdeck with a built-in
-  keyboard (`microjournal_rev8` preset). The keyboard is read directly,
+  keyboard. The keyboard is read directly,
   with Fn + the number row for F1 - F12; any key wakes the device from
   sleep. There is no MicroSD slot, so the documents are kept in the
   internal flash (8 MB). Sync via browser works on the lower USB-C
   port. Both display modules are supported, with one image each: the
-  current one ("type 2") and the older one ("type 1"). See
+  current one ("type 2", `microjournal_rev8_type2`) and the older one
+  ("type 1", `microjournal_rev8_type1`). See
   HARDWARE.md.
 
 - **Jump to the start or end of the document**: Ctrl+PgUp moves the

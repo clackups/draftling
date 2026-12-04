@@ -1,5 +1,6 @@
 # CMakePresets.json board defaults: MicroJournal Rev.8 with the older
 # "type 1" display module (Micro Journal's RLCD_TYPE 1). The
 # "microjournal_rev8_type1" preset applies sdkconfig.defaults.microjournal_rev8
-# first, then this file; everything but the display is the same.
+# (shared with "microjournal_rev8_type2") first, then this file;
+# everything but the display is the same.
 CONFIG_DRAFTLING_RLCD_REV8_TYPE1=y

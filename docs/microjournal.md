@@ -12,7 +12,7 @@ Draftling gives you on each revision and how to install it.
 | [Rev 5.0 / 5.1](#rev-50--51) | ESP32-S3 screen for an external keyboard | firmware `microjournal_rev5` | USB keyboard (hubs work) | MicroSD card |
 | [Rev.6](#rev6) | ESP32-S3 with a built-in 48-key keyboard | firmware `microjournal_rev6` | built-in | MicroSD card |
 | [Rev.7](#rev7) | ESP32-S3 with a 4.7" e-paper screen | firmware `microjournal_rev7` | built-in (USB) | MicroSD card |
-| [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | firmware `microjournal_rev8` (type 2 display) or `microjournal_rev8_type1` | built-in | internal flash |
+| [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | firmware `microjournal_rev8_type2` (type 2 display) or `microjournal_rev8_type1` | built-in | internal flash |
 
 Rev.3 (a phone with a keyboard) and Rev.4 (a keyboard that becomes a
 writing device) have no Draftling version.
@@ -50,7 +50,7 @@ The easiest way is the web flasher, https://flasher.draftling.art/, in
 Chrome or Edge on a computer: pick the revision, connect the device
 with a USB cable, and click Install. The
 [BUILDING.md](../BUILDING.md) guide explains how to build the firmware
-yourself (`idf.py --preset microjournal_rev8 build`, and so on).
+yourself (`idf.py --preset microjournal_rev8_type2 build`, and so on).
 
 Which USB port to use, and how to get the board into download mode if
 the flasher cannot connect, is in each revision's section below.
