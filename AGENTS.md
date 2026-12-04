@@ -3138,7 +3138,11 @@ languidlost.
   it is first a `WIFI:S:..;T:WPA;P:..;;` join code, `wifi_qr_escape()`,
   until `wifi_file_server_ap_client_count()` -- `wifi_manager_ap_
   station_count()`, `esp_wifi_ap_get_sta_list()` -- sees a client,
-  latched in `s_wifi_file_server_client_seen`; both codes black on
+  latched in `s_wifi_file_server_client_seen`, then a blank timer
+  period (`s_wifi_file_server_pausing`, 500 ms) so the two codes do
+  not look alike; the join code sits left of the text, the page's
+  code right of it (`wifi_file_server_place_qr()`), and the page
+  text says the phone's sign-in page already shows the files; both codes black on
   white with a quiet zone, whatever the theme, since the Android WiFi
   settings scanner reads nothing else; rebuilt
   on every start in the current theme, its button styled like the

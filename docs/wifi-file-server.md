@@ -45,10 +45,13 @@ access point `http://draftling.local/` works as well.
 
 With the access point, the QR code first joins the phone to the
 `Draftling` WiFi network (the usual WiFi code phone cameras offer to
-join). As soon as the first phone or computer has joined, it is
-replaced by the code that opens the page. With a password of your
-own there is no joining code, and the page's code only opens the
-login page.
+join), shown left of the text. As soon as the first phone or computer
+has joined, the screen goes blank for half a second and then shows
+the code that opens the page, this time right of the text. The phone's
+network sign-in page (see below) already shows the Draftling files, so
+that second code is only needed if you closed the sign-in page. With
+a password of your own there is no joining code, and the page's code
+only opens the login page.
 
 A phone usually notices that the access point has no internet and
 offers to "Sign in to network" (as with a hotel WiFi): tap it, and the

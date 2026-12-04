@@ -23,7 +23,9 @@ in the git log.
   you type, which Draftling then never shows again. The QR code on the screen opens the page
   already logged in; with the access point, a first QR code joins the
   phone to its WiFi network, and phones offer to "sign in" to that
-  network, which opens the page; once logged in, the sign-in prompt
+  network, which opens the page (the second code, shown after a short
+  blank pause with the code on the other side, is only needed if you
+  closed that sign-in page); once logged in, the sign-in prompt
   does not come back on that phone. The "draftling.local" option
   under "Start on WiFi" lets you open the page by name on your WiFi
   network as well (on the access point it always works). The page remembers its light or dark mode.

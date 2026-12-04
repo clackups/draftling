@@ -1201,6 +1201,17 @@ static char s_wifi_file_server_qr_text[128] = "";
  * the page's code). */
 static wifi_file_server_mode_t s_wifi_file_server_mode = WIFI_FILE_SERVER_MODE_AP;
 static bool s_wifi_file_server_client_seen = false;
+/* Set for one timer period (500 ms) after the first client joined: the
+ * code and text are hidden, so the page's code does not look like the
+ * join code still on the screen. */
+static bool s_wifi_file_server_pausing = false;
+/* Side of the QR code: left for the WiFi join code, right for the
+ * page's code (-1: not placed yet). */
+static int s_wifi_file_server_qr_right = -1;
+static int s_wifi_file_server_qr_size = 0;
+/* Vertical offset of the code and the text from the middle: the
+ * middle of the band between the title and the status line. */
+static int s_wifi_file_server_band_y = 0;
 #endif
 
 /* Menu overlay objects */
@@ -8812,6 +8823,21 @@ static void wifi_file_server_return_to_menu(void)
     menu_enter_level(MENU_LVL_WIFI_FILE_SERVER);
 }
 
+/* The WiFi join code goes left of the text, the page's code right of
+ * it, so the two screens look different. */
+static void wifi_file_server_place_qr(bool right)
+{
+    if (s_wifi_file_server_qr_right == (int)right) return;
+    s_wifi_file_server_qr_right = right;
+    int qr_size = s_wifi_file_server_qr_size;
+    if (s_wifi_file_server_qr)
+        lv_obj_align(s_wifi_file_server_qr,
+                     right ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID,
+                     right ? -12 : 12, s_wifi_file_server_band_y);
+    lv_obj_align(s_wifi_file_server_info, LV_ALIGN_LEFT_MID,
+                 right ? 12 : qr_size + 24, s_wifi_file_server_band_y);
+}
+
 static void wifi_file_server_show_screen(void)
 {
     /* Built anew every time, in the current color theme (the theme may
@@ -8837,9 +8863,16 @@ static void wifi_file_server_show_screen(void)
         /* A 29x29 code (about 35 characters) plus the 4-module quiet
          * zone is 37 modules: at least 3 pixels each on small screens,
          * leaving room for the text beside it. */
+        /* The band between the title (8 px from the top) and the
+         * status line (52 px above the bottom), in the screen's
+         * content area (12 px padding all round). */
+        int content_h = SCR_H - 24;
+        int band_top = 8 + lv_font_get_line_height(FONT_18) + 4;
+        int band_bottom = content_h - 52 - lv_font_get_line_height(FONT_11) - 4;
+        s_wifi_file_server_band_y = (band_top + band_bottom) / 2 - content_h / 2;
         int qr_size = SCR_W * 2 / 5;
         if (qr_size > 160) qr_size = 160;
-        if (qr_size > SCR_H - 100) qr_size = SCR_H - 100;
+        if (qr_size > band_bottom - band_top) qr_size = band_bottom - band_top;
         s_wifi_file_server_qr = lv_qrcode_create(s_scr_wifi_file_server);
         if (s_wifi_file_server_qr) {
             lv_qrcode_set_size(s_wifi_file_server_qr, qr_size);
@@ -8849,15 +8882,16 @@ static void wifi_file_server_show_screen(void)
             lv_qrcode_set_dark_color(s_wifi_file_server_qr, lv_color_black());
             lv_qrcode_set_light_color(s_wifi_file_server_qr, lv_color_white());
             lv_qrcode_set_quiet_zone(s_wifi_file_server_qr, true);
-            lv_obj_align(s_wifi_file_server_qr, LV_ALIGN_LEFT_MID, 12, -8);
         }
+        s_wifi_file_server_qr_size = qr_size;
 
         s_wifi_file_server_info = lv_label_create(s_scr_wifi_file_server);
         lv_obj_set_width(s_wifi_file_server_info, SCR_W - qr_size - 48);
         lv_label_set_long_mode(s_wifi_file_server_info, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_color(s_wifi_file_server_info, theme_fg(), 0);
         lv_obj_set_style_text_font(s_wifi_file_server_info, FONT_11, 0);
-        lv_obj_align(s_wifi_file_server_info, LV_ALIGN_LEFT_MID, qr_size + 24, -8);
+        s_wifi_file_server_qr_right = -1;
+        wifi_file_server_place_qr(false);
 
         s_wifi_file_server_status = lv_label_create(s_scr_wifi_file_server);
         lv_obj_set_width(s_wifi_file_server_status, SCR_W - 32);
@@ -8892,6 +8926,7 @@ static void wifi_file_server_show_screen(void)
 
     s_wifi_file_server_active = true;
     s_wifi_file_server_client_seen = false;
+    s_wifi_file_server_pausing = false;
     s_wifi_file_server_qr_error = false;
     s_wifi_file_server_text[0] = '\0';
     s_wifi_file_server_qr_text[0] = '\0';
@@ -8938,12 +8973,33 @@ static void wifi_file_server_show_screen(void)
                  * once a phone or computer has joined, the page's code. */
                 if (ap && !s_wifi_file_server_client_seen &&
                     state == WIFI_FILE_SERVER_RUNNING &&
-                    wifi_file_server_ap_client_count() > 0)
+                    wifi_file_server_ap_client_count() > 0) {
                     s_wifi_file_server_client_seen = true;
+                    /* A blank moment between the join code and the
+                     * page's code: hide both until the next tick, a
+                     * full period from now. */
+                    if (!user_pw) {
+                        s_wifi_file_server_pausing = true;
+                        if (s_wifi_file_server_qr)
+                            lv_obj_add_flag(s_wifi_file_server_qr, LV_OBJ_FLAG_HIDDEN);
+                        lv_obj_add_flag(s_wifi_file_server_info, LV_OBJ_FLAG_HIDDEN);
+                        lv_label_set_text(s_wifi_file_server_status, "WiFi joined");
+                        lv_timer_reset(timer);
+                        memset(password, 0, sizeof(password));
+                        return;
+                    }
+                }
+                if (s_wifi_file_server_pausing) {
+                    s_wifi_file_server_pausing = false;
+                    if (s_wifi_file_server_qr)
+                        lv_obj_remove_flag(s_wifi_file_server_qr, LV_OBJ_FLAG_HIDDEN);
+                    lv_obj_remove_flag(s_wifi_file_server_info, LV_OBJ_FLAG_HIDDEN);
+                }
                 /* No join code with the user's own password: it would
                  * carry the password. */
                 bool join_code = ap && !user_pw && !s_wifi_file_server_client_seen;
                 const char *ap_ssid = ssid[0] ? ssid : WIFI_FILE_SERVER_AP_SSID;
+                wifi_file_server_place_qr(!join_code);
 
                 if (join_code) {
                     /* The WiFi QR code format phones read from a camera, in
@@ -8984,30 +9040,32 @@ static void wifi_file_server_show_screen(void)
                              "1. Scan the code to join\n"
                              "WiFi: %s\n"
                              "Password: %s\n\n"
-                             "2. Then a code for the page\n"
-                             "appears here.\n"
-                             "Editor paused",
+                             "2. Then sign in to the\n"
+                             "network on the phone.",
                              ap_ssid, password);
                 } else if (ap) {
+                    /* The phone's network sign-in page (captive portal)
+                     * is this server's page already: the code is only
+                     * for getting back to it. */
                     if (mdns) {
                         snprintf(text, sizeof(text),
-                                 "Tap \"Sign in\" on the phone,\n"
-                                 "or scan the code to open the page\n"
+                                 "The sign-in page on the\n"
+                                 "phone shows the files.\n"
+                                 "Closed? Scan the code.\n"
                                  "http://draftling.local/\n"
                                  "IP: http://%s/\n\n"
                                  "WiFi: %s\n"
-                                 "Password: %s\n"
-                                 "Editor paused",
+                                 "Password: %s",
                                  ip[0] ? ip : "waiting for IP address",
                                  ap_ssid, password);
                     } else {
                         snprintf(text, sizeof(text),
-                                 "Tap \"Sign in\" on the phone,\n"
-                                 "or open the page at\n"
+                                 "The sign-in page on the\n"
+                                 "phone shows the files.\n"
+                                 "Closed? Scan the code.\n"
                                  "http://%s/\n\n"
                                  "WiFi: %s\n"
-                                 "Password: %s\n"
-                                 "Editor paused",
+                                 "Password: %s",
                                  ip[0] ? ip : "waiting for IP address",
                                  ap_ssid, password);
                     }
@@ -9017,21 +9075,21 @@ static void wifi_file_server_show_screen(void)
                                  "Scan the code or open\n"
                                  "http://draftling.local/\n"
                                  "IP: http://%s/\n\n"
-                                 "WiFi: %s\n"
-                                 "Password: %s\n"
-                                 "Editor paused",
+                                 "%s%s\n"
+                                 "Password: %s",
                                  ip[0] ? ip : "waiting for IP address",
-                                 ssid[0] ? ssid : "waiting for network",
+                                 ssid[0] ? "Connected to " : "",
+                                 ssid[0] ? ssid : "Connecting to WiFi...",
                                  password);
                     } else {
                         snprintf(text, sizeof(text),
                                  "Scan the code or open\n"
                                  "http://%s/\n\n"
-                                 "WiFi: %s\n"
-                                 "Password: %s\n"
-                                 "Editor paused",
+                                 "%s%s\n"
+                                 "Password: %s",
                                  ip[0] ? ip : "waiting for IP address",
-                                 ssid[0] ? ssid : "waiting for network",
+                                 ssid[0] ? "Connected to " : "",
+                                 ssid[0] ? ssid : "Connecting to WiFi...",
                                  password);
                     }
                 }
