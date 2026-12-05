@@ -6,6 +6,8 @@ in the git log.
 
 ## [Unreleased]
 
+## [1.0.34] - 2026-12-04
+
 ### Changed
 
 - **Japanese, Korean and Vietnamese in one language pack**: the
