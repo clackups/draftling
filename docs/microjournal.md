@@ -315,8 +315,8 @@ reflective LCD and a built-in 69-key ISO mechanical keyboard.
   firmware build your device ran (`firmware_rev_8_type1.bin` or
   `firmware_rev_8_type2.bin`). With the wrong image, the picture
   fills only a band in the middle of the screen, squeezed to half its
-  height: flash the other one. On the type 1 module two neighbouring
-  columns share one dot, as with the stock firmware.
+  height: flash the other one. Both show every pixel (the stock
+  firmware draws two neighbouring columns as one dot on type 1).
 - **Keyboard:** built in and read directly; no Bluetooth or USB
   keyboard needed (Bluetooth is left out). See the key map below.
 - **Documents:** there is no MicroSD slot, so the documents live in the

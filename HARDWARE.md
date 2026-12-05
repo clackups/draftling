@@ -629,8 +629,8 @@ All Micro Journal revisions, for users:
   calls "type 2" (preset `microjournal_rev8_type2`), and the older "type 1"
   module (preset `microjournal_rev8_type1`). Flash the image for your
   module: with the other one the picture fills only a band in the
-  middle of the screen. On the type 1 module two neighbouring columns
-  share one dot, as with the stock firmware.
+  middle of the screen. Both show every pixel (on type 1 the stock
+  firmware draws two neighbouring columns as one dot).
 - Built-in 69-key ISO keyboard, wired straight to the ESP32-S3 (no
   Bluetooth or USB keyboard needed; Bluetooth is left out). Ctrl, Alt,
   AltGr and the Windows key work as on a computer. Fn + the number row

@@ -65,9 +65,9 @@ static uint8_t *s_invert_buf = NULL;
  * column two neighbouring bits instead (commit 7fb0d51) mixed the two
  * columns on every dot, still blurred. s_disp_buf keeps the frame at
  * 1 bit per pixel, row-major, and display_flush() packs it into
- * s_panel_buf. T1_X0_MASK: the group bits of the even (left) column
- * (0xA, the upper bit of each pair, as the even column is the upper
- * bit in the type 2 layout; 0x5 if the columns come out swapped). */
+ * s_panel_buf. T1_X0_MASK: the group bits of the even (left) column,
+ * 0xA (the upper bit of each pair, as in the type 2 layout); text is
+ * sharp with it on hardware, while 0x5 (swapped) was not. */
 #define T1_ROW_BYTES 150
 #define T1_ROWS      200
 #define T1_LEN       (T1_ROW_BYTES * T1_ROWS)
