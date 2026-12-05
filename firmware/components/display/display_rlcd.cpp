@@ -30,9 +30,11 @@ static bool s_asleep = false;
 /* RLCD has no BUSY signal; the parameter is accepted for API
  * compatibility with the e-paper drivers and ignored. */
 
+#if !defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
 /* Landscape LUT: for each (x,y) store the byte index and bit mask */
 static uint16_t *s_pixel_index_lut = NULL;  /* width * height entries */
 static uint8_t  *s_pixel_bit_lut   = NULL;  /* width * height entries */
+#endif
 
 /* Runtime "Inverted screen" toggle (Settings menu, persisted in NVS by
  * the editor). When set, display_flush() sends the bitwise complement
@@ -46,6 +48,37 @@ static uint8_t  *s_pixel_bit_lut   = NULL;  /* width * height entries */
 static bool     s_invert     = false;
 static uint8_t *s_invert_buf = NULL;
 
+#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+/* MicroJournal Rev.8 "type 1" display module (the older one): another
+ * RAM layout than the ST7305 panels above, as in Micro Journal's
+ * ST7305_4p2_BW_DisplayDriver with RLCD_TYPE 1. Its RAM is 150 bytes
+ * x 200 rows (window 0x05..0x36 x 0x00..0xC7, 30000 bytes): row r is
+ * landscape columns 2r and 2r + 1, and each byte holds two 4-bit
+ * groups for two neighbouring landscape rows (high nibble = even
+ * panel row, counted from the bottom). That is 2 bits per pixel: a
+ * group is the column pair. Upstream fills a group whole for one
+ * pixel, so a column pair shares one dot (half the horizontal
+ * resolution, which smeared small text on hardware). The bits of a
+ * group alternate between the two columns, as in the type 2 layout
+ * (bit = 7 - (source * 2 + column parity)): each landscape row is two
+ * panel sources here, and a column owns one bit of each. Giving a
+ * column two neighbouring bits instead (commit 7fb0d51) mixed the two
+ * columns on every dot, still blurred. s_disp_buf keeps the frame at
+ * 1 bit per pixel, row-major, and display_flush() packs it into
+ * s_panel_buf. T1_X0_MASK: the group bits of the even (left) column,
+ * 0xA (the upper bit of each pair, as in the type 2 layout); text is
+ * sharp with it on hardware, while 0x5 (swapped) was not. */
+#define T1_ROW_BYTES 150
+#define T1_ROWS      200
+#define T1_LEN       (T1_ROW_BYTES * T1_ROWS)
+#ifndef T1_X0_MASK
+#define T1_X0_MASK   0xA
+#endif
+#define T1_X1_MASK   (0xF & ~T1_X0_MASK)
+static uint8_t *s_panel_buf = NULL;
+#endif
+
+#if !defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
 static void init_landscape_lut(int width, int height)
 {
     int h4 = height / 4;
@@ -64,6 +97,7 @@ static void init_landscape_lut(int width, int height)
         }
     }
 }
+#endif
 
 static void send_command(uint8_t cmd)
 {
@@ -141,16 +175,116 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     s_invert_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
     assert(s_invert_buf);
 
+#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+    s_panel_buf = (uint8_t *)heap_caps_malloc(T1_LEN, MALLOC_CAP_SPIRAM);
+    assert(s_panel_buf);
+#else
     /* Allocate and initialise LUTs in PSRAM */
     int total_pixels = width * height;
     s_pixel_index_lut = (uint16_t *)heap_caps_malloc(total_pixels * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_pixel_bit_lut   = (uint8_t  *)heap_caps_malloc(total_pixels * sizeof(uint8_t),  MALLOC_CAP_SPIRAM);
     assert(s_pixel_index_lut && s_pixel_bit_lut);
     init_landscape_lut(width, height);
+#endif
 
     /* Hardware reset & RLCD init sequence */
     hw_reset();
 
+#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+    /* MicroJournal Rev.8 "type 1" module: Micro Journal's RLCD_TYPE 1
+     * sequence (ST7305_4p2_BW_DisplayDriver::Initial_ST7305(), then
+     * High_Power_Mode() and display_on()). Upstream draws black as a
+     * set bit and ends with inversion off; ink is a clear bit here, so
+     * inversion stays on (see display_set_pixel). */
+    send_command(0xD6); send_data(0x17); send_data(0x02);
+    send_command(0xD1); send_data(0x01);
+    send_command(0xC0); send_data(0x11); send_data(0x04);
+    send_command(0xC1); send_data(0x41); send_data(0x41); send_data(0x41); send_data(0x41);
+    send_command(0xC2); send_data(0x19); send_data(0x19); send_data(0x19); send_data(0x19);
+    send_command(0xC4); send_data(0x41); send_data(0x41); send_data(0x41); send_data(0x41);
+    send_command(0xC5); send_data(0x19); send_data(0x19); send_data(0x19); send_data(0x19);
+    send_command(0xD8); send_data(0xA6); send_data(0xE9);
+    send_command(0xB2); send_data(0x05);
+    send_command(0xB3); send_data(0xE5); send_data(0xF6); send_data(0x05); send_data(0x46);
+                        send_data(0x77); send_data(0x77); send_data(0x77); send_data(0x77);
+                        send_data(0x76); send_data(0x45);
+    send_command(0xB4); send_data(0x05); send_data(0x46); send_data(0x77); send_data(0x77);
+                        send_data(0x77); send_data(0x77); send_data(0x76); send_data(0x45);
+    send_command(0x62); send_data(0x32); send_data(0x03); send_data(0x1F);
+    send_command(0xB7); send_data(0x13);
+    send_command(0xB0); send_data(0x64);
+    send_command(0x11);
+    vTaskDelay(pdMS_TO_TICKS(255));
+    send_command(0xC9); send_data(0x00);
+    send_command(0x36); send_data(0x48);
+    send_command(0x3A); send_data(0x11);
+    send_command(0xB9); send_data(0x20);
+    send_command(0xB8); send_data(0x29);
+    send_command(0x21);
+    send_command(0x2A); send_data(0x12); send_data(0x2B);
+    send_command(0x2B); send_data(0x00); send_data(0xC7);
+    send_command(0x35); send_data(0x00);
+    send_command(0xD0); send_data(0xFF);
+    send_command(0x39);                     /* LPM */
+    send_command(0x29);
+    send_command(0x38);                     /* HPM */
+    send_command(0x29);
+    send_command(0x21);                     /* inversion on: ink = clear bit */
+#elif defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
+    /* Osptek YDP420H001-V3 (MicroJournal Rev.8): the panel supplier's
+     * ST7305-family sequence, as in Micro Journal's
+     * ST7305_4p2_BW_DisplayDriver (RLCD_TYPE 2, the "new supplier"
+     * module): other gate / source voltages and EQ timing than the
+     * Waveshare panel, frame rate 0x05, and the voltages set again
+     * after High Power Mode is entered. Same RAM layout (2x4-pixel
+     * bytes, window 0x12..0x2A x 0x00..0xC7). Upstream draws black as
+     * a set bit with inversion off; this driver draws ink as a clear
+     * bit (see display_set_pixel), so inversion is switched on at the
+     * end instead, as on the Waveshare panel. */
+    send_command(0xD6); send_data(0x13); send_data(0x02);
+    send_command(0xD1); send_data(0x01);
+    send_command(0xC0); send_data(0x12); send_data(0x0A);
+    send_command(0xC1); send_data(0x73); send_data(0x3E); send_data(0x3C); send_data(0x3C);
+    send_command(0xC2); send_data(0x00); send_data(0x21); send_data(0x23); send_data(0x23);
+    send_command(0xC4); send_data(0x32); send_data(0x5C); send_data(0x5A); send_data(0x5A);
+    send_command(0xC5); send_data(0x32); send_data(0x35); send_data(0x37); send_data(0x37);
+    send_command(0xD8); send_data(0x80); send_data(0xE9);
+    send_command(0xB2); send_data(0x05);
+    send_command(0xB3); send_data(0xE5); send_data(0xF6); send_data(0x17); send_data(0x77);
+                        send_data(0x77); send_data(0x77); send_data(0x77); send_data(0x77);
+                        send_data(0x77); send_data(0x71);
+    send_command(0xB4); send_data(0x05); send_data(0x46); send_data(0x77); send_data(0x77);
+                        send_data(0x77); send_data(0x77); send_data(0x76); send_data(0x45);
+    send_command(0x62); send_data(0x32); send_data(0x03); send_data(0x1F);
+    send_command(0xB7); send_data(0x13);
+    send_command(0xB0); send_data(0x64);
+    send_command(0x11);
+    vTaskDelay(pdMS_TO_TICKS(120));
+    send_command(0xC9); send_data(0x00);
+    send_command(0x36); send_data(0x48);
+    send_command(0x3A); send_data(0x11);
+    send_command(0xB9); send_data(0x20);
+    send_command(0xB8); send_data(0x29);
+    send_command(0x2A); send_data(0x12); send_data(0x2A);
+    send_command(0x2B); send_data(0x00); send_data(0xC7);
+    send_command(0x35); send_data(0x00);
+    send_command(0xD0); send_data(0xFF);
+    send_command(0x38);
+    send_command(0x29);
+    send_command(0xBB); send_data(0x4F);   /* enable and clear the RAM */
+    /* High Power Mode again, then the voltages once more. */
+    send_command(0x38);
+    vTaskDelay(pdMS_TO_TICKS(300));
+    send_command(0xC1); send_data(0x73); send_data(0x3E); send_data(0x3C); send_data(0x3C);
+    send_command(0xC2); send_data(0x00); send_data(0x21); send_data(0x23); send_data(0x23);
+    send_command(0xC4); send_data(0x32); send_data(0x5C); send_data(0x5A); send_data(0x5A);
+    send_command(0xC5); send_data(0x32); send_data(0x35); send_data(0x37); send_data(0x37);
+    send_command(0xC9); send_data(0x00);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    send_command(0x29);
+    send_command(0x21);                     /* inversion on: ink = clear bit */
+#else
+    /* Waveshare ESP32-S3-RLCD-4.2 panel. */
     send_command(0xD6); send_data(0x17); send_data(0x02);
     send_command(0xD1); send_data(0x01);
     send_command(0xC0); send_data(0x11); send_data(0x04);
@@ -183,6 +317,8 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     send_command(0x38);
     send_command(0x29);
 
+#endif
+
     display_clear(0xFF);
     display_flush();
 
@@ -196,6 +332,15 @@ extern "C" void display_clear(uint8_t color)
 
 extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
 {
+#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+    int bx = (int)x + display_margin_left();
+    int by = (int)y + display_margin_top();
+    if (bx < 0 || by < 0 || bx >= s_width || by >= s_height) return;
+    int bit = by * s_width + bx;
+    uint8_t m = (uint8_t)(0x80 >> (bit & 7));
+    if (color) s_disp_buf[bit >> 3] |= m;
+    else       s_disp_buf[bit >> 3] &= ~m;
+#else
     /* LVGL hands us coordinates in the margin-shrunk logical canvas
      * (see app_config.h's DISPLAY_LOGICAL_WIDTH/HEIGHT); offset into
      * the full physical panel by the left/top margin so unused panel
@@ -210,10 +355,48 @@ extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
         s_disp_buf[idx] |= mask;
     else
         s_disp_buf[idx] &= ~mask;
+#endif
 }
+
+#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+/* Ink (a clear bit) at (x, y) of the full-resolution frame. */
+static inline bool t1_ink(int x, int y)
+{
+    int bit = y * s_width + x;
+    return !(s_disp_buf[bit >> 3] & (0x80 >> (bit & 7)));
+}
+#endif
 
 extern "C" void display_flush(void)
 {
+#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+    /* Panel row r: landscape columns 2r, 2r + 1. Byte c of it: panel
+     * rows 2c (high nibble) and 2c + 1, i.e. landscape rows
+     * height - 1 - 2c and height - 2 - 2c. */
+    for (int r = 0; r < T1_ROWS; r++) {
+        int x0 = 2 * r, x1 = x0 + 1;
+        uint8_t *row = s_panel_buf + r * T1_ROW_BYTES;
+        for (int c = 0; c < T1_ROW_BYTES; c++) {
+            int y0 = s_height - 1 - 2 * c, y1 = y0 - 1;
+            /* White = the pixel's bits set (inversion on, see
+             * display_set_pixel). */
+            uint8_t g0 = 0, g1 = 0;   /* the two groups (rows y0, y1) */
+            if (x1 < s_width && y1 >= 0) {
+                if (!t1_ink(x0, y0)) g0 |= T1_X0_MASK;
+                if (!t1_ink(x1, y0)) g0 |= T1_X1_MASK;
+                if (!t1_ink(x0, y1)) g1 |= T1_X0_MASK;
+                if (!t1_ink(x1, y1)) g1 |= T1_X1_MASK;
+            }
+            uint8_t b = (uint8_t)((g0 << 4) | g1);
+            row[c] = s_invert ? (uint8_t)~b : b;
+        }
+    }
+    send_command(0x2A); send_data(0x05); send_data(0x36);
+    send_command(0x2B); send_data(0x00); send_data(0xC7);
+    send_command(0x2C);
+    send_buffer(s_panel_buf, T1_LEN);
+    return;
+#endif
     send_command(0x2A); send_data(0x12); send_data(0x2A);
     send_command(0x2B); send_data(0x00); send_data(0xC7);
     send_command(0x2C);
@@ -326,7 +509,13 @@ extern "C" void display_set_shared_i2c_bus(void * /*bus_handle*/)
 
 const char *display_controller_name(void)
 {
+#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+    return "ST7305 (Rev.8 type 1)";
+#elif defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
+    return "ST7306 (YDP420H001)";
+#else
     return "ST7305";
+#endif
 }
 
 #endif /* CONFIG_DRAFTLING_DISPLAY_RLCD */

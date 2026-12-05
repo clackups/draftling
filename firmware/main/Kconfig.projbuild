@@ -275,6 +275,35 @@ config DRAFTLING_MODEL_MICROJOURNAL_REV5
         See https://github.com/unkyulee/micro-journal (rev.5/5.0, rev.5/5.1).
         Not yet tested on physical hardware.
 
+config DRAFTLING_MODEL_MICROJOURNAL_REV6
+    bool "MicroJournal Rev.6 (ESP32-S3, ILI9341 or ST7789, 320x240, built-in 48-key keyboard)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        MicroJournal Rev.6 writerdeck: ESP32-S3 DevKitC (N16R8 or N8R2),
+        the same 2.8" 240x320 SPI color LCD module and MicroSD slot as
+        the Rev 5 (ILI9341 or ST7789, detected at boot), and a 48-key
+        mechanical keyboard whose 4 x 12 matrix is wired straight to the
+        S3's GPIO pins (components/matrix_kbd). Two of its columns are
+        the native USB pins (GPIO19 / GPIO20), so there is no "SD card
+        via USB" or "Sync via browser"; the console is on the UART
+        port. No Bluetooth. Any key wakes it from deep sleep. Pins and
+        the keymap are in main/boards/microjournal_rev6.h.
+        See https://github.com/unkyulee/micro-journal (rev.6/6.0).
+
+config DRAFTLING_MODEL_MICROJOURNAL_REV8
+    bool "MicroJournal Rev.8 (ESP32-S3, 4.2\" ST7306 reflective LCD, 400x300, built-in keyboard)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        MicroJournal Rev.8 "Melodica" writerdeck: an ESP32-S3-DevKitC-1
+        N16R8, a 4.2" 400x300 Osptek YDP420H001-V3 reflective LCD
+        (ST7306 / ST7305 family, the "type 2" module of the upstream
+        firmware) on SPI, and a built-in 69-key matrix keyboard wired
+        straight to the GPIOs (components/matrix_kbd). No MicroSD slot:
+        the documents live in internal flash
+        (DRAFTLING_STORAGE_FLASH). No Bluetooth. Pins and the keymap
+        are in main/boards/microjournal_rev8.h.
+        See https://github.com/unkyulee/micro-journal (rev.8/8.0).
+
 config DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
     bool "Viewe UEDX24320028E-WB-A board + UEED035HV-RX40-L001 3.5\" transflective display (ESP32-S3, ST7365, 480x320, touch)"
     depends on IDF_TARGET_ESP32S3
@@ -542,7 +571,7 @@ config DRAFTLING_MODEL_WEB
 endchoice
 
 # Boards that use GPIO19 / GPIO20 -- the ESP32-S3's native USB D- / D+
-# -- for something else (I2C to the touch controller on all of them),
+# -- for something else (I2C to the touch controller, the Rev.6 keys),
 # so the USB host option below is not offered there.
 config DRAFTLING_NATIVE_USB_PINS_TAKEN
     bool
@@ -551,6 +580,8 @@ config DRAFTLING_NATIVE_USB_PINS_TAKEN
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
     default y if DRAFTLING_MODEL_SUNTON_8048S043
     default y if DRAFTLING_MODEL_SUNTON_8048S070
+    # The MicroJournal Rev.6 keyboard matrix uses them as columns.
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default n
 
 config DRAFTLING_USB_HOST_NATIVE
@@ -730,6 +761,7 @@ config DRAFTLING_DISPLAY_COLOR
     default y if DRAFTLING_MODEL_FREENOVE_FNK0104S
     default y if DRAFTLING_MODEL_FREENOVE_FNK0104N
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default y if DRAFTLING_MODEL_NICEMCU_C5_28IPS
     default y if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
     default y if DRAFTLING_MODEL_LINUX
@@ -781,7 +813,31 @@ config DRAFTLING_DISPLAY_AXS15231B
 config DRAFTLING_DISPLAY_RLCD
     bool
     default y if DRAFTLING_MODEL_WAVESHARE_RLCD42
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
+
+# DRAFTLING_RLCD_PANEL_YDP420 makes display_rlcd.cpp use the init
+# sequence of the Osptek YDP420H001-V3 module (MicroJournal Rev.8)
+# instead of the Waveshare RLCD-4.2 panel's. Same controller family and
+# RAM layout, other voltages and timing.
+config DRAFTLING_RLCD_PANEL_YDP420
+    bool
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8 && !DRAFTLING_RLCD_REV8_TYPE1
+    default n
+
+# DRAFTLING_RLCD_REV8_TYPE1 (prompted, set by the microjournal_rev8_type1
+# preset): the MicroJournal Rev.8's older "type 1" display module, with
+# another init sequence and RAM layout (150 x 200 bytes, two 4-bit
+# groups per byte) than the YDP420 "type 2" one; see display_rlcd.cpp.
+# The panel cannot be read back, so the module is chosen at build time.
+config DRAFTLING_RLCD_REV8_TYPE1
+    bool "MicroJournal Rev.8: older \"type 1\" display module"
+    depends on DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default n
+    help
+        Build for the Rev.8's older display module, the one Micro
+        Journal's firmware calls "type 1" (RLCD_TYPE 1). Leave it off
+        for the current "type 2" module (Osptek YDP420H001-V3).
 
 # DRAFTLING_DISPLAY_MIPI_DSI is set automatically when the selected
 # board uses a MIPI-DSI color LCD driven through the ESP32-P4's
@@ -889,6 +945,7 @@ config DRAFTLING_DISPLAY_ILI9341
     default y if DRAFTLING_MODEL_FREENOVE_FNK0104A
     default y if DRAFTLING_MODEL_FREENOVE_FNK0104B
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default n
 
 # DRAFTLING_DISPLAY_ST7796 is set automatically when the selected
@@ -946,6 +1003,7 @@ config DRAFTLING_DISPLAY_ST7789
     bool
     default y if DRAFTLING_MODEL_NICEMCU_C5_28IPS
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default n
 
 # DRAFTLING_ST7789_INIT_TFT_ESPI selects TFT_eSPI's ST7789 init table
@@ -956,6 +1014,7 @@ config DRAFTLING_ST7789_INIT_TFT_ESPI
     bool
     depends on DRAFTLING_DISPLAY_ST7789
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default n
 
 # DRAFTLING_ILI9341_INVERSION_OFF leaves display inversion off (INVOFF)
@@ -967,6 +1026,7 @@ config DRAFTLING_ILI9341_INVERSION_OFF
     bool
     depends on DRAFTLING_DISPLAY_ILI9341
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default n
 
 # DRAFTLING_DISPLAY_SPI_TFT_AUTODETECT compiles both the ILI9341 and the
@@ -980,6 +1040,7 @@ config DRAFTLING_DISPLAY_SPI_TFT_AUTODETECT
     bool
     depends on DRAFTLING_DISPLAY_ILI9341 && DRAFTLING_DISPLAY_ST7789
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default n
 
 # DRAFTLING_LCD_BUS_PARLIO makes components/display/display_ili9341.cpp
@@ -1192,10 +1253,10 @@ config DRAFTLING_DISPLAY_HAS_BACKLIGHT
     default y if DRAFTLING_DISPLAY_MIPI_DSI
     default y if DRAFTLING_DISPLAY_RGB
     # MicroJournal Rev 5.0 / 5.1 have no backlight control.
-    default y if DRAFTLING_DISPLAY_ILI9341 && !DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_DISPLAY_ILI9341 && !DRAFTLING_MODEL_MICROJOURNAL_REV5 && !DRAFTLING_MODEL_MICROJOURNAL_REV6
     default y if DRAFTLING_DISPLAY_ST7796
     default y if DRAFTLING_DISPLAY_ST7365
-    default y if DRAFTLING_DISPLAY_ST7789 && !DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default y if DRAFTLING_DISPLAY_ST7789 && !DRAFTLING_MODEL_MICROJOURNAL_REV5 && !DRAFTLING_MODEL_MICROJOURNAL_REV6
     default y if DRAFTLING_DISPLAY_ST77922
     default y if DRAFTLING_DISPLAY_NV3041A
     # LilyGO T5 E-Paper S3 Pro / Pro Lite carry a controllable white
@@ -1531,9 +1592,22 @@ config DRAFTLING_NO_BLUETOOTH
     # A USB keyboard host build leaves Bluetooth out to save battery
     # (MicroJournal Rev 5 / Rev.7 and any S3 board with the option).
     default y if DRAFTLING_USB_HOST_NATIVE
+    # MicroJournal Rev.6 / Rev.8: the keyboard is built in, no
+    # Bluetooth keyboard host.
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     # Linux, web browser: the computer's own keyboard, no BLE stack.
     default y if DRAFTLING_MODEL_LINUX
     default y if DRAFTLING_MODEL_WEB
+    default n
+
+# DRAFTLING_HAS_MATRIX_KBD builds components/matrix_kbd: a keyboard
+# matrix wired straight to GPIO pins, with the pins and keymap in the
+# board header.
+config DRAFTLING_HAS_MATRIX_KBD
+    bool
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
 
 config DRAFTLING_HAS_USB_HOST
@@ -1605,6 +1679,9 @@ config DRAFTLING_HAS_USB_MSC
     default y if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
+    # MicroJournal Rev.8: the DevKitC-1's "USB" port is the native USB.
+    # With flash storage only "Sync via browser" (Kermit) uses it.
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
 
 # DRAFTLING_HAS_KERMIT enables F1 -> "Sync via browser", the Kermit file
@@ -1813,6 +1890,10 @@ config DRAFTLING_WAKEUP_GPIO
     default 0  if DRAFTLING_MODEL_FREENOVE_FNK0104S
     default 0  if DRAFTLING_MODEL_FREENOVE_FNK0104N
     default -1 if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default -1 if DRAFTLING_MODEL_MICROJOURNAL_REV6
+    # MicroJournal Rev.8: no wake button; any key of the built-in
+    # keyboard wakes it (matrix_kbd_prepare_sleep(), EXT1 on the rows).
+    default -1 if DRAFTLING_MODEL_MICROJOURNAL_REV8
     # Viewe UEDX24320028E-WB-A: BOOT button on GPIO0 (shared with
     # the WS2812B RGB LED data line, which Draftling leaves unused).
     default 0  if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
@@ -2223,6 +2304,7 @@ config DRAFTLING_DISPLAY_WIDTH
     int
     range 64 2048
     default 400 if DRAFTLING_MODEL_WAVESHARE_RLCD42
+    default 400 if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default 960 if DRAFTLING_MODEL_M5STACK_PAPERS3
     default 960 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default 960 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
@@ -2251,6 +2333,7 @@ config DRAFTLING_DISPLAY_WIDTH
     # editor landscape at 480x320.
     default 320 if DRAFTLING_MODEL_FREENOVE_FNK0104N
     default 320 if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default 320 if DRAFTLING_MODEL_MICROJOURNAL_REV6
     # Viewe UEDX24320028E-WB-A + UEED035HV: 320x480 portrait panel,
     # rendered landscape by the display backend (MADCTL MV).
     default 480 if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
@@ -2277,6 +2360,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     int
     range 64 2048
     default 300 if DRAFTLING_MODEL_WAVESHARE_RLCD42
+    default 300 if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default 540 if DRAFTLING_MODEL_M5STACK_PAPERS3
     default 540 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default 540 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
@@ -2294,6 +2378,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 240 if DRAFTLING_MODEL_FREENOVE_FNK0104A
     default 240 if DRAFTLING_MODEL_FREENOVE_FNK0104B
     default 240 if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default 240 if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default 320 if DRAFTLING_MODEL_FREENOVE_FNK0104S
     default 480 if DRAFTLING_MODEL_FREENOVE_FNK0104N
     default 320 if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
@@ -2318,6 +2403,7 @@ choice DRAFTLING_DISPLAY_ROTATE
     default DRAFTLING_DISPLAY_ROTATE_270 if DRAFTLING_MODEL_WAVESHARE_LCD_316
     default DRAFTLING_DISPLAY_ROTATE_90 if DRAFTLING_MODEL_FREENOVE_FNK0104N
     default DRAFTLING_DISPLAY_ROTATE_180 if DRAFTLING_MODEL_MICROJOURNAL_REV5
+    default DRAFTLING_DISPLAY_ROTATE_180 if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default DRAFTLING_DISPLAY_ROTATE_0
     help
         Rotation angle for the display in degrees.

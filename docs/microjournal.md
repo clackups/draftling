@@ -10,16 +10,12 @@ Draftling gives you on each revision and how to install it.
 | --- | --- | --- | --- | --- |
 | [Rev.2](#rev2-raspberry-pi) | Raspberry Pi Zero 2 W with a wide 1280x400 screen | the Linux program | the device's USB keyboard | the Pi's SD card |
 | [Rev 5.0 / 5.1](#rev-50--51) | ESP32-S3 screen for an external keyboard | firmware `microjournal_rev5` | USB keyboard (hubs work) | MicroSD card |
-| [Rev.6](#rev6) | ESP32-S3 with a built-in 48-key keyboard | in development, not ready for production | built-in | MicroSD card |
+| [Rev.6](#rev6) | ESP32-S3 with a built-in 48-key keyboard | firmware `microjournal_rev6` (N16R8) or `microjournal_rev6_n8r2` (N8R2) | built-in | MicroSD card |
 | [Rev.7](#rev7) | ESP32-S3 with a 4.7" e-paper screen | firmware `microjournal_rev7` | built-in (USB) | MicroSD card |
-| [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | in development, not ready for production | built-in | internal flash |
+| [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | firmware `microjournal_rev8_type2` (type 2 display) or `microjournal_rev8_type1` | built-in | internal flash |
 
 Rev.3 (a phone with a keyboard) and Rev.4 (a keyboard that becomes a
 writing device) have no Draftling version.
-
-**Rev.6 and Rev.8 are still in development and not ready for
-production.** Their firmware is not part of a Draftling release yet;
-the sections below describe how they are meant to work once it is.
 
 ## What changes compared with the stock firmware
 
@@ -50,15 +46,11 @@ Draftling starts; nothing is deleted.
 
 ## Installing the firmware (Rev 5 to Rev.8)
 
-Rev.6 and Rev.8 support is still in development and not ready for
-production; the steps below apply to them only once their firmware is
-released.
-
 The easiest way is the web flasher, https://flasher.draftling.art/, in
 Chrome or Edge on a computer: pick the revision, connect the device
 with a USB cable, and click Install. The
 [BUILDING.md](../BUILDING.md) guide explains how to build the firmware
-yourself (`idf.py --preset microjournal_rev8 build`, and so on).
+yourself (`idf.py --preset microjournal_rev8_type2 build`, and so on).
 
 Which USB port to use, and how to get the board into download mode if
 the flasher cannot connect, is in each revision's section below.
@@ -161,15 +153,15 @@ information shows which).
 
 ## Rev.6
 
-**In development, not ready for production.** Draftling for the Rev.6
-is not released yet; what follows describes the work in progress and
-may change.
-
 [Micro Journal Rev.6](https://github.com/unkyulee/micro-journal/tree/main/rev.6/6.0):
-an ESP32-S3 DevKitC (N16R8; the N8R2 module is not supported) with the
+an ESP32-S3 DevKitC (N16R8 or N8R2) with the
 Rev 5 screen and a built-in 48-key mechanical keyboard, which Draftling
 reads directly.
 
+- **Board:** there are two images, "MicroJournal Rev.6 (N16R8)" and
+  "MicroJournal Rev.6 (N8R2)", for the two DevKitC modules. The marking
+  (N16R8 or N8R2) is on the module's metal shield. With the wrong image
+  the device does not start: flash the other one.
 - **Documents:** on the MicroSD card of the display module. The stock
   firmware 2.x keeps them in the internal flash instead: copy them to
   a card before installing Draftling.
@@ -314,10 +306,6 @@ Ctrl+R redraws it at once.
 
 ## Rev.8
 
-**In development, not ready for production.** Draftling for the Rev.8
-is not released yet; what follows describes the work in progress and
-may change.
-
 [Micro Journal Rev.8](https://github.com/unkyulee/micro-journal/tree/main/rev.8/8.0)
 ("Melodica"): an ESP32-S3-DevKitC-1 (N16R8) with a 4.2" 400x300
 reflective LCD and a built-in 69-key ISO mechanical keyboard.
@@ -331,8 +319,8 @@ reflective LCD and a built-in 69-key ISO mechanical keyboard.
   firmware build your device ran (`firmware_rev_8_type1.bin` or
   `firmware_rev_8_type2.bin`). With the wrong image, the picture
   fills only a band in the middle of the screen, squeezed to half its
-  height: flash the other one. On the type 1 module two neighbouring
-  columns share one dot, as with the stock firmware.
+  height: flash the other one. Both show every pixel (the stock
+  firmware draws two neighbouring columns as one dot on type 1).
 - **Keyboard:** built in and read directly; no Bluetooth or USB
   keyboard needed (Bluetooth is left out). See the key map below.
 - **Documents:** there is no MicroSD slot, so the documents live in the

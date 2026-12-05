@@ -62,6 +62,8 @@ Features used in the table:
 | [Freenove FNK0104N](#freenove-fnk0104a-fnk0104b-fnk0104s-fnk0104n) | `freenove_fnk0104n` | 3.5" 480x320 IPS | yes | yes | yes | yes |
 | [Viewe UEDX24320028E-WB-A + UEED035HV](#viewe-uedx24320028e-wb-a-with-ueed035hv-rx40-l001-display) | `viewe_uedx24320028_ueed035hv` | 3.5" 480x320 transflective | yes | yes | - | yes |
 | [MicroJournal Rev 5.0 / 5.1](#microjournal-rev-50--51) | `microjournal_rev5` | 2.8" 320x240 LCD | - | - | - | - |
+| [MicroJournal Rev.6](#microjournal-rev6) | `microjournal_rev6`, `microjournal_rev6_n8r2` | 2.8" 320x240 LCD | - | - | - | - |
+| [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8_type2`, `microjournal_rev8_type1` | 4.2" 400x300 reflective LCD | - | - | - | yes |
 | [NiceMCU-C5E-DEV_2.8IPS](#nicemcu-c5e-dev_28ips) | `nicemcu_c5_28ips` | 2.8" 320x240 IPS | yes | yes | - | - |
 | [OnePage Reader](#onepage-reader) | `onepage_c61` | 4.26" 800x480 e-paper | - | - | yes | - |
 
@@ -144,6 +146,9 @@ Pi Pico running QMK, connected to the T5's USB-C port). The
 USB keyboard host.
 See [docs/microjournal.md](docs/microjournal.md) for installing and
 using Draftling on the Micro Journal.
+
+All Micro Journal revisions, for users:
+[docs/microjournal.md](docs/microjournal.md).
 
 - The keyboard works as on any computer: the Fn key with the number
   row gives F1 - F12 (F1 opens the menu, F10 the help).
@@ -338,6 +343,9 @@ the board's flash size) to the end of the preset's
 The storage is formatted on first boot. The build refuses a storage
 partition smaller than 1 MB. On a 4 MB flash only the default language
 pack fits, and on an 8 MB flash every pack but jkv.
+
+The `seeed_trmnl_75_og_diy`, `microjournal_rev8_type2` and
+`microjournal_rev8_type1` presets are built this way.
 
 
 ## Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI Display
@@ -537,6 +545,9 @@ stock panel is not supported).
 See [docs/microjournal.md](docs/microjournal.md) for installing and
 using Draftling on the Micro Journal.
 
+All Micro Journal revisions, for users:
+[docs/microjournal.md](docs/microjournal.md).
+
 - 2.8" 320x240 color LCD: ILI9341 on Rev 5.0, ST7789 on Rev 5.1,
   detected at boot (F1 -> System & Storage -> Hardware information
   shows which).
@@ -546,6 +557,97 @@ using Draftling on the Micro Journal.
 - No wake button: after sleep, press reset or switch the power off and
   on.
 - No SD card via USB or Sync via browser.
+
+
+## MicroJournal Rev.6
+
+[Micro Journal Rev.6](https://github.com/unkyulee/micro-journal/tree/main/rev.6/6.0),
+an ESP32-S3 writerdeck with a built-in 48-key mechanical keyboard. The
+keyboard is wired straight to the ESP32-S3's pins, and Draftling reads
+it directly.
+
+All Micro Journal revisions, for users:
+[docs/microjournal.md](docs/microjournal.md).
+
+- ESP32-S3 DevKitC N16R8 (preset `microjournal_rev6`) or N8R2 (preset
+  `microjournal_rev6_n8r2`). The marking is on the module's metal
+  shield; an image for the other module does not start.
+- 2.8" 320x240 color LCD (ILI9341 or ST7789, detected at boot, as on
+  the Rev 5) with the MicroSD slot of the display module. Draftling
+  keeps the documents on the MicroSD card, not in the internal flash
+  like the Micro Journal firmware 2.x: copy them to a card first.
+- No touch, no backlight control, no battery level.
+- The built-in keyboard is always there, so Draftling starts without
+  asking for one. No Bluetooth: it is the only keyboard.
+- Any key wakes the device from sleep (the key is not typed).
+- Two keyboard wires use the DevKitC's native USB pins, so only its
+  UART USB-C port (the upper one) works: for power, charging and
+  flashing. No SD card via USB or Sync via browser.
+
+### Rev.6 keys
+
+The keys are where the Rev.6 keycaps show them. Draftling needs a few
+keys the Rev.6 does not have (Esc, F1, Ctrl, Alt, Tab); they are on
+the top-left key and on the Lower layer:
+
+| Key | Alone | With Shift | With Lower held |
+| --- | --- | --- | --- |
+| Top-left (Rev.6 menu key) | Esc | Esc | F1 (menu) |
+| q w e r t y u i o p | letters | capitals | 1 2 3 4 5 6 7 8 9 0 |
+| Backspace | Backspace | Delete | Delete |
+| `\` | `\` | `\|` | `` ` `` |
+| `-` | `-` | `_` | Ctrl, one-shot |
+| `=` | `=` | `+` | Alt, one-shot |
+| `[` | `[` | `{` | Tab |
+| Left / Right | Left / Right | select | Home / End |
+| Up / Down | Up / Down | select | Page Up / Page Down |
+
+Everything else types what it shows, and Lower + Shift + the top row
+types `! @ # $ % ^ & * ( )`. Lower + Shift + `\` is `~`.
+
+Ctrl and Alt are one-shot: press Lower + `-`, let go, then press the
+key the shortcut needs. For example Ctrl+S is Lower + `-`, then `s`;
+Ctrl+P (sleep) is Lower + `-`, then `p`; Ctrl+1 is Lower + `-`, then
+Lower + `q`. Pressing Lower + `-` again before the next key cancels
+it. Holding Lower + `-` down while pressing the other key works too.
+
+Differences from the Rev.6 firmware: Shift + Left / Right select text
+(Home and End are Lower + Left / Right), and Lower + Up / Down are
+Page Up / Down.
+
+
+## MicroJournal Rev.8
+
+[Micro Journal Rev.8](https://github.com/unkyulee/micro-journal/tree/main/rev.8/8.0)
+("Melodica"), a writerdeck with a 4.2" reflective LCD and a built-in
+mechanical keyboard, built around an ESP32-S3-DevKitC-1 N16R8.
+
+All Micro Journal revisions, for users:
+[docs/microjournal.md](docs/microjournal.md).
+
+- 4.2" 400x300 reflective LCD: no backlight, readable in daylight.
+  Two display modules exist, which the firmware cannot tell apart: the
+  current Osptek YDP420H001-V3 (ST7306), which the upstream firmware
+  calls "type 2" (preset `microjournal_rev8_type2`), and the older "type 1"
+  module (preset `microjournal_rev8_type1`). Flash the image for your
+  module: with the other one the picture fills only a band in the
+  middle of the screen. Both show every pixel (on type 1 the stock
+  firmware draws two neighbouring columns as one dot).
+- Built-in 69-key ISO keyboard, wired straight to the ESP32-S3 (no
+  Bluetooth or USB keyboard needed; Bluetooth is left out). Ctrl, Alt,
+  AltGr and the Windows key work as on a computer. Fn + the number row
+  gives F1 - F12 (F1 opens the menu, F10 the help), Fn + Up / Down
+  Page Up / Page Down, Fn + Left / Right Home / End. Caps Lock is Caps
+  Lock. The key left of Z types ` and ~ on the US layout.
+- No MicroSD slot: the documents are kept in the 16 MB flash, 8 MB of
+  it (see "Boards without a MicroSD slot" above).
+  F1 -> System & Storage -> "Format internal storage..." erases them.
+- Sync via browser on the lower USB-C port (the DevKitC-1's "USB"
+  port); no SD card via USB. Flash the firmware through the upper port
+  ("UART").
+- Any key wakes the device from sleep. The rocker switch at the back
+  cuts the power.
+- No battery level.
 
 
 ## NiceMCU-C5E-DEV_2.8IPS
