@@ -81,16 +81,21 @@ LATINX := $(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
 ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
 SET   := hires
 SLOTS := 9 11 14 16 18 22 26 30
+HKSLOTS :=
 else
 SET   := lowres
-SLOTS := 11 14 16 18 22 26 30 34
+SLOTS := 11 14 16 18 22
+# The heading slots 26 / 30 / 34 are the Hack fonts hires_14 / 16 / 18
+# (fonts/lowres.c).
+HKSLOTS := 14 16 18
 endif
 SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \
 	$(if $(CONFIG_DRAFTLING_HAS_LATIN_EXT_A),latina)
 FW_SRCS += $(F)/$(SET).c $(foreach n,$(SLOTS),$(F)/$(SET)_$(n).c) \
-	$(foreach s,$(SUBSETS),$(foreach n,$(SLOTS),$(F)/$(SET)_$(s)_$(n).c))
+	$(foreach s,$(SUBSETS),$(foreach n,$(SLOTS),$(F)/$(SET)_$(s)_$(n).c)) \
+	$(foreach n,$(HKSLOTS),$(F)/hires_$(n).c $(foreach s,$(SUBSETS),$(F)/hires_$(s)_$(n).c))
 
 ifdef CONFIG_DRAFTLING_HAS_CJK
 CJK_SET := $(subst ",,$(CONFIG_DRAFTLING_CJK_FONT_SET))
@@ -106,7 +111,8 @@ endif
 
 ifdef CONFIG_DRAFTLING_HAS_TAMIL
 FW_SRCS += $(F)/tamil_font.c
-EMBED   += $(foreach n,$(SLOTS),$(F)/tamil/tamil_$(SET)_$(n).bin)
+EMBED   += $(foreach n,$(SLOTS),$(F)/tamil/tamil_$(SET)_$(n).bin) \
+	$(foreach n,$(HKSLOTS),$(F)/tamil/tamil_hires_$(n).bin)
 endif
 
 INDIC_SCRIPTS := $(if $(CONFIG_DRAFTLING_HAS_DEVANAGARI),deva) $(if $(CONFIG_DRAFTLING_HAS_BENGALI),beng) \
@@ -114,7 +120,8 @@ INDIC_SCRIPTS := $(if $(CONFIG_DRAFTLING_HAS_DEVANAGARI),deva) $(if $(CONFIG_DRA
 ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
 FW_SRCS += $(F)/indic_font.c
 EMBED   += $(foreach s,$(INDIC_SCRIPTS),$(F)/$(s)/$(s)_layout.ttf \
-	$(foreach n,$(SLOTS),$(F)/$(s)/$(s)_$(SET)_$(n).bin))
+	$(foreach n,$(SLOTS),$(F)/$(s)/$(s)_$(SET)_$(n).bin) \
+	$(foreach n,$(HKSLOTS),$(F)/$(s)/$(s)_hires_$(n).bin))
 HB_SRCS := $(COMPONENTS)/harfbuzz/src/harfbuzz.cc
 endif
 

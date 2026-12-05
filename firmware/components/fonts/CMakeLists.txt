@@ -5,9 +5,6 @@ set(srcs
     "lowres_16.c"
     "lowres_18.c"
     "lowres_22.c"
-    "lowres_26.c"
-    "lowres_30.c"
-    "lowres_34.c"
 )
 
 if(CONFIG_KB_LAYOUT_ENABLE_UA)
@@ -17,9 +14,6 @@ if(CONFIG_KB_LAYOUT_ENABLE_UA)
         "lowres_cyrillic_16.c"
         "lowres_cyrillic_18.c"
         "lowres_cyrillic_22.c"
-        "lowres_cyrillic_26.c"
-        "lowres_cyrillic_30.c"
-        "lowres_cyrillic_34.c"
     )
 endif()
 
@@ -30,9 +24,6 @@ if(CONFIG_KB_LAYOUT_ENABLE_HE)
         "lowres_hebrew_16.c"
         "lowres_hebrew_18.c"
         "lowres_hebrew_22.c"
-        "lowres_hebrew_26.c"
-        "lowres_hebrew_30.c"
-        "lowres_hebrew_34.c"
     )
 endif()
 
@@ -43,8 +34,12 @@ set(latinx_enabled FALSE)
 if(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
     set(latinx_enabled TRUE)
 endif()
-set(font_slots_gb 11 14 16 18 22 26 30 34)
+set(font_slots_gb 11 14 16 18 22)
 set(font_slots_hack 9 11 14 16 18 22 26 30)
+# The low-res set has no Greybeard source above 22 px: its heading slots
+# 26 / 30 / 34 are the Hack fonts hires_14 / 16 / 18, with their subsets
+# and their Tamil / Indic blobs (see lowres.c).
+set(font_slots_gb_hack 14 16 18)
 
 if(latinx_enabled)
     foreach(n ${font_slots_gb})
@@ -107,6 +102,9 @@ if(CONFIG_DRAFTLING_HAS_TAMIL)
         foreach(n ${font_slots_gb})
             list(APPEND embed_files "tamil/tamil_lowres_${n}.bin")
         endforeach()
+        foreach(n ${font_slots_gb_hack})
+            list(APPEND embed_files "tamil/tamil_hires_${n}.bin")
+        endforeach()
     endif()
 endif()
 
@@ -136,6 +134,9 @@ if(CONFIG_DRAFTLING_HAS_INDIC_SHAPING)
         else()
             foreach(n ${font_slots_gb})
                 list(APPEND embed_files "${sc}/${sc}_lowres_${n}.bin")
+            endforeach()
+            foreach(n ${font_slots_gb_hack})
+                list(APPEND embed_files "${sc}/${sc}_hires_${n}.bin")
             endforeach()
         endif()
     endforeach()
@@ -192,6 +193,25 @@ if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
             list(APPEND srcs "hires_latina_${n}.c")
         endforeach()
     endif()
+endif()
+
+if(NOT CONFIG_DRAFTLING_DISPLAY_HIDPI)
+    # The low-res set's heading slots (see font_slots_gb_hack above).
+    foreach(n ${font_slots_gb_hack})
+        list(APPEND srcs "hires_${n}.c")
+        if(CONFIG_KB_LAYOUT_ENABLE_UA)
+            list(APPEND srcs "hires_cyrillic_${n}.c")
+        endif()
+        if(CONFIG_KB_LAYOUT_ENABLE_HE)
+            list(APPEND srcs "hires_hebrew_${n}.c")
+        endif()
+        if(latinx_enabled)
+            list(APPEND srcs "hires_latinx_${n}.c")
+        endif()
+        if(CONFIG_DRAFTLING_HAS_LATIN_EXT_A)
+            list(APPEND srcs "hires_latina_${n}.c")
+        endif()
+    endforeach()
 endif()
 
 idf_component_register(

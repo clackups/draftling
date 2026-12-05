@@ -37,24 +37,18 @@
  *   16 px: adv_w 128 -> char width  8, line_height 15
  *   18 px: adv_w 144 -> char width  9, line_height 17
  *   22 px: adv_w 176 -> char width 11, line_height 21
- *   26 px: adv_w 208 -> char width 13, line_height 25  (scaled from 22 px TTF)
- *   30 px: adv_w 256 -> char width 16, line_height 30  (clean 2x pixel-double of 15 px TTF)
- *   34 px: adv_w 288 -> char width 18, line_height 34  (clean 2x pixel-double of 17 px TTF)
  *
- * Slots 30 and 34 exist only to back the H1/H2 headings of the 18 px
- * and 22 px base font sizes (see FONT_SIZE_OPTIONS in
- * components/editor/editor_ui.cpp) -- there is no matching base
- * font size that large, since Greybeard's monospace cell would make
- * an 800x480-class panel show very little text at 30 px or 34 px body
- * text. Unlike slot 26 (scaled from the 22 px TTF at a non-integer
- * 1.18x ratio, which is an acceptable one-off since it is only ever
- * used as a heading), slots 30 and 34 are rendered from the native
- * 15 px and 17 px TTFs at exactly 2x: scaling 22 px by 1.36x/1.55x
- * produced visibly uneven diagonal stair-steps on letters like V and
- * X, since freetype's mono rasterizer has no clean pixel mapping at
- * a non-integer ratio.
+ * Greybeard has no source above 22 px, so the heading slots 26, 30 and
+ * 34 (H1 / H2 / H3 of the larger base font sizes; see h1_font() in
+ * components/editor/editor_ui.cpp) are the Hack fonts of the hi-res
+ * set, whose line heights match (lowres.c makes the copies):
+ *   26: hires_14 (Hack 21 px) -> char width 13, line_height 26
+ *   30: hires_16 (Hack 25 px) -> char width 15, line_height 30
+ *   34: hires_18 (Hack 28 px) -> char width 17, line_height 34
+ * They were Greybeard 22 px drawn at 1.18x (uneven strokes) and
+ * Greybeard 15 / 17 px pixel-doubled (blocky).
  *
- * The 18, 22 and 26 px sizes (and their Cyrillic/Hebrew subsets) are
+ * The 18 and 22 px sizes (and their Cyrillic/Hebrew subsets) are
  * generated with `--autohint-off`. Without it, freetype's autohinter
  * drops scanlines out of some glyphs at those specific pixel sizes
  * (e.g. "O"/"Q" lose a row out of their ring, "V"/"X"/"2" lose a row
@@ -78,9 +72,10 @@ extern const lv_font_t lowres_14;
 extern const lv_font_t lowres_16;
 extern const lv_font_t lowres_18;
 extern const lv_font_t lowres_22;
-extern const lv_font_t lowres_26;
-extern const lv_font_t lowres_30;
-extern const lv_font_t lowres_34;
+/* The heading slots: copies of hires_14 / 16 / 18 made by lowres_init(). */
+extern lv_font_t lowres_26;
+extern lv_font_t lowres_30;
+extern lv_font_t lowres_34;
 
 #ifdef CONFIG_DRAFTLING_TALL_LINES
 /* Indic pack: the same fonts with taller lines (see lowres.c). */
@@ -100,9 +95,6 @@ extern const lv_font_t lowres_cyrillic_14;
 extern const lv_font_t lowres_cyrillic_16;
 extern const lv_font_t lowres_cyrillic_18;
 extern const lv_font_t lowres_cyrillic_22;
-extern const lv_font_t lowres_cyrillic_26;
-extern const lv_font_t lowres_cyrillic_30;
-extern const lv_font_t lowres_cyrillic_34;
 #endif
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_HE
@@ -111,9 +103,6 @@ extern const lv_font_t lowres_hebrew_14;
 extern const lv_font_t lowres_hebrew_16;
 extern const lv_font_t lowres_hebrew_18;
 extern const lv_font_t lowres_hebrew_22;
-extern const lv_font_t lowres_hebrew_26;
-extern const lv_font_t lowres_hebrew_30;
-extern const lv_font_t lowres_hebrew_34;
 #endif
 
 /* Wire up the runtime fallback chain so the base fonts pick up

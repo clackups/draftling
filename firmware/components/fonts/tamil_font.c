@@ -36,19 +36,21 @@ static const uint8_t *const s_blobs[] = {
     _binary_tamil_hires_26_bin_start, _binary_tamil_hires_30_bin_start,
 };
 #else
+/* The heading slots 26 / 30 / 34 are the Hack fonts hires_14 / 16 / 18
+ * (see lowres.c), so they take those blobs. */
 extern const uint8_t _binary_tamil_lowres_11_bin_start[];
 extern const uint8_t _binary_tamil_lowres_14_bin_start[];
 extern const uint8_t _binary_tamil_lowres_16_bin_start[];
 extern const uint8_t _binary_tamil_lowres_18_bin_start[];
 extern const uint8_t _binary_tamil_lowres_22_bin_start[];
-extern const uint8_t _binary_tamil_lowres_26_bin_start[];
-extern const uint8_t _binary_tamil_lowres_30_bin_start[];
-extern const uint8_t _binary_tamil_lowres_34_bin_start[];
+extern const uint8_t _binary_tamil_hires_14_bin_start[];   /* heading slot 26 */
+extern const uint8_t _binary_tamil_hires_16_bin_start[];   /* heading slot 30 */
+extern const uint8_t _binary_tamil_hires_18_bin_start[];   /* heading slot 34 */
 static const uint8_t *const s_blobs[] = {
     _binary_tamil_lowres_11_bin_start, _binary_tamil_lowres_14_bin_start,
     _binary_tamil_lowres_16_bin_start, _binary_tamil_lowres_18_bin_start,
-    _binary_tamil_lowres_22_bin_start, _binary_tamil_lowres_26_bin_start,
-    _binary_tamil_lowres_30_bin_start, _binary_tamil_lowres_34_bin_start,
+    _binary_tamil_lowres_22_bin_start, _binary_tamil_hires_14_bin_start,
+    _binary_tamil_hires_16_bin_start,  _binary_tamil_hires_18_bin_start,
 };
 #endif
 #define BLOB_COUNT (sizeof(s_blobs) / sizeof(s_blobs[0]))

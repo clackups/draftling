@@ -3281,7 +3281,7 @@ Hebrew layouts also require `CONFIG_LV_USE_BIDI=y` so LVGL renders
 RTL strings in the correct visual order.
 
 Every `lowres_NN.c`/`lowres_cyrillic_NN.c`/`lowres_hebrew_NN.c`
-file for NN in {18, 22, 26} is generated with `--autohint-off`; 11/14/16
+file for NN in {18, 22} is generated with `--autohint-off`; 11/14/16
 are not (see below for why). Without it, freetype's autohinter drops
 entire scanlines out of many glyphs -- diagonal strokes in "V"/"X" get
 a blank row mid-stroke, "O"/"Q" lose a row out of their ring, "2" loses
@@ -3299,21 +3299,23 @@ keep the documented command lines minimal.
 
 ### Sizes and Metrics
 
-Eight sizes are provided. `lowres_11` through `lowres_22` are
-rendered at their native TTF pixel size. The remaining three have no
-matching native TTF and are derived from a smaller native size
-instead -- `lowres_26` by scaling the 22 px TTF up by a
-non-integer 1.18x ratio (acceptable since it is only ever used as a
-heading, one step above the largest body size), and `lowres_30` /
-`lowres_34` as a clean 2x pixel-double of the native 15 px / 17 px
-TTFs respectively. The 2x-double approach was chosen over scaling
-from 22 px (as was tried initially) because a non-integer scale
-ratio (22 px -> 30 px is 1.36x, -> 34 px is 1.55x) produces visibly
-uneven, distorted diagonal stair-steps on letters like V and X --
-freetype's 1bpp mono rasterizer has no clean pixel mapping at a
-non-integer ratio. An exact 2x double instead maps each source pixel
-to a crisp 2x2 block, matching the technique already used for the
-Hack family's Hebrew subset (see "Hack fonts" below).
+Eight slots are provided. `lowres_11` through `lowres_22` are
+Greybeard rendered at their native TTF pixel size. Greybeard has no
+source above 22 px, so the three heading slots `lowres_26`, `lowres_30`
+and `lowres_34` are the Hack fonts of the hi-res set whose line heights
+match: `hires_14`, `hires_16` and `hires_18` (see "Hack fonts" below),
+with the Hack subsets of the same size and the hi-res Tamil / Indic
+blobs, which were made for exactly these metrics. `lowres.c` declares
+them as mutable `lv_font_t` copies that `lowres_init()` fills from the
+Hack fonts (`slot_chain_t::src`, `SLOT_HK()`), so the editor keeps its
+slot names; the chain walks the hi-res routers (`hires_14_ext`, ...),
+which `hires.c` defines on HIDPI builds and `lowres.c` on the others,
+and `components/fonts/CMakeLists.txt` (`font_slots_gb_hack`) and
+`online_demo/variant.mk` (`HKSLOTS`) compile them into non-HIDPI
+builds. Until then slot 26 was the 22 px TTF drawn at 1.18x (uneven
+strokes) and slots 30 / 34 the 15 / 17 px TTFs pixel-doubled (blocky).
+Host test: `components/fonts/test/lowres/run.sh` (the chain, metrics
+and a rendering of slots 22-34 in `out/h.pgm`).
 
 | File | Pixel Size | Char Width | Line Height | Notes |
 |------|-----------|------------|-------------|-------|
@@ -3322,9 +3324,9 @@ Hack family's Hebrew subset (see "Hack fonts" below).
 | lowres_16.c | 16 | 8 | 15 | |
 | lowres_18.c | 18 | 9 | 17 | Also a base font size choice |
 | lowres_22.c | 22 | 11 | 21 | Headings; also a base font size choice |
-| lowres_26.c | 26 | 13 | 25 | Heading (scaled from 22 px TTF) |
-| lowres_30.c | 30 | 16 | 30 | H1 for the 18 px base size (2x double of 15 px TTF) |
-| lowres_34.c | 34 | 18 | 34 | H1 for the 22 px base size (2x double of 17 px TTF) |
+| (hires_14.c) | Hack 21 | 13 | 26 | Slot 26: headings |
+| (hires_16.c) | Hack 25 | 15 | 30 | Slot 30: H1 for the 18 px base size |
+| (hires_18.c) | Hack 28 | 17 | 34 | Slot 34: H1 for the 22 px base size |
 
 Slots 30 and 34 exist only to back the H1/H2 headings of the 18 px
 and 22 px base font size choices (`FONT_SIZE_OPTIONS` in
@@ -3333,7 +3335,8 @@ and 22 px base font size choices (`FONT_SIZE_OPTIONS` in
 would show very little content even on a large panel.
 
 All fonts are declared in `components/fonts/include/lowres.h` as
-`extern const lv_font_t lowres_NN` and compiled as an IDF component
+`extern const lv_font_t lowres_NN` (the heading slots as `extern
+lv_font_t`) and compiled as an IDF component
 that depends on `lvgl__lvgl`.
 
 ### Rendering Settings
@@ -3357,9 +3360,9 @@ slot 9 is Hack-only, with no Greybeard counterpart: an extra-compact
 body size below Greybeard's smallest (11), for users who want to fit
 more text on a large, dense panel (e.g. the Waveshare Touch-LCD-7's
 7" 800x480 panel). Slot 30 provides an H1 heading larger than slot 26
-for the HIDPI-only 20 px base font size; Greybeard also has its own
-slot 30 (and 34), added later to back headings for the non-HIDPI 18 px
-and 22 px base font sizes -- see "Sizes and Metrics" above. The file
+for the HIDPI-only 20 px base font size. The non-HIDPI set's heading
+slots 26 / 30 / 34 reuse `hires_14` / `16` / `18` -- see "Sizes and
+Metrics" above. The file
 names mirror the Greybeard slots (`hires_11` ..
 `hires_26`) plus the two extras (`hires_9`, `hires_30`); the number is
 the slot, not the Hack pixel size:
@@ -3373,7 +3376,7 @@ the slot, not the Hack pixel size:
 | hires_18.c | 28 | 17 | 34 | lowres_18 (x2) |
 | hires_22.c | 34 | 21 | 41 | lowres_22 (x2) |
 | hires_26.c | 41 | 25 | 50 | lowres_26 (x2) |
-| hires_30.c | 47 | 28 | 58 | (Greybeard's slot 30 exists too, but is unrelated -- it is not pixel-doubled into this file, since HIDPI boards never fall back to Greybeard) |
+| hires_30.c | 47 | 28 | 58 | (none; the low-res slot 30 is hires_16) |
 
 Slot 9's heading fonts (h1/h2/h3) reuse the existing slot 11/14/16
 fonts rather than needing new dedicated assets -- the heading scale
@@ -3427,11 +3430,11 @@ because it works through those slots. `FONT_9` is HIDPI-only, backing
 the HIDPI-only 9 px base font size, and has no Greybeard equivalent.
 `FONT_30` is defined on both sides but for unrelated fonts: on HIDPI
 boards it is `&hires_30`, backing the H1 heading of the HIDPI-only
-20 px base font size; on non-HIDPI boards it is `&lowres_30`,
-backing the H1 heading of the non-HIDPI 18 px base font size.
-`FONT_34` is non-HIDPI-only (`&lowres_34`), backing the H1 heading
-of the non-HIDPI 22 px base font size -- Hack has no matching slot
-since HIDPI's base font sizes top out at 20 px.
+20 px base font size; on non-HIDPI boards it is `&lowres_30` (a copy
+of `hires_16`), backing the H1 heading of the non-HIDPI 18 px base font
+size. `FONT_34` is non-HIDPI-only (`&lowres_34`, a copy of
+`hires_18`), backing the H1 heading of the non-HIDPI 22 px base font
+size.
 
 ## Language packs
 
