@@ -2923,6 +2923,15 @@ extern "C" void app_main(void)
 #if defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8)
     rev8_release_held_pins();
 #endif
+#if defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV6)
+    /* The pre-sleep hook's gpio_deep_sleep_hold_en()
+     * (matrix_kbd_prepare_sleep()) holds every digital pad, and the
+     * hold survives the wake reset: release it before display_init(),
+     * or the panel and SD card lines stay frozen and the screen stays
+     * dark after a wake (matrix_kbd_init() releases it too, but only
+     * after the display is set up). */
+    gpio_deep_sleep_hold_dis();
+#endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
     display_init(RLCD_MOSI_PIN, RLCD_SCK_PIN, RLCD_DC_PIN,
                  RLCD_CS_PIN, RLCD_RST_PIN, -1,
