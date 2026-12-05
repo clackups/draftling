@@ -69,12 +69,14 @@ _Static_assert(TOTAL_GLYPHS <= 2048, "glyph ids do not fit the private-use encod
                       X(telu_hires_18) X(telu_hires_22) X(telu_hires_26) X(telu_hires_30)
 #else
 #define DEVA_SLOTS(X) X(deva_lowres_11) X(deva_lowres_14) X(deva_lowres_16) X(deva_lowres_18) \
-                      X(deva_lowres_22) X(deva_lowres_26) X(deva_lowres_30) X(deva_lowres_34)
+                      X(deva_lowres_22) X(deva_hires_14) X(deva_hires_16) X(deva_hires_18)
 #define BENG_SLOTS(X) X(beng_lowres_11) X(beng_lowres_14) X(beng_lowres_16) X(beng_lowres_18) \
-                      X(beng_lowres_22) X(beng_lowres_26) X(beng_lowres_30) X(beng_lowres_34)
+                      X(beng_lowres_22) X(beng_hires_14) X(beng_hires_16) X(beng_hires_18)
 #define TELU_SLOTS(X) X(telu_lowres_11) X(telu_lowres_14) X(telu_lowres_16) X(telu_lowres_18) \
-                      X(telu_lowres_22) X(telu_lowres_26) X(telu_lowres_30) X(telu_lowres_34)
+                      X(telu_lowres_22) X(telu_hires_14) X(telu_hires_16) X(telu_hires_18)
 #endif
+/* The low-res set's heading slots 26 / 30 / 34 are the Hack fonts
+ * hires_14 / 16 / 18 (see lowres.c), so they take those blobs. */
 #define SLOT_COUNT 8
 
 #ifdef CONFIG_DRAFTLING_HAS_DEVANAGARI

@@ -15,6 +15,15 @@ in the git log.
   script. Turn it off in F1 -> Settings -> Display -> "Anti-aliased
   text" to get the old pixel-sharp look back; the change shows at once.
 
+### Fixed
+
+- **Smooth large headings on standard-resolution screens**: with the
+  16, 18 or 22 px base font size, the large headings were distorted or
+  blocky, because the editor's pixel font has no sizes that large and
+  they were made by stretching smaller ones. They now use the Hack font
+  of the high-resolution boards, drawn natively at those sizes, with
+  clean diagonals and curves.
+
 ## [1.0.34] - 2026-12-04
 
 ### Changed

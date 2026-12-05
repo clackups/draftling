@@ -76,9 +76,6 @@ gb 14 14 14
 gb 16 16 16
 gb 18 18 18 --autohint-off
 gb 22 22 22 --autohint-off
-gb 26 22 26 --autohint-off
-gb 30 15 30
-gb 34 17 34
 
 hk() { # slot size cell
     n=hires_latina_$1
