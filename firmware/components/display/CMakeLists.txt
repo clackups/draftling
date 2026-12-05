@@ -45,6 +45,12 @@ target_sources(${lvgl_lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/lv_wrap_spaces.c")
 idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=lv_text_get_next_line" APPEND)
 idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=lv_text_get_size_attributes" APPEND)
 
+# Anti-aliased text on color screens: 1-bpp glyphs are smoothed into
+# grey levels as LVGL fetches them (editor setting, color builds only);
+# see lv_glyph_aa.c.
+target_sources(${lvgl_lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/lv_glyph_aa.c")
+idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=lv_font_get_glyph_bitmap_internal" APPEND)
+
 # epdiy 2.1.3 calls two LCD_CAM LL functions whose first parameter
 # became a group id in ESP-IDF v6.1.1; see epdiy_idf_compat.h. epdiy is
 # only pulled in on the ESP32-S3 (idf_component.yml).

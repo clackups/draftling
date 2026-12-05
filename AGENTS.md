@@ -1144,6 +1144,26 @@ linked with `-Wl,--wrap=lv_text_get_line_width` (display
 right to left it counts the trailing spaces. Still unfixed in LVGL
 master; drop the wrapper once LVGL handles it.
 
+**Anti-aliased text.** Every font is 1 bpp. `lv_glyph_aa.c` (in
+`lvgl__lvgl`, linked with
+`-Wl,--wrap=lv_font_get_glyph_bitmap_internal`; also in the Linux, web
+and online-demo makefiles) smooths each A1 glyph LVGL's software
+renderer fetches into its A8 draw buffer, while `glyph_aa_enabled()`
+(`include/glyph_aa.h`; the editor turns it on from its setting on
+`DRAFTLING_DISPLAY_COLOR` builds only, a 1-bpp panel would threshold
+the grey away): a 4x enlargement by a Scale2x rule applied twice, then
+4 x 4 averaging (17 levels). The rule differs from Scale2x in leaving
+square corners and the inside corners of L-shapes alone, so straight
+glyphs keep their exact pixels; it never adds ink outside the glyph's
+box. Results are cached in PSRAM keyed by the 1-bpp pixels (box size
+and packed mask, compared in full), so any font, the runtime ones
+included, is served without glyph ids: a direct-mapped table of 1024
+entries, at most 256 KB, cleared when turned off. One draw unit, so no
+lock. Host test: `components/display/test/glyph_aa/run.sh` (against the
+Linux build's LVGL, ASan; checks levels, ink, the box, the cache and
+that straight glyphs do not change, writes `out/aa.pgm`); run it after
+changing lv_glyph_aa.c.
+
 The component's `idf_component.yml` declares the `vroland/epdiy`
 dependency required by both e-paper backends; the source files
 themselves are gated by `CONFIG_DRAFTLING_DISPLAY_EPDIY` so
@@ -1729,7 +1749,9 @@ Editor...     Base font size, Append-only editing, Suggest character
               save; a reload of the file a document shows keeps its
               cursor), Hide status bars while typing, Show status bars
               after idle (15 / 30 / 60 / 120 s, only while hiding)
-Display...    Backlight, Color theme, Orientation, Rotate 180
+Display...    Backlight, Color theme, Anti-aliased text (color
+              builds, NVS `fontaa`, on by default, applied at once:
+              `glyph_aa_set_enabled()`), Orientation, Rotate 180
               (with DRAFTLING_DISPLAY_HOST_ROTATE: as the screen /
               landscape / portrait and Rotate 180, applied at once by
               the host), Invert display, 2x scale, Rounded screen

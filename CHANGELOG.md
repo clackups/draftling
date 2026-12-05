@@ -6,6 +6,15 @@ in the git log.
 
 ## [Unreleased]
 
+### Added
+
+- **Anti-aliased text on color screens**: on boards with a color LCD
+  (and in the Linux and web versions) the letters now have smooth grey
+  edges on diagonals and curves instead of hard stair steps, while
+  straight strokes and square corners stay crisp. It works for every
+  script. Turn it off in F1 -> Settings -> Display -> "Anti-aliased
+  text" to get the old pixel-sharp look back; the change shows at once.
+
 ## [1.0.34] - 2026-12-04
 
 ### Changed

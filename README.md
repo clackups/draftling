@@ -167,7 +167,9 @@ load the firmware quickly without having to compile it.
 - **Color themes** On color LCD boards the editor offers a
   runtime-selectable color theme (F1 -> Settings -> Display -> Color theme):
   light green on black (default), amber on dark red, amber on black,
-  white on black, or black on beige.
+  white on black, or black on beige. F1 -> Settings -> Display ->
+  "Anti-aliased text" (on by default) gives the letters smooth edges
+  on these screens.
 
 - **Sync via browser** F1 -> Sync -> "Sync via browser..." -> Start turns the
   serial console into a Kermit file server and asks you to open

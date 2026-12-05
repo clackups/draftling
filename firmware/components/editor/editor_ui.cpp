@@ -84,6 +84,7 @@
 #include "display_orientation.h"
 #include "display_flip.h"
 #include "display_scale.h"
+#include "glyph_aa.h"
 #include "standby.h"
 #include "lowres.h"
 #include "battery.h"
@@ -830,6 +831,38 @@ static void save_invert_to_nvs(void)
     }
 }
 #endif  /* CONFIG_DRAFTLING_DISPLAY_CAN_INVERT */
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+/* ---- Anti-aliased text ----
+ * Toggled from F1 -> Settings -> Display and persisted in NVS, on by
+ * default. Color screens only: the 1-bpp glyphs are smoothed into grey
+ * levels as LVGL draws them (glyph_aa.h, lv_glyph_aa.c); a 1-bpp panel
+ * would threshold the grey edges away again. */
+#define NVS_KEY_FONT_AA "fontaa"
+static bool s_font_aa = true;
+
+static void load_font_aa_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 1;
+        if (nvs_get_u8(h, NVS_KEY_FONT_AA, &v) == ESP_OK) {
+            s_font_aa = (v != 0);
+        }
+        nvs_close(h);
+    }
+}
+
+static void save_font_aa_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_FONT_AA, s_font_aa ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+#endif  /* CONFIG_DRAFTLING_DISPLAY_COLOR */
 
 /* ---- Append-only editing ----
  * Toggled from the F1 -> Settings menu and persisted in NVS. When
@@ -6861,6 +6894,7 @@ enum settings_item_t {
     /* Display */
     SET_ITEM_BACKLIGHT,      /* HAS_BACKLIGHT && !BACKLIGHT_BINARY */
     SET_ITEM_THEME,          /* DISPLAY_COLOR */
+    SET_ITEM_FONT_AA,        /* DISPLAY_COLOR */
     SET_ITEM_ORIENTATION,
     SET_ITEM_ROTATE,         /* DISPLAY_CAN_ROTATE: live 180-degree flip */
     SET_ITEM_UPSIDE_DOWN,    /* otherwise: the same turn, after a restart */
@@ -6991,6 +7025,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Color theme: %s",
                  COLOR_THEMES[s_theme_idx].name);
         settings_add(SET_ITEM_THEME, buf);
+        /* Anti-aliased text, applied at once */
+        snprintf(buf, sizeof(buf), "Anti-aliased text: %s",
+                 s_font_aa ? "on" : "off");
+        settings_add(SET_ITEM_FONT_AA, buf);
 #endif
 #if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
         /* Display orientation -- landscape (default) or portrait (the
@@ -7459,6 +7497,20 @@ static bool settings_cycle_item(int row, int dir)
         save_invert_to_nvs();
         display_set_invert(s_invert);
         refresh_settings_items();
+        return true;
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+    } else if (idx == SET_ITEM_FONT_AA) {
+        /* Only two states, so either direction toggles it. Glyph
+         * bitmaps are made afresh on every draw (or taken from the
+         * smoothing cache, which is keyed by the 1-bpp pixels), so a
+         * repaint of what is on screen shows the change at once. */
+        s_font_aa = !s_font_aa;
+        save_font_aa_to_nvs();
+        glyph_aa_set_enabled(s_font_aa);
+        refresh_settings_items();
+        lv_obj_invalidate(lv_screen_active());
+        lv_obj_invalidate(lv_layer_top());
         return true;
 #endif
     } else if (idx == SET_ITEM_APPEND_ONLY) {
@@ -18267,6 +18319,12 @@ extern "C" void editor_ui_init(void)
      * Created here (not in build_screens) so a theme rebuild does
      * not destroy the timer that owns the rebuild's own call stack. */
     s_key_drain_timer = lv_timer_create(key_drain_cb, KEY_DRAIN_PERIOD_MS, NULL);
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+    /* Anti-aliased text (on unless turned off), before the first frame. */
+    load_font_aa_from_nvs();
+    glyph_aa_set_enabled(s_font_aa);
+#endif
 
     build_screens();
 
