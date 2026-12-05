@@ -62,7 +62,7 @@ Features used in the table:
 | [Freenove FNK0104N](#freenove-fnk0104a-fnk0104b-fnk0104s-fnk0104n) | `freenove_fnk0104n` | 3.5" 480x320 IPS | yes | yes | yes | yes |
 | [Viewe UEDX24320028E-WB-A + UEED035HV](#viewe-uedx24320028e-wb-a-with-ueed035hv-rx40-l001-display) | `viewe_uedx24320028_ueed035hv` | 3.5" 480x320 transflective | yes | yes | - | yes |
 | [MicroJournal Rev 5.0 / 5.1](#microjournal-rev-50--51) | `microjournal_rev5` | 2.8" 320x240 LCD | - | - | - | - |
-| [MicroJournal Rev.6](#microjournal-rev6) | `microjournal_rev6` | 2.8" 320x240 LCD | - | - | - | - |
+| [MicroJournal Rev.6](#microjournal-rev6) | `microjournal_rev6`, `microjournal_rev6_n8r2` | 2.8" 320x240 LCD | - | - | - | - |
 | [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8_type2`, `microjournal_rev8_type1` | 4.2" 400x300 reflective LCD | - | - | - | yes |
 | [NiceMCU-C5E-DEV_2.8IPS](#nicemcu-c5e-dev_28ips) | `nicemcu_c5_28ips` | 2.8" 320x240 IPS | yes | yes | - | - |
 | [OnePage Reader](#onepage-reader) | `onepage_c61` | 4.26" 800x480 e-paper | - | - | yes | - |
@@ -569,7 +569,9 @@ it directly.
 All Micro Journal revisions, for users:
 [docs/microjournal.md](docs/microjournal.md).
 
-- ESP32-S3 DevKitC N16R8 (the N8R2 module is not supported).
+- ESP32-S3 DevKitC N16R8 (preset `microjournal_rev6`) or N8R2 (preset
+  `microjournal_rev6_n8r2`). The marking is on the module's metal
+  shield; an image for the other module does not start.
 - 2.8" 320x240 color LCD (ILI9341 or ST7789, detected at boot, as on
   the Rev 5) with the MicroSD slot of the display module. Draftling
   keeps the documents on the MicroSD card, not in the internal flash

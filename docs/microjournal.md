@@ -10,7 +10,7 @@ Draftling gives you on each revision and how to install it.
 | --- | --- | --- | --- | --- |
 | [Rev.2](#rev2-raspberry-pi) | Raspberry Pi Zero 2 W with a wide 1280x400 screen | the Linux program | the device's USB keyboard | the Pi's SD card |
 | [Rev 5.0 / 5.1](#rev-50--51) | ESP32-S3 screen for an external keyboard | firmware `microjournal_rev5` | USB keyboard (hubs work) | MicroSD card |
-| [Rev.6](#rev6) | ESP32-S3 with a built-in 48-key keyboard | firmware `microjournal_rev6` | built-in | MicroSD card |
+| [Rev.6](#rev6) | ESP32-S3 with a built-in 48-key keyboard | firmware `microjournal_rev6` (N16R8) or `microjournal_rev6_n8r2` (N8R2) | built-in | MicroSD card |
 | [Rev.7](#rev7) | ESP32-S3 with a 4.7" e-paper screen | firmware `microjournal_rev7` | built-in (USB) | MicroSD card |
 | [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | firmware `microjournal_rev8_type2` (type 2 display) or `microjournal_rev8_type1` | built-in | internal flash |
 
@@ -154,10 +154,14 @@ information shows which).
 ## Rev.6
 
 [Micro Journal Rev.6](https://github.com/unkyulee/micro-journal/tree/main/rev.6/6.0):
-an ESP32-S3 DevKitC (N16R8; the N8R2 module is not supported) with the
+an ESP32-S3 DevKitC (N16R8 or N8R2) with the
 Rev 5 screen and a built-in 48-key mechanical keyboard, which Draftling
 reads directly.
 
+- **Board:** there are two images, "MicroJournal Rev.6 (N16R8)" and
+  "MicroJournal Rev.6 (N8R2)", for the two DevKitC modules. The marking
+  (N16R8 or N8R2) is on the module's metal shield. With the wrong image
+  the device does not start: flash the other one.
 - **Documents:** on the MicroSD card of the display module. The stock
   firmware 2.x keeps them in the internal flash instead: copy them to
   a card before installing Draftling.

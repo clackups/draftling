@@ -506,7 +506,8 @@ CMakePresets.json           Per-board build presets (idf.py --preset <board>)
 partitions.csv              Custom partition table (16 MB flash, single
                             "factory" app) -- used by every board except
                             the ones below
-partitions_8mb.csv          8 MB-flash variant (Elecrow CrowPanel 5.79")
+partitions_8mb.csv          8 MB-flash variant (Elecrow CrowPanel 5.79",
+                            MicroJournal Rev.6 N8R2)
 partitions_4mb.csv          4 MB-flash variant (Elecrow CrowPanel 5.0",
                             Guition JC4827W543C)
 partitions_xteink_x4_pro.csv Dual-OTA layout (otadata + ota_0/ota_1) so
@@ -3867,7 +3868,11 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   (no BSP). Backlight control is disabled. *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_MICROJOURNAL_REV6** -- MicroJournal Rev.6
   (github.com/unkyulee/micro-journal `rev.6/6.0`,
-  `main/boards/microjournal_rev6.h`): ESP32-S3 DevKitC N16R8, the Rev
+  `main/boards/microjournal_rev6.h`): ESP32-S3 DevKitC N16R8 (preset
+  `microjournal_rev6`) or N8R2 (preset `microjournal_rev6_n8r2`, which
+  adds `sdkconfig.defaults.microjournal_rev6_n8r2`: quad PSRAM, 8 MB
+  flash, `partitions_8mb.csv`; an image for the other module stops at
+  boot), the Rev
   5 display and MicroSD wiring (the display module's slot, CS=GPIO9;
   ILI9341 or ST7789 detected at boot, rotate 180) and a 48-key
   keyboard: a 4 x 12 matrix, rows GPIO15-18, columns
@@ -4622,8 +4627,8 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `guition_jc3248w535`, `sunton_8048s070`, `sunton_8048s043`,
 `waveshare_touch_lcd_7`, `elecrow_crowpanel_50`, `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_lcd_316`, `freenove_fnk0104a`, `freenove_fnk0104b`,
 `freenove_fnk0104s`, `freenove_fnk0104n`, `microjournal_rev5`,
-`microjournal_rev6`, `microjournal_rev8_type2`, `microjournal_rev8_type1`,
-`viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
+`microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8_type2`,
+`microjournal_rev8_type1`, `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `nicemcu_c5_28ips`, `onepage_c61`). Each
@@ -4679,7 +4684,8 @@ GitHub release assets. Currently: `xteink_x4_pro`, `xteink_x4_classic`,
 `waveshare_rlcd42`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `freenove_fnk0104a`, `freenove_fnk0104s`,
-`microjournal_rev5`, `microjournal_rev6`, `microjournal_rev7`,
+`microjournal_rev5`, `microjournal_rev6`, `microjournal_rev6_n8r2`,
+`microjournal_rev7`,
 `microjournal_rev8_type2`, `microjournal_rev8_type1` and `m5stack_tab5`, each with the default language pack. Only `seeed_reterminal_sticky`, `freenove_fnk0104a` and
 `freenove_fnk0104s` (`ALL_PACK_BOARDS` in `firmware/build_release.sh`)
 also get one image per non-default pack, and `microjournal_rev8_type2`

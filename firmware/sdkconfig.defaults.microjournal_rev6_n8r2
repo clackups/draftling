@@ -1,0 +1,9 @@
+# Appended to the microjournal_rev6 defaults by the microjournal_rev6_n8r2
+# preset: the Rev.6 built on the ESP32-S3 DevKitC N8R2 (8 MB flash, 2 MB
+# quad PSRAM) instead of the N16R8 (16 MB flash, 8 MB octal PSRAM). An
+# image for the other module stops at boot (wrong PSRAM mode, flash
+# size larger than the chip).
+
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_8mb.csv"

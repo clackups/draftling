@@ -1,8 +1,10 @@
 #pragma once
 /* ----- MicroJournal Rev.6 -----
  *
- * ESP32-S3 N16R8 (or N8R2) DevKitC writerdeck with a 48-key mechanical
- * keyboard wired straight to the S3's GPIO pins, a 2.8" 240x320 SPI LCD
+ * ESP32-S3 N16R8 (or N8R2: preset microjournal_rev6_n8r2, which only
+ * changes the PSRAM mode and flash size) DevKitC writerdeck with a
+ * 48-key mechanical keyboard wired straight to the S3's GPIO pins, a
+ * 2.8" 240x320 SPI LCD
  * module (shown as 320x240 landscape) and the MicroSD slot of that
  * module on the same SPI bus. Battery (18650, charger / boost module)
  * behind a slide switch; no battery monitor, backlight control or wake

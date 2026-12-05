@@ -36,7 +36,7 @@ EXTRA_PACKS="microjournal_rev8_type2:jkv"
 DEP_GROUPS=(
     "xteink_x4_pro xteink_x4_classic waveshare_rlcd42 waveshare_epaper_397 seeed_reterminal_e1001 seeed_trmnl_75_og_diy seeed_reterminal_sticky m5stack_papermono freenove_fnk0104a freenove_fnk0104s microjournal_rev8_type2 microjournal_rev8_type1"
     "microjournal_rev5 microjournal_rev7"
-    "microjournal_rev6"
+    "microjournal_rev6 microjournal_rev6_n8r2"
     "m5stack_tab5"
 )
 
