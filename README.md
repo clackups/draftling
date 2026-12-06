@@ -166,7 +166,7 @@ load the firmware quickly without having to compile it.
 
 - **Color themes** On color LCD boards the editor offers a
   runtime-selectable color theme (F1 -> Settings -> Display -> Color theme):
-  light green on black (default), amber on dark red, amber on black,
+  green on black (default), amber on dark red, amber on black,
   white on black, or black on beige. F1 -> Settings -> Display ->
   "Anti-aliased text" (on by default) gives the letters smooth edges
   on these screens.
