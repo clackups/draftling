@@ -398,6 +398,27 @@ pack), e.g. `make deb PACKS="all default"`.
 Other formats (RPM, Arch, BSD ports) would add a script next to
 `packaging/deb/`.
 
+### Release builds on any machine
+
+Three scripts in `linux/` build the packages of a release on an amd64
+Debian / Ubuntu machine of any release, output in `build/dist/`:
+
+- `./install-deps.sh` installs (apt through sudo) the native build's
+  packages, podman, flatpak, flatpak-builder and qemu-user with its
+  binfmt_misc entries, pulls the `ubuntu:22.04` image and installs the
+  Freedesktop SDK and runtime of the Flatpak manifest for x86_64 and
+  aarch64 (per user, from Flathub).
+- `./build-debs.sh [amd64 arm64 armhf]` builds the Debian packages in
+  an Ubuntu 22.04 podman container, `draftling-deb-ubuntu2204`, so
+  they need only Ubuntu 22.04's glibc: made and set up (the cross
+  compilers and target libraries of "Cross-building") on the first
+  run, reused afterwards. It sees the checkout at `/src`, with its own
+  `linux/build` in `build/deb-ubuntu2204/`, so its objects never mix
+  with a build on the machine itself.
+- `./build-flatpaks.sh [x86_64 aarch64]` runs `make flatpak` on the
+  machine itself (the bundle's glibc is the runtime's), aarch64 under
+  qemu.
+
 ### Flatpak
 
 `make flatpak` builds one single-file bundle per architecture,

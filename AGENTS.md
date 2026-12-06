@@ -4767,18 +4767,23 @@ The Linux program is not in `manifest.json`: the flasher's own page
 download links and install instructions, with a version for each kind
 of package. The Debian packages (`make deb` / `make deb ARCH=arm64` /
 `make deb ARCH=armhf` in `linux/`,
-`firmware/<tag>/draftling_<version>_<arch>.deb`) are built only on an
-Ubuntu 22.04 machine, so the packages run on the oldest glibc the
-program supports. Releases are built on such a machine (an Ubuntu
-22.04 LXC container), so a release rebuilds all three, together with
+`firmware/<tag>/draftling_<version>_<arch>.deb`) are built only with
+Ubuntu 22.04's glibc, so the packages run on the oldest glibc the
+program supports: on an Ubuntu 22.04 machine, or on any amd64
+machine with `linux/build-debs.sh`, which builds them in an Ubuntu
+22.04 podman container (`linux/install-deps.sh` installs podman,
+flatpak and qemu; `linux/build-flatpaks.sh` builds the Flatpaks on the
+machine itself; both write to `linux/build/dist/`; see "Release
+builds on any machine" in `linux/README.md`). A release rebuilds all
+three, together with
 the Flatpak bundles (`make flatpak` in `linux/`,
 `firmware/<tag>/draftling_<version>_{x86_64,aarch64}.flatpak`, whose
 glibc comes from the Flatpak runtime), copies them to
 `firmware/vX.Y.Z/` and updates their links, file names and versions
-in `linux.html`. On a machine that is not Ubuntu 22.04, do not
+in `linux.html`. Without Ubuntu 22.04 or that container, do not
 rebuild the Debian packages: leave their links in `linux.html`
 untouched (they keep pointing at the tag of their last packages) and
-keep those files in the flasher. In the container `make flatpak`
+keep those files in the flasher. In an Ubuntu 22.04 LXC container `make flatpak`
 uses Flathub's `org.flatpak.Builder` (Ubuntu 22.04's flatpak-builder
 1.2 is too old for the 25.08 SDK), `--disable-rofiles-fuse` (no
 `/dev/fuse`) and `dbus-run-session` (no session bus); the aarch64
