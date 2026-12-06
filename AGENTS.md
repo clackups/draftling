@@ -4752,17 +4752,24 @@ first step of every release.
 
 A release also publishes prebuilt binaries for the boards covered by
 the web flasher (https://flasher.draftling.art/, `flasher/`, see
-below) only -- never as GitHub release assets. Currently: `xteink_x4_pro`, `xteink_x4_classic`,
-`waveshare_rlcd42`, `waveshare_epaper_397`,
-`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
-`m5stack_papermono`, `freenove_fnk0104a`, `freenove_fnk0104s`,
-`microjournal_rev5`, `microjournal_rev6`, `microjournal_rev6_n8r2`,
-`microjournal_rev7`,
-`microjournal_rev8_type2`, `microjournal_rev8_type1` and `m5stack_tab5`, each with the default language pack. Only `seeed_reterminal_sticky`, `freenove_fnk0104a` and
-`freenove_fnk0104s` (`ALL_PACK_BOARDS` in `firmware/build_release.sh`)
-also get one image per non-default pack, and `microjournal_rev8_type2`
-a `jkv` image (`EXTRA_PACKS`), listed in the release's
-`languagePacks` array in `manifest.json`.
+below) only -- never as GitHub release assets. The flasher covers
+every board of the "Ready-made consumer grade hardware" list in
+`README.md` -- `xteink_x4_pro`, `xteink_x4_classic`,
+`seeed_reterminal_sticky`, `m5stack_papermono`,
+`lilygo_t5_epd_s3_pro`, `lilygo_t5_epd_s3_pro_h752`,
+`waveshare_touch_lcd_349`, `seeed_reterminal_e1001`, `m5stack_tab5`,
+`onepage_c61`, `m5stack_papers3`, `microjournal_rev5`,
+`microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev7`,
+`microjournal_rev8_type2`, `microjournal_rev8_type1` -- plus the DIY
+boards it already offered: `waveshare_rlcd42`, `waveshare_epaper_397`,
+`seeed_trmnl_75_og_diy`, `freenove_fnk0104a`, `freenove_fnk0104s`
+(`DEP_GROUPS` in `firmware/build_release.sh`; when a board joins the
+"Ready-made" list, add it there and to the flasher). Every board gets
+every supported language pack (`default`, `jkv`, `chinese`, `indic`):
+the default pack is the release's `parts`, the others are in its
+`languagePacks` array in `manifest.json` (`defaultPackName` names the
+default one). Only a board with a 4 MB flash gets just the default
+pack, the only one that fits (`build_release.sh` skips the others).
 The Linux program is not in `manifest.json`: the flasher's own page
 `linux.html` (static, linked from the header of `index.html`) has the
 download links and install instructions, with a version for each kind
@@ -4816,8 +4823,8 @@ binary folder, not the `firmware/` build tree of steps 1-4.
    `CHANGELOG.md` `[Unreleased]` entries under a new `[X.Y.Z]` heading
    (see "Changelog" above), commit, and push `main` (along with
    whatever else is going into the release).
-2. Build every board with prebuilt binaries (the default pack, and
-   every pack for the `ALL_PACK_BOARDS`) at the commit that will be tagged -- always in parallel, with
+2. Build every flasher board with every language pack at the
+   commit that will be tagged -- always in parallel, with
    `firmware/build_release.sh` (never one `idf.py` build after
    another):
    ```bash
@@ -4893,12 +4900,11 @@ binary folder, not the `firmware/` build tree of steps 1-4.
      `draftling-microjournal_rev7-otadata.bin` for those four
      boards).
    - In `manifest.json`, each board has its own `releases` array
-     (newest first). By default the flasher keeps only the latest
-     version: for each board this release covers, replace its
-     release entry with one for the new `tag` (flash mode/freq/size,
-     and `parts[].path` pointing at `firmware/vX.Y.Z/...`). Keep an
-     older entry only when asked to (e.g. a one-off build next to the
-     regular release). Leave boards this release does not cover
+     (newest first). For each board this release covers, put a new
+     release entry for the new `tag` first (flash mode/freq/size,
+     and `parts[].path` pointing at `firmware/vX.Y.Z/...`); the older
+     entries stay, so the version dropdown still offers them. Leave
+     boards this release does not cover
      untouched -- they keep pointing at whatever tag they last shipped
      under -- and likewise the Tab5's
      `c6-upgrade-<V>` release (see above). `xteink_x4_pro`,
@@ -4913,29 +4919,35 @@ binary folder, not the `firmware/` build tree of steps 1-4.
      and the WiFi update reads the first release of each board
      (`docs/firmware-update.md`), so keep their names and put the newest
      release first.
-   - Delete every file under `flasher/firmware/` that neither a
-     `manifest.json` entry nor `linux.html` references any more (check
-     every board, not just the ones just updated; e.g. keep the `.deb`
-     files `linux.html` links to, delete that tag's board images), and
-     empty `firmware/<tag>/` directories.
+   - Old versions are not removed: never delete a release entry or a
+     file under `flasher/firmware/` (here or on the server) unless the
+     user explicitly asks for it. When asked, remove the entries and
+     the files nothing refers to any more, and deploy with `--prune`.
    - Commit the site files (`manifest.json`, `linux.html`, ...) on
      `main`, then deploy:
      ```bash
      flasher/deploy.sh <ssh destination>
      ```
-     It refuses to deploy when a file `manifest.json` or `linux.html`
-     points to is missing, copies the whole folder (binaries included;
-     not `README.md`, `deploy.sh` or dot files) into
-     `/opt/flasher.draftling.art/www.new-<time>` on the server
-     (unchanged files hard-linked from the live site, so only new ones
-     are sent), and then renames it to `www`, removing the old copy.
-     Smaller changes (a one-off image, a fix to the page) are deployed
-     the same way.
+     It first copies the live site on the server
+     (`/opt/flasher.draftling.art/www`) to `www.new-<time>` (hard
+     links), sends this folder's new and changed files into that copy
+     (binaries included; not `README.md`, `deploy.sh` or dot files)
+     without removing anything, so images this checkout lacks stay on
+     the server, checks that every file `manifest.json` and
+     `linux.html` point to is there (otherwise it stops and the live
+     site stays), and renames the copy to `www`, keeping the site it
+     replaces as `www.prev` (rollback: `mv www www.bad && mv www.prev
+     www`). `flasher/deploy.sh --prune <ssh destination>` also removes
+     from the server what is not in this folder -- only on the user's
+     explicit request. Every change (a release, a one-off image, a fix
+     to the page) is a normal commit on `main` plus a deployment; the
+     history is never squashed or rewritten.
 
    The flasher used to be a GitHub Pages site
-   (github.com/clackups/draftling-flasher, history squashed into one
-   commit on every release because Pages failed on a large
-   repository). Until the DNS of `flasher.draftling.art` points at the
+   (github.com/clackups/draftling-flasher, whose history had to be
+   squashed on every release because Pages failed on a large
+   repository; with the binaries out of git that is no longer
+   needed). Until the DNS of `flasher.draftling.art` points at the
    new server, that site is what visitors see; once it does, the
    repository is retired and not updated any more.
 

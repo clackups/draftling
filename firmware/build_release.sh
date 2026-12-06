@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Build every web-flasher image of a release in parallel: the default
-# language pack for every flasher board, and every pack for the boards
-# in ALL_PACK_BOARDS. Run from anywhere with ESP-IDF exported.
+# Build every web-flasher image of a release in parallel: every
+# language pack for every flasher board (only the default pack on
+# boards with a 4 MB flash, where the others do not fit). Run from
+# anywhere with ESP-IDF exported.
 #
 #   ./build_release.sh                 # all flasher boards
 #   ./build_release.sh xteink_x4_pro   # only the boards named
@@ -28,16 +29,15 @@ set -u
 cd "$(dirname "$0")"
 
 ALL_PACKS="default jkv chinese indic"
-# Boards that get every language pack; the others get only "default".
-ALL_PACK_BOARDS="seeed_reterminal_sticky freenove_fnk0104a freenove_fnk0104s"
-# Boards that get some packs besides "default" (board:pack ...).
-EXTRA_PACKS="microjournal_rev8_type2:jkv"
-# One line per dependency set.
+# The flasher boards, one line per dependency set: every board of the
+# "Ready-made consumer grade hardware" list in README.md, and the DIY
+# boards the flasher already offers.
 DEP_GROUPS=(
-    "xteink_x4_pro xteink_x4_classic waveshare_rlcd42 waveshare_epaper_397 seeed_reterminal_e1001 seeed_trmnl_75_og_diy seeed_reterminal_sticky m5stack_papermono freenove_fnk0104a freenove_fnk0104s microjournal_rev8_type2 microjournal_rev8_type1"
+    "xteink_x4_pro xteink_x4_classic seeed_reterminal_sticky m5stack_papermono lilygo_t5_epd_s3_pro lilygo_t5_epd_s3_pro_h752 waveshare_touch_lcd_349 seeed_reterminal_e1001 m5stack_papers3 microjournal_rev8_type2 microjournal_rev8_type1 waveshare_rlcd42 waveshare_epaper_397 seeed_trmnl_75_og_diy freenove_fnk0104a freenove_fnk0104s"
     "microjournal_rev5 microjournal_rev7"
     "microjournal_rev6 microjournal_rev6_n8r2"
     "m5stack_tab5"
+    "onepage_c61"
 )
 
 NCPU=$(nproc)
@@ -84,12 +84,7 @@ for group in "${DEP_GROUPS[@]}"; do
     queue=()
     for b in $group; do
         if wanted "$b"; then
-            packs=default
-            for e in $EXTRA_PACKS; do
-                [ "${e%%:*}" = "$b" ] && packs="$packs ${e#*:}"
-            done
-            case " $ALL_PACK_BOARDS " in *" $b "*) packs=$ALL_PACKS ;; esac
-            for p in $packs; do
+            for p in $ALL_PACKS; do
                 # Only the default pack fits a 4 MB flash
                 # (CMakeLists.txt refuses the others there).
                 if flash_4mb "$b" && [ "$p" != default ]; then

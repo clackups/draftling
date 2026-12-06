@@ -98,13 +98,28 @@ kept in this folder of the checkout the releases are made from, and
 3. For each board in the release, put a new entry first in its
    `releases` array in `manifest.json`, with its `tag`, flash
    mode/freq/size and `parts` pointing at `firmware/<new-tag>/...`
-   (offsets from the build's `flasher_args.json`).
+   (offsets from the build's `flasher_args.json`). The older entries
+   stay.
 4. When the Linux packages change, copy them to `firmware/<new-tag>/`
    and update the links, file names and versions in `linux.html`.
-5. Delete the `firmware/<tag>/` folders nothing refers to any more.
-6. Commit the site files and deploy: `flasher/deploy.sh <ssh
-   destination>`. It refuses to deploy when a file `manifest.json` or
-   `linux.html` points to is missing.
+5. Commit the site files (a normal commit; the history is never
+   rewritten) and deploy: `flasher/deploy.sh <ssh destination>`.
+
+Old versions are removed only on explicit request: then delete their
+entries and files and deploy with `flasher/deploy.sh --prune <ssh
+destination>`.
+
+## Deployment
+
+`deploy.sh` copies the live site on the server
+(`/opt/flasher.draftling.art/www`) to `www.new-<time>` with hard
+links, sends the new and changed files of this folder into the copy
+without removing anything (images this checkout lacks stay on the
+server; `--prune` removes them), checks that every file
+`manifest.json` and `linux.html` point to is there -- otherwise it
+stops and the live site stays as it was -- and renames the copy to
+`www`. The site it replaces is kept as `www.prev`; to go back, run
+`mv www www.bad && mv www.prev www` on the server.
 
 ## Adding a board
 
