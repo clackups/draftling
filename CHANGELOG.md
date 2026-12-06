@@ -42,9 +42,8 @@ in the git log.
 ### Changed
 
 - **Fewer base font sizes in the Japanese / Korean / Vietnamese,
-  Chinese and Indic images**: their characters are hard to read at the
-  smallest sizes, so F1 -> Settings -> Editor -> "Base font size" now
-  starts higher there. On high-resolution screens the jkv and Chinese
+  Chinese and Indic images**: F1 -> Settings -> Editor -> "Base font
+  size" starts at a larger size there. On high-resolution screens the jkv and Chinese
   images offer 16, 20 and 26 px, the Indic image 11, 16, 20 and 26 px;
   on the other screens the jkv and Indic images start at 14 px and the
   Chinese image at 16 px. A size that is no longer offered changes to
