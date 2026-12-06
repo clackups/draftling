@@ -39,6 +39,17 @@ in the git log.
   ("type 1", `microjournal_rev8_type1`). See
   HARDWARE.md.
 
+### Changed
+
+- **Fewer base font sizes in the Japanese / Korean / Vietnamese,
+  Chinese and Indic images**: their characters are hard to read at the
+  smallest sizes, so F1 -> Settings -> Editor -> "Base font size" now
+  starts higher there. On high-resolution screens the jkv and Chinese
+  images offer 16, 20 and 26 px, the Indic image 11, 16, 20 and 26 px;
+  on the other screens the jkv and Indic images start at 14 px and the
+  Chinese image at 16 px. A size that is no longer offered changes to
+  the smallest one offered. The other images keep every size.
+
 ### Fixed
 
 - **Smooth large headings on standard-resolution screens**: with the
