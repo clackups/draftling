@@ -8,6 +8,103 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-xteink_x4_pro-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-xteink_x4_pro-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-xteink_x4_pro-otadata.bin",
+              "offset": "0xd000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-xteink_x4_pro.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-jkv-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-chinese-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-indic-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_pro-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "v1.0.34",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -39,6 +136,103 @@
       "description": "ESP32-S3, 800x480 e-paper (SSD1677/UC8179/UC8279), buttons only",
       "chipFamily": "ESP32-S3",
       "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-xteink_x4_classic-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-xteink_x4_classic-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-xteink_x4_classic-otadata.bin",
+              "offset": "0xd000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-xteink_x4_classic.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-jkv-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-chinese-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-indic-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-xteink_x4_classic-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
         {
           "tag": "v1.0.34",
           "flashMode": "dio",
@@ -72,6 +266,87 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_rlcd42.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_rlcd42-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "v1.0.34",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -99,6 +374,87 @@
       "description": "ESP32-S3, 3.97\" 800x480 e-paper (SSD1677)",
       "chipFamily": "ESP32-S3",
       "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_epaper_397.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_epaper_397-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
         {
           "tag": "v1.0.34",
           "flashMode": "dio",
@@ -128,6 +484,87 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_e1001-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "v1.0.34",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -156,6 +593,87 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_trmnl_75_og_diy-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "v1.0.34",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -183,6 +701,103 @@
       "description": "ESP32-S3, 3.97\" 800x480 e-paper (SSD1677 or SSD2677, auto-detected) + GT911 touch",
       "chipFamily": "ESP32-S3",
       "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "32MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-otadata.bin",
+              "offset": "0xd000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-jkv-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-chinese-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-indic-otadata.bin",
+                  "offset": "0xd000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-seeed_reterminal_sticky-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
         {
           "tag": "v1.0.34",
           "flashMode": "dio",
@@ -289,6 +904,87 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_papermono-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_papermono-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_papermono.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papermono-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "v1.0.34",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -311,11 +1007,537 @@
       ]
     },
     {
+      "id": "lilygo_t5_epd_s3_pro",
+      "name": "LilyGO T5 E-Paper S3 Pro / Pro Lite",
+      "description": "ESP32-S3, 4.7\" 960x540 e-paper (ED047TC1) + GT911 touch, front-light, BQ27220 battery gauge",
+      "chipFamily": "ESP32-S3",
+      "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lilygo_t5_epd_s3_pro_h752",
+      "name": "LilyGO T5 E-Paper S3 Pro (H752)",
+      "description": "ESP32-S3, the original revision (v1.0-240810) of the T5 E-Paper S3 Pro: 4.7\" 960x540 e-paper + GT911 touch, front-light",
+      "chipFamily": "ESP32-S3",
+      "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-lilygo_t5_epd_s3_pro_h752-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "m5stack_papers3",
+      "name": "M5Stack PaperS3",
+      "description": "ESP32-S3, 4.7\" 960x540 e-paper (ED047TC1) + GT911 touch, no front-light",
+      "chipFamily": "ESP32-S3",
+      "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_papers3-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_papers3-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_papers3.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_papers3-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "waveshare_touch_lcd_349",
+      "name": "Waveshare ESP32-S3-Touch-LCD-3.49",
+      "description": "ESP32-S3, 3.49\" 640x172 IPS color LCD (AXS15231B) + touch, battery, PWR button",
+      "chipFamily": "ESP32-S3",
+      "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-waveshare_touch_lcd_349-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "onepage_c61",
+      "name": "OnePage Reader",
+      "description": "ESP32-C61, 4.26\" 800x480 e-paper (SSD1677), buttons, no touch",
+      "chipFamily": "ESP32-C61",
+      "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-onepage_c61-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-onepage_c61-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-onepage_c61.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-onepage_c61-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "freenove_fnk0104a",
       "name": "Freenove FNK0104A",
       "description": "ESP32-S3, 2.8\" 320x240 color LCD (ILI9341), no touch",
       "chipFamily": "ESP32-S3",
       "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-freenove_fnk0104a.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104a-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
         {
           "tag": "v1.0.34",
           "flashMode": "dio",
@@ -406,6 +1628,87 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-freenove_fnk0104s.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-freenove_fnk0104s-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "v1.0.34",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -491,9 +1794,90 @@
     {
       "id": "microjournal_rev5",
       "name": "MicroJournal Rev 5.0 / 5.1",
-      "description": "ESP32-S3, 320x240 color LCD (ILI9341 or ST7789, auto-detected), USB keyboard -- tested with ILI9341 only, ST7789 UNTESTED",
+      "description": "ESP32-S3, 320x240 color LCD (ILI9341 or ST7789, auto-detected), USB keyboard",
       "chipFamily": "ESP32-S3",
       "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev5-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev5-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev5.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev5-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
         {
           "tag": "v1.0.34",
           "flashMode": "dio",
@@ -523,6 +1907,87 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev6-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev6-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev6.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "v1.0.34",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -551,6 +2016,87 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "8MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev6_n8r2-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "v1.0.34",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -578,6 +2124,103 @@
       "description": "ESP32-S3 (LilyGO T5 4.7\"), 960x540 e-paper, USB keyboard",
       "chipFamily": "ESP32-S3",
       "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev7-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev7-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev7-otadata.bin",
+              "offset": "0xf000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev7.bin",
+              "offset": "0x20000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-jkv-otadata.bin",
+                  "offset": "0xf000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-jkv.bin",
+                  "offset": "0x20000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-chinese-otadata.bin",
+                  "offset": "0xf000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-chinese.bin",
+                  "offset": "0x20000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-indic-otadata.bin",
+                  "offset": "0xf000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev7-indic.bin",
+                  "offset": "0x20000"
+                }
+              ]
+            }
+          ]
+        },
         {
           "tag": "v1.0.34",
           "flashMode": "dio",
@@ -610,6 +2253,87 @@
       "description": "ESP32-S3, 4.2\" 400x300 reflective LCD, \"type 2\" display module (Osptek YDP420H001-V3, ST7306), built-in 69-key keyboard, no MicroSD slot: documents in the internal flash (8 MB)",
       "chipFamily": "ESP32-S3",
       "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type2-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
         {
           "tag": "main-44ba514",
           "flashMode": "dio",
@@ -703,6 +2427,87 @@
       "chipFamily": "ESP32-S3",
       "releases": [
         {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-jkv-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-chinese-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-indic-bootloader.bin",
+                  "offset": "0x0"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-microjournal_rev8_type1-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "tag": "main-44ba514",
           "flashMode": "dio",
           "flashFreq": "80m",
@@ -750,6 +2555,87 @@
       "description": "ESP32-P4, 5\" 1280x720 color LCD + touch, Tab5 keyboard / USB / BLE keyboards. Draftling needs esp-hosted 3.1 on the Tab5's ESP32-C6 radio: the first time, pick \"C6 upgrade tool 3.1.0\" under Firmware version and flash it, then flash Draftling.",
       "chipFamily": "ESP32-P4",
       "releases": [
+        {
+          "tag": "v1.0.35",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "defaultPackDescription": "US English, Ukrainian, German, French, Hebrew, Swiss German, Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, UK, Swedish / Finnish, Norwegian, Danish, Polish, Czech, Slovak, Hungarian, Romanian, Croatian / Slovenian, Turkish Q, Canadian French, Belgian, French AZERTY AFNOR and Linux, BEPO, Dvorak, Crimean Tatar (two variants). Turn them on in F1 -> Settings -> Keyboard -> Active layouts.",
+          "parts": [
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_tab5-bootloader.bin",
+              "offset": "0x2000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_tab5-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/v1.0.35/draftling-m5stack_tab5.bin",
+              "offset": "0x10000"
+            }
+          ],
+          "languagePacks": [
+            {
+              "id": "jkv",
+              "name": "Japanese, Korean, Vietnamese (English + Japanese romaji/kana/kanji, Korean 2-set Hangul, Vietnamese Telex)",
+              "description": "Ctrl+L cycles through US, Vietnamese, Korean and Japanese. Japanese: romaji become hiragana, Space converts to kanji. Korean: Dubeolsik layout, jamo composed into syllables. Vietnamese: Telex (aa, dd, w, s/f/r/x/j for tones). Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-jkv-bootloader.bin",
+                  "offset": "0x2000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-jkv-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-jkv.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "chinese",
+              "name": "Chinese (English + Simplified Chinese pinyin)",
+              "description": "Type pinyin; pick hanzi with Space or 1-9 from the status bar. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-chinese-bootloader.bin",
+                  "offset": "0x2000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-chinese-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-chinese.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            },
+            {
+              "id": "indic",
+              "name": "Indic (English + Devanagari, Bengali, Telugu and Tamil)",
+              "description": "Hindi and Marathi InScript, Nepali Traditional / Romanized (Devanagari); Bengali InScript, Probhat and National (Jatiya); Telugu InScript, Sarala, RTS, Pothana and Apple; all shaped on the device. Tamil 99, Tamil Typewriter, Tamil InScript and Taravinyas. Typing guide: https://github.com/clackups/draftling/blob/main/docs/language-packs.md",
+              "parts": [
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-indic-bootloader.bin",
+                  "offset": "0x2000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-indic-partition-table.bin",
+                  "offset": "0x8000"
+                },
+                {
+                  "path": "firmware/v1.0.35/draftling-m5stack_tab5-indic.bin",
+                  "offset": "0x10000"
+                }
+              ]
+            }
+          ]
+        },
         {
           "tag": "v1.0.34",
           "flashMode": "dio",
