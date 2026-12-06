@@ -38,13 +38,15 @@
  *   18 px: adv_w 144 -> char width  9, line_height 17
  *   22 px: adv_w 176 -> char width 11, line_height 21
  *
- * Greybeard has no source above 22 px, so the heading slots 26, 30 and
- * 34 (H1 / H2 / H3 of the larger base font sizes; see h1_font() in
- * components/editor/editor_ui.cpp) are the Hack fonts of the hi-res
- * set, whose line heights match (lowres.c makes the copies):
+ * Greybeard has no source above 22 px, so the slots 26, 30, 34 and 41
+ * (the headings of the larger base font sizes and the 26 px body; see
+ * body_font() / h1_font() in components/editor/editor_ui.cpp) are the
+ * Hack fonts of the hi-res set, whose line heights match (lowres.c
+ * makes the copies):
  *   26: hires_14 (Hack 21 px) -> char width 13, line_height 26
  *   30: hires_16 (Hack 25 px) -> char width 15, line_height 30
  *   34: hires_18 (Hack 28 px) -> char width 17, line_height 34
+ *   41: hires_22 (Hack 34 px) -> char width 21, line_height 41
  * They were Greybeard 22 px drawn at 1.18x (uneven strokes) and
  * Greybeard 15 / 17 px pixel-doubled (blocky).
  *
@@ -72,10 +74,12 @@ extern const lv_font_t lowres_14;
 extern const lv_font_t lowres_16;
 extern const lv_font_t lowres_18;
 extern const lv_font_t lowres_22;
-/* The heading slots: copies of hires_14 / 16 / 18 made by lowres_init(). */
+/* Slots 26 / 30 / 34 / 41: copies of hires_14 / 16 / 18 / 22 made by
+ * lowres_init(). */
 extern lv_font_t lowres_26;
 extern lv_font_t lowres_30;
 extern lv_font_t lowres_34;
+extern lv_font_t lowres_41;
 
 #ifdef CONFIG_DRAFTLING_TALL_LINES
 /* Indic pack: the same fonts with taller lines (see lowres.c). */
@@ -87,6 +91,7 @@ extern lv_font_t lowres_22_tall;
 extern lv_font_t lowres_26_tall;
 extern lv_font_t lowres_30_tall;
 extern lv_font_t lowres_34_tall;
+extern lv_font_t lowres_41_tall;
 #endif
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_UA

@@ -44,8 +44,9 @@
  * fonts of the hi-res set instead, whose line heights match: slot 26 is
  * hires_14 (line 26, cell 13), slot 30 hires_16 (30 / 15), slot 34
  * hires_18 (34 / 17), with the Hack subsets of the same size and the
- * hi-res Tamil / Indic blobs (made for exactly these metrics).
- * lowres_26 / 30 / 34 are mutable copies of those fonts, made by
+ * hi-res Tamil / Indic blobs (made for exactly these metrics). Slot 41,
+ * hires_22 (41 / 21), is the H1 heading of the 26 px base font size
+ * (whose body is slot 26). lowres_26 / 30 / 34 / 41 are mutable copies of those fonts, made by
  * lowres_init(), so the editor keeps its slot names; the chain walks
  * the hi-res routers (hires_NN_ext, ...), which hires.c defines on
  * high-density builds and this file on the others.
@@ -145,29 +146,38 @@ ROUTER(lowres_22_la_next, 21, 4);
 ROUTER(hires_14_ext, 26, 6);
 ROUTER(hires_16_ext, 30, 6);
 ROUTER(hires_18_ext, 34, 7);
+ROUTER(hires_22_ext, 41, 8);
 ROUTER(hires_14_he_next, 26, 6);
 ROUTER(hires_16_he_next, 30, 6);
 ROUTER(hires_18_he_next, 34, 7);
+ROUTER(hires_22_he_next, 41, 8);
 ROUTER(hires_14_lx_next, 26, 6);
 ROUTER(hires_16_lx_next, 30, 6);
 ROUTER(hires_18_lx_next, 34, 7);
+ROUTER(hires_22_lx_next, 41, 8);
 ROUTER(hires_14_la_next, 26, 6);
 ROUTER(hires_16_la_next, 30, 6);
 ROUTER(hires_18_la_next, 34, 7);
+ROUTER(hires_22_la_next, 41, 8);
 #else
-extern lv_font_t hires_14_ext, hires_16_ext, hires_18_ext;
-extern lv_font_t hires_14_he_next, hires_16_he_next, hires_18_he_next;
-extern lv_font_t hires_14_lx_next, hires_16_lx_next, hires_18_lx_next;
-extern lv_font_t hires_14_la_next, hires_16_la_next, hires_18_la_next;
+extern lv_font_t hires_14_ext, hires_16_ext, hires_18_ext, hires_22_ext;
+extern lv_font_t hires_14_he_next, hires_16_he_next, hires_18_he_next,
+                 hires_22_he_next;
+extern lv_font_t hires_14_lx_next, hires_16_lx_next, hires_18_lx_next,
+                 hires_22_lx_next;
+extern lv_font_t hires_14_la_next, hires_16_la_next, hires_18_la_next,
+                 hires_22_la_next;
 #endif
 
 /* The heading slots: copies of the Hack fonts, made by lowres_init(). */
 extern const lv_font_t hires_14;
 extern const lv_font_t hires_16;
 extern const lv_font_t hires_18;
+extern const lv_font_t hires_22;
 lv_font_t lowres_26;
 lv_font_t lowres_30;
 lv_font_t lowres_34;
+lv_font_t lowres_41;
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_UA
 extern const lv_font_t lowres_cyrillic_11;
@@ -178,6 +188,7 @@ extern const lv_font_t lowres_cyrillic_22;
 extern const lv_font_t hires_cyrillic_14;
 extern const lv_font_t hires_cyrillic_16;
 extern const lv_font_t hires_cyrillic_18;
+extern const lv_font_t hires_cyrillic_22;
 #endif
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_HE
@@ -189,6 +200,7 @@ extern const lv_font_t lowres_hebrew_22;
 extern const lv_font_t hires_hebrew_14;
 extern const lv_font_t hires_hebrew_16;
 extern const lv_font_t hires_hebrew_18;
+extern const lv_font_t hires_hebrew_22;
 #endif
 
 #ifdef CONFIG_DRAFTLING_HAS_LATIN_EXT_A
@@ -200,6 +212,7 @@ extern const lv_font_t lowres_latina_22;
 extern const lv_font_t hires_latina_14;
 extern const lv_font_t hires_latina_16;
 extern const lv_font_t hires_latina_18;
+extern const lv_font_t hires_latina_22;
 #endif
 
 #ifdef HAS_LATINX
@@ -211,6 +224,7 @@ extern const lv_font_t lowres_latinx_22;
 extern const lv_font_t hires_latinx_14;
 extern const lv_font_t hires_latinx_16;
 extern const lv_font_t hires_latinx_18;
+extern const lv_font_t hires_latinx_22;
 #endif
 
 #ifdef CONFIG_DRAFTLING_TALL_LINES
@@ -226,6 +240,7 @@ lv_font_t lowres_22_tall;
 lv_font_t lowres_26_tall;
 lv_font_t lowres_30_tall;
 lv_font_t lowres_34_tall;
+lv_font_t lowres_41_tall;
 #define TALL(n) &lowres_##n##_tall
 #else
 #define TALL(n) NULL
@@ -291,6 +306,7 @@ static const slot_chain_t s_slots[] = {
     SLOT_HK(26, 14),
     SLOT_HK(30, 16),
     SLOT_HK(34, 18),
+    SLOT_HK(41, 22),
 };
 
 void lowres_init(void)

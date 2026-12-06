@@ -107,7 +107,7 @@ $(error The Linux build expects CONFIG_DRAFTLING_DISPLAY_HIDPI)
 endif
 endif
 SET   := hires
-SLOTS := 9 11 14 16 18 22 26 30
+SLOTS := 9 11 14 16 18 22 26 30 34 38
 SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \

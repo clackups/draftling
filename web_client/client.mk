@@ -96,7 +96,7 @@ EMBED :=
 F := $(COMPONENTS)/fonts
 LATINX := $(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
 SET   := hires
-SLOTS := 9 11 14 16 18 22 26 30
+SLOTS := 9 11 14 16 18 22 26 30 34 38
 SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \

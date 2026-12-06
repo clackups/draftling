@@ -107,11 +107,12 @@
  * with an approximately matching row height.
  *
  * The body font is selected at runtime via the base font size user
- * setting (11, 14, 16, 18, or 22 px; high-density boards instead offer
- * 9, 11, 14, 16, or 20 px, since the larger Hack glyphs need fewer
- * body steps to cover the same visual range). Heading fonts are
- * scaled relative to the body size, going as high as slot 34 (only
- * defined on non-HIDPI boards, for the 22 px body size's H1).
+ * setting (11, 14, 16, 18, 22 or 26 px; high-density boards instead
+ * offer 9, 11, 14, 16, 20 or 26 px, since the larger Hack glyphs need
+ * fewer body steps to cover the same visual range). Heading fonts are
+ * scaled relative to the body size, going as high as slot 41 on
+ * non-HIDPI boards and slot 38 on HIDPI ones (the 26 px body size's
+ * H1).
  * Status bars always use FONT_11 regardless of the body font setting.
  */
 /* The Indic pack renders with copies of the fonts whose lines are
@@ -132,6 +133,8 @@
 #define FONT_22 SLOT_FONT(hires_22)
 #define FONT_26 SLOT_FONT(hires_26)
 #define FONT_30 SLOT_FONT(hires_30)
+#define FONT_34 SLOT_FONT(hires_34)
+#define FONT_38 SLOT_FONT(hires_38)
 #else
 #define FONT_11 SLOT_FONT(lowres_11)
 #define FONT_14 SLOT_FONT(lowres_14)
@@ -141,6 +144,7 @@
 #define FONT_26 SLOT_FONT(lowres_26)
 #define FONT_30 SLOT_FONT(lowres_30)
 #define FONT_34 SLOT_FONT(lowres_34)
+#define FONT_41 SLOT_FONT(lowres_41)
 #endif
 
 static const char *TAG = "EditorUI";
@@ -325,21 +329,22 @@ static int s_top_clear, s_bot_clear;  /* corner bands kept while the bars are hi
                                     : (SCR_H - HEADER_H - STATUS_H))
 
 /* ---- Base font size setting ----
- * The user can pick 11, 14, 16, 18, or 22 px as the editor body font.
- * Heading fonts are scaled up from the body size. High-density
- * (HIDPI) boards render with the larger Hack family and expose two
- * extra steps instead: 20 px, since their panels have the resolution
- * to show a bigger body font comfortably, and 9 px -- smaller than
- * the smallest Greybeard-mirrored slot -- for users who want to fit
- * more text on a large, dense panel. */
+ * The user can pick 11, 14, 16, 18, 22 or 26 px as the editor body
+ * font (26 px is a Hack font, slot 26 = hires_14; Greybeard ends at
+ * 22). Heading fonts are scaled up from the body size. High-density
+ * (HIDPI) boards render with the larger Hack family and offer 9, 11,
+ * 14, 16, 20 and 26 px instead: 20 and 26 px, since their panels have
+ * the resolution to show a bigger body font comfortably, and 9 px --
+ * smaller than the smallest Greybeard-mirrored slot -- for users who
+ * want to fit more text on a large, dense panel. */
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-#define FONT_SIZE_COUNT 5
-static const int FONT_SIZE_OPTIONS[FONT_SIZE_COUNT] = { 9, 11, 14, 16, 20 };
-static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "9 px", "11 px", "14 px", "16 px", "20 px" };
+#define FONT_SIZE_COUNT 6
+static const int FONT_SIZE_OPTIONS[FONT_SIZE_COUNT] = { 9, 11, 14, 16, 20, 26 };
+static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "9 px", "11 px", "14 px", "16 px", "20 px", "26 px" };
 #else
-#define FONT_SIZE_COUNT 5
-static const int FONT_SIZE_OPTIONS[FONT_SIZE_COUNT] = { 11, 14, 16, 18, 22 };
-static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "11 px", "14 px", "16 px", "18 px", "22 px" };
+#define FONT_SIZE_COUNT 6
+static const int FONT_SIZE_OPTIONS[FONT_SIZE_COUNT] = { 11, 14, 16, 18, 22, 26 };
+static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "11 px", "14 px", "16 px", "18 px", "22 px", "26 px" };
 #endif
 
 /* NVS namespace/key for font size */
@@ -400,6 +405,7 @@ static void rebuild_screens_for_theme(void);
 /* Return the body font for the current size setting. */
 static const lv_font_t *body_font(void)
 {
+    if (s_font_size == 26) return FONT_26;
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
     if (s_font_size == 20) return FONT_18;
     if (s_font_size == 9)  return FONT_9;
@@ -420,15 +426,20 @@ static const lv_font_t *body_font(void)
  *   body 18 -> h3 22, h2 26, h1 30 (non-HIDPI only)
  *   body 20 -> h3 22, h2 26, h1 30 (HIDPI only; slot 30 is Hack-only)
  *   body 22 -> h3 26, h2 30, h1 34 (non-HIDPI only)
- * On non-HIDPI boards slots 26 / 30 / 34 are the Hack fonts hires_14 /
- * 16 / 18 (Greybeard has no source above 22 px; see lowres.c).
+ *   body 26 -> h3 30, h2 34, h1 38 (HIDPI; slots 34 / 38 are Hack-only)
+ *   body 26 -> h3 30, h2 34, h1 41 (non-HIDPI)
+ * On non-HIDPI boards slots 26 / 30 / 34 / 41 are the Hack fonts
+ * hires_14 / 16 / 18 / 22 (Greybeard has no source above 22 px; see
+ * lowres.c), so the 26 px body is a Hack font there too.
  */
 static const lv_font_t *h1_font(void)
 {
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
+    if (s_font_size == 26) return FONT_38;
     if (s_font_size == 20) return FONT_30;
     if (s_font_size == 9)  return FONT_16;
 #else
+    if (s_font_size == 26) return FONT_41;
     if (s_font_size == 22) return FONT_34;
     if (s_font_size == 18) return FONT_30;
 #endif
@@ -439,6 +450,7 @@ static const lv_font_t *h1_font(void)
 
 static const lv_font_t *h2_font(void)
 {
+    if (s_font_size == 26) return FONT_34;
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
     if (s_font_size == 20) return FONT_26;
     if (s_font_size == 9)  return FONT_14;
@@ -453,6 +465,7 @@ static const lv_font_t *h2_font(void)
 
 static const lv_font_t *h3_font(void)
 {
+    if (s_font_size == 26) return FONT_30;
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
     if (s_font_size == 20) return FONT_22;
     if (s_font_size == 9)  return FONT_11;
@@ -3277,6 +3290,8 @@ static lv_style_t *style_for_type(md_line_type_t type)
 static int char_width_for_font(const lv_font_t *font)
 {
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
+    if (font == FONT_38) return 37;   /* hires_38 (61 px): adv_w 592 / 16 */
+    if (font == FONT_34) return 33;   /* hires_34 (54 px): adv_w 528 / 16 */
     if (font == FONT_30) return 28;   /* hires_30 (47 px): adv_w 448 / 16 */
     if (font == FONT_26) return 25;   /* hires_26 (41 px): adv_w 400 / 16 */
     if (font == FONT_22) return 21;   /* hires_22 (34 px): adv_w 336 / 16 */
@@ -3286,7 +3301,8 @@ static int char_width_for_font(const lv_font_t *font)
     if (font == FONT_9)  return 10;   /* hires_9  (16 px): adv_w 160 / 16 */
     return 11;                        /* hires_11 (19 px): adv_w 176 / 16 */
 #else
-    /* The heading slots 26 / 30 / 34 are Hack fonts (lowres.c). */
+    /* Slots 26 / 30 / 34 / 41 are Hack fonts (lowres.c). */
+    if (font == FONT_41) return 21;   /* hires_22 (34 px): adv_w 336 / 16 */
     if (font == FONT_34) return 17;   /* hires_18 (28 px): adv_w 272 / 16 */
     if (font == FONT_30) return 15;   /* hires_16 (25 px): adv_w 240 / 16 */
     if (font == FONT_26) return 13;   /* hires_14 (21 px): adv_w 208 / 16 */

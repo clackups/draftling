@@ -35,11 +35,11 @@ if(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
     set(latinx_enabled TRUE)
 endif()
 set(font_slots_gb 11 14 16 18 22)
-set(font_slots_hack 9 11 14 16 18 22 26 30)
-# The low-res set has no Greybeard source above 22 px: its heading slots
-# 26 / 30 / 34 are the Hack fonts hires_14 / 16 / 18, with their subsets
-# and their Tamil / Indic blobs (see lowres.c).
-set(font_slots_gb_hack 14 16 18)
+set(font_slots_hack 9 11 14 16 18 22 26 30 34 38)
+# The low-res set has no Greybeard source above 22 px: its slots
+# 26 / 30 / 34 / 41 are the Hack fonts hires_14 / 16 / 18 / 22, with
+# their subsets and their Tamil / Indic blobs (see lowres.c).
+set(font_slots_gb_hack 14 16 18 22)
 
 if(latinx_enabled)
     foreach(n ${font_slots_gb})
@@ -158,6 +158,8 @@ if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
         "hires_22.c"
         "hires_26.c"
         "hires_30.c"
+        "hires_34.c"
+        "hires_38.c"
     )
     if(CONFIG_KB_LAYOUT_ENABLE_UA)
         list(APPEND srcs
@@ -169,6 +171,8 @@ if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
             "hires_cyrillic_22.c"
             "hires_cyrillic_26.c"
             "hires_cyrillic_30.c"
+            "hires_cyrillic_34.c"
+            "hires_cyrillic_38.c"
         )
     endif()
     if(CONFIG_KB_LAYOUT_ENABLE_HE)
@@ -181,6 +185,8 @@ if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
             "hires_hebrew_22.c"
             "hires_hebrew_26.c"
             "hires_hebrew_30.c"
+            "hires_hebrew_34.c"
+            "hires_hebrew_38.c"
         )
     endif()
     if(latinx_enabled)

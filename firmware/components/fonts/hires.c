@@ -109,6 +109,8 @@ ROUTER(hires_18_ext, 34, 7);
 ROUTER(hires_22_ext, 41, 8);
 ROUTER(hires_26_ext, 50, 10);
 ROUTER(hires_30_ext, 58, 12);
+ROUTER(hires_34_ext, 66, 13);
+ROUTER(hires_38_ext, 73, 15);
 
 /* Routers chained after the Hebrew and Latin-extension subsets so they
  * can hand off to the next font in the chain. Defined unconditionally
@@ -121,6 +123,8 @@ ROUTER(hires_18_he_next, 34, 7);
 ROUTER(hires_22_he_next, 41, 8);
 ROUTER(hires_26_he_next, 50, 10);
 ROUTER(hires_30_he_next, 58, 12);
+ROUTER(hires_34_he_next, 66, 13);
+ROUTER(hires_38_he_next, 73, 15);
 
 ROUTER(hires_9_lx_next, 19, 4);
 ROUTER(hires_11_lx_next, 23, 5);
@@ -130,6 +134,8 @@ ROUTER(hires_18_lx_next, 34, 7);
 ROUTER(hires_22_lx_next, 41, 8);
 ROUTER(hires_26_lx_next, 50, 10);
 ROUTER(hires_30_lx_next, 58, 12);
+ROUTER(hires_34_lx_next, 66, 13);
+ROUTER(hires_38_lx_next, 73, 15);
 
 ROUTER(hires_9_la_next, 19, 4);
 ROUTER(hires_11_la_next, 23, 5);
@@ -139,6 +145,8 @@ ROUTER(hires_18_la_next, 34, 7);
 ROUTER(hires_22_la_next, 41, 8);
 ROUTER(hires_26_la_next, 50, 10);
 ROUTER(hires_30_la_next, 58, 12);
+ROUTER(hires_34_la_next, 66, 13);
+ROUTER(hires_38_la_next, 73, 15);
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_UA
 extern const lv_font_t hires_cyrillic_9;
@@ -149,6 +157,8 @@ extern const lv_font_t hires_cyrillic_18;
 extern const lv_font_t hires_cyrillic_22;
 extern const lv_font_t hires_cyrillic_26;
 extern const lv_font_t hires_cyrillic_30;
+extern const lv_font_t hires_cyrillic_34;
+extern const lv_font_t hires_cyrillic_38;
 #endif
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_HE
@@ -160,6 +170,8 @@ extern const lv_font_t hires_hebrew_18;
 extern const lv_font_t hires_hebrew_22;
 extern const lv_font_t hires_hebrew_26;
 extern const lv_font_t hires_hebrew_30;
+extern const lv_font_t hires_hebrew_34;
+extern const lv_font_t hires_hebrew_38;
 #endif
 
 #ifdef CONFIG_DRAFTLING_HAS_LATIN_EXT_A
@@ -171,6 +183,8 @@ extern const lv_font_t hires_latina_18;
 extern const lv_font_t hires_latina_22;
 extern const lv_font_t hires_latina_26;
 extern const lv_font_t hires_latina_30;
+extern const lv_font_t hires_latina_34;
+extern const lv_font_t hires_latina_38;
 #endif
 
 #ifdef HAS_LATINX
@@ -182,6 +196,8 @@ extern const lv_font_t hires_latinx_18;
 extern const lv_font_t hires_latinx_22;
 extern const lv_font_t hires_latinx_26;
 extern const lv_font_t hires_latinx_30;
+extern const lv_font_t hires_latinx_34;
+extern const lv_font_t hires_latinx_38;
 #endif
 
 #ifdef CONFIG_DRAFTLING_TALL_LINES
@@ -197,6 +213,8 @@ lv_font_t hires_18_tall;
 lv_font_t hires_22_tall;
 lv_font_t hires_26_tall;
 lv_font_t hires_30_tall;
+lv_font_t hires_34_tall;
+lv_font_t hires_38_tall;
 #define TALL(n) &hires_##n##_tall
 #else
 #define TALL(n) NULL
@@ -248,6 +266,8 @@ static const slot_chain_t s_slots[] = {
     SLOT(22),
     SLOT(26),
     SLOT(30),
+    SLOT(34),
+    SLOT(38),
 };
 
 void hires_init(void)

@@ -6,7 +6,8 @@
  *   u32 count, count entries of 16 bytes sorted by key:
  *     u32 key (base << 16 | mark, mark 0 = none), u32 bitmap offset,
  *     u8 box_w, u8 box_h, i8 ofs_x, i8 ofs_y, u8 adv_w (pixels),
- *     3 pad bytes;
+ *     u8 adv_w >> 8, u8 box_w >> 8 (glyphs wider than 255 px in the
+ *     largest slots), 1 pad byte;
  *   then the bitmaps, 1 bpp, rows packed MSB-first.
  * One blob per base-font slot; the build embeds the Greybeard or the
  * Hack set (CONFIG_DRAFTLING_DISPLAY_HIDPI).
@@ -29,11 +30,14 @@ extern const uint8_t _binary_tamil_hires_18_bin_start[];
 extern const uint8_t _binary_tamil_hires_22_bin_start[];
 extern const uint8_t _binary_tamil_hires_26_bin_start[];
 extern const uint8_t _binary_tamil_hires_30_bin_start[];
+extern const uint8_t _binary_tamil_hires_34_bin_start[];
+extern const uint8_t _binary_tamil_hires_38_bin_start[];
 static const uint8_t *const s_blobs[] = {
     _binary_tamil_hires_9_bin_start,  _binary_tamil_hires_11_bin_start,
     _binary_tamil_hires_14_bin_start, _binary_tamil_hires_16_bin_start,
     _binary_tamil_hires_18_bin_start, _binary_tamil_hires_22_bin_start,
     _binary_tamil_hires_26_bin_start, _binary_tamil_hires_30_bin_start,
+    _binary_tamil_hires_34_bin_start, _binary_tamil_hires_38_bin_start,
 };
 #else
 /* The heading slots 26 / 30 / 34 are the Hack fonts hires_14 / 16 / 18
@@ -46,11 +50,13 @@ extern const uint8_t _binary_tamil_lowres_22_bin_start[];
 extern const uint8_t _binary_tamil_hires_14_bin_start[];   /* heading slot 26 */
 extern const uint8_t _binary_tamil_hires_16_bin_start[];   /* heading slot 30 */
 extern const uint8_t _binary_tamil_hires_18_bin_start[];   /* heading slot 34 */
+extern const uint8_t _binary_tamil_hires_22_bin_start[];   /* heading slot 41 */
 static const uint8_t *const s_blobs[] = {
     _binary_tamil_lowres_11_bin_start, _binary_tamil_lowres_14_bin_start,
     _binary_tamil_lowres_16_bin_start, _binary_tamil_lowres_18_bin_start,
     _binary_tamil_lowres_22_bin_start, _binary_tamil_hires_14_bin_start,
     _binary_tamil_hires_16_bin_start,  _binary_tamil_hires_18_bin_start,
+    _binary_tamil_hires_22_bin_start,
 };
 #endif
 #define BLOB_COUNT (sizeof(s_blobs) / sizeof(s_blobs[0]))
@@ -231,8 +237,8 @@ static bool tamil_get_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *dsc,
     if (idx < 0) return false;
 
     const uint8_t *e = b->entries + (size_t)idx * ENTRY_SIZE;
-    dsc->adv_w = e[12];
-    dsc->box_w = e[8];
+    dsc->adv_w = e[12] | (e[13] << 8);
+    dsc->box_w = e[8] | (e[14] << 8);
     dsc->box_h = e[9];
     dsc->ofs_x = (int8_t)e[10];
     dsc->ofs_y = (int8_t)e[11];
@@ -250,7 +256,7 @@ static const void *tamil_get_glyph_bitmap(lv_font_glyph_dsc_t *g, lv_draw_buf_t 
     uint32_t idx = g->gid.index;
     if (idx >= b->count) return NULL;
     const uint8_t *e = b->entries + (size_t)idx * ENTRY_SIZE;
-    int w = e[8], h = e[9];
+    int w = e[8] | (e[14] << 8), h = e[9];
     if (g->box_w != w || g->box_h != h) return NULL;
     const uint8_t *src = b->bitmaps + rd32(e + 4);
 

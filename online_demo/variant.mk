@@ -81,14 +81,14 @@ F := $(COMPONENTS)/fonts
 LATINX := $(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
 ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
 SET   := hires
-SLOTS := 9 11 14 16 18 22 26 30
+SLOTS := 9 11 14 16 18 22 26 30 34 38
 HKSLOTS :=
 else
 SET   := lowres
 SLOTS := 11 14 16 18 22
-# The heading slots 26 / 30 / 34 are the Hack fonts hires_14 / 16 / 18
+# The slots 26 / 30 / 34 / 41 are the Hack fonts hires_14 / 16 / 18 / 22
 # (fonts/lowres.c).
-HKSLOTS := 14 16 18
+HKSLOTS := 14 16 18 22
 endif
 SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \

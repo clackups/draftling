@@ -17,9 +17,9 @@ if [ ! -f "$OUT/hb.o" ] || [ "$HB/src/harfbuzz.cc" -nt "$OUT/hb.o" ]; then
         -I"$HB/config" -c "$HB/src/harfbuzz.cc" -o "$OUT/hb.o"
 fi
 # Link the font data in under the names ESP-IDF's EMBED_FILES gives it.
-(cd "$F/deva" && ld -r -b binary -o "$OUT/deva_blobs.o" deva_layout.ttf deva_lowres_*.bin)
-(cd "$F/beng" && ld -r -b binary -o "$OUT/beng_blobs.o" beng_layout.ttf beng_lowres_*.bin)
-(cd "$F/telu" && ld -r -b binary -o "$OUT/telu_blobs.o" telu_layout.ttf telu_lowres_*.bin)
+(cd "$F/deva" && ld -r -b binary -o "$OUT/deva_blobs.o" deva_layout.ttf deva_lowres_*.bin deva_hires_14.bin deva_hires_16.bin deva_hires_18.bin deva_hires_22.bin)
+(cd "$F/beng" && ld -r -b binary -o "$OUT/beng_blobs.o" beng_layout.ttf beng_lowres_*.bin beng_hires_14.bin beng_hires_16.bin beng_hires_18.bin beng_hires_22.bin)
+(cd "$F/telu" && ld -r -b binary -o "$OUT/telu_blobs.o" telu_layout.ttf telu_lowres_*.bin telu_hires_14.bin telu_hires_16.bin telu_hires_18.bin telu_hires_22.bin)
 CFLAGS="-O1 -Wall -Wextra -Werror -I$H/stub -I$F/include -I$F -I$HB/src -DHB_TINY -DHB_NO_MT"
 gcc $CFLAGS -c "$F/indic_font.c" -o "$OUT/indic_font.o"
 gcc $CFLAGS -c "$H/test_indic.c" -o "$OUT/test_indic.o"

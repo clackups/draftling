@@ -18,13 +18,16 @@
  * without changing its slot logic; the number in each symbol is the
  * Greybeard slot it replaces, NOT the Hack pixel size.
  *
- * Two slots are Hack-only (no Greybeard counterpart, since Greybeard's
- * smallest size is 11 and largest is 26):
+ * Four slots are Hack-only (no Greybeard counterpart, since Greybeard's
+ * smallest size is 11 and largest is 22):
  *   - Slot 30 exists so the HIDPI-only 20 px base font size can render
  *     an H1 heading larger than its H2 (which uses slot 26). Its
  *     number follows the Greybeard slot progression
  *     (11/14/16/18/22/26/30) even though no Greybeard 30 px font is
  *     generated.
+ *   - Slots 34 and 38 are the H2 / H1 headings of the 26 px base font
+ *     size (body slot 26, H3 slot 30), continuing the same
+ *     progression.
  *   - Slot 9 is smaller than the smallest Greybeard-mirrored slot
  *     (11): an extra-compact body font size offered only on
  *     high-density boards, for users who want to fit more text on a
@@ -42,6 +45,8 @@
  *   hires_22: 34 px, line_height 41, cell 21
  *   hires_26: 41 px, line_height 50, cell 25
  *   hires_30: 47 px, line_height 58, cell 28
+ *   hires_34: 54 px, line_height 66, cell 33
+ *   hires_38: 61 px, line_height 73, cell 37
  *
  * The base fonts cover:
  *   0x0020-0x007F (Basic Latin)
@@ -83,6 +88,8 @@ extern const lv_font_t hires_18;
 extern const lv_font_t hires_22;
 extern const lv_font_t hires_26;
 extern const lv_font_t hires_30;
+extern const lv_font_t hires_34;
+extern const lv_font_t hires_38;
 
 #ifdef CONFIG_DRAFTLING_TALL_LINES
 /* Indic pack: the same fonts with taller lines (see hires.c). */
@@ -94,6 +101,8 @@ extern lv_font_t hires_18_tall;
 extern lv_font_t hires_22_tall;
 extern lv_font_t hires_26_tall;
 extern lv_font_t hires_30_tall;
+extern lv_font_t hires_34_tall;
+extern lv_font_t hires_38_tall;
 #endif
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_UA
@@ -105,6 +114,8 @@ extern const lv_font_t hires_cyrillic_18;
 extern const lv_font_t hires_cyrillic_22;
 extern const lv_font_t hires_cyrillic_26;
 extern const lv_font_t hires_cyrillic_30;
+extern const lv_font_t hires_cyrillic_34;
+extern const lv_font_t hires_cyrillic_38;
 #endif
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_HE
@@ -116,6 +127,8 @@ extern const lv_font_t hires_hebrew_18;
 extern const lv_font_t hires_hebrew_22;
 extern const lv_font_t hires_hebrew_26;
 extern const lv_font_t hires_hebrew_30;
+extern const lv_font_t hires_hebrew_34;
+extern const lv_font_t hires_hebrew_38;
 #endif
 
 /* Wire up the runtime fallback chain so the base fonts pick up

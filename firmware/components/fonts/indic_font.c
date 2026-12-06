@@ -62,22 +62,32 @@ _Static_assert(TOTAL_GLYPHS <= 2048, "glyph ids do not fit the private-use encod
 #define REF(n)  _binary_##n##_bin_start,
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
 #define DEVA_SLOTS(X) X(deva_hires_9) X(deva_hires_11) X(deva_hires_14) X(deva_hires_16) \
-                      X(deva_hires_18) X(deva_hires_22) X(deva_hires_26) X(deva_hires_30)
+                      X(deva_hires_18) X(deva_hires_22) X(deva_hires_26) X(deva_hires_30) \
+                      X(deva_hires_34) X(deva_hires_38)
 #define BENG_SLOTS(X) X(beng_hires_9) X(beng_hires_11) X(beng_hires_14) X(beng_hires_16) \
-                      X(beng_hires_18) X(beng_hires_22) X(beng_hires_26) X(beng_hires_30)
+                      X(beng_hires_18) X(beng_hires_22) X(beng_hires_26) X(beng_hires_30) \
+                      X(beng_hires_34) X(beng_hires_38)
 #define TELU_SLOTS(X) X(telu_hires_9) X(telu_hires_11) X(telu_hires_14) X(telu_hires_16) \
-                      X(telu_hires_18) X(telu_hires_22) X(telu_hires_26) X(telu_hires_30)
+                      X(telu_hires_18) X(telu_hires_22) X(telu_hires_26) X(telu_hires_30) \
+                      X(telu_hires_34) X(telu_hires_38)
 #else
 #define DEVA_SLOTS(X) X(deva_lowres_11) X(deva_lowres_14) X(deva_lowres_16) X(deva_lowres_18) \
-                      X(deva_lowres_22) X(deva_hires_14) X(deva_hires_16) X(deva_hires_18)
+                      X(deva_lowres_22) X(deva_hires_14) X(deva_hires_16) X(deva_hires_18) \
+                      X(deva_hires_22)
 #define BENG_SLOTS(X) X(beng_lowres_11) X(beng_lowres_14) X(beng_lowres_16) X(beng_lowres_18) \
-                      X(beng_lowres_22) X(beng_hires_14) X(beng_hires_16) X(beng_hires_18)
+                      X(beng_lowres_22) X(beng_hires_14) X(beng_hires_16) X(beng_hires_18) \
+                      X(beng_hires_22)
 #define TELU_SLOTS(X) X(telu_lowres_11) X(telu_lowres_14) X(telu_lowres_16) X(telu_lowres_18) \
-                      X(telu_lowres_22) X(telu_hires_14) X(telu_hires_16) X(telu_hires_18)
+                      X(telu_lowres_22) X(telu_hires_14) X(telu_hires_16) X(telu_hires_18) \
+                      X(telu_hires_22)
 #endif
-/* The low-res set's heading slots 26 / 30 / 34 are the Hack fonts
- * hires_14 / 16 / 18 (see lowres.c), so they take those blobs. */
-#define SLOT_COUNT 8
+/* The low-res set's slots 26 / 30 / 34 / 41 are the Hack fonts
+ * hires_14 / 16 / 18 / 22 (see lowres.c), so they take those blobs. */
+#ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
+#define SLOT_COUNT 10
+#else
+#define SLOT_COUNT 9
+#endif
 
 #ifdef CONFIG_DRAFTLING_HAS_DEVANAGARI
 extern const uint8_t _binary_deva_layout_ttf_start[];

@@ -14,6 +14,11 @@ in the git log.
   straight strokes and square corners stay crisp. It works for every
   script. Turn it off in F1 -> Settings -> Display -> "Anti-aliased
   text" to get the old pixel-sharp look back; the change shows at once.
+- **26 px base font size**: F1 -> Settings -> Editor -> "Base font
+  size" has a new, largest step, 26 px, on every board, for reading
+  and writing from further away. Its headings are larger still. On
+  standard-resolution screens it uses the Hack font of the
+  high-resolution boards, since the editor's pixel font ends at 22 px.
 
 ### Fixed
 
