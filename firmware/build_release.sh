@@ -33,7 +33,7 @@ ALL_PACKS="default jkv chinese indic"
 # "Ready-made consumer grade hardware" list in README.md, and the DIY
 # boards the flasher already offers.
 DEP_GROUPS=(
-    "xteink_x4_pro xteink_x4_classic seeed_reterminal_sticky m5stack_papermono lilygo_t5_epd_s3_pro lilygo_t5_epd_s3_pro_h752 waveshare_touch_lcd_349 seeed_reterminal_e1001 m5stack_papers3 microjournal_rev8_type2 microjournal_rev8_type1 waveshare_rlcd42 waveshare_epaper_397 seeed_trmnl_75_og_diy freenove_fnk0104a freenove_fnk0104s"
+    "xteink_x4_pro xteink_x4_classic seeed_reterminal_sticky m5stack_papermono lilygo_t5_epd_s3_pro lilygo_t5_epd_s3_pro_h752 waveshare_touch_lcd_349 seeed_reterminal_e1001 m5stack_papers3 microjournal_rev8 waveshare_rlcd42 waveshare_epaper_397 seeed_trmnl_75_og_diy freenove_fnk0104a freenove_fnk0104s"
     "microjournal_rev5 microjournal_rev7"
     "microjournal_rev6 microjournal_rev6_n8r2"
     "m5stack_tab5"

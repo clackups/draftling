@@ -295,9 +295,10 @@ config DRAFTLING_MODEL_MICROJOURNAL_REV8
     depends on IDF_TARGET_ESP32S3
     help
         MicroJournal Rev.8 "Melodica" writerdeck: an ESP32-S3-DevKitC-1
-        N16R8, a 4.2" 400x300 Osptek YDP420H001-V3 reflective LCD
-        (ST7306 / ST7305 family, the "type 2" module of the upstream
-        firmware) on SPI, and a built-in 69-key matrix keyboard wired
+        N16R8, a 4.2" 400x300 reflective LCD on SPI -- the Osptek
+        YDP420H001-V3 (ST7306 / ST7305 family, the "type 2" module of
+        the upstream firmware, the default) or the older "type 1"
+        module, switched with Ctrl+Alt+D -- and a built-in 69-key matrix keyboard wired
         straight to the GPIOs (components/matrix_kbd). No MicroSD slot:
         the documents live in internal flash
         (DRAFTLING_STORAGE_FLASH). No Bluetooth. Pins and the keymap
@@ -817,27 +818,49 @@ config DRAFTLING_DISPLAY_RLCD
     default n
 
 # DRAFTLING_RLCD_PANEL_YDP420 makes display_rlcd.cpp use the init
-# sequence of the Osptek YDP420H001-V3 module (MicroJournal Rev.8)
-# instead of the Waveshare RLCD-4.2 panel's. Same controller family and
-# RAM layout, other voltages and timing.
+# sequence of the Osptek YDP420H001-V3 module (MicroJournal Rev.8
+# "type 2") instead of the Waveshare RLCD-4.2 panel's. Same controller
+# family and RAM layout, other voltages and timing.
 config DRAFTLING_RLCD_PANEL_YDP420
     bool
-    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8 && !DRAFTLING_RLCD_REV8_TYPE1
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
 
-# DRAFTLING_RLCD_REV8_TYPE1 (prompted, set by the microjournal_rev8_type1
-# preset): the MicroJournal Rev.8's older "type 1" display module, with
-# another init sequence and RAM layout (150 x 200 bytes, two 4-bit
-# groups per byte) than the YDP420 "type 2" one; see display_rlcd.cpp.
-# The panel cannot be read back, so the module is chosen at build time.
+# DRAFTLING_RLCD_REV8_TYPE1 compiles into display_rlcd.cpp the
+# MicroJournal Rev.8's older "type 1" display module, with another init
+# sequence and RAM layout (150 x 200 bytes, two 4-bit groups per byte)
+# than the YDP420 "type 2" one. With DRAFTLING_RLCD_PANEL_YDP420 as
+# well, the module is display type 1 and the YDP420 type 2 (see
+# DRAFTLING_DISPLAY_SWITCHABLE below); the panels cannot be read back.
 config DRAFTLING_RLCD_REV8_TYPE1
-    bool "MicroJournal Rev.8: older \"type 1\" display module"
-    depends on DRAFTLING_MODEL_MICROJOURNAL_REV8
+    bool
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
-    help
-        Build for the Rev.8's older display module, the one Micro
-        Journal's firmware calls "type 1" (RLCD_TYPE 1). Leave it off
-        for the current "type 2" module (Osptek YDP420H001-V3).
+
+# DRAFTLING_DISPLAY_SWITCHABLE: the board comes with one of several
+# display modules the firmware cannot tell apart, all supported by one
+# image. Ctrl+Alt+D (from any screen) stores the next display type in
+# NVS (components/display/display_type.cpp) and restarts; the display
+# backend reads display_type_get() in display_init(). Types are
+# numbered 1 .. DRAFTLING_DISPLAY_TYPES, as the backend defines them;
+# DRAFTLING_DISPLAY_TYPE_DEFAULT is the type of the first boot.
+config DRAFTLING_DISPLAY_SWITCHABLE
+    bool
+    default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default n
+
+config DRAFTLING_DISPLAY_TYPES
+    int
+    depends on DRAFTLING_DISPLAY_SWITCHABLE
+    default 2 if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default 1
+
+config DRAFTLING_DISPLAY_TYPE_DEFAULT
+    int
+    depends on DRAFTLING_DISPLAY_SWITCHABLE
+    # Rev.8: type 2, the YDP420H001-V3 module of current units.
+    default 2 if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default 1
 
 # DRAFTLING_DISPLAY_MIPI_DSI is set automatically when the selected
 # board uses a MIPI-DSI color LCD driven through the ESP32-P4's
