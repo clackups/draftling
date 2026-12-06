@@ -95,8 +95,22 @@ EMBED :=
 # (Hack) set only.
 F := $(COMPONENTS)/fonts
 LATINX := $(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
+# The font slots of the pack's base font sizes (DRAFTLING_FONT_SIZES_*),
+# from components/fonts/tools/font_slots.py as in
+# components/fonts/CMakeLists.txt, which also writes $(PDIR)/font_slots.h.
+FONT_SLOTS_ARGS := --hires "$(subst ",,$(CONFIG_DRAFTLING_FONT_SIZES_HIRES))" \
+	--lowres "$(subst ",,$(CONFIG_DRAFTLING_FONT_SIZES_LOWRES))"
+font_slots = $(shell mkdir -p $(PDIR) && python3 $(F)/tools/font_slots.py $(FONT_SLOTS_ARGS) \
+	--header $(PDIR)/font_slots.h --print $(1))
 SET   := hires
-SLOTS := 9 11 14 16 18 22 26 30 34 38
+SLOTS :=
+# (A config.mk from before the option existed is remade first.)
+ifdef CONFIG_DRAFTLING_FONT_SIZES_HIRES
+SLOTS := $(call font_slots,hires)
+ifeq ($(SLOTS),)
+$(error font_slots.py failed)
+endif
+endif
 SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \

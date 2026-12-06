@@ -41,6 +41,7 @@
  */
 
 #include "lvgl.h"
+#include "font_slots.h"
 #include "sdkconfig.h"
 #include "hires.h"
 #ifdef CONFIG_DRAFTLING_HAS_CJK
@@ -205,16 +206,8 @@ extern const lv_font_t hires_latinx_38;
  * by hires_init(): the Indic pack renders with them so that the
  * Tamil, Devanagari, Bengali and Telugu letters, which need much more room
  * above and below their body than Latin letters, can be drawn larger. */
-lv_font_t hires_9_tall;
-lv_font_t hires_11_tall;
-lv_font_t hires_14_tall;
-lv_font_t hires_16_tall;
-lv_font_t hires_18_tall;
-lv_font_t hires_22_tall;
-lv_font_t hires_26_tall;
-lv_font_t hires_30_tall;
-lv_font_t hires_34_tall;
-lv_font_t hires_38_tall;
+#define TALL_DEF(n) lv_font_t hires_##n##_tall;
+DRAFTLING_HIRES_SLOTS(TALL_DEF)
 #define TALL(n) &hires_##n##_tall
 #else
 #define TALL(n) NULL
@@ -257,17 +250,11 @@ typedef struct {
 #define SLOT(n) { &hires_##n, &hires_##n##_ext, &hires_##n##_he_next, &hires_##n##_la_next, \
                   &hires_##n##_lx_next, HE(n), LA(n), LX(n), CY(n), TALL(n) }
 
+/* The slots of the language pack's base font sizes (font_slots.h,
+ * written by tools/font_slots.py). */
+#define SLOT_ENTRY(n) SLOT(n),
 static const slot_chain_t s_slots[] = {
-    SLOT(9),
-    SLOT(11),
-    SLOT(14),
-    SLOT(16),
-    SLOT(18),
-    SLOT(22),
-    SLOT(26),
-    SLOT(30),
-    SLOT(34),
-    SLOT(38),
+    DRAFTLING_HIRES_SLOTS(SLOT_ENTRY)
 };
 
 void hires_init(void)

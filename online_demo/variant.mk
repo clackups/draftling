@@ -79,16 +79,29 @@ EMBED :=
 # Fonts, as components/fonts/CMakeLists.txt selects them.
 F := $(COMPONENTS)/fonts
 LATINX := $(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
+# The font slots of the pack's base font sizes (DRAFTLING_FONT_SIZES_*),
+# from components/fonts/tools/font_slots.py as in
+# components/fonts/CMakeLists.txt, which also writes $(VDIR)/font_slots.h.
+# (Before config.mk exists the options are empty: make makes it first.)
+FONT_SLOTS_ARGS := --hires "$(subst ",,$(CONFIG_DRAFTLING_FONT_SIZES_HIRES))" \
+	--lowres "$(subst ",,$(CONFIG_DRAFTLING_FONT_SIZES_LOWRES))"
+font_slots = $(if $(CONFIG_DRAFTLING_FONT_SIZES_HIRES),$(shell mkdir -p $(VDIR) && \
+	python3 $(F)/tools/font_slots.py $(FONT_SLOTS_ARGS) --header $(VDIR)/font_slots.h --print $(1)))
 ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
 SET   := hires
-SLOTS := 9 11 14 16 18 22 26 30 34 38
+SLOTS := $(call font_slots,hires)
 HKSLOTS :=
 else
 SET   := lowres
-SLOTS := 11 14 16 18 22
-# The slots 26 / 30 / 34 / 41 are the Hack fonts hires_14 / 16 / 18 / 22
+SLOTS := $(call font_slots,lowres)
+# The slots 26 / 30 / 34 / 41 are copies of these Hack fonts
 # (fonts/lowres.c).
-HKSLOTS := 14 16 18 22
+HKSLOTS := $(call font_slots,lowres_hk)
+endif
+ifdef CONFIG_DRAFTLING_FONT_SIZES_HIRES
+ifeq ($(SLOTS),)
+$(error font_slots.py failed)
+endif
 endif
 SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \

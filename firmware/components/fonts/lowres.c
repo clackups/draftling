@@ -53,6 +53,7 @@
  */
 
 #include "lvgl.h"
+#include "font_slots.h"
 #include "sdkconfig.h"
 #include "lowres.h"
 #ifdef CONFIG_DRAFTLING_HAS_CJK
@@ -232,15 +233,10 @@ extern const lv_font_t hires_latinx_22;
  * by lowres_init(): the Indic pack renders with them so that the
  * Tamil, Devanagari, Bengali and Telugu letters, which need much more room
  * above and below their body than Latin letters, can be drawn larger. */
-lv_font_t lowres_11_tall;
-lv_font_t lowres_14_tall;
-lv_font_t lowres_16_tall;
-lv_font_t lowres_18_tall;
-lv_font_t lowres_22_tall;
-lv_font_t lowres_26_tall;
-lv_font_t lowres_30_tall;
-lv_font_t lowres_34_tall;
-lv_font_t lowres_41_tall;
+#define TALL_DEF(n) lv_font_t lowres_##n##_tall;
+#define TALL_DEF_HK(n, h) TALL_DEF(n)
+DRAFTLING_LOWRES_SLOTS(TALL_DEF)
+DRAFTLING_LOWRES_HK_SLOTS(TALL_DEF_HK)
 #define TALL(n) &lowres_##n##_tall
 #else
 #define TALL(n) NULL
@@ -297,16 +293,13 @@ typedef struct {
                         &hires_##h##_la_next, &hires_##h##_lx_next, HE_HK(h), LA_HK(h), \
                         LX_HK(h), CY_HK(h), TALL(n) }
 
+/* The slots of the language pack's base font sizes (font_slots.h,
+ * written by tools/font_slots.py). */
+#define SLOT_ENTRY(n) SLOT(n),
+#define SLOT_ENTRY_HK(n, h) SLOT_HK(n, h),
 static const slot_chain_t s_slots[] = {
-    SLOT(11),
-    SLOT(14),
-    SLOT(16),
-    SLOT(18),
-    SLOT(22),
-    SLOT_HK(26, 14),
-    SLOT_HK(30, 16),
-    SLOT_HK(34, 18),
-    SLOT_HK(41, 22),
+    DRAFTLING_LOWRES_SLOTS(SLOT_ENTRY)
+    DRAFTLING_LOWRES_HK_SLOTS(SLOT_ENTRY_HK)
 };
 
 void lowres_init(void)

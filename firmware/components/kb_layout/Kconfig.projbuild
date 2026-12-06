@@ -72,6 +72,28 @@ config DRAFTLING_LANG_PACK_NAME
     default "indic" if DRAFTLING_LANG_PACK_INDIC
     default "all" if DRAFTLING_LANG_PACK_ALL
 
+# The base font sizes F1 -> Settings -> Editor -> "Base font size"
+# offers, per language pack: one list for the high-density boards
+# (Hack fonts, DRAFTLING_DISPLAY_HIDPI) and one for the others. Only
+# the font slots these sizes and their headings need are compiled in
+# (components/fonts/tools/font_slots.py, which also lists the sizes
+# that exist), together with their Tamil / Indic blobs.
+config DRAFTLING_FONT_SIZES_HIRES
+    string
+    default "9 11 14 16 20 26" if DRAFTLING_LANG_PACK_DEFAULT
+    default "9 11 14 16 20 26" if DRAFTLING_LANG_PACK_JKV
+    default "9 11 14 16 20 26" if DRAFTLING_LANG_PACK_CHINESE
+    default "9 11 14 16 20 26" if DRAFTLING_LANG_PACK_INDIC
+    default "9 11 14 16 20 26" if DRAFTLING_LANG_PACK_ALL
+
+config DRAFTLING_FONT_SIZES_LOWRES
+    string
+    default "11 14 16 18 22 26" if DRAFTLING_LANG_PACK_DEFAULT
+    default "11 14 16 18 22 26" if DRAFTLING_LANG_PACK_JKV
+    default "11 14 16 18 22 26" if DRAFTLING_LANG_PACK_CHINESE
+    default "11 14 16 18 22 26" if DRAFTLING_LANG_PACK_INDIC
+    default "11 14 16 18 22 26" if DRAFTLING_LANG_PACK_ALL
+
 config KB_LAYOUT_ENABLE_US
     bool "US-English (QWERTY)"
     default y

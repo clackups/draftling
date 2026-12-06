@@ -15,6 +15,9 @@ OUT=${OUT:-$H/out}
 mkdir -p "$OUT"
 [ -f "$L/build/liblvgl.a" ] || { echo "build linux/ first (make)"; exit 1; }
 cd "$OUT"
+# font_slots.h with every base font size (components/fonts/tools/font_slots.py).
+python3 "$F/tools/font_slots.py" --hires "9 11 14 16 20 26" \
+    --lowres "11 14 16 18 22 26" --header "$OUT/font_slots.h"
 SRCS="$F/lowres.c"
 for n in 11 14 16 18 22; do
     SRCS="$SRCS $F/lowres_$n.c"
@@ -25,6 +28,6 @@ for n in 14 16 18 22; do
     for s in cyrillic hebrew latina latinx; do SRCS="$SRCS $F/hires_${s}_$n.c"; done
 done
 gcc -g -O1 -fsanitize=address,undefined -DLV_CONF_INCLUDE_SIMPLE -Wno-cpp \
-    -I"$H" -I"$L/shim" -I"$L/build/lvgl" -I"$F/include" \
+    -I"$H" -I"$OUT" -I"$L/shim" -I"$L/build/lvgl" -I"$F/include" \
     "$H/test.c" $SRCS "$L/build/liblvgl.a" -lm -lpthread -o lowres_test
 ./lowres_test

@@ -17,46 +17,29 @@
 #include "sdkconfig.h"
 #include "lvgl.h"
 #include "tamil_font.h"
+#include "font_slots.h"
 #include "tamil/tamil_cells.h"
 
 /* ---- Embedded blobs (EMBED_FILES in CMakeLists.txt) ---- */
 
+/* One blob per font slot of the language pack's base font sizes
+ * (font_slots.h). The low-res set's Hack slots (26 / 30 / 34 / 41 =
+ * hires_14 / 16 / 18 / 22, see lowres.c) take those fonts' blobs. */
+#define HI_DECL(n)    extern const uint8_t _binary_tamil_hires_##n##_bin_start[];
+#define HI_REF(n)     _binary_tamil_hires_##n##_bin_start,
+#define LO_DECL(n)    extern const uint8_t _binary_tamil_lowres_##n##_bin_start[];
+#define LO_REF(n)     _binary_tamil_lowres_##n##_bin_start,
+#define HK_DECL(n, h) HI_DECL(h)
+#define HK_REF(n, h)  HI_REF(h)
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-extern const uint8_t _binary_tamil_hires_9_bin_start[];
-extern const uint8_t _binary_tamil_hires_11_bin_start[];
-extern const uint8_t _binary_tamil_hires_14_bin_start[];
-extern const uint8_t _binary_tamil_hires_16_bin_start[];
-extern const uint8_t _binary_tamil_hires_18_bin_start[];
-extern const uint8_t _binary_tamil_hires_22_bin_start[];
-extern const uint8_t _binary_tamil_hires_26_bin_start[];
-extern const uint8_t _binary_tamil_hires_30_bin_start[];
-extern const uint8_t _binary_tamil_hires_34_bin_start[];
-extern const uint8_t _binary_tamil_hires_38_bin_start[];
-static const uint8_t *const s_blobs[] = {
-    _binary_tamil_hires_9_bin_start,  _binary_tamil_hires_11_bin_start,
-    _binary_tamil_hires_14_bin_start, _binary_tamil_hires_16_bin_start,
-    _binary_tamil_hires_18_bin_start, _binary_tamil_hires_22_bin_start,
-    _binary_tamil_hires_26_bin_start, _binary_tamil_hires_30_bin_start,
-    _binary_tamil_hires_34_bin_start, _binary_tamil_hires_38_bin_start,
-};
+DRAFTLING_HIRES_SLOTS(HI_DECL)
+static const uint8_t *const s_blobs[] = { DRAFTLING_HIRES_SLOTS(HI_REF) };
 #else
-/* The heading slots 26 / 30 / 34 are the Hack fonts hires_14 / 16 / 18
- * (see lowres.c), so they take those blobs. */
-extern const uint8_t _binary_tamil_lowres_11_bin_start[];
-extern const uint8_t _binary_tamil_lowres_14_bin_start[];
-extern const uint8_t _binary_tamil_lowres_16_bin_start[];
-extern const uint8_t _binary_tamil_lowres_18_bin_start[];
-extern const uint8_t _binary_tamil_lowres_22_bin_start[];
-extern const uint8_t _binary_tamil_hires_14_bin_start[];   /* heading slot 26 */
-extern const uint8_t _binary_tamil_hires_16_bin_start[];   /* heading slot 30 */
-extern const uint8_t _binary_tamil_hires_18_bin_start[];   /* heading slot 34 */
-extern const uint8_t _binary_tamil_hires_22_bin_start[];   /* heading slot 41 */
+DRAFTLING_LOWRES_SLOTS(LO_DECL)
+DRAFTLING_LOWRES_HK_SLOTS(HK_DECL)
 static const uint8_t *const s_blobs[] = {
-    _binary_tamil_lowres_11_bin_start, _binary_tamil_lowres_14_bin_start,
-    _binary_tamil_lowres_16_bin_start, _binary_tamil_lowres_18_bin_start,
-    _binary_tamil_lowres_22_bin_start, _binary_tamil_hires_14_bin_start,
-    _binary_tamil_hires_16_bin_start,  _binary_tamil_hires_18_bin_start,
-    _binary_tamil_hires_22_bin_start,
+    DRAFTLING_LOWRES_SLOTS(LO_REF)
+    DRAFTLING_LOWRES_HK_SLOTS(HK_REF)
 };
 #endif
 #define BLOB_COUNT (sizeof(s_blobs) / sizeof(s_blobs[0]))

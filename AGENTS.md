@@ -3423,7 +3423,9 @@ and a rendering of slots 22-41 in `out/h.pgm`).
 The base font sizes (`FONT_SIZE_OPTIONS` in
 `components/editor/editor_ui.cpp`) are 11, 14, 16, 18, 22 and 26 px;
 the 26 px body is slot 26 (Hack) with headings in slots 30 / 34 / 41.
-Slots 30, 34 and 41 back headings only.
+Slots 30, 34 and 41 back headings only. A language pack may offer
+fewer sizes (see "Font sizes" under "Language packs"); the build then
+leaves out the slots no offered size uses.
 
 All fonts are declared in `components/fonts/include/lowres.h` as
 `extern const lv_font_t lowres_NN` (the heading slots as `extern
@@ -3571,8 +3573,35 @@ extra presets. To add a pack: a `DRAFTLING_LANG_PACK_*` choice option
 and `DRAFTLING_LANG_PACK_NAME` default in
 `components/kb_layout/Kconfig.projbuild`, its layout defaults, a
 `sdkconfig.defaults.lang_<pack>` setting every layout explicitly, the
-name in `LANG_PACKS` in `idf_ext.py`, and an NVS key for the active
-layouts in `editor_ui.cpp` (`NVS_KEY_ACTIVE_LAYOUTS`).
+name in `LANG_PACKS` in `idf_ext.py`, its base font sizes (see "Font
+sizes" below), and an NVS key for the active layouts in
+`editor_ui.cpp` (`NVS_KEY_ACTIVE_LAYOUTS`).
+
+**Font sizes.** Each pack names the base font sizes F1 -> Settings ->
+Editor -> "Base font size" offers, in two non-prompted strings in
+`components/kb_layout/Kconfig.projbuild`, one `default` line per pack:
+`DRAFTLING_FONT_SIZES_HIRES` (high-density boards; sizes 9 11 14 16
+20 26 exist) and `DRAFTLING_FONT_SIZES_LOWRES` (the others; 11 14 16
+18 22 26). Every pack offers all of them for now.
+`components/fonts/tools/font_slots.py` holds the table of each size's
+body / H3 / H2 / H1 slot (see "Sizes and Metrics"), adds the slots the
+editor's own screens use (11, 14, 16, 18), and writes `font_slots.h`:
+`DRAFTLING_{HIRES,LOWRES}_FONT_SIZES(X)` (X(px, body, h3, h2, h1), the
+editor's `FONT_SIZE_DEFS`, from which `body_font()` / `h1_font()` ...
+read), `DRAFTLING_HIRES_SLOTS(X)`, `DRAFTLING_LOWRES_SLOTS(X)`,
+`DRAFTLING_LOWRES_HK_SLOTS(X)` (X(slot, hires source)) and
+`DRAFTLING_{HIRES,LOWRES}_SLOT_<n>`. `hires.c`, `lowres.c`,
+`tamil_font.c` and `indic_font.c` build their slot tables and blob
+lists from it, and `editor_ui.cpp` defines `FONT_NN` only for the
+slots compiled in. `components/fonts/CMakeLists.txt` runs the script
+at configure time (header in the component's build directory, `gen/`)
+and compiles only those fonts and embeds only their Tamil / Indic
+blobs; `linux/draftling.mk`, `web_client/client.mk` and
+`online_demo/variant.mk` call it the same way (header in their pack
+directory). A new base font size or slot goes into the script's
+tables, `editor_ui.cpp`'s `FONT_NN` / `char_width_for_font()`, and the
+routers in `hires.c` / `lowres.c`. The fonts host tests generate the
+header with every size.
 
 Image sizes: default 2.7 MB (Guition JC4827W543C), jkv 5.3 MB
 (Freenove FNK0104B; a Japanese-only image was already 4.45 MB, over the
