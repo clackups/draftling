@@ -3582,7 +3582,9 @@ Editor -> "Base font size" offers, in two non-prompted strings in
 `components/kb_layout/Kconfig.projbuild`, one `default` line per pack:
 `DRAFTLING_FONT_SIZES_HIRES` (high-density boards; sizes 9 11 14 16
 20 26 exist) and `DRAFTLING_FONT_SIZES_LOWRES` (the others; 11 14 16
-18 22 26). Every pack offers all of them for now.
+18 22 26). The default and all packs offer all of them; jkv and
+chinese offer 16 20 26 hi-res, jkv 14 16 18 22 26 and chinese 16 18
+22 26 low-res; indic 11 16 20 26 hi-res and 14 16 18 22 26 low-res.
 `components/fonts/tools/font_slots.py` holds the table of each size's
 body / H3 / H2 / H1 slot (see "Sizes and Metrics"), adds the slots the
 editor's own screens use (11, 14, 16, 18), and writes `font_slots.h`:
