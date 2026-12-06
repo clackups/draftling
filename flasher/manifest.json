@@ -2248,6 +2248,35 @@
       ]
     },
     {
+      "id": "microjournal_rev8",
+      "name": "MicroJournal Rev.8 (test: both display types)",
+      "description": "Test build of PR #135: one image for both Rev.8 display modules. Starts with the \"type 2\" module (Osptek YDP420H001-V3); if the screen shows only a band in the middle or nothing readable, press Ctrl+Alt+D to switch to the \"type 1\" module (the device saves the documents and restarts, and keeps the choice). ESP32-S3, 4.2\" 400x300 reflective LCD, built-in 69-key keyboard, documents in the internal flash (8 MB)",
+      "chipFamily": "ESP32-S3",
+      "releases": [
+        {
+          "tag": "pr135-69fa936",
+          "flashMode": "dio",
+          "flashFreq": "80m",
+          "flashSize": "16MB",
+          "defaultPackName": "Default (English, European layouts, Ukrainian, Hebrew)",
+          "parts": [
+            {
+              "path": "firmware/pr135-69fa936/draftling-microjournal_rev8-bootloader.bin",
+              "offset": "0x0"
+            },
+            {
+              "path": "firmware/pr135-69fa936/draftling-microjournal_rev8-partition-table.bin",
+              "offset": "0x8000"
+            },
+            {
+              "path": "firmware/pr135-69fa936/draftling-microjournal_rev8.bin",
+              "offset": "0x10000"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "microjournal_rev8_type2",
       "name": "MicroJournal Rev.8 (type 2 display)",
       "description": "ESP32-S3, 4.2\" 400x300 reflective LCD, \"type 2\" display module (Osptek YDP420H001-V3, ST7306), built-in 69-key keyboard, no MicroSD slot: documents in the internal flash (8 MB)",
