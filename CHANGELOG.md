@@ -51,6 +51,11 @@ in the git log.
 
 ### Fixed
 
+- **Status bars in the book reader**: the status bars now hide while
+  you turn the pages of a book, as they do while you type, and come
+  back after the idle time set in F1 -> Settings -> Editor. Until now
+  bars hidden before the book was opened came back after that time and
+  then stayed for the rest of the reading.
 - **Smooth large headings on standard-resolution screens**: with the
   16, 18 or 22 px base font size, the large headings were distorted or
   blocky, because the editor's pixel font has no sizes that large and

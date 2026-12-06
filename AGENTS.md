@@ -1435,8 +1435,11 @@ The largest component. Contains:
   `Ch N/M` and the percentage of the chapter above the top line (no
   line / column, layout, Caps Lock or word-count tags), the status
   bar the chapter's name and the reader keys
-  (`editor_default_status()`), and the bars never hide while reading
-  (`bars_may_hide()`). F10 in a book replaces the editor's key list with the
+  (`editor_default_status()`). The bars hide while the reader keys
+  turn the pages, as while typing (`bars_may_hide()`, without the
+  input-method check); `bars_relayout()` then snaps a book's view to a
+  row (`book_snap_top()`) and skips the cursor check, since a book's
+  cursor stays where the chapter was opened. F10 in a book replaces the editor's key list with the
   reader's (every key that works, touch, the contents list and the
   book browser, `help_book_browser_rows()`, which the file browser's
   help shows too); the pickers themselves have no F10, so keep these
