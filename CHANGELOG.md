@@ -19,6 +19,25 @@ in the git log.
   and writing from further away. Its headings are larger still. On
   standard-resolution screens it uses the Hack font of the
   high-resolution boards, since the editor's pixel font ends at 22 px.
+- **MicroJournal Rev.6**: new presets for the Micro Journal Rev.6
+  writerdeck with its built-in 48-key mechanical keyboard, which
+  Draftling reads directly. The keys stay where the
+  Rev.6 keycaps show them; Esc, F1, Ctrl, Alt and Tab are on the
+  top-left key and the Lower layer (see HARDWARE.md, "Rev.6 keys").
+  Documents are kept on the MicroSD card of the display, and any key
+  wakes the device from sleep. No Bluetooth. There is one image per
+  DevKitC module: `microjournal_rev6` (N16R8) and
+  `microjournal_rev6_n8r2` (N8R2).
+
+- **MicroJournal Rev.8**: the reflective-LCD writerdeck with a built-in
+  keyboard. The keyboard is read directly,
+  with Fn + the number row for F1 - F12; any key wakes the device from
+  sleep. There is no MicroSD slot, so the documents are kept in the
+  internal flash (8 MB). Sync via browser works on the lower USB-C
+  port. Both display modules are supported, with one image each: the
+  current one ("type 2", `microjournal_rev8_type2`) and the older one
+  ("type 1", `microjournal_rev8_type1`). See
+  HARDWARE.md.
 
 ### Fixed
 

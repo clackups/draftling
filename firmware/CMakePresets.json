@@ -191,6 +191,42 @@
             }
         },
         {
+            "name": "microjournal_rev6",
+            "displayName": "MicroJournal Rev.6 (ESP32-S3 DevKitC N16R8, ILI9341 or ST7789 auto-detected, 48-key matrix keyboard)",
+            "binaryDir": "build/microjournal_rev6",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.microjournal_rev6",
+                "SDKCONFIG": "build/microjournal_rev6/sdkconfig"
+            }
+        },
+        {
+            "name": "microjournal_rev6_n8r2",
+            "displayName": "MicroJournal Rev.6 on the ESP32-S3 DevKitC N8R2 (8 MB flash, 2 MB quad PSRAM)",
+            "binaryDir": "build/microjournal_rev6_n8r2",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.microjournal_rev6;sdkconfig.defaults.microjournal_rev6_n8r2",
+                "SDKCONFIG": "build/microjournal_rev6_n8r2/sdkconfig"
+            }
+        },
+        {
+            "name": "microjournal_rev8_type2",
+            "displayName": "MicroJournal Rev.8 with the type 2 display module (ESP32-S3 N16R8, 4.2in ST7306 reflective LCD, built-in keyboard, documents in flash)",
+            "binaryDir": "build/microjournal_rev8_type2",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.microjournal_rev8;sdkconfig.defaults.storage_flash_16mb",
+                "SDKCONFIG": "build/microjournal_rev8_type2/sdkconfig"
+            }
+        },
+        {
+            "name": "microjournal_rev8_type1",
+            "displayName": "MicroJournal Rev.8 with the older type 1 display module (ESP32-S3 N16R8, 4.2in reflective LCD, built-in keyboard, documents in flash)",
+            "binaryDir": "build/microjournal_rev8_type1",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.microjournal_rev8;sdkconfig.defaults.microjournal_rev8_type1;sdkconfig.defaults.storage_flash_16mb",
+                "SDKCONFIG": "build/microjournal_rev8_type1/sdkconfig"
+            }
+        },
+        {
             "name": "viewe_uedx24320028_ueed035hv",
             "displayName": "Viewe UEDX24320028E-WB-A + UEED035HV (3.5in ST7365 transflective, touch)",
             "binaryDir": "build/viewe_uedx24320028_ueed035hv",

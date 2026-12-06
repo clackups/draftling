@@ -62,6 +62,9 @@
 #if defined(CONFIG_DRAFTLING_HAS_TAB5_KBD)
 #include "tab5_kbd.h"
 #endif
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+#include "matrix_kbd.h"
+#endif
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
 #include "usb_msc.h"
 #endif
@@ -1065,6 +1068,45 @@ static void pre_sleep_rlcd42_deinit(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_WAVESHARE_RLCD42 */
 
+#if defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8)
+/* Panel lines display_deep_sleep_prepare() latches for deep sleep. The
+ * latches survive the wake reset; the key-matrix columns are released
+ * by matrix_kbd_init(). */
+static const int s_rev8_held_pins[] = {
+    RLCD_CS_PIN, RLCD_RST_PIN, RLCD_DC_PIN, RLCD_SCK_PIN, RLCD_MOSI_PIN,
+};
+
+static void rev8_release_held_pins(void)
+{
+    gpio_deep_sleep_hold_dis();
+    for (int pin : s_rev8_held_pins) gpio_hold_dis((gpio_num_t)pin);
+}
+
+static void pre_sleep_rev8_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: MicroJournal Rev.8 teardown");
+
+    pre_sleep_autosave();
+    (void)sd_card_deinit();   /* unmounts the flash volume */
+
+    /* Panel off and its control lines parked (display_rlcd.cpp). */
+    bool locked = draftling_lvgl_port_lock(5000);
+    display_deep_sleep_prepare();
+    if (locked) draftling_lvgl_port_unlock();
+
+    /* Columns held low, EXT1 any-low wake on the rows (GPIO5-8,
+     * 15-18, RTC IOs): any key wakes it. standby_enter_sleep() arms no
+     * GPIO wake of its own here (DRAFTLING_WAKEUP_GPIO = -1). */
+    uint64_t rows = matrix_kbd_prepare_sleep();
+    gpio_deep_sleep_hold_en();   /* also the panel lines */
+    if (rows) {
+        esp_err_t err = esp_sleep_enable_ext1_wakeup_io(rows, ESP_EXT1_WAKEUP_ANY_LOW);
+        if (err == ESP_OK) ESP_LOGI(TAG, "Any key wakes the device (EXT1)");
+        else ESP_LOGW(TAG, "EXT1 key wake: %s", esp_err_to_name(err));
+    }
+}
+#endif /* CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8 */
+
 #if defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_EPAPER_397)
 static void pre_sleep_ws_epaper397_deinit(void)
 {
@@ -1232,6 +1274,33 @@ static void pre_sleep_freenove_deinit(void)
     if (locked) draftling_lvgl_port_unlock();
 }
 #endif /* Freenove FNK0104A/B/S/N */
+
+#if defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV6)
+/* MicroJournal Rev.6: no wake button, so any key wakes the device. The
+ * keyboard driver holds every column low through deep sleep, and a
+ * pressed key pulls its row (GPIO15-18, RTC IOs) low: EXT1, any-low.
+ * standby_enter_sleep() arms no GPIO wake of its own on this board
+ * (DRAFTLING_WAKEUP_GPIO = -1), so this setting stays. */
+static void pre_sleep_microjournal_rev6_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: MicroJournal Rev.6");
+    pre_sleep_autosave();
+
+    bool locked = draftling_lvgl_port_lock(5000);
+    display_deep_sleep_prepare();
+    if (locked) draftling_lvgl_port_unlock();
+
+    uint64_t rows = matrix_kbd_prepare_sleep();
+    if (rows) {
+        esp_err_t err = esp_sleep_enable_ext1_wakeup_io(rows, ESP_EXT1_WAKEUP_ANY_LOW);
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "Any key wakes the device (EXT1)");
+        } else {
+            ESP_LOGW(TAG, "EXT1 key wake: %s", esp_err_to_name(err));
+        }
+    }
+}
+#endif /* MicroJournal Rev.6 */
 
 #if defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
 static void pre_sleep_reterminal_sticky_deinit(void)
@@ -2851,6 +2920,18 @@ extern "C" void app_main(void)
     rlcd42_release_held_pins();
     rlcd42_quiet_peripherals();
 #endif
+#if defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8)
+    rev8_release_held_pins();
+#endif
+#if defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV6)
+    /* The pre-sleep hook's gpio_deep_sleep_hold_en()
+     * (matrix_kbd_prepare_sleep()) holds every digital pad, and the
+     * hold survives the wake reset: release it before display_init(),
+     * or the panel and SD card lines stay frozen and the screen stays
+     * dark after a wake (matrix_kbd_init() releases it too, but only
+     * after the display is set up). */
+    gpio_deep_sleep_hold_dis();
+#endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
     display_init(RLCD_MOSI_PIN, RLCD_SCK_PIN, RLCD_DC_PIN,
                  RLCD_CS_PIN, RLCD_RST_PIN, -1,
@@ -3708,11 +3789,31 @@ extern "C" void app_main(void)
      * disable it; the BT controller stays up but the host stops
      * scanning and stops dispatching key events / status text until
      * it is re-enabled. */
-    bool wired_kbd_present = usb_kbd_present || tab5_kbd_present;
+    /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6, Rev.8):
+     * pins and keymap from the board header. Like the Tab5 keyboard it
+     * is always there, so the file browser comes up at once (both
+     * MicroJournal boards build without Bluetooth). */
+    bool matrix_kbd_present = false;
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+    {
+        static const matrix_kbd_config_t kcfg = {
+            KBD_ROW_PINS, KBD_COL_PINS, KBD_ROWS, KBD_COLS,
+            &KBD_LAYERS[0][0],
+            (uint8_t)(sizeof(KBD_LAYERS) / sizeof(KBD_LAYERS[0])),
+            KBD_SHIFT_LAYER,
+        };
+        matrix_kbd_present = matrix_kbd_init(&kcfg) == 0;
+    }
+#endif
+
+    bool wired_kbd_present = usb_kbd_present || tab5_kbd_present ||
+                             matrix_kbd_present;
     if (wired_kbd_present) {
         if (usb_kbd_present) {
             ESP_LOGI(TAG, "USB keyboard detected; BLE will stay idle "
                           "until the USB keyboard is unplugged");
+        } else if (matrix_kbd_present) {
+            ESP_LOGI(TAG, "Built-in keyboard");
         } else {
             ESP_LOGI(TAG, "Tab5 keyboard detected; BLE stays idle "
                           "(connect on demand via the menu)");
@@ -3885,6 +3986,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_onepage_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_RLCD42)
     standby_set_pre_sleep_cb(pre_sleep_rlcd42_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8)
+    standby_set_pre_sleep_cb(pre_sleep_rev8_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
     standby_set_pre_sleep_cb(pre_sleep_crowpanel_50_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043)
@@ -3896,6 +3999,8 @@ extern "C" void app_main(void)
       defined(CONFIG_DRAFTLING_MODEL_FREENOVE_FNK0104S) || \
       defined(CONFIG_DRAFTLING_MODEL_FREENOVE_FNK0104N)
     standby_set_pre_sleep_cb(pre_sleep_freenove_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV6)
+    standby_set_pre_sleep_cb(pre_sleep_microjournal_rev6_deinit);
 #else
     standby_set_pre_sleep_cb(pre_sleep_autosave);
 #endif

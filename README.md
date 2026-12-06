@@ -47,7 +47,7 @@ load the firmware quickly without having to compile it.
   * [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
   * [OnePage Reader](https://github.com/MoveCall/onepage-reader) (ESP32-C61, 4.26" e-paper, open hardware)
   * [M5Stack PaperS3](https://docs.m5stack.com/en/core/papers3) (discontinued)
-  * [MicroJournal Rev.5 and 7](docs/microjournal.md)
+  * [MicroJournal Rev.5, 6, 7 and 8](docs/microjournal.md)
 
 * DIY boards
   * [Waveshare ESP32-S3-ePaper-3.97](https://docs.waveshare.com/ESP32-S3-ePaper-3.97) ([a 3D-printed enclosure available](3D_Prints/Waveshare_ESP32-S3-ePaper-3.97/))
@@ -789,6 +789,10 @@ Draftling is built on the work of many others:
 - The Xteink X4 and reTerminal Sticky support builds on the
   reverse-engineering of the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk)
   (MIT).
+- Thanks to u/Far-Sentence-8889 on Reddit, whose
+  [post](https://www.reddit.com/r/writerDeck/comments/1y71fdo/long_post_to_install_draftling_on_micro_journal/)
+  showed how to open the MicroJournal Rev.7 and reach its USB port
+  ([docs/microjournal.md](docs/microjournal.md#reaching-the-t5s-usb-port)).
 
 The license files of the fonts and dictionaries are next to them in
 `firmware/components/fonts/` and `firmware/components/ime/dict/`.

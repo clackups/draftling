@@ -113,6 +113,8 @@ card).
 | Freenove FNK0104N | 3.5-inch ST77922 QSPI color LCD, 480x320, ST77922 built-in touch |
 | Freenove FNK0104S | 4.0-inch ST7796 color LCD, 480x320, FT6336U touch |
 | MicroJournal Rev 5.0 / 5.1 | ILI9341 (5.0) or ST7789 (5.1) color LCD, auto-detected, 320x240, shared-SPI MicroSD, USB host |
+| MicroJournal Rev.6 | the Rev 5 display and MicroSD wiring (ILI9341 or ST7789, auto-detected, 320x240), built-in 48-key keyboard matrix on GPIO pins, no Bluetooth |
+| MicroJournal Rev.8 | 4.2-inch ST7306 reflective LCD (YDP420H001), 400x300, built-in key-matrix keyboard, documents in internal flash (16 MB), no Bluetooth |
 | Viewe UEDX24320028E-WB-A + UEED035HV-RX40-L001 | 3.5-inch ST7365 transflective color LCD (separately sold display on the board's connector), 480x320, CHSC6540-compatible touch |
 | Xteink X4 Pro | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, GT911 touch |
 | Xteink X4 Classic (X4 v2) | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, no touch, no front-light |
@@ -504,7 +506,8 @@ CMakePresets.json           Per-board build presets (idf.py --preset <board>)
 partitions.csv              Custom partition table (16 MB flash, single
                             "factory" app) -- used by every board except
                             the ones below
-partitions_8mb.csv          8 MB-flash variant (Elecrow CrowPanel 5.79")
+partitions_8mb.csv          8 MB-flash variant (Elecrow CrowPanel 5.79",
+                            MicroJournal Rev.6 N8R2)
 partitions_4mb.csv          4 MB-flash variant (Elecrow CrowPanel 5.0",
                             Guition JC4827W543C)
 partitions_xteink_x4_pro.csv Dual-OTA layout (otadata + ota_0/ota_1) so
@@ -586,6 +589,8 @@ components/                 Reusable IDF components
   power/                    TCA9554-latched battery rail + PWR-button driver
   sd_card/                  SD card (SDMMC 1-bit) file operations
   standby/                  Deep-sleep / standby inactivity timer
+  matrix_kbd/               Keyboard matrix on GPIO pins (MicroJournal
+                            Rev.6, Rev.8)
   tab5_kbd/                 M5Stack Tab5 attachable keyboard (I2C + INT)
   wifi_manager/             WiFi STA connection manager (+ the access
                             point of the web file server)
@@ -800,7 +805,27 @@ the wakeup / boot button (all boards that define `WAKEUP_GPIO_NUM`), a
 Per-board display backends behind a single C API:
 
 - **display_rlcd.cpp** -- Waveshare ESP32-S3-RLCD-4.2 reflective LCD
-  over SPI.
+  over SPI. Also the MicroJournal Rev.8's Osptek YDP420H001-V3 module
+  (`CONFIG_DRAFTLING_RLCD_PANEL_YDP420`): same RAM layout and window,
+  the supplier's voltage / timing sequence from the upstream
+  `ST7305_4p2_BW_DisplayDriver` (`RLCD_TYPE` 2), ending with
+  inversion on so ink stays a clear bit. The Rev.8's older "type 1"
+  module (`CONFIG_DRAFTLING_RLCD_REV8_TYPE1`, prompted, set by the
+  `microjournal_rev8_type1` preset through
+  `sdkconfig.defaults.microjournal_rev8_type1`; the panel is write-only,
+  so no detection) uses upstream's `RLCD_TYPE` 1 sequence and RAM:
+  150 bytes x 200 rows, window 0x05..0x36 x 0x00..0xC7, row r =
+  landscape columns 2r / 2r + 1, two 4-bit groups per byte for two
+  landscape rows counted from the bottom: 2 bits per pixel, a group
+  being the column pair, its bits alternating between the two columns
+  as in the type 2 layout (`T1_X0_MASK` 0xA: the left column's bits).
+  Upstream fills a group for one pixel, so a column pair shares a dot,
+  which smeared small text on hardware; giving each column a
+  neighbouring bit pair (0xC / 0x3) still blurred, in either order.
+  The driver keeps a 1-bpp frame (`s_disp_buf`, row-major) and
+  `display_flush()` packs it into `s_panel_buf`. A type-2 frame on
+  a type-1 panel lands in the middle half of its column window,
+  squeezed to half height (seen on hardware).
 - **display_epdiy.cpp** -- E-paper backend for the M5Stack PaperS3
   ED047TC1 panel and the LilyGO T5 E-Paper S3 Pro / Pro Lite
   ED047TC2 panel, both driven by the `vroland/epdiy` managed
@@ -2805,7 +2830,8 @@ file I/O must not take a PSRAM stack either. Partition tables:
 `partitions_storage_4mb.csv` (2.94 MB app / 1 MB storage),
 `_8mb.csv` (4.94 / 3 MB), `_16mb.csv` (7.94 / 8 MB), selected with
 `sdkconfig.defaults.storage_flash_<size>` appended to a preset (the
-`seeed_trmnl_75_og_diy` preset: the TRMNL 7.5" (OG) DIY Kit, 16 MB). The top-level `CMakeLists.txt` parses the table at
+`seeed_trmnl_75_og_diy` preset: the TRMNL 7.5" (OG) DIY Kit, 16 MB;
+`microjournal_rev8_type2`). The top-level `CMakeLists.txt` parses the table at
 configure time and stops when the partition is missing, not data/fat
 or smaller than 1 MB, and refuses the jkv pack on an 8 MB flash with
 storage (every pack but default is refused on any 4 MB flash). The editor caps the document size at a
@@ -2945,6 +2971,48 @@ ESP-IDF v5.x `i2c_master_*` API; we issue only two register writes
 heavy `esp_io_expander_tca9554` dependency.
 
 Public API: `power_init()`, `power_set_long_press_cb()`, `power_off()`.
+
+### components/matrix_kbd/
+
+Keyboard matrix wired straight to GPIO pins, built only with the
+derived `CONFIG_DRAFTLING_HAS_MATRIX_KBD` (MicroJournal Rev.6 and
+Rev.8) and an
+empty component otherwise; main, editor and standby pull it in with
+`idf_component_optional_requires()`, and its own dependencies are
+optional requirements too (see usb_kbd). Board-agnostic: the board
+header defines the row / column pins and the keymap, and main.cpp
+passes them in a `matrix_kbd_config_t` (only main.cpp includes
+`app_config.h`, so the tables can be `static const` there).
+
+A task scans every 5 ms: each column is driven low in turn (open-drain)
+and the rows are read with pull-ups (diodes row -> column, QMK
+"ROW2COL"); a new key state counts once two scans agree. Keymap actions
+(`MKBD_*`, `uint16_t`): `MKBD_KC(hid)`, `MKBD_KC_NOSHIFT(hid)` (Shift
+dropped), `MKBD_MOD(mods)` (held), `MKBD_OSM(mods)` (one-shot: adds to
+the next key that produces an event, toggled by a second tap, or
+applies while held), `MKBD_LAYER(n)` (momentary), `MKBD_TRANS` (falls
+through to layer 0) and `MKBD_NONE`. An optional shift table is
+consulted first while a Shift modifier key is held. A key's action is
+resolved at press and kept until release, so releases always match.
+Events are the usual `kb_event_t` stream (HID usage + modifiers,
+character 0, no events for modifier / layer keys), so layouts and the
+editor handler apply unchanged. `matrix_kbd_prepare_sleep()` stops the
+scan, waits up to 3 s for all keys to be up, holds every column low
+through deep sleep (`gpio_hold_en()` + `gpio_deep_sleep_hold_en()`),
+enables the rows' RTC pull-ups and returns the row mask, which the
+board's pre-sleep hook arms as an EXT1 any-low wake (any key wakes);
+`matrix_kbd_init()` undoes the holds and the RTC mux. A present matrix
+counts as a wired keyboard like the Tab5's: no BLE prompt (both
+MicroJournal boards build without Bluetooth, `DRAFTLING_NO_BLUETOOTH`),
+the file browser at boot, no no-keyboard sleep, and a "Built-in" row on
+the Hardware information page. The engine was tested on the host with
+stub ESP-IDF headers (key sequences through `key_changed()`).
+The scan task's stack is in internal RAM (`xTaskCreate()`), so it
+keeps running while flash writes have the cache, and PSRAM, off
+(the Rev.8 keeps its documents in flash).
+
+Public API: `matrix_kbd_init()`, `matrix_kbd_is_present()`,
+`matrix_kbd_set_callback()`, `matrix_kbd_prepare_sleep()`.
 
 ### components/tab5_kbd/
 
@@ -3835,6 +3903,58 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   is on UART because USB-OTG host and USB-Serial/JTAG share the
   internal PHY; `usb_kbd_init()` installs the USB Host library itself
   (no BSP). Backlight control is disabled. *Requires ESP32-S3.*
+- **DRAFTLING_MODEL_MICROJOURNAL_REV6** -- MicroJournal Rev.6
+  (github.com/unkyulee/micro-journal `rev.6/6.0`,
+  `main/boards/microjournal_rev6.h`): ESP32-S3 DevKitC N16R8 (preset
+  `microjournal_rev6`) or N8R2 (preset `microjournal_rev6_n8r2`, which
+  adds `sdkconfig.defaults.microjournal_rev6_n8r2`: quad PSRAM, 8 MB
+  flash, `partitions_8mb.csv`; an image for the other module stops at
+  boot), the Rev
+  5 display and MicroSD wiring (the display module's slot, CS=GPIO9;
+  ILI9341 or ST7789 detected at boot, rotate 180) and a 48-key
+  keyboard: a 4 x 12 matrix, rows GPIO15-18, columns
+  1, 2, 42, 41, 40, 39, 45, 48, 47, 21, 20, 19 (upstream
+  micro-journal-mcu `keypad_48.cpp`), read by `components/matrix_kbd`.
+  The keymap is the Rev.6's key positions plus what Draftling needs:
+  top-left (the Rev.6 menu key) = Esc, Lower + it = F1, Lower + `-` /
+  `=` = one-shot Ctrl / Alt, Lower + `[` = Tab, Lower + arrows = Home /
+  PgDn / PgUp / End, Shift + Backspace = Delete; HARDWARE.md has the
+  user's table (keep the two in step). GPIO19 / GPIO20 (native USB)
+  are columns, so `DRAFTLING_NATIVE_USB_PINS_TAKEN`, no USB MSC /
+  Kermit, console on UART0 only (`CONFIG_ESP_CONSOLE_SECONDARY_NONE`),
+  flashing through the DevKitC's UART port. No Bluetooth
+  (`DRAFTLING_NO_BLUETOOTH`, `CONFIG_BT_ENABLED=n`, no
+  `sdkconfig.defaults.bluetooth` in the preset). No wake GPIO: the
+  pre-sleep hook arms an EXT1 any-low wake on the rows
+  (`matrix_kbd_prepare_sleep()`). No battery monitor or backlight
+  control. The stock firmware 2.x keeps documents in internal flash;
+  Draftling uses the MicroSD slot.
+  *Requires ESP32-S3.*
+- **DRAFTLING_MODEL_MICROJOURNAL_REV8** -- MicroJournal Rev.8
+  "Melodica" (github.com/unkyulee/micro-journal `rev.8/8.0`,
+  `main/boards/microjournal_rev8.h`): ESP32-S3-DevKitC-1 N16R8, 4.2"
+  400x300 Osptek YDP420H001-V3 reflective LCD (ST7306) on SPI3
+  (MOSI=11, SCK=12, CS=10, DC=46, RST=3; `display_rlcd.cpp` with
+  `DRAFTLING_RLCD_PANEL_YDP420`; the older "type 1" module with the
+  `microjournal_rev8_type1` preset, `DRAFTLING_RLCD_REV8_TYPE1`), and a 69-key ISO keyboard as an
+  8 x 9 diode matrix (rows 8,18,17,16,15,7,6,5; columns
+  1,2,42,41,40,39,45,48,47; `components/matrix_kbd`, keymap
+  `KBD_LAYERS[2]`: base and Fn = `MKBD_LAYER(1)`, no Shift layer). Key numbers,
+  pins and the bottom row's modifiers follow the upstream firmware
+  (micro-journal-mcu `Keypad_68.cpp`, the RLCD `KeyboardScreen.cpp`
+  BLE map); the ISO key left of Z sends 0x35 (keycap ` ~), the key
+  left of Enter 0x31; Fn + number row = F1..F12, Fn + arrows = Page
+  Up / Down, Home / End; key 69 (optional encoder push) = F1. No
+  MicroSD slot: the preset appends `sdkconfig.defaults.storage_flash_16mb`
+  (8 MB storage). No Bluetooth (`DRAFTLING_NO_BLUETOOTH`,
+  `CONFIG_BT_ENABLED=n`), no battery monitor, no wake button
+  (`DRAFTLING_WAKEUP_GPIO` -1): `pre_sleep_rev8_deinit()` parks the
+  panel (`display_deep_sleep_prepare()`) and arms EXT1 any-low on the
+  row mask `matrix_kbd_prepare_sleep()` returns, so any key wakes it;
+  `rev8_release_held_pins()` releases the panel holds at boot. The
+  DevKitC-1's "USB" port is the native USB (`DRAFTLING_HAS_USB_MSC`,
+  so Sync via browser; "SD card via USB" is off with flash storage),
+  its "UART" port the console. *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_LILYGO_T5_47_S3** -- LilyGO T5 4.7" e-paper, ESP32-S3
   version (V2.3; `main/boards/lilygo_t5_47_s3.h`), not the T5 E-Paper
   S3 Pro: 960x540 ED047TC1 whose output enable, mode, STV, panel
@@ -4088,14 +4208,14 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
 The hardware-model selection drives two non-prompted `int` symbols
 consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
 
-- **DRAFTLING_DISPLAY_WIDTH** -- 400 (RLCD), 960 (PaperS3, LilyGO T5 4.7"), 320
-  (FNK0104A/B, FNK0104N, Waveshare LCD-3.16, MicroJournal Rev 5, NiceMCU C5 2.8IPS), 480 (FNK0104S), 800 (Xteink X4 Pro / X4 Classic,
+- **DRAFTLING_DISPLAY_WIDTH** -- 400 (RLCD, MicroJournal Rev.8), 960 (PaperS3, LilyGO T5 4.7"), 320
+  (FNK0104A/B, FNK0104N, Waveshare LCD-3.16, MicroJournal Rev 5 / Rev.6, NiceMCU C5 2.8IPS), 480 (FNK0104S), 800 (Xteink X4 Pro / X4 Classic,
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 792 (Elecrow CrowPanel 5.79"),
   480 (Guition JC4827W543C), 1024 (Linux and web, initial window).
-- **DRAFTLING_DISPLAY_HEIGHT** -- 300 (RLCD), 540 (PaperS3, LilyGO T5 4.7"), 820
+- **DRAFTLING_DISPLAY_HEIGHT** -- 300 (RLCD, MicroJournal Rev.8), 540 (PaperS3, LilyGO T5 4.7"), 820
   (Waveshare LCD-3.16, FNK0104N), 240
-  (FNK0104A/B, MicroJournal Rev 5, NiceMCU C5 2.8IPS), 320 (FNK0104S), 480 (Xteink X4 Pro / X4 Classic,
+  (FNK0104A/B, MicroJournal Rev 5 / Rev.6, NiceMCU C5 2.8IPS), 320 (FNK0104S), 480 (Xteink X4 Pro / X4 Classic,
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 272 (Elecrow CrowPanel 5.79",
   Guition JC4827W543C), 640 (Linux and web, initial window).
@@ -4276,7 +4396,8 @@ in C / C++ code:
 
 | Symbol | Purpose | Set by |
 |--------|---------|--------|
-| DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2 |
+| DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2, MicroJournal Rev.8 |
+| DRAFTLING_RLCD_PANEL_YDP420       | `display_rlcd.cpp` uses the Osptek YDP420H001-V3 init sequence instead of the Waveshare panel's | MicroJournal Rev.8 |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono |
 | DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
@@ -4288,15 +4409,15 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |
-| DRAFTLING_DISPLAY_ILI9341         | Selects `display_ili9341.cpp` (shared ILI9341/ST7796 SPI backend) with the ILI9341 init sequence | Freenove FNK0104A / FNK0104B, MicroJournal Rev 5 |
-| DRAFTLING_ILI9341_INVERSION_OFF   | Ends the ILI9341 init sequence with INVOFF instead of INVON (the Freenove panels need INVON; the MicroJournal Rev 5.0 panel shows inverted colors with it) | MicroJournal Rev 5 |
+| DRAFTLING_DISPLAY_ILI9341         | Selects `display_ili9341.cpp` (shared ILI9341/ST7796 SPI backend) with the ILI9341 init sequence | Freenove FNK0104A / FNK0104B, MicroJournal Rev 5 / Rev.6 |
+| DRAFTLING_ILI9341_INVERSION_OFF   | Ends the ILI9341 init sequence with INVOFF instead of INVON (the Freenove panels need INVON; the MicroJournal Rev 5.0 panel shows inverted colors with it) | MicroJournal Rev 5 / Rev.6 |
 | DRAFTLING_DISPLAY_ST7796          | Selects `display_ili9341.cpp` with the ST7796 init sequence | Freenove FNK0104S |
 | DRAFTLING_DISPLAY_ST77922         | Selects `display_st77922.cpp` (ST77922 QSPI panel, native portrait, LVGL port rotates) | Freenove FNK0104N |
 | DRAFTLING_DISPLAY_NV3041A         | Selects `display_nv3041a.cpp` (NV3041A QSPI panel, native landscape; pins from the board header via `display_nv3041a_config()`) | Guition JC4827W543C |
 | DRAFTLING_DISPLAY_ST7365          | Selects `display_ili9341.cpp` with Viewe's ST7365 init table (pins, incl. RST and the IM0/IM1 interface-mode straps, come from the board header) | Viewe UEDX24320028E-WB-A + UEED035HV |
-| DRAFTLING_DISPLAY_ST7789          | Selects `display_ili9341.cpp` with an ST7789 init sequence: Adafruit_ST7789's with RGB-order landscape MADCTL 0xA0 by default | NiceMCU-C5E-DEV_2.8IPS, MicroJournal Rev 5 |
-| DRAFTLING_ST7789_INIT_TFT_ESPI    | Switches the ST7789 to TFT_eSPI's init table (inversion off, landscape MADCTL 0x68 = MX \| MV \| BGR), as in the upstream Micro Journal `rev_5_st7789` build | MicroJournal Rev 5 |
-| DRAFTLING_DISPLAY_SPI_TFT_AUTODETECT | Compiles both the ILI9341 and the ST7789 init sequences into `display_ili9341.cpp` and picks one at boot from a bit-banged controller-ID read (needs the panel's SDO on MISO, or a bidirectional SDA); ILI9341 if nothing answers | MicroJournal Rev 5 |
+| DRAFTLING_DISPLAY_ST7789          | Selects `display_ili9341.cpp` with an ST7789 init sequence: Adafruit_ST7789's with RGB-order landscape MADCTL 0xA0 by default | NiceMCU-C5E-DEV_2.8IPS, MicroJournal Rev 5 / Rev.6 |
+| DRAFTLING_ST7789_INIT_TFT_ESPI    | Switches the ST7789 to TFT_eSPI's init table (inversion off, landscape MADCTL 0x68 = MX \| MV \| BGR), as in the upstream Micro Journal `rev_5_st7789` build | MicroJournal Rev 5 / Rev.6 |
+| DRAFTLING_DISPLAY_SPI_TFT_AUTODETECT | Compiles both the ILI9341 and the ST7789 init sequences into `display_ili9341.cpp` and picks one at boot from a bit-banged controller-ID read (needs the panel's SDO on MISO, or a bidirectional SDA); ILI9341 if nothing answers | MicroJournal Rev 5 / Rev.6 |
 | DRAFTLING_LCD_BUS_PARLIO          | `display_ili9341.cpp` sends its SPI traffic through PARLIO TX in 1-bit mode (`esp_lcd_new_panel_io_parl()`) instead of a GP-SPI host, leaving the C5's only GP-SPI controller to the SD card | NiceMCU-C5E-DEV_2.8IPS |
 | DRAFTLING_DISPLAY_MIPI_DSI        | Selects `display_mipi_dsi.cpp` (delegates to `espressif/m5stack_tab5` BSP) | M5Stack Tab5 |
 | DRAFTLING_DISPLAY_RGB             | Selects `display_rgb.cpp` (parallel RGB565 via `esp_lcd_new_rgb_panel`) | Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16 |
@@ -4306,7 +4427,7 @@ in C / C++ code:
 | DRAFTLING_RGB_BOARD_UEDX80480043 | Switches `display_rgb.cpp` to the VIEWE UEDX80480043E-WB timings (Sunton 8048S043C pin map, 16 MHz) and stops the panel and latches the backlight off before deep sleep | VIEWE UEDX80480043E-WB |
 | DRAFTLING_HAS_PCA9557             | Compiles in the PCA9557 IO-expander driver in the `io_expander` component (stubs otherwise); main.cpp resets the GT911 through it | Elecrow CrowPanel 5.0" |
 | DRAFTLING_HAS_M5IOE1              | Compiles in the M5IOE1 IO-expander driver in the `io_expander` component (stubs otherwise) | M5Stack PaperMono |
-| DRAFTLING_DISPLAY_COLOR           | Enables the color-theme picker; PARTIAL render mode in `lvgl_port.cpp` | AXS15231B boards, Tab5, RGB boards (incl. Elecrow CrowPanel 5.0"), Freenove FNK0104 family, MicroJournal Rev 5, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client |
+| DRAFTLING_DISPLAY_COLOR           | Enables the color-theme picker; PARTIAL render mode in `lvgl_port.cpp` | AXS15231B boards, Tab5, RGB boards (incl. Elecrow CrowPanel 5.0"), Freenove FNK0104 family, MicroJournal Rev 5 / Rev.6, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client |
 | DRAFTLING_DISPLAY_RESIZABLE       | The screen is a window that can change size: `editor_ui.cpp` reads `SCR_W` / `SCR_H` from the LVGL display, splits panes along the long axis, hides the orientation / rotate-180 / margin settings and offers `editor_ui_can_relayout()` / `editor_ui_relayout()` (needs COLOR) | Linux, web client |
 | DRAFTLING_HAS_QUIT                | Adds F1 -> "Quit Draftling", which calls `standby_quit()` (after the unsaved-changes prompt); the web client saves and the page closes its window (`Module.webQuit`, `window.close()`, else a "Draftling has quit" message) | Linux, web client |
 | DRAFTLING_LINUX_FLATPAK           | Prompted (Linux only, set by `linux/sdkconfig.defaults.flatpak`): the Flatpak build; turns off HAS_BACKLIGHT and HAS_BATTERY, sets NETWORK_HOST_MANAGED, Wayland app id `art.draftling.Draftling` | Linux Flatpak |
@@ -4331,7 +4452,8 @@ in C / C++ code:
 | DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`) |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |
 | DRAFTLING_USB_HOST_NATIVE         | Prompted, every ESP32-S3 board except those with `DRAFTLING_NATIVE_USB_PINS_TAKEN`: the native USB port (GPIO19 / GPIO20) is a USB keyboard host instead of a device -- sets DRAFTLING_HAS_USB_HOST, turns off DRAFTLING_HAS_USB_MSC (and so Kermit), selects ESP-IDF's `USB_HOST_HUBS_SUPPORTED` (the `usb` component, only in the build while usb_host_hid is), sets DRAFTLING_NO_BLUETOOTH to save battery: `ble_keyboard.cpp` compiles to its no-op stubs and main.cpp never calls `ble_keyboard_init()`, even with `CONFIG_BT_ENABLED` still on in the board's sdkconfig (the controller is never started; `CONFIG_BT_ENABLED=n`, as in the microjournal presets, only saves flash) | default y on MicroJournal Rev 5; set by the `microjournal_rev7` preset |
-| DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001 |
+| DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C, Rev.6 keyboard columns), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001, MicroJournal Rev.6 |
+| DRAFTLING_HAS_MATRIX_KBD          | Builds `components/matrix_kbd` (keyboard matrix on GPIO pins, pins and keymap from the board header); main.cpp starts it and counts it as a wired keyboard | MicroJournal Rev.6, Rev.8 |
 | DRAFTLING_HAS_USB_HOST            | Enables the `usb_kbd` USB HID keyboard host (boot-time probe; BLE stays idle while a USB keyboard is present) | M5Stack Tab5, any S3 board with DRAFTLING_USB_HOST_NATIVE (MicroJournal Rev 5 / Rev.7) |
 | DRAFTLING_USB_HOST_BSP_MANAGED    | USB PHY, VBUS and the USB Host library task are owned by the board BSP (`bsp_usb_host_start()`); otherwise `usb_kbd_init()` installs the host library and its task itself (ESP32-S3 native USB-OTG) | M5Stack Tab5 |
 | DRAFTLING_USB_HOST_DEP            | `int` mirror (0/1) of DRAFTLING_HAS_USB_HOST, tested by the `espressif/usb_host_hid` rule in `components/usb_kbd/idf_component.yml` (the component manager reads `sdkconfig.json`, which omits hidden bool symbols that are n); `components/usb_kbd/` registers as an empty component when DRAFTLING_HAS_USB_HOST is unset, so neither it nor `usb_host_hid` is compiled on other boards | M5Stack Tab5, MicroJournal Rev 5 |
@@ -4542,7 +4664,8 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `guition_jc3248w535`, `sunton_8048s070`, `sunton_8048s043`,
 `waveshare_touch_lcd_7`, `elecrow_crowpanel_50`, `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_lcd_316`, `freenove_fnk0104a`, `freenove_fnk0104b`,
 `freenove_fnk0104s`, `freenove_fnk0104n`, `microjournal_rev5`,
-`viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
+`microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8_type2`,
+`microjournal_rev8_type1`, `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `nicemcu_c5_28ips`, `onepage_c61`). Each
@@ -4598,10 +4721,12 @@ GitHub release assets. Currently: `xteink_x4_pro`, `xteink_x4_classic`,
 `waveshare_rlcd42`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `freenove_fnk0104a`, `freenove_fnk0104s`,
-`microjournal_rev5`, `microjournal_rev7` and `m5stack_tab5`, each
-with the default language pack. Only `seeed_reterminal_sticky`, `freenove_fnk0104a` and
+`microjournal_rev5`, `microjournal_rev6`, `microjournal_rev6_n8r2`,
+`microjournal_rev7`,
+`microjournal_rev8_type2`, `microjournal_rev8_type1` and `m5stack_tab5`, each with the default language pack. Only `seeed_reterminal_sticky`, `freenove_fnk0104a` and
 `freenove_fnk0104s` (`ALL_PACK_BOARDS` in `firmware/build_release.sh`)
-also get one image per non-default pack, listed in the release's
+also get one image per non-default pack, and `microjournal_rev8_type2`
+a `jkv` image (`EXTRA_PACKS`), listed in the release's
 `languagePacks` array in `manifest.json`.
 The Linux program is not in `manifest.json`: the flasher's own page
 `linux.html` (static, linked from the header of `index.html`) has the
