@@ -1940,6 +1940,8 @@ static int find_bars_idle_option(uint16_t s)
 
 static void bars_relayout(void);
 static int sprint_title_words(void);
+static void book_set_view(int scroll, int top);
+static void book_snap_top(bool up);
 
 /* The active layout that shows its input method's text in the status
  * bar (ime_uses_status(): Japanese, Chinese, Taravinyas, Telugu RTS),
@@ -1958,13 +1960,13 @@ static kb_layout_id_t status_ime_layout(void)
 /* The bars stay while the title bar shows the writing sprint's word
  * count (Ctrl+T, "Show word count"), and while one of the active
  * layouts types through the status bar (its candidates or the letters
- * being composed must stay visible). */
+ * being composed must stay visible). In a book they hide while the
+ * reader keys turn the pages, as they do while typing. */
 static bool bars_may_hide(void)
 {
-    /* The bars carry the book's title, chapter and progress. */
-    if (editor_is_read_only()) return false;
-    return s_hide_bars && sprint_title_words() < 0 &&
-           status_ime_layout() == KB_LAYOUT_COUNT;
+    if (!s_hide_bars || sprint_title_words() >= 0) return false;
+    /* Nothing is typed into a book: no input method shows there. */
+    return editor_is_read_only() || status_ime_layout() == KB_LAYOUT_COUNT;
 }
 
 static void bars_set_hidden(bool hidden)
@@ -14155,9 +14157,21 @@ static void bars_relayout(void)
     for (int p = 0; p < s_pane_count; p++) {
         pane_bind(p);
         int delta = old_y[p] - s_panes[p].y;
-        if (delta != 0 && s_editor_screen_active)
+        bool book = editor_is_read_only();
+        if (delta != 0 && s_editor_screen_active) {
             bars_shift_view(delta, heights[p], MAX_LINE_LABELS);
+            if (book) {
+                /* As after a page turn: no blank band above the
+                 * chapter's start, no part-shown row at the top. */
+                invalidate_render_cache();
+                book_set_view(editor_get_scroll_line(),
+                              s_rp->lead_px > 0 ? 0 : s_rp->top_px);
+                book_snap_top(true);
+            }
+        }
         invalidate_render_cache();
+        /* A book has no cursor: its view stays where the pages put it. */
+        if (book) continue;
         int cur_line, cur_col;
         editor_get_cursor_pos(&cur_line, &cur_col);
         (void)cur_col;
