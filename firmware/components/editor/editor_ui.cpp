@@ -87,6 +87,9 @@
 #include "display_orientation.h"
 #include "display_flip.h"
 #include "display_scale.h"
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+#include "display_type.h"
+#endif
 #include "glyph_aa.h"
 #include "standby.h"
 #include "lowres.h"
@@ -10870,6 +10873,9 @@ static void help_common_rows(std::string &out, int cols, int kc)
     help_row(out, cols, kc, "Ctrl+W", "WiFi connect / disconnect");
 #endif
     help_row(out, cols, kc, "Ctrl+P", "Sleep");
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+    help_row(out, cols, kc, "Ctrl+Alt+D", "Next display type (saves and restarts)");
+#endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
 #if defined(CONFIG_DRAFTLING_WEB_PAGE)
     help_row(out, cols, kc, "Ctrl+B", "Brightness");
@@ -11122,6 +11128,11 @@ static void build_hwinfo_text(std::string &out, int cols)
 
     help_heading(out, "Screen");
     help_row(out, cols, kc, "Controller", display_controller_name());
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+    snprintf(buf, sizeof(buf), "%d of %d (Ctrl+Alt+D)",
+             display_type_get(), display_type_count());
+    help_row(out, cols, kc, "Display type", buf);
+#endif
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
 #if defined(CONFIG_DRAFTLING_DISPLAY_MIPI_DSI)
     const char *touch = "GT911 / ST7123";
@@ -15981,6 +15992,34 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
     handle_browser_key(ev);
 }
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+/* Ctrl+Alt+D on boards with several display modules the firmware
+ * cannot tell apart (display_type.h): store the next display type and
+ * restart, from any screen -- with the wrong type selected the screen
+ * may show nothing readable. Open documents are saved first, as for
+ * the other restarts. */
+static void switch_display_type(void)
+{
+    int next = display_type_select_next();
+    ESP_LOGW(TAG, "Display type %d -> %d, restarting", display_type_get(), next);
+    char text[96];
+    snprintf(text, sizeof(text),
+             "Switching to display type %d of %d.\nRestarting...",
+             next, display_type_count());
+    show_msg_popup("Display type", text, true);
+    lv_refr_now(NULL);
+    /* A restart skips the pre-sleep auto-save. Not while the card
+     * belongs to someone else (Sync via browser closed the documents
+     * anyway). */
+    if (!sd_handed_off_msg()) {
+        editor_ui_save_all_docs();
+        editor_ui_save_session();
+    }
+    esp_restart();
+    /* does not return */
+}
+#endif
+
 /* Process a single key event (must be called with LVGL lock held). */
 static void process_key_event(const kb_event_t *ev)
 {
@@ -15990,6 +16029,17 @@ static void process_key_event(const kb_event_t *ev)
     if (norm.keycode == KB_KEY_KP_ENTER) {
         norm.keycode = KB_KEY_ENTER;
     }
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+    /* Ctrl+Alt+D: next display type, before any screen sees the key
+     * (Alt+D alone deletes in the file browser). */
+    if ((norm.modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) &&
+        (norm.modifier & (KB_MOD_LALT | KB_MOD_RALT)) &&
+        kb_layout_shortcut_char(norm.keycode) == 'd') {
+        switch_display_type();
+        return;
+    }
+#endif
 
     /* Ctrl+Q is a substitute for Escape on keyboards that have no
      * dedicated ESC key (e.g. some compact BLE keyboards). Translate

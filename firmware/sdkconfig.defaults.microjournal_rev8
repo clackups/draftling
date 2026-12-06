@@ -1,10 +1,9 @@
 # CMakePresets.json board defaults: MicroJournal Rev.8 (ESP32-S3-DevKitC-1
 # N16R8, 4.2" reflective LCD, built-in matrix keyboard, no MicroSD slot)
-# Sets the hardware model and IDF target used by the
-# "microjournal_rev8_type2" and "microjournal_rev8_type1" presets (the
-# latter appends sdkconfig.defaults.microjournal_rev8_type1). Both also
-# append sdkconfig.defaults.storage_flash_16mb (documents in an 8 MB
-# flash partition).
+# Sets the hardware model and IDF target used by the "microjournal_rev8"
+# preset, which also appends sdkconfig.defaults.storage_flash_16mb
+# (documents in an 8 MB flash partition). One image drives both display
+# modules (type 2 by default, type 1 after Ctrl+Alt+D).
 
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8=y

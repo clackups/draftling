@@ -117,7 +117,7 @@ card).
 | Freenove FNK0104S | 4.0-inch ST7796 color LCD, 480x320, FT6336U touch |
 | MicroJournal Rev 5.0 / 5.1 | ILI9341 (5.0) or ST7789 (5.1) color LCD, auto-detected, 320x240, shared-SPI MicroSD, USB host |
 | MicroJournal Rev.6 | the Rev 5 display and MicroSD wiring (ILI9341 or ST7789, auto-detected, 320x240), built-in 48-key keyboard matrix on GPIO pins, no Bluetooth |
-| MicroJournal Rev.8 | 4.2-inch ST7306 reflective LCD (YDP420H001), 400x300, built-in key-matrix keyboard, documents in internal flash (16 MB), no Bluetooth |
+| MicroJournal Rev.8 | 4.2-inch ST7306 reflective LCD (YDP420H001, "type 2"; or the older "type 1" module, Ctrl+Alt+D), 400x300, built-in key-matrix keyboard, documents in internal flash (16 MB), no Bluetooth |
 | Viewe UEDX24320028E-WB-A + UEED035HV-RX40-L001 | 3.5-inch ST7365 transflective color LCD (separately sold display on the board's connector), 480x320, CHSC6540-compatible touch |
 | Xteink X4 Pro | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, GT911 touch |
 | Xteink X4 Classic (X4 v2) | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, no touch, no front-light |
@@ -813,10 +813,12 @@ Per-board display backends behind a single C API:
   the supplier's voltage / timing sequence from the upstream
   `ST7305_4p2_BW_DisplayDriver` (`RLCD_TYPE` 2), ending with
   inversion on so ink stays a clear bit. The Rev.8's older "type 1"
-  module (`CONFIG_DRAFTLING_RLCD_REV8_TYPE1`, prompted, set by the
-  `microjournal_rev8_type1` preset through
-  `sdkconfig.defaults.microjournal_rev8_type1`; the panel is write-only,
-  so no detection) uses upstream's `RLCD_TYPE` 1 sequence and RAM:
+  module (`CONFIG_DRAFTLING_RLCD_REV8_TYPE1`, compiled in next to the
+  YDP420 on the Rev.8; the panels are write-only, so no detection:
+  `display_init()` drives type 1 when `display_type_get()` is 1, the
+  YDP420 when it is 2, see `display_type.cpp` below; `RLCD_T1` /
+  `RLCD_T2` and the runtime `s_t1` pick the code paths) uses
+  upstream's `RLCD_TYPE` 1 sequence and RAM:
   150 bytes x 200 rows, window 0x05..0x36 x 0x00..0xC7, row r =
   landscape columns 2r / 2r + 1, two 4-bit groups per byte for two
   landscape rows counted from the bottom: 2 bits per pixel, a group
@@ -1122,6 +1124,26 @@ Per-board display backends behind a single C API:
   frozen-at-boot display settings that feed `SCR_W`/`SCR_H` and the
   LVGL rotation angle. See the "Screen margins", "Display
   orientation" and "Display upside down" sections further down.
+- **display_type.cpp** -- the display type of boards that come with
+  one of several display modules the firmware cannot tell apart
+  (`CONFIG_DRAFTLING_DISPLAY_SWITCHABLE`, currently the MicroJournal
+  Rev.8): types 1 .. `CONFIG_DRAFTLING_DISPLAY_TYPES`, as the board's
+  backend numbers them, the first boot's from
+  `CONFIG_DRAFTLING_DISPLAY_TYPE_DEFAULT`; NVS namespace `disptype`,
+  key `type` (u8). Frozen like the flip setting: main.cpp calls
+  `display_type_init()` before `display_init()`, which reads
+  `display_type_get()`. Ctrl+Alt+D (`process_key_event()` in
+  `editor_ui.cpp`, before any screen sees the key, since Alt+D alone
+  deletes in the browser) calls `switch_display_type()`:
+  `display_type_select_next()`, a busy message pop-up, the open
+  documents saved (`editor_ui_save_all_docs()`, unless the card is
+  handed off) and `esp_restart()`. The help page lists the shortcut
+  and the Hardware information page the type. Without the option the
+  shortcut, the help row and the page row are compiled out, and
+  `display_type_get()` is 1. To give a board this option: the
+  `default` lines of the three Kconfig symbols, and a backend that
+  compiles in every module and picks one from `display_type_get()` in
+  `display_init()` (and names it in `display_controller_name()`).
 
 **SSD1677 refresh method.** Every SSD1677 e-paper backend must use
 the method of
@@ -1201,7 +1223,8 @@ Public API: `display_init()`, `display_clear()`, `display_set_pixel()`,
 `display_flush()`, `display_full_refresh()`, `display_push_rgb565()`,
 `display_set_partial_clip()`, `display_set_backlight()`,
 `display_controller_name()`, `display_spi_tft_config()`,
-`draftling_lvgl_port_init()`, `draftling_lvgl_port_lock()`,
+`display_type_init()`, `display_type_get()`, `display_type_count()`,
+`display_type_select_next()`, `draftling_lvgl_port_init()`, `draftling_lvgl_port_lock()`,
 `draftling_lvgl_port_unlock()`.
 
 ### components/editor/
@@ -2843,7 +2866,7 @@ file I/O must not take a PSRAM stack either. Partition tables:
 `_8mb.csv` (4.94 / 3 MB), `_16mb.csv` (7.94 / 8 MB), selected with
 `sdkconfig.defaults.storage_flash_<size>` appended to a preset (the
 `seeed_trmnl_75_og_diy` preset: the TRMNL 7.5" (OG) DIY Kit, 16 MB;
-`microjournal_rev8_type2`). The top-level `CMakeLists.txt` parses the table at
+`microjournal_rev8`). The top-level `CMakeLists.txt` parses the table at
 configure time and stops when the partition is missing, not data/fat
 or smaller than 1 MB, and refuses the jkv pack on an 8 MB flash with
 storage (every pack but default is refused on any 4 MB flash). The editor caps the document size at a
@@ -3978,8 +4001,9 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   `main/boards/microjournal_rev8.h`): ESP32-S3-DevKitC-1 N16R8, 4.2"
   400x300 Osptek YDP420H001-V3 reflective LCD (ST7306) on SPI3
   (MOSI=11, SCK=12, CS=10, DC=46, RST=3; `display_rlcd.cpp` with
-  `DRAFTLING_RLCD_PANEL_YDP420`; the older "type 1" module with the
-  `microjournal_rev8_type1` preset, `DRAFTLING_RLCD_REV8_TYPE1`), and a 69-key ISO keyboard as an
+  `DRAFTLING_RLCD_PANEL_YDP420`; the older "type 1" module,
+  `DRAFTLING_RLCD_REV8_TYPE1`, in the same image: display type 2 by
+  default, Ctrl+Alt+D switches, `DRAFTLING_DISPLAY_SWITCHABLE`), and a 69-key ISO keyboard as an
   8 x 9 diode matrix (rows 8,18,17,16,15,7,6,5; columns
   1,2,42,41,40,39,45,48,47; `components/matrix_kbd`, keymap
   `KBD_LAYERS[2]`: base and Fn = `MKBD_LAYER(1)`, no Shift layer). Key numbers,
@@ -4441,6 +4465,8 @@ in C / C++ code:
 |--------|---------|--------|
 | DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2, MicroJournal Rev.8 |
 | DRAFTLING_RLCD_PANEL_YDP420       | `display_rlcd.cpp` uses the Osptek YDP420H001-V3 init sequence instead of the Waveshare panel's | MicroJournal Rev.8 |
+| DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8 |
+| DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2) |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono |
 | DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
@@ -4707,8 +4733,8 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `guition_jc3248w535`, `sunton_8048s070`, `sunton_8048s043`,
 `waveshare_touch_lcd_7`, `elecrow_crowpanel_50`, `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_lcd_316`, `freenove_fnk0104a`, `freenove_fnk0104b`,
 `freenove_fnk0104s`, `freenove_fnk0104n`, `microjournal_rev5`,
-`microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8_type2`,
-`microjournal_rev8_type1`, `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
+`microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8`,
+`viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `nicemcu_c5_28ips`, `onepage_c61`). Each
@@ -4767,7 +4793,7 @@ every board of the "Ready-made consumer grade hardware" list in
 `waveshare_touch_lcd_349`, `seeed_reterminal_e1001`, `m5stack_tab5`,
 `onepage_c61`, `m5stack_papers3`, `microjournal_rev5`,
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev7`,
-`microjournal_rev8_type2`, `microjournal_rev8_type1` -- plus the DIY
+`microjournal_rev8` -- plus the DIY
 boards it already offered: `waveshare_rlcd42`, `waveshare_epaper_397`,
 `seeed_trmnl_75_og_diy`, `freenove_fnk0104a`, `freenove_fnk0104s`
 (`DEP_GROUPS` in `firmware/build_release.sh`; when a board joins the

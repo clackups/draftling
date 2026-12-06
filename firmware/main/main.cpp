@@ -38,6 +38,7 @@
 
 #include "app_config.h"
 #include "display.h"
+#include "display_type.h"
 #include "lvgl_port.h"
 #include "sd_card.h"
 #include "ble_keyboard.h"
@@ -2462,6 +2463,11 @@ extern "C" void app_main(void)
      * install) before the LVGL canvas and the touchscreen frame are
      * sized from DISPLAY_SCALE below. */
     display_scale_init();
+
+    /* Load the display type (boards with several display modules the
+     * firmware cannot tell apart, CONFIG_DRAFTLING_DISPLAY_SWITCHABLE;
+     * Ctrl+Alt+D changes it) before display_init() reads it. */
+    display_type_init();
 
 #if defined(BOARD_WS2812_PIN)
     ws2812_off();

@@ -12,7 +12,7 @@ Draftling gives you on each revision and how to install it.
 | [Rev 5.0 / 5.1](#rev-50--51) | ESP32-S3 screen for an external keyboard | firmware `microjournal_rev5` | USB keyboard (hubs work) | MicroSD card |
 | [Rev.6](#rev6) | ESP32-S3 with a built-in 48-key keyboard | firmware `microjournal_rev6` (N16R8) or `microjournal_rev6_n8r2` (N8R2) | built-in | MicroSD card |
 | [Rev.7](#rev7) | ESP32-S3 with a 4.7" e-paper screen | firmware `microjournal_rev7` | built-in (USB) | MicroSD card |
-| [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | firmware `microjournal_rev8_type2` (type 2 display) or `microjournal_rev8_type1` | built-in | internal flash |
+| [Rev.8](#rev8) | ESP32-S3 with a 4.2" reflective LCD | firmware `microjournal_rev8` (both display types) | built-in | internal flash |
 
 Rev.3 (a phone with a keyboard) and Rev.4 (a keyboard that becomes a
 writing device) have no Draftling version.
@@ -50,7 +50,7 @@ The easiest way is the web flasher, https://flasher.draftling.art/, in
 Chrome or Edge on a computer: pick the revision, connect the device
 with a USB cable, and click Install. The
 [BUILDING.md](../BUILDING.md) guide explains how to build the firmware
-yourself (`idf.py --preset microjournal_rev8_type2 build`, and so on).
+yourself (`idf.py --preset microjournal_rev8 build`, and so on).
 
 Which USB port to use, and how to get the board into download mode if
 the flasher cannot connect, is in each revision's section below.
@@ -313,13 +313,14 @@ reflective LCD and a built-in 69-key ISO mechanical keyboard.
 - **Screen:** a 4.2" reflective LCD, no backlight, readable in
   daylight. Rev.8 units carry one of two display modules, which the
   stock firmware calls "type 1" (the older one) and "type 2" (the
-  Osptek YDP420H001-V3). Draftling cannot detect which, so there are
-  two images: "MicroJournal Rev.8" for type 2 and "MicroJournal Rev.8
-  (type 1 display)" for type 1. Use the one matching the stock
-  firmware build your device ran (`firmware_rev_8_type1.bin` or
-  `firmware_rev_8_type2.bin`). With the wrong image, the picture
-  fills only a band in the middle of the screen, squeezed to half its
-  height: flash the other one. Both show every pixel (the stock
+  Osptek YDP420H001-V3). Draftling cannot detect which, so one image
+  drives both and starts with type 2. If the picture fills only a
+  band in the middle of the screen, squeezed to half its height, or
+  nothing readable shows, press Ctrl+Alt+D (Ctrl and Alt are at the
+  left of the bottom row): Draftling saves the open documents,
+  switches to the other display type and restarts. It keeps the
+  choice for later starts; F1 -> System & Storage -> Hardware
+  information shows the type in use. Both show every pixel (the stock
   firmware draws two neighbouring columns as one dot on type 1).
 - **Keyboard:** built in and read directly; no Bluetooth or USB
   keyboard needed (Bluetooth is left out). See the key map below.

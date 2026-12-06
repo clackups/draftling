@@ -14,6 +14,17 @@ in the git log.
   on: write `int. ` or a forcing `.` and the rest of the heading comes
   out in capitals without holding Shift.
 
+### Changed
+
+- **MicroJournal Rev.8: one image for both display modules**: the
+  `microjournal_rev8` image drives the current "type 2" display module
+  and the older "type 1" one. It starts with type 2; if the screen
+  shows only a band in the middle or nothing readable, press
+  Ctrl+Alt+D to switch to the other module. The device saves your
+  documents and restarts, and remembers the choice for later starts.
+  The separate `microjournal_rev8_type2` and `microjournal_rev8_type1`
+  images are replaced by this one.
+
 ## [1.0.35] - 2026-12-06
 
 ### Added

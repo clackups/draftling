@@ -13,6 +13,19 @@
 
 #include "display.h"
 #include "display_margins.h"
+#include "display_type.h"
+
+/* RLCD_T1: the MicroJournal Rev.8 "type 1" module is compiled in.
+ * RLCD_T2: the panel(s) with the 2x4-pixel RAM layout (Waveshare
+ * RLCD-4.2, Rev.8 "type 2" YDP420H001-V3). Both on the Rev.8, which
+ * picks one at boot from the display type (display_type.h): type 1 =
+ * the "type 1" module, type 2 = the YDP420. */
+#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+#define RLCD_T1 1
+#endif
+#if !defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1) || defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
+#define RLCD_T2 1
+#endif
 
 static const char *TAG = "Display";
 
@@ -30,7 +43,16 @@ static bool s_asleep = false;
 /* RLCD has no BUSY signal; the parameter is accepted for API
  * compatibility with the e-paper drivers and ignored. */
 
-#if !defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+/* The "type 1" module is driven this session (set in display_init()). */
+#if defined(RLCD_T1) && !defined(RLCD_T2)
+static const bool s_t1 = true;
+#elif defined(RLCD_T1)
+static bool s_t1 = false;
+#else
+static const bool s_t1 = false;
+#endif
+
+#if defined(RLCD_T2)
 /* Landscape LUT: for each (x,y) store the byte index and bit mask */
 static uint16_t *s_pixel_index_lut = NULL;  /* width * height entries */
 static uint8_t  *s_pixel_bit_lut   = NULL;  /* width * height entries */
@@ -48,7 +70,7 @@ static uint8_t  *s_pixel_bit_lut   = NULL;  /* width * height entries */
 static bool     s_invert     = false;
 static uint8_t *s_invert_buf = NULL;
 
-#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+#if defined(RLCD_T1)
 /* MicroJournal Rev.8 "type 1" display module (the older one): another
  * RAM layout than the ST7305 panels above, as in Micro Journal's
  * ST7305_4p2_BW_DisplayDriver with RLCD_TYPE 1. Its RAM is 150 bytes
@@ -78,7 +100,7 @@ static uint8_t *s_invert_buf = NULL;
 static uint8_t *s_panel_buf = NULL;
 #endif
 
-#if !defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+#if defined(RLCD_T2)
 static void init_landscape_lut(int width, int height)
 {
     int h4 = height / 4;
@@ -113,6 +135,13 @@ static void send_buffer(const uint8_t *data, int len)
 {
     esp_lcd_panel_io_tx_color(s_io_handle, -1, data, len);
 }
+
+#if defined(RLCD_T1)
+static void init_seq_type1(void);
+#endif
+#if defined(RLCD_T2)
+static void init_seq_type2(void);
+#endif
 
 static void hw_reset(void)
 {
@@ -175,22 +204,46 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     s_invert_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
     assert(s_invert_buf);
 
-#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
-    s_panel_buf = (uint8_t *)heap_caps_malloc(T1_LEN, MALLOC_CAP_SPIRAM);
-    assert(s_panel_buf);
-#else
-    /* Allocate and initialise LUTs in PSRAM */
-    int total_pixels = width * height;
-    s_pixel_index_lut = (uint16_t *)heap_caps_malloc(total_pixels * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-    s_pixel_bit_lut   = (uint8_t  *)heap_caps_malloc(total_pixels * sizeof(uint8_t),  MALLOC_CAP_SPIRAM);
-    assert(s_pixel_index_lut && s_pixel_bit_lut);
-    init_landscape_lut(width, height);
+#if defined(RLCD_T1) && defined(RLCD_T2)
+    s_t1 = (display_type_get() == 1);
+#endif
+#if defined(RLCD_T1)
+    if (s_t1) {
+        s_panel_buf = (uint8_t *)heap_caps_malloc(T1_LEN, MALLOC_CAP_SPIRAM);
+        assert(s_panel_buf);
+    }
+#endif
+#if defined(RLCD_T2)
+    if (!s_t1) {
+        /* Allocate and initialise LUTs in PSRAM */
+        int total_pixels = width * height;
+        s_pixel_index_lut = (uint16_t *)heap_caps_malloc(total_pixels * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        s_pixel_bit_lut   = (uint8_t  *)heap_caps_malloc(total_pixels * sizeof(uint8_t),  MALLOC_CAP_SPIRAM);
+        assert(s_pixel_index_lut && s_pixel_bit_lut);
+        init_landscape_lut(width, height);
+    }
 #endif
 
     /* Hardware reset & RLCD init sequence */
     hw_reset();
 
-#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+#if defined(RLCD_T1)
+    if (s_t1) init_seq_type1();
+#endif
+#if defined(RLCD_T2)
+    if (!s_t1) init_seq_type2();
+#endif
+
+    display_clear(0xFF);
+    display_flush();
+
+    ESP_LOGI(TAG, "RLCD %dx%d initialized (%s)", width, height,
+             display_controller_name());
+}
+
+#if defined(RLCD_T1)
+static void init_seq_type1(void)
+{
     /* MicroJournal Rev.8 "type 1" module: Micro Journal's RLCD_TYPE 1
      * sequence (ST7305_4p2_BW_DisplayDriver::Initial_ST7305(), then
      * High_Power_Mode() and display_on()). Upstream draws black as a
@@ -230,7 +283,13 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     send_command(0x38);                     /* HPM */
     send_command(0x29);
     send_command(0x21);                     /* inversion on: ink = clear bit */
-#elif defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
+}
+#endif /* RLCD_T1 */
+
+#if defined(RLCD_T2)
+static void init_seq_type2(void)
+{
+#if defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
     /* Osptek YDP420H001-V3 (MicroJournal Rev.8): the panel supplier's
      * ST7305-family sequence, as in Micro Journal's
      * ST7305_4p2_BW_DisplayDriver (RLCD_TYPE 2, the "new supplier"
@@ -316,14 +375,9 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     send_command(0xD0); send_data(0xFF);
     send_command(0x38);
     send_command(0x29);
-
 #endif
-
-    display_clear(0xFF);
-    display_flush();
-
-    ESP_LOGI(TAG, "RLCD %dx%d initialized", width, height);
 }
+#endif /* RLCD_T2 */
 
 extern "C" void display_clear(uint8_t color)
 {
@@ -332,15 +386,19 @@ extern "C" void display_clear(uint8_t color)
 
 extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
 {
-#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
-    int bx = (int)x + display_margin_left();
-    int by = (int)y + display_margin_top();
-    if (bx < 0 || by < 0 || bx >= s_width || by >= s_height) return;
-    int bit = by * s_width + bx;
-    uint8_t m = (uint8_t)(0x80 >> (bit & 7));
-    if (color) s_disp_buf[bit >> 3] |= m;
-    else       s_disp_buf[bit >> 3] &= ~m;
-#else
+#if defined(RLCD_T1)
+    if (s_t1) {
+        int bx = (int)x + display_margin_left();
+        int by = (int)y + display_margin_top();
+        if (bx < 0 || by < 0 || bx >= s_width || by >= s_height) return;
+        int bit = by * s_width + bx;
+        uint8_t m = (uint8_t)(0x80 >> (bit & 7));
+        if (color) s_disp_buf[bit >> 3] |= m;
+        else       s_disp_buf[bit >> 3] &= ~m;
+        return;
+    }
+#endif
+#if defined(RLCD_T2)
     /* LVGL hands us coordinates in the margin-shrunk logical canvas
      * (see app_config.h's DISPLAY_LOGICAL_WIDTH/HEIGHT); offset into
      * the full physical panel by the left/top margin so unused panel
@@ -358,7 +416,7 @@ extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
 #endif
 }
 
-#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
+#if defined(RLCD_T1)
 /* Ink (a clear bit) at (x, y) of the full-resolution frame. */
 static inline bool t1_ink(int x, int y)
 {
@@ -369,33 +427,35 @@ static inline bool t1_ink(int x, int y)
 
 extern "C" void display_flush(void)
 {
-#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
-    /* Panel row r: landscape columns 2r, 2r + 1. Byte c of it: panel
-     * rows 2c (high nibble) and 2c + 1, i.e. landscape rows
-     * height - 1 - 2c and height - 2 - 2c. */
-    for (int r = 0; r < T1_ROWS; r++) {
-        int x0 = 2 * r, x1 = x0 + 1;
-        uint8_t *row = s_panel_buf + r * T1_ROW_BYTES;
-        for (int c = 0; c < T1_ROW_BYTES; c++) {
-            int y0 = s_height - 1 - 2 * c, y1 = y0 - 1;
-            /* White = the pixel's bits set (inversion on, see
-             * display_set_pixel). */
-            uint8_t g0 = 0, g1 = 0;   /* the two groups (rows y0, y1) */
-            if (x1 < s_width && y1 >= 0) {
-                if (!t1_ink(x0, y0)) g0 |= T1_X0_MASK;
-                if (!t1_ink(x1, y0)) g0 |= T1_X1_MASK;
-                if (!t1_ink(x0, y1)) g1 |= T1_X0_MASK;
-                if (!t1_ink(x1, y1)) g1 |= T1_X1_MASK;
+#if defined(RLCD_T1)
+    if (s_t1) {
+        /* Panel row r: landscape columns 2r, 2r + 1. Byte c of it: panel
+         * rows 2c (high nibble) and 2c + 1, i.e. landscape rows
+         * height - 1 - 2c and height - 2 - 2c. */
+        for (int r = 0; r < T1_ROWS; r++) {
+            int x0 = 2 * r, x1 = x0 + 1;
+            uint8_t *row = s_panel_buf + r * T1_ROW_BYTES;
+            for (int c = 0; c < T1_ROW_BYTES; c++) {
+                int y0 = s_height - 1 - 2 * c, y1 = y0 - 1;
+                /* White = the pixel's bits set (inversion on, see
+                 * display_set_pixel). */
+                uint8_t g0 = 0, g1 = 0;   /* the two groups (rows y0, y1) */
+                if (x1 < s_width && y1 >= 0) {
+                    if (!t1_ink(x0, y0)) g0 |= T1_X0_MASK;
+                    if (!t1_ink(x1, y0)) g0 |= T1_X1_MASK;
+                    if (!t1_ink(x0, y1)) g1 |= T1_X0_MASK;
+                    if (!t1_ink(x1, y1)) g1 |= T1_X1_MASK;
+                }
+                uint8_t b = (uint8_t)((g0 << 4) | g1);
+                row[c] = s_invert ? (uint8_t)~b : b;
             }
-            uint8_t b = (uint8_t)((g0 << 4) | g1);
-            row[c] = s_invert ? (uint8_t)~b : b;
         }
+        send_command(0x2A); send_data(0x05); send_data(0x36);
+        send_command(0x2B); send_data(0x00); send_data(0xC7);
+        send_command(0x2C);
+        send_buffer(s_panel_buf, T1_LEN);
+        return;
     }
-    send_command(0x2A); send_data(0x05); send_data(0x36);
-    send_command(0x2B); send_data(0x00); send_data(0xC7);
-    send_command(0x2C);
-    send_buffer(s_panel_buf, T1_LEN);
-    return;
 #endif
     send_command(0x2A); send_data(0x12); send_data(0x2A);
     send_command(0x2B); send_data(0x00); send_data(0xC7);
@@ -509,10 +569,11 @@ extern "C" void display_set_shared_i2c_bus(void * /*bus_handle*/)
 
 const char *display_controller_name(void)
 {
-#if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
-    return "ST7305 (Rev.8 type 1)";
-#elif defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
-    return "ST7306 (YDP420H001)";
+#if defined(RLCD_T1)
+    if (s_t1) return "ST7305 (Rev.8 type 1)";
+#endif
+#if defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
+    return "ST7306 (YDP420H001, Rev.8 type 2)";
 #else
     return "ST7305";
 #endif
