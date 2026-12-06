@@ -1,39 +1,39 @@
-set(srcs
-    "lowres.c"
-    "lowres_11.c"
-    "lowres_14.c"
-    "lowres_16.c"
-    "lowres_18.c"
-    "lowres_22.c"
-    "lowres_26.c"
-    "lowres_30.c"
-    "lowres_34.c"
-)
-
-if(CONFIG_KB_LAYOUT_ENABLE_UA)
-    list(APPEND srcs
-        "lowres_cyrillic_11.c"
-        "lowres_cyrillic_14.c"
-        "lowres_cyrillic_16.c"
-        "lowres_cyrillic_18.c"
-        "lowres_cyrillic_22.c"
-        "lowres_cyrillic_26.c"
-        "lowres_cyrillic_30.c"
-        "lowres_cyrillic_34.c"
-    )
-endif()
-
-if(CONFIG_KB_LAYOUT_ENABLE_HE)
-    list(APPEND srcs
-        "lowres_hebrew_11.c"
-        "lowres_hebrew_14.c"
-        "lowres_hebrew_16.c"
-        "lowres_hebrew_18.c"
-        "lowres_hebrew_22.c"
-        "lowres_hebrew_26.c"
-        "lowres_hebrew_30.c"
-        "lowres_hebrew_34.c"
-    )
+# Font slots: the language pack names the base font sizes the editor
+# offers (DRAFTLING_FONT_SIZES_HIRES / _LOWRES, kb_layout Kconfig);
+# tools/font_slots.py turns them into the slots their body and heading
+# fonts need and writes font_slots.h for the C sources. The Linux, web
+# and online-demo makefiles call it the same way.
+set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/gen")
+file(MAKE_DIRECTORY "${gen_dir}")
+set(font_slots_hack)
+set(font_slots_gb)
+# The low-res set has no Greybeard source above 22 px: its slots
+# 26 / 30 / 34 / 41 are the Hack fonts hires_14 / 16 / 18 / 22, with
+# their subsets and their Tamil / Indic blobs (see lowres.c);
+# font_slots_gb_hack lists the hires fonts in use.
+set(font_slots_gb_hack)
+# CONFIG_* is empty in the early requirements pass, which needs no
+# sources.
+if(CONFIG_DRAFTLING_FONT_SIZES_HIRES)
+    set(font_slots_py "${CMAKE_CURRENT_SOURCE_DIR}/tools/font_slots.py")
+    set(font_slots_args --hires "${CONFIG_DRAFTLING_FONT_SIZES_HIRES}"
+                        --lowres "${CONFIG_DRAFTLING_FONT_SIZES_LOWRES}")
+    foreach(what hires lowres lowres_hk)
+        execute_process(
+            COMMAND ${PYTHON} "${font_slots_py}" ${font_slots_args}
+                    --header "${gen_dir}/font_slots.h" --print ${what}
+            OUTPUT_VARIABLE out OUTPUT_STRIP_TRAILING_WHITESPACE
+            RESULT_VARIABLE rc)
+        if(NOT rc EQUAL 0)
+            message(FATAL_ERROR "font_slots.py failed (${rc})")
+        endif()
+        separate_arguments(out)
+        set(slots_${what} ${out})
+    endforeach()
+    set(font_slots_hack ${slots_hires})
+    set(font_slots_gb ${slots_lowres})
+    set(font_slots_gb_hack ${slots_lowres_hk})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${font_slots_py}")
 endif()
 
 # Latin-extension subset (Vietnamese letters, curly quotes, dashes) for
@@ -43,20 +43,27 @@ set(latinx_enabled FALSE)
 if(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
     set(latinx_enabled TRUE)
 endif()
-set(font_slots_gb 11 14 16 18 22 26 30 34)
-set(font_slots_hack 9 11 14 16 18 22 26 30)
 
-if(latinx_enabled)
+set(srcs)
+if(NOT CONFIG_DRAFTLING_DISPLAY_HIDPI)
+    # The low-res (Greybeard) set and its subsets. Latin Extended-A:
+    # Polish, Czech, Turkish, ... letters for the Central / Eastern
+    # European and Turkish layouts of the default pack.
+    list(APPEND srcs "lowres.c")
     foreach(n ${font_slots_gb})
-        list(APPEND srcs "lowres_latinx_${n}.c")
-    endforeach()
-endif()
-
-# Latin Extended-A subset (Polish, Czech, Turkish, ... letters) for the
-# Central / Eastern European and Turkish layouts of the default pack.
-if(CONFIG_DRAFTLING_HAS_LATIN_EXT_A)
-    foreach(n ${font_slots_gb})
-        list(APPEND srcs "lowres_latina_${n}.c")
+        list(APPEND srcs "lowres_${n}.c")
+        if(CONFIG_KB_LAYOUT_ENABLE_UA)
+            list(APPEND srcs "lowres_cyrillic_${n}.c")
+        endif()
+        if(CONFIG_KB_LAYOUT_ENABLE_HE)
+            list(APPEND srcs "lowres_hebrew_${n}.c")
+        endif()
+        if(latinx_enabled)
+            list(APPEND srcs "lowres_latinx_${n}.c")
+        endif()
+        if(CONFIG_DRAFTLING_HAS_LATIN_EXT_A)
+            list(APPEND srcs "lowres_latina_${n}.c")
+        endif()
     endforeach()
 endif()
 
@@ -107,6 +114,9 @@ if(CONFIG_DRAFTLING_HAS_TAMIL)
         foreach(n ${font_slots_gb})
             list(APPEND embed_files "tamil/tamil_lowres_${n}.bin")
         endforeach()
+        foreach(n ${font_slots_gb_hack})
+            list(APPEND embed_files "tamil/tamil_hires_${n}.bin")
+        endforeach()
     endif()
 endif()
 
@@ -137,6 +147,9 @@ if(CONFIG_DRAFTLING_HAS_INDIC_SHAPING)
             foreach(n ${font_slots_gb})
                 list(APPEND embed_files "${sc}/${sc}_lowres_${n}.bin")
             endforeach()
+            foreach(n ${font_slots_gb_hack})
+                list(APPEND embed_files "${sc}/${sc}_hires_${n}.bin")
+            endforeach()
         endif()
     endforeach()
 endif()
@@ -147,56 +160,46 @@ if(CONFIG_DRAFTLING_DISPLAY_HIDPI)
     # Cyrillic and Hebrew subsets are gated on the same layout options
     # as the Greybeard subsets. The Hebrew subset is rendered from the
     # Greybeard TTFs because Hack has no Hebrew coverage.
-    list(APPEND srcs
-        "hires.c"
-        "hires_9.c"
-        "hires_11.c"
-        "hires_14.c"
-        "hires_16.c"
-        "hires_18.c"
-        "hires_22.c"
-        "hires_26.c"
-        "hires_30.c"
-    )
-    if(CONFIG_KB_LAYOUT_ENABLE_UA)
-        list(APPEND srcs
-            "hires_cyrillic_9.c"
-            "hires_cyrillic_11.c"
-            "hires_cyrillic_14.c"
-            "hires_cyrillic_16.c"
-            "hires_cyrillic_18.c"
-            "hires_cyrillic_22.c"
-            "hires_cyrillic_26.c"
-            "hires_cyrillic_30.c"
-        )
-    endif()
-    if(CONFIG_KB_LAYOUT_ENABLE_HE)
-        list(APPEND srcs
-            "hires_hebrew_9.c"
-            "hires_hebrew_11.c"
-            "hires_hebrew_14.c"
-            "hires_hebrew_16.c"
-            "hires_hebrew_18.c"
-            "hires_hebrew_22.c"
-            "hires_hebrew_26.c"
-            "hires_hebrew_30.c"
-        )
-    endif()
-    if(latinx_enabled)
-        foreach(n ${font_slots_hack})
+    list(APPEND srcs "hires.c")
+    foreach(n ${font_slots_hack})
+        list(APPEND srcs "hires_${n}.c")
+        if(CONFIG_KB_LAYOUT_ENABLE_UA)
+            list(APPEND srcs "hires_cyrillic_${n}.c")
+        endif()
+        if(CONFIG_KB_LAYOUT_ENABLE_HE)
+            list(APPEND srcs "hires_hebrew_${n}.c")
+        endif()
+        if(latinx_enabled)
             list(APPEND srcs "hires_latinx_${n}.c")
-        endforeach()
-    endif()
-    if(CONFIG_DRAFTLING_HAS_LATIN_EXT_A)
-        foreach(n ${font_slots_hack})
+        endif()
+        if(CONFIG_DRAFTLING_HAS_LATIN_EXT_A)
             list(APPEND srcs "hires_latina_${n}.c")
-        endforeach()
-    endif()
+        endif()
+    endforeach()
+endif()
+
+if(NOT CONFIG_DRAFTLING_DISPLAY_HIDPI)
+    # The low-res set's heading slots (see font_slots_gb_hack above).
+    foreach(n ${font_slots_gb_hack})
+        list(APPEND srcs "hires_${n}.c")
+        if(CONFIG_KB_LAYOUT_ENABLE_UA)
+            list(APPEND srcs "hires_cyrillic_${n}.c")
+        endif()
+        if(CONFIG_KB_LAYOUT_ENABLE_HE)
+            list(APPEND srcs "hires_hebrew_${n}.c")
+        endif()
+        if(latinx_enabled)
+            list(APPEND srcs "hires_latinx_${n}.c")
+        endif()
+        if(CONFIG_DRAFTLING_HAS_LATIN_EXT_A)
+            list(APPEND srcs "hires_latina_${n}.c")
+        endif()
+    endforeach()
 endif()
 
 idf_component_register(
     SRCS ${srcs}
-    INCLUDE_DIRS "include"
+    INCLUDE_DIRS "include" "${gen_dir}"
     EMBED_FILES ${embed_files}
     PRIV_REQUIRES lvgl__lvgl kb_layout
 )

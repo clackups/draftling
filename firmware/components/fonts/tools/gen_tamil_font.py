@@ -33,7 +33,8 @@ Blob format (little endian):
       u32 key (base << 16 | mark, mark 0 = none), u32 bitmap offset
       (from the start of the bitmap area), u8 box_w, u8 box_h,
       i8 ofs_x, i8 ofs_y, u8 adv_w (LVGL glyph metrics, pixels),
-      3 bytes pad;
+      u8 adv_w >> 8, u8 box_w >> 8 (the largest slots have glyphs
+      wider than 255 px), 1 byte pad;
   then the bitmaps, 1 bpp, rows packed MSB-first, ceil(w*h/8) bytes.
 """
 
@@ -266,6 +267,15 @@ def pick_size(r, items, lh):
         best = (px - 1, 0, 0)
 
 
+def entry(key, offset, w, h, x0, ofs_y, adv):
+    """One 16-byte blob entry. The advance and the box width get a high
+    byte in the padding (bytes 13 and 14), zero below 256 px, so blobs
+    of the smaller slots are the same as before."""
+    assert 0 <= w < 65536 and 0 < h < 256 or w == h == 0, (key, w, h)
+    return struct.pack("<IIBBbbBBBx", key, offset, w & 0xFF, h, x0, ofs_y,
+                       adv & 0xFF, adv >> 8, w >> 8)
+
+
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
@@ -300,7 +310,7 @@ def main():
                 adv = int(round(adv))
                 if rows:
                     adv = max(adv, x0 + w + 1)
-                assert 0 < adv < 256, (key, adv)
+                assert 0 < adv < 65536, (key, adv)
                 cells[key] = max(cells.get(key, 1), math.ceil(adv / cw))
                 glyphs[key] = (rows, x0, top, adv)
             # Tamil baseline: on the Latin one when the clusters fit
@@ -316,8 +326,7 @@ def main():
         for key, _ in items:
             rows, x0, top, adv = glyphs[key]
             if not rows:
-                entries.append(struct.pack("<IIBBbbB3x", key, len(bitmaps),
-                                           0, 0, 0, 0, adv))
+                entries.append(entry(key, len(bitmaps), 0, 0, 0, 0, adv))
                 continue
             h = len(rows)
             w = len(rows[0])
@@ -328,8 +337,7 @@ def main():
             for i, v in enumerate(bits):
                 if v:
                     packed[i >> 3] |= 0x80 >> (i & 7)
-            entries.append(struct.pack("<IIBBbbB3x", key, len(bitmaps),
-                                       w, h, x0, ofs_y, adv))
+            entries.append(entry(key, len(bitmaps), w, h, x0, ofs_y, adv))
             bitmaps += packed
         out = bytearray(b"DTAM")
         out += struct.pack("<BBBBI", 2, lh, bl, cw, len(entries))

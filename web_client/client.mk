@@ -82,7 +82,8 @@ FW_SRCS := \
 	$(COMPONENTS)/display/display_flip.cpp \
 	$(COMPONENTS)/display/display_scale.cpp \
 	$(COMPONENTS)/display/lv_rtl_line_width.c \
-	$(COMPONENTS)/display/lv_wrap_spaces.c
+	$(COMPONENTS)/display/lv_wrap_spaces.c \
+	$(COMPONENTS)/display/lv_glyph_aa.c
 
 # The real Git client (components/git_sync/CMakeLists.txt).
 G := $(COMPONENTS)/git_sync
@@ -94,8 +95,22 @@ EMBED :=
 # (Hack) set only.
 F := $(COMPONENTS)/fonts
 LATINX := $(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
+# The font slots of the pack's base font sizes (DRAFTLING_FONT_SIZES_*),
+# from components/fonts/tools/font_slots.py as in
+# components/fonts/CMakeLists.txt, which also writes $(PDIR)/font_slots.h.
+FONT_SLOTS_ARGS := --hires "$(subst ",,$(CONFIG_DRAFTLING_FONT_SIZES_HIRES))" \
+	--lowres "$(subst ",,$(CONFIG_DRAFTLING_FONT_SIZES_LOWRES))"
+font_slots = $(shell mkdir -p $(PDIR) && python3 $(F)/tools/font_slots.py $(FONT_SLOTS_ARGS) \
+	--header $(PDIR)/font_slots.h --print $(1))
 SET   := hires
-SLOTS := 9 11 14 16 18 22 26 30
+SLOTS :=
+# (A config.mk from before the option existed is remade first.)
+ifdef CONFIG_DRAFTLING_FONT_SIZES_HIRES
+SLOTS := $(call font_slots,hires)
+ifeq ($(SLOTS),)
+$(error font_slots.py failed)
+endif
+endif
 SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \
@@ -207,7 +222,7 @@ LDFLAGS := $(OPT) -pthread -sPROXY_TO_PTHREAD=1 -sPTHREAD_POOL_SIZE=6 \
 	-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_web_input,_web_unsaved,_web_storage,_web_files_request \
 	-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8 \
 	-Wno-pthreads-mem-growth --post-js src/glue.js \
-	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes
+	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes -Wl,--wrap=lv_font_get_glyph_bitmap_internal
 
 # ---- rules ------------------------------------------------------------------
 

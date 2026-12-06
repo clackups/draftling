@@ -87,6 +87,7 @@
 #include "display_orientation.h"
 #include "display_flip.h"
 #include "display_scale.h"
+#include "glyph_aa.h"
 #include "standby.h"
 #include "lowres.h"
 #include "battery.h"
@@ -109,11 +110,12 @@
  * with an approximately matching row height.
  *
  * The body font is selected at runtime via the base font size user
- * setting (11, 14, 16, 18, or 22 px; high-density boards instead offer
- * 9, 11, 14, 16, or 20 px, since the larger Hack glyphs need fewer
- * body steps to cover the same visual range). Heading fonts are
- * scaled relative to the body size, going as high as slot 34 (only
- * defined on non-HIDPI boards, for the 22 px body size's H1).
+ * setting (11, 14, 16, 18, 22 or 26 px; high-density boards instead
+ * offer 9, 11, 14, 16, 20 or 26 px, since the larger Hack glyphs need
+ * fewer body steps to cover the same visual range). Heading fonts are
+ * scaled relative to the body size, going as high as slot 41 on
+ * non-HIDPI boards and slot 38 on HIDPI ones (the 26 px body size's
+ * H1).
  * Status bars always use FONT_11 regardless of the body font setting.
  */
 /* The Indic pack renders with copies of the fonts whose lines are
@@ -124,25 +126,60 @@
 #else
 #define SLOT_FONT(f) (&f)
 #endif
+#include "font_slots.h"
+/* FONT_NN for every font slot the build has: the slots of the language
+ * pack's base font sizes (font_slots.h, components/fonts/tools/
+ * font_slots.py), always including 11 / 14 / 16 / 18. */
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
 #include "hires.h"
+#define FONT_SLOT(n) SLOT_FONT(hires_##n)
+#define FONT_SIZES   DRAFTLING_HIRES_FONT_SIZES
+#define FONT_SIZE_COUNT DRAFTLING_HIRES_FONT_SIZE_COUNT
+#ifdef DRAFTLING_HIRES_SLOT_9
 #define FONT_9  SLOT_FONT(hires_9)
+#endif
 #define FONT_11 SLOT_FONT(hires_11)
 #define FONT_14 SLOT_FONT(hires_14)
 #define FONT_16 SLOT_FONT(hires_16)
 #define FONT_18 SLOT_FONT(hires_18)
+#ifdef DRAFTLING_HIRES_SLOT_22
 #define FONT_22 SLOT_FONT(hires_22)
+#endif
+#ifdef DRAFTLING_HIRES_SLOT_26
 #define FONT_26 SLOT_FONT(hires_26)
+#endif
+#ifdef DRAFTLING_HIRES_SLOT_30
 #define FONT_30 SLOT_FONT(hires_30)
+#endif
+#ifdef DRAFTLING_HIRES_SLOT_34
+#define FONT_34 SLOT_FONT(hires_34)
+#endif
+#ifdef DRAFTLING_HIRES_SLOT_38
+#define FONT_38 SLOT_FONT(hires_38)
+#endif
 #else
+#define FONT_SLOT(n) SLOT_FONT(lowres_##n)
+#define FONT_SIZES   DRAFTLING_LOWRES_FONT_SIZES
+#define FONT_SIZE_COUNT DRAFTLING_LOWRES_FONT_SIZE_COUNT
 #define FONT_11 SLOT_FONT(lowres_11)
 #define FONT_14 SLOT_FONT(lowres_14)
 #define FONT_16 SLOT_FONT(lowres_16)
 #define FONT_18 SLOT_FONT(lowres_18)
+#ifdef DRAFTLING_LOWRES_SLOT_22
 #define FONT_22 SLOT_FONT(lowres_22)
+#endif
+#ifdef DRAFTLING_LOWRES_SLOT_26
 #define FONT_26 SLOT_FONT(lowres_26)
+#endif
+#ifdef DRAFTLING_LOWRES_SLOT_30
 #define FONT_30 SLOT_FONT(lowres_30)
+#endif
+#ifdef DRAFTLING_LOWRES_SLOT_34
 #define FONT_34 SLOT_FONT(lowres_34)
+#endif
+#ifdef DRAFTLING_LOWRES_SLOT_41
+#define FONT_41 SLOT_FONT(lowres_41)
+#endif
 #endif
 
 static const char *TAG = "EditorUI";
@@ -327,22 +364,25 @@ static int s_top_clear, s_bot_clear;  /* corner bands kept while the bars are hi
                                     : (SCR_H - HEADER_H - STATUS_H))
 
 /* ---- Base font size setting ----
- * The user can pick 11, 14, 16, 18, or 22 px as the editor body font.
- * Heading fonts are scaled up from the body size. High-density
- * (HIDPI) boards render with the larger Hack family and expose two
- * extra steps instead: 20 px, since their panels have the resolution
- * to show a bigger body font comfortably, and 9 px -- smaller than
- * the smallest Greybeard-mirrored slot -- for users who want to fit
- * more text on a large, dense panel. */
-#ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-#define FONT_SIZE_COUNT 5
-static const int FONT_SIZE_OPTIONS[FONT_SIZE_COUNT] = { 9, 11, 14, 16, 20 };
-static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "9 px", "11 px", "14 px", "16 px", "20 px" };
-#else
-#define FONT_SIZE_COUNT 5
-static const int FONT_SIZE_OPTIONS[FONT_SIZE_COUNT] = { 11, 14, 16, 18, 22 };
-static const char *FONT_SIZE_LABELS[FONT_SIZE_COUNT] = { "11 px", "14 px", "16 px", "18 px", "22 px" };
-#endif
+ * The editor body font is one of the base font sizes of the language
+ * pack (DRAFTLING_FONT_SIZES_HIRES / _LOWRES in the kb_layout Kconfig,
+ * at most 11, 14, 16, 18, 22 and 26 px on standard boards, and 9, 11,
+ * 14, 16, 20 and 26 px on high-density (HIDPI) boards, whose larger
+ * Hack glyphs need fewer body steps: 20 and 26 px since their panels
+ * show a bigger body comfortably, 9 px for a large, dense panel). The
+ * 26 px body of standard boards is a Hack font too (slot 26 =
+ * hires_14; Greybeard ends at 22). Heading fonts are scaled up from
+ * the body size. FONT_SIZES(X) (font_slots.h, written by
+ * components/fonts/tools/font_slots.py) gives X(px, body, h3, h2, h1)
+ * for each size; the build compiles only those slots. */
+typedef struct {
+    int px;
+    const char *label;
+    const lv_font_t *body, *h3, *h2, *h1;
+} font_size_def_t;
+#define FONT_SIZE_DEF(px, b, h3, h2, h1) \
+    { px, #px " px", FONT_SLOT(b), FONT_SLOT(h3), FONT_SLOT(h2), FONT_SLOT(h1) },
+static const font_size_def_t FONT_SIZE_DEFS[FONT_SIZE_COUNT] = { FONT_SIZES(FONT_SIZE_DEF) };
 
 /* NVS namespace/key for font size */
 #define NVS_NS_EDITOR   "editor"
@@ -399,74 +439,31 @@ static size_t utf8_byte_of_char(const char *s, size_t len, int n);
 static void rebuild_screens_for_theme(void);
 #endif
 
-/* Return the body font for the current size setting. */
-static const lv_font_t *body_font(void)
-{
-#ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-    if (s_font_size == 20) return FONT_18;
-    if (s_font_size == 9)  return FONT_9;
-#else
-    if (s_font_size == 22) return FONT_22;
-    if (s_font_size == 18) return FONT_18;
-#endif
-    if (s_font_size == 16) return FONT_16;
-    if (s_font_size == 14) return FONT_14;
-    return FONT_11;
-}
+static int find_font_size_option(int sz);
 
-/* Return heading fonts (h1/h2/h3) scaled relative to the body size.
+/* The body and heading fonts of the current size setting. The table
+ * (font_slots.py) has, for the sizes that exist:
  *   body 9  -> h3 11, h2 14, h1 16 (HIDPI only)
  *   body 11 -> h3 14, h2 16, h1 18
  *   body 14 -> h3 16, h2 18, h1 22
  *   body 16 -> h3 18, h2 22, h1 26
- *   body 18 -> h3 22, h2 26, h1 30 (non-HIDPI only; slot 30 is a clean
- *              2x pixel-double of Greybeard's native 15 px TTF, since
- *              Greybeard has no native 30 px size)
- *   body 20 -> h3 22, h2 26, h1 30 (HIDPI only; slot 30 is Hack-only)
- *   body 22 -> h3 26, h2 30, h1 34 (non-HIDPI only; slot 34 is a clean
- *              2x pixel-double of Greybeard's native 17 px TTF)
+ *   body 18 -> h3 22, h2 26, h1 30 (non-HIDPI only)
+ *   body 20 -> h3 22, h2 26, h1 30 (HIDPI only; body slot 18, slot 30 Hack-only)
+ *   body 22 -> h3 26, h2 30, h1 34 (non-HIDPI only)
+ *   body 26 -> h3 30, h2 34, h1 38 (HIDPI; slots 34 / 38 are Hack-only)
+ *   body 26 -> h3 30, h2 34, h1 41 (non-HIDPI)
+ * On non-HIDPI boards slots 26 / 30 / 34 / 41 are the Hack fonts
+ * hires_14 / 16 / 18 / 22 (Greybeard has no source above 22 px; see
+ * lowres.c), so the 26 px body is a Hack font there too.
  */
-static const lv_font_t *h1_font(void)
+static const font_size_def_t *font_size_def(void)
 {
-#ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-    if (s_font_size == 20) return FONT_30;
-    if (s_font_size == 9)  return FONT_16;
-#else
-    if (s_font_size == 22) return FONT_34;
-    if (s_font_size == 18) return FONT_30;
-#endif
-    if (s_font_size == 16) return FONT_26;
-    if (s_font_size == 14) return FONT_22;
-    return FONT_18;
+    return &FONT_SIZE_DEFS[find_font_size_option(s_font_size)];
 }
-
-static const lv_font_t *h2_font(void)
-{
-#ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-    if (s_font_size == 20) return FONT_26;
-    if (s_font_size == 9)  return FONT_14;
-#else
-    if (s_font_size == 22) return FONT_30;
-    if (s_font_size == 18) return FONT_26;
-#endif
-    if (s_font_size == 16) return FONT_22;
-    if (s_font_size == 14) return FONT_18;
-    return FONT_16;
-}
-
-static const lv_font_t *h3_font(void)
-{
-#ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-    if (s_font_size == 20) return FONT_22;
-    if (s_font_size == 9)  return FONT_11;
-#else
-    if (s_font_size == 22) return FONT_26;
-    if (s_font_size == 18) return FONT_22;
-#endif
-    if (s_font_size == 16) return FONT_18;
-    if (s_font_size == 14) return FONT_16;
-    return FONT_14;
-}
+static const lv_font_t *body_font(void) { return font_size_def()->body; }
+static const lv_font_t *h1_font(void)   { return font_size_def()->h1; }
+static const lv_font_t *h2_font(void)   { return font_size_def()->h2; }
+static const lv_font_t *h3_font(void)   { return font_size_def()->h3; }
 
 /* ---- Modal overlay geometry ----
  * The small editor overlays (save prompt, exit prompt, search box)
@@ -834,6 +831,38 @@ static void save_invert_to_nvs(void)
 }
 #endif  /* CONFIG_DRAFTLING_DISPLAY_CAN_INVERT */
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+/* ---- Anti-aliased text ----
+ * Toggled from F1 -> Settings -> Display and persisted in NVS, on by
+ * default. Color screens only: the 1-bpp glyphs are smoothed into grey
+ * levels as LVGL draws them (glyph_aa.h, lv_glyph_aa.c); a 1-bpp panel
+ * would threshold the grey edges away again. */
+#define NVS_KEY_FONT_AA "fontaa"
+static bool s_font_aa = true;
+
+static void load_font_aa_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 1;
+        if (nvs_get_u8(h, NVS_KEY_FONT_AA, &v) == ESP_OK) {
+            s_font_aa = (v != 0);
+        }
+        nvs_close(h);
+    }
+}
+
+static void save_font_aa_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_FONT_AA, s_font_aa ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+#endif  /* CONFIG_DRAFTLING_DISPLAY_COLOR */
+
 /* ---- Append-only editing ----
  * Toggled from the F1 -> Settings menu and persisted in NVS. When
  * active, existing text can no longer be deleted or edited: Backspace,
@@ -1114,13 +1143,13 @@ static void recalc_layout(void)
     s_char_w = char_width_for_font(bf);
 }
 
-/* Return the index into FONT_SIZE_OPTIONS for the given pixel size.
+/* Return the index into FONT_SIZE_DEFS for the given pixel size.
  * Falls back to index 0 (the smallest offered size) when the size is
  * not recognized. */
 static int find_font_size_option(int sz)
 {
     for (int i = 0; i < FONT_SIZE_COUNT; i++) {
-        if (FONT_SIZE_OPTIONS[i] == sz) return i;
+        if (FONT_SIZE_DEFS[i].px == sz) return i;
     }
     return 0;
 }
@@ -1136,7 +1165,7 @@ static void load_font_size_from_nvs(void)
              * differs between standard and HIDPI builds). */
             bool valid = false;
             for (int i = 0; i < FONT_SIZE_COUNT; i++) {
-                if (FONT_SIZE_OPTIONS[i] == val) { valid = true; break; }
+                if (FONT_SIZE_DEFS[i].px == val) { valid = true; break; }
             }
             if (valid) s_font_size = val;
         }
@@ -3248,19 +3277,45 @@ static lv_style_t *style_for_type(md_line_type_t type)
 static int char_width_for_font(const lv_font_t *font)
 {
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
+#ifdef FONT_38
+    if (font == FONT_38) return 37;   /* hires_38 (61 px): adv_w 592 / 16 */
+#endif
+#ifdef FONT_34
+    if (font == FONT_34) return 33;   /* hires_34 (54 px): adv_w 528 / 16 */
+#endif
+#ifdef FONT_30
     if (font == FONT_30) return 28;   /* hires_30 (47 px): adv_w 448 / 16 */
+#endif
+#ifdef FONT_26
     if (font == FONT_26) return 25;   /* hires_26 (41 px): adv_w 400 / 16 */
+#endif
+#ifdef FONT_22
     if (font == FONT_22) return 21;   /* hires_22 (34 px): adv_w 336 / 16 */
+#endif
     if (font == FONT_18) return 17;   /* hires_18 (28 px): adv_w 272 / 16 */
     if (font == FONT_16) return 15;   /* hires_16 (25 px): adv_w 240 / 16 */
     if (font == FONT_14) return 13;   /* hires_14 (21 px): adv_w 208 / 16 */
+#ifdef FONT_9
     if (font == FONT_9)  return 10;   /* hires_9  (16 px): adv_w 160 / 16 */
+#endif
     return 11;                        /* hires_11 (19 px): adv_w 176 / 16 */
 #else
-    if (font == FONT_34) return 18;   /* adv_w 288 / 16 = 18 */
-    if (font == FONT_30) return 16;   /* adv_w 256 / 16 = 16 */
-    if (font == FONT_26) return 13;   /* adv_w 208 / 16 = 13 */
+    /* Slots 26 / 30 / 34 / 41 are Hack fonts (lowres.c). */
+#ifdef FONT_41
+    if (font == FONT_41) return 21;   /* hires_22 (34 px): adv_w 336 / 16 */
+#endif
+#ifdef FONT_34
+    if (font == FONT_34) return 17;   /* hires_18 (28 px): adv_w 272 / 16 */
+#endif
+#ifdef FONT_30
+    if (font == FONT_30) return 15;   /* hires_16 (25 px): adv_w 240 / 16 */
+#endif
+#ifdef FONT_26
+    if (font == FONT_26) return 13;   /* hires_14 (21 px): adv_w 208 / 16 */
+#endif
+#ifdef FONT_22
     if (font == FONT_22) return 11;   /* adv_w 176 / 16 = 11 */
+#endif
     if (font == FONT_18) return 9;    /* adv_w 144 / 16 = 9 */
     if (font == FONT_16) return 8;    /* adv_w 128 / 16 = 8 */
     if (font == FONT_14) return 7;    /* adv_w 112 / 16 = 7 */
@@ -6864,6 +6919,7 @@ enum settings_item_t {
     /* Display */
     SET_ITEM_BACKLIGHT,      /* HAS_BACKLIGHT && !BACKLIGHT_BINARY */
     SET_ITEM_THEME,          /* DISPLAY_COLOR */
+    SET_ITEM_FONT_AA,        /* DISPLAY_COLOR */
     SET_ITEM_ORIENTATION,
     SET_ITEM_ROTATE,         /* DISPLAY_CAN_ROTATE: live 180-degree flip */
     SET_ITEM_UPSIDE_DOWN,    /* otherwise: the same turn, after a restart */
@@ -6951,7 +7007,7 @@ static void refresh_settings_items(void)
         {
             int fi = find_font_size_option(s_font_size);
             snprintf(buf, sizeof(buf), "Base font size: %s",
-                     FONT_SIZE_LABELS[fi]);
+                     FONT_SIZE_DEFS[fi].label);
             settings_add(SET_ITEM_FONTSZ, buf);
         }
         /* Append-only editing */
@@ -6994,6 +7050,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Color theme: %s",
                  COLOR_THEMES[s_theme_idx].name);
         settings_add(SET_ITEM_THEME, buf);
+        /* Anti-aliased text, applied at once */
+        snprintf(buf, sizeof(buf), "Anti-aliased text: %s",
+                 s_font_aa ? "on" : "off");
+        settings_add(SET_ITEM_FONT_AA, buf);
 #endif
 #if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
         /* Display orientation -- landscape (default) or portrait (the
@@ -7392,7 +7452,7 @@ static bool settings_cycle_item(int row, int dir)
     } else if (idx == SET_ITEM_FONTSZ) {
         int fi = find_font_size_option(s_font_size);
         fi = (fi + dir + FONT_SIZE_COUNT) % FONT_SIZE_COUNT;
-        s_font_size = FONT_SIZE_OPTIONS[fi];
+        s_font_size = FONT_SIZE_DEFS[fi].px;
         save_font_size_to_nvs();
         init_styles();
         refresh_settings_items();
@@ -7462,6 +7522,20 @@ static bool settings_cycle_item(int row, int dir)
         save_invert_to_nvs();
         display_set_invert(s_invert);
         refresh_settings_items();
+        return true;
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+    } else if (idx == SET_ITEM_FONT_AA) {
+        /* Only two states, so either direction toggles it. Glyph
+         * bitmaps are made afresh on every draw (or taken from the
+         * smoothing cache, which is keyed by the 1-bpp pixels), so a
+         * repaint of what is on screen shows the change at once. */
+        s_font_aa = !s_font_aa;
+        save_font_aa_to_nvs();
+        glyph_aa_set_enabled(s_font_aa);
+        refresh_settings_items();
+        lv_obj_invalidate(lv_screen_active());
+        lv_obj_invalidate(lv_layer_top());
         return true;
 #endif
     } else if (idx == SET_ITEM_APPEND_ONLY) {
@@ -18284,6 +18358,12 @@ extern "C" void editor_ui_init(void)
      * Created here (not in build_screens) so a theme rebuild does
      * not destroy the timer that owns the rebuild's own call stack. */
     s_key_drain_timer = lv_timer_create(key_drain_cb, KEY_DRAIN_PERIOD_MS, NULL);
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+    /* Anti-aliased text (on unless turned off), before the first frame. */
+    load_font_aa_from_nvs();
+    glyph_aa_set_enabled(s_font_aa);
+#endif
 
     build_screens();
 

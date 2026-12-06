@@ -71,26 +71,45 @@ FW_SRCS := \
 	$(COMPONENTS)/display/display_flip.cpp \
 	$(COMPONENTS)/display/display_scale.cpp \
 	$(COMPONENTS)/display/lv_rtl_line_width.c \
-	$(COMPONENTS)/display/lv_wrap_spaces.c
+	$(COMPONENTS)/display/lv_wrap_spaces.c \
+	$(COMPONENTS)/display/lv_glyph_aa.c
 
 EMBED :=
 
 # Fonts, as components/fonts/CMakeLists.txt selects them.
 F := $(COMPONENTS)/fonts
 LATINX := $(CONFIG_DRAFTLING_HAS_LATIN_EXT_X)
+# The font slots of the pack's base font sizes (DRAFTLING_FONT_SIZES_*),
+# from components/fonts/tools/font_slots.py as in
+# components/fonts/CMakeLists.txt, which also writes $(VDIR)/font_slots.h.
+# (Before config.mk exists the options are empty: make makes it first.)
+FONT_SLOTS_ARGS := --hires "$(subst ",,$(CONFIG_DRAFTLING_FONT_SIZES_HIRES))" \
+	--lowres "$(subst ",,$(CONFIG_DRAFTLING_FONT_SIZES_LOWRES))"
+font_slots = $(if $(CONFIG_DRAFTLING_FONT_SIZES_HIRES),$(shell mkdir -p $(VDIR) && \
+	python3 $(F)/tools/font_slots.py $(FONT_SLOTS_ARGS) --header $(VDIR)/font_slots.h --print $(1)))
 ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
 SET   := hires
-SLOTS := 9 11 14 16 18 22 26 30
+SLOTS := $(call font_slots,hires)
+HKSLOTS :=
 else
 SET   := lowres
-SLOTS := 11 14 16 18 22 26 30 34
+SLOTS := $(call font_slots,lowres)
+# The slots 26 / 30 / 34 / 41 are copies of these Hack fonts
+# (fonts/lowres.c).
+HKSLOTS := $(call font_slots,lowres_hk)
+endif
+ifdef CONFIG_DRAFTLING_FONT_SIZES_HIRES
+ifeq ($(SLOTS),)
+$(error font_slots.py failed)
+endif
 endif
 SUBSETS := $(if $(CONFIG_KB_LAYOUT_ENABLE_UA),cyrillic) \
 	$(if $(CONFIG_KB_LAYOUT_ENABLE_HE),hebrew) \
 	$(if $(LATINX),latinx) \
 	$(if $(CONFIG_DRAFTLING_HAS_LATIN_EXT_A),latina)
 FW_SRCS += $(F)/$(SET).c $(foreach n,$(SLOTS),$(F)/$(SET)_$(n).c) \
-	$(foreach s,$(SUBSETS),$(foreach n,$(SLOTS),$(F)/$(SET)_$(s)_$(n).c))
+	$(foreach s,$(SUBSETS),$(foreach n,$(SLOTS),$(F)/$(SET)_$(s)_$(n).c)) \
+	$(foreach n,$(HKSLOTS),$(F)/hires_$(n).c $(foreach s,$(SUBSETS),$(F)/hires_$(s)_$(n).c))
 
 ifdef CONFIG_DRAFTLING_HAS_CJK
 CJK_SET := $(subst ",,$(CONFIG_DRAFTLING_CJK_FONT_SET))
@@ -106,7 +125,8 @@ endif
 
 ifdef CONFIG_DRAFTLING_HAS_TAMIL
 FW_SRCS += $(F)/tamil_font.c
-EMBED   += $(foreach n,$(SLOTS),$(F)/tamil/tamil_$(SET)_$(n).bin)
+EMBED   += $(foreach n,$(SLOTS),$(F)/tamil/tamil_$(SET)_$(n).bin) \
+	$(foreach n,$(HKSLOTS),$(F)/tamil/tamil_hires_$(n).bin)
 endif
 
 INDIC_SCRIPTS := $(if $(CONFIG_DRAFTLING_HAS_DEVANAGARI),deva) $(if $(CONFIG_DRAFTLING_HAS_BENGALI),beng) \
@@ -114,7 +134,8 @@ INDIC_SCRIPTS := $(if $(CONFIG_DRAFTLING_HAS_DEVANAGARI),deva) $(if $(CONFIG_DRA
 ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
 FW_SRCS += $(F)/indic_font.c
 EMBED   += $(foreach s,$(INDIC_SCRIPTS),$(F)/$(s)/$(s)_layout.ttf \
-	$(foreach n,$(SLOTS),$(F)/$(s)/$(s)_$(SET)_$(n).bin))
+	$(foreach n,$(SLOTS),$(F)/$(s)/$(s)_$(SET)_$(n).bin) \
+	$(foreach n,$(HKSLOTS),$(F)/$(s)/$(s)_hires_$(n).bin))
 HB_SRCS := $(COMPONENTS)/harfbuzz/src/harfbuzz.cc
 endif
 
@@ -176,7 +197,7 @@ LDFLAGS := $(OPT) \
 	-sENVIRONMENT=web -sFORCE_FILESYSTEM=1 -lidbfs.js \
 	-sEXPORTED_FUNCTIONS=_main,_demo_key,_demo_pointer,_demo_button \
 	-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,HEAPU8,HEAPU16,addRunDependency,removeRunDependency \
-	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes \
+	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes -Wl,--wrap=lv_font_get_glyph_bitmap_internal \
 	--embed-file samples@/seed
 
 # ---- rules ------------------------------------------------------------------

@@ -8,6 +8,17 @@ in the git log.
 
 ### Added
 
+- **Anti-aliased text on color screens**: on boards with a color LCD
+  (and in the Linux and web versions) the letters now have smooth grey
+  edges on diagonals and curves instead of hard stair steps, while
+  straight strokes and square corners stay crisp. It works for every
+  script. Turn it off in F1 -> Settings -> Display -> "Anti-aliased
+  text" to get the old pixel-sharp look back; the change shows at once.
+- **26 px base font size**: F1 -> Settings -> Editor -> "Base font
+  size" has a new, largest step, 26 px, on every board, for reading
+  and writing from further away. Its headings are larger still. On
+  standard-resolution screens it uses the Hack font of the
+  high-resolution boards, since the editor's pixel font ends at 22 px.
 - **MicroJournal Rev.6**: new presets for the Micro Journal Rev.6
   writerdeck with its built-in 48-key mechanical keyboard, which
   Draftling reads directly. The keys stay where the
@@ -27,6 +38,25 @@ in the git log.
   current one ("type 2", `microjournal_rev8_type2`) and the older one
   ("type 1", `microjournal_rev8_type1`). See
   HARDWARE.md.
+
+### Changed
+
+- **Fewer base font sizes in the Japanese / Korean / Vietnamese,
+  Chinese and Indic images**: F1 -> Settings -> Editor -> "Base font
+  size" starts at a larger size there. On high-resolution screens the jkv and Chinese
+  images offer 16, 20 and 26 px, the Indic image 11, 16, 20 and 26 px;
+  on the other screens the jkv and Indic images start at 14 px and the
+  Chinese image at 16 px. A size that is no longer offered changes to
+  the smallest one offered. The other images keep every size.
+
+### Fixed
+
+- **Smooth large headings on standard-resolution screens**: with the
+  16, 18 or 22 px base font size, the large headings were distorted or
+  blocky, because the editor's pixel font has no sizes that large and
+  they were made by stretching smaller ones. They now use the Hack font
+  of the high-resolution boards, drawn natively at those sizes, with
+  clean diagonals and curves.
 
 ## [1.0.34] - 2026-12-04
 

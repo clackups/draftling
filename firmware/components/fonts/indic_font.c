@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "sdkconfig.h"
+#include "font_slots.h"
 #include "lvgl.h"
 #include "hb.h"
 #include "indic_font.h"
@@ -60,40 +61,59 @@ _Static_assert(TOTAL_GLYPHS <= 2048, "glyph ids do not fit the private-use encod
 
 #define DECL(n) extern const uint8_t _binary_##n##_bin_start[];
 #define REF(n)  _binary_##n##_bin_start,
+/* One blob per font slot of the language pack's base font sizes
+ * (font_slots.h). The low-res set's Hack slots (26 / 30 / 34 / 41 =
+ * hires_14 / 16 / 18 / 22, see lowres.c) take those fonts' blobs. */
+#define DEVA_HI(n) DECL(deva_hires_##n)
+#define DEVA_HK(n, h) DECL(deva_hires_##h)
+#define DEVA_LO(n) DECL(deva_lowres_##n)
+#define BENG_HI(n) DECL(beng_hires_##n)
+#define BENG_HK(n, h) DECL(beng_hires_##h)
+#define BENG_LO(n) DECL(beng_lowres_##n)
+#define TELU_HI(n) DECL(telu_hires_##n)
+#define TELU_HK(n, h) DECL(telu_hires_##h)
+#define TELU_LO(n) DECL(telu_lowres_##n)
+#define DEVA_HI_R(n) REF(deva_hires_##n)
+#define DEVA_HK_R(n, h) REF(deva_hires_##h)
+#define DEVA_LO_R(n) REF(deva_lowres_##n)
+#define BENG_HI_R(n) REF(beng_hires_##n)
+#define BENG_HK_R(n, h) REF(beng_hires_##h)
+#define BENG_LO_R(n) REF(beng_lowres_##n)
+#define TELU_HI_R(n) REF(telu_hires_##n)
+#define TELU_HK_R(n, h) REF(telu_hires_##h)
+#define TELU_LO_R(n) REF(telu_lowres_##n)
 #ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI
-#define DEVA_SLOTS(X) X(deva_hires_9) X(deva_hires_11) X(deva_hires_14) X(deva_hires_16) \
-                      X(deva_hires_18) X(deva_hires_22) X(deva_hires_26) X(deva_hires_30)
-#define BENG_SLOTS(X) X(beng_hires_9) X(beng_hires_11) X(beng_hires_14) X(beng_hires_16) \
-                      X(beng_hires_18) X(beng_hires_22) X(beng_hires_26) X(beng_hires_30)
-#define TELU_SLOTS(X) X(telu_hires_9) X(telu_hires_11) X(telu_hires_14) X(telu_hires_16) \
-                      X(telu_hires_18) X(telu_hires_22) X(telu_hires_26) X(telu_hires_30)
+#define SCRIPT_BLOBS(SC, SFX) DRAFTLING_HIRES_SLOTS(SC##_HI##SFX)
+#define SLOT_COUNT DRAFTLING_HIRES_SLOT_COUNT
 #else
-#define DEVA_SLOTS(X) X(deva_lowres_11) X(deva_lowres_14) X(deva_lowres_16) X(deva_lowres_18) \
-                      X(deva_lowres_22) X(deva_lowres_26) X(deva_lowres_30) X(deva_lowres_34)
-#define BENG_SLOTS(X) X(beng_lowres_11) X(beng_lowres_14) X(beng_lowres_16) X(beng_lowres_18) \
-                      X(beng_lowres_22) X(beng_lowres_26) X(beng_lowres_30) X(beng_lowres_34)
-#define TELU_SLOTS(X) X(telu_lowres_11) X(telu_lowres_14) X(telu_lowres_16) X(telu_lowres_18) \
-                      X(telu_lowres_22) X(telu_lowres_26) X(telu_lowres_30) X(telu_lowres_34)
+#define SCRIPT_BLOBS(SC, SFX) DRAFTLING_LOWRES_SLOTS(SC##_LO##SFX) \
+                              DRAFTLING_LOWRES_HK_SLOTS(SC##_HK##SFX)
+#define SLOT_COUNT DRAFTLING_LOWRES_SLOT_COUNT
 #endif
-#define SLOT_COUNT 8
+#define DEVA_SLOTS_DECL SCRIPT_BLOBS(DEVA, )
+#define DEVA_SLOTS_REF  SCRIPT_BLOBS(DEVA, _R)
+#define BENG_SLOTS_DECL SCRIPT_BLOBS(BENG, )
+#define BENG_SLOTS_REF  SCRIPT_BLOBS(BENG, _R)
+#define TELU_SLOTS_DECL SCRIPT_BLOBS(TELU, )
+#define TELU_SLOTS_REF  SCRIPT_BLOBS(TELU, _R)
 
 #ifdef CONFIG_DRAFTLING_HAS_DEVANAGARI
 extern const uint8_t _binary_deva_layout_ttf_start[];
 extern const uint8_t _binary_deva_layout_ttf_end[];
-DEVA_SLOTS(DECL)
-static const uint8_t *const s_deva_blobs[SLOT_COUNT] = { DEVA_SLOTS(REF) };
+DEVA_SLOTS_DECL
+static const uint8_t *const s_deva_blobs[SLOT_COUNT] = { DEVA_SLOTS_REF };
 #endif
 #ifdef CONFIG_DRAFTLING_HAS_BENGALI
 extern const uint8_t _binary_beng_layout_ttf_start[];
 extern const uint8_t _binary_beng_layout_ttf_end[];
-BENG_SLOTS(DECL)
-static const uint8_t *const s_beng_blobs[SLOT_COUNT] = { BENG_SLOTS(REF) };
+BENG_SLOTS_DECL
+static const uint8_t *const s_beng_blobs[SLOT_COUNT] = { BENG_SLOTS_REF };
 #endif
 #ifdef CONFIG_DRAFTLING_HAS_TELUGU
 extern const uint8_t _binary_telu_layout_ttf_start[];
 extern const uint8_t _binary_telu_layout_ttf_end[];
-TELU_SLOTS(DECL)
-static const uint8_t *const s_telu_blobs[SLOT_COUNT] = { TELU_SLOTS(REF) };
+TELU_SLOTS_DECL
+static const uint8_t *const s_telu_blobs[SLOT_COUNT] = { TELU_SLOTS_REF };
 #endif
 
 #define HEADER_SIZE 12

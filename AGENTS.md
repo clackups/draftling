@@ -1169,6 +1169,26 @@ linked with `-Wl,--wrap=lv_text_get_line_width` (display
 right to left it counts the trailing spaces. Still unfixed in LVGL
 master; drop the wrapper once LVGL handles it.
 
+**Anti-aliased text.** Every font is 1 bpp. `lv_glyph_aa.c` (in
+`lvgl__lvgl`, linked with
+`-Wl,--wrap=lv_font_get_glyph_bitmap_internal`; also in the Linux, web
+and online-demo makefiles) smooths each A1 glyph LVGL's software
+renderer fetches into its A8 draw buffer, while `glyph_aa_enabled()`
+(`include/glyph_aa.h`; the editor turns it on from its setting on
+`DRAFTLING_DISPLAY_COLOR` builds only, a 1-bpp panel would threshold
+the grey away): a 4x enlargement by a Scale2x rule applied twice, then
+4 x 4 averaging (17 levels). The rule differs from Scale2x in leaving
+square corners and the inside corners of L-shapes alone, so straight
+glyphs keep their exact pixels; it never adds ink outside the glyph's
+box. Results are cached in PSRAM keyed by the 1-bpp pixels (box size
+and packed mask, compared in full), so any font, the runtime ones
+included, is served without glyph ids: a direct-mapped table of 1024
+entries, at most 256 KB, cleared when turned off. One draw unit, so no
+lock. Host test: `components/display/test/glyph_aa/run.sh` (against the
+Linux build's LVGL, ASan; checks levels, ink, the box, the cache and
+that straight glyphs do not change, writes `out/aa.pgm`); run it after
+changing lv_glyph_aa.c.
+
 The component's `idf_component.yml` declares the `vroland/epdiy`
 dependency required by both e-paper backends; the source files
 themselves are gated by `CONFIG_DRAFTLING_DISPLAY_EPDIY` so
@@ -1754,7 +1774,9 @@ Editor...     Base font size, Append-only editing, Suggest character
               save; a reload of the file a document shows keeps its
               cursor), Hide status bars while typing, Show status bars
               after idle (15 / 30 / 60 / 120 s, only while hiding)
-Display...    Backlight, Color theme, Orientation, Rotate 180
+Display...    Backlight, Color theme, Anti-aliased text (color
+              builds, NVS `fontaa`, on by default, applied at once:
+              `glyph_aa_set_enabled()`), Orientation, Rotate 180
               (with DRAFTLING_DISPLAY_HOST_ROTATE: as the screen /
               landscape / portrait and Rotate 180, applied at once by
               the host), Invert display, 2x scale, Rounded screen
@@ -3349,7 +3371,7 @@ Hebrew layouts also require `CONFIG_LV_USE_BIDI=y` so LVGL renders
 RTL strings in the correct visual order.
 
 Every `lowres_NN.c`/`lowres_cyrillic_NN.c`/`lowres_hebrew_NN.c`
-file for NN in {18, 22, 26} is generated with `--autohint-off`; 11/14/16
+file for NN in {18, 22} is generated with `--autohint-off`; 11/14/16
 are not (see below for why). Without it, freetype's autohinter drops
 entire scanlines out of many glyphs -- diagonal strokes in "V"/"X" get
 a blank row mid-stroke, "O"/"Q" lose a row out of their ring, "2" loses
@@ -3367,21 +3389,24 @@ keep the documented command lines minimal.
 
 ### Sizes and Metrics
 
-Eight sizes are provided. `lowres_11` through `lowres_22` are
-rendered at their native TTF pixel size. The remaining three have no
-matching native TTF and are derived from a smaller native size
-instead -- `lowres_26` by scaling the 22 px TTF up by a
-non-integer 1.18x ratio (acceptable since it is only ever used as a
-heading, one step above the largest body size), and `lowres_30` /
-`lowres_34` as a clean 2x pixel-double of the native 15 px / 17 px
-TTFs respectively. The 2x-double approach was chosen over scaling
-from 22 px (as was tried initially) because a non-integer scale
-ratio (22 px -> 30 px is 1.36x, -> 34 px is 1.55x) produces visibly
-uneven, distorted diagonal stair-steps on letters like V and X --
-freetype's 1bpp mono rasterizer has no clean pixel mapping at a
-non-integer ratio. An exact 2x double instead maps each source pixel
-to a crisp 2x2 block, matching the technique already used for the
-Hack family's Hebrew subset (see "Hack fonts" below).
+Nine slots are provided. `lowres_11` through `lowres_22` are
+Greybeard rendered at their native TTF pixel size. Greybeard has no
+source above 22 px, so the four slots `lowres_26`, `lowres_30`,
+`lowres_34` and `lowres_41` are the Hack fonts of the hi-res set whose
+line heights match: `hires_14`, `hires_16`, `hires_18` and `hires_22`
+(see "Hack fonts" below),
+with the Hack subsets of the same size and the hi-res Tamil / Indic
+blobs, which were made for exactly these metrics. `lowres.c` declares
+them as mutable `lv_font_t` copies that `lowres_init()` fills from the
+Hack fonts (`slot_chain_t::src`, `SLOT_HK()`), so the editor keeps its
+slot names; the chain walks the hi-res routers (`hires_14_ext`, ...),
+which `hires.c` defines on HIDPI builds and `lowres.c` on the others,
+and `components/fonts/CMakeLists.txt` (`font_slots_gb_hack`) and
+`online_demo/variant.mk` (`HKSLOTS`) compile them into non-HIDPI
+builds. Until then slot 26 was the 22 px TTF drawn at 1.18x (uneven
+strokes) and slots 30 / 34 the 15 / 17 px TTFs pixel-doubled (blocky).
+Host test: `components/fonts/test/lowres/run.sh` (the chain, metrics
+and a rendering of slots 22-41 in `out/h.pgm`).
 
 | File | Pixel Size | Char Width | Line Height | Notes |
 |------|-----------|------------|-------------|-------|
@@ -3390,18 +3415,21 @@ Hack family's Hebrew subset (see "Hack fonts" below).
 | lowres_16.c | 16 | 8 | 15 | |
 | lowres_18.c | 18 | 9 | 17 | Also a base font size choice |
 | lowres_22.c | 22 | 11 | 21 | Headings; also a base font size choice |
-| lowres_26.c | 26 | 13 | 25 | Heading (scaled from 22 px TTF) |
-| lowres_30.c | 30 | 16 | 30 | H1 for the 18 px base size (2x double of 15 px TTF) |
-| lowres_34.c | 34 | 18 | 34 | H1 for the 22 px base size (2x double of 17 px TTF) |
+| (hires_14.c) | Hack 21 | 13 | 26 | Slot 26: headings; also the 26 px base font size |
+| (hires_16.c) | Hack 25 | 15 | 30 | Slot 30: H1 for the 18 px base size |
+| (hires_18.c) | Hack 28 | 17 | 34 | Slot 34: H1 for the 22 px base size |
+| (hires_22.c) | Hack 34 | 21 | 41 | Slot 41: H1 for the 26 px base size |
 
-Slots 30 and 34 exist only to back the H1/H2 headings of the 18 px
-and 22 px base font size choices (`FONT_SIZE_OPTIONS` in
-`components/editor/editor_ui.cpp`) -- 30/34 px are not offered as base
-(body) font sizes themselves, since the monospace cell that large
-would show very little content even on a large panel.
+The base font sizes (`FONT_SIZE_OPTIONS` in
+`components/editor/editor_ui.cpp`) are 11, 14, 16, 18, 22 and 26 px;
+the 26 px body is slot 26 (Hack) with headings in slots 30 / 34 / 41.
+Slots 30, 34 and 41 back headings only. A language pack may offer
+fewer sizes (see "Font sizes" under "Language packs"); the build then
+leaves out the slots no offered size uses.
 
 All fonts are declared in `components/fonts/include/lowres.h` as
-`extern const lv_font_t lowres_NN` and compiled as an IDF component
+`extern const lv_font_t lowres_NN` (the heading slots as `extern
+lv_font_t`) and compiled as an IDF component
 that depends on `lvgl__lvgl`.
 
 ### Rendering Settings
@@ -3417,20 +3445,21 @@ that depends on `lvgl__lvgl`.
 Boards with `CONFIG_DRAFTLING_DISPLAY_HIDPI` set (the ones that used to
 upscale the framebuffer 2x) render the UI 1:1 with the **Hack**
 typeface instead of scaling Greybeard. Hack is a monospaced outline
-font (MIT, https://github.com/source-foundry/Hack). Eight sizes are
-generated with `lv_font_conv`. Seven mirror Greybeard slots of the
+font (MIT, https://github.com/source-foundry/Hack). Ten sizes are
+generated with `lv_font_conv`. Most mirror Greybeard slots of the
 same number (11 through 30), chosen so each text row is approximately
 the height the user saw with Greybeard rendered at the old 2x scale;
 slot 9 is Hack-only, with no Greybeard counterpart: an extra-compact
 body size below Greybeard's smallest (11), for users who want to fit
 more text on a large, dense panel (e.g. the Waveshare Touch-LCD-7's
 7" 800x480 panel). Slot 30 provides an H1 heading larger than slot 26
-for the HIDPI-only 20 px base font size; Greybeard also has its own
-slot 30 (and 34), added later to back headings for the non-HIDPI 18 px
-and 22 px base font sizes -- see "Sizes and Metrics" above. The file
-names mirror the Greybeard slots (`hires_11` ..
-`hires_26`) plus the two extras (`hires_9`, `hires_30`); the number is
-the slot, not the Hack pixel size:
+for the HIDPI-only 20 px base font size, and slots 34 / 38 are the
+H2 / H1 headings of the 26 px base font size (body slot 26, H3 slot
+30). The non-HIDPI set's slots 26 / 30 / 34 / 41 reuse `hires_14` /
+`16` / `18` / `22` -- see "Sizes and Metrics" above. The file names
+mirror the Greybeard slots (`hires_11` .. `hires_26`) plus the extras
+(`hires_9`, `hires_30`, `hires_34`, `hires_38`); the number is the
+slot, not the Hack pixel size:
 
 | File | Hack Pixel Size | Cell Width | Line Height | Replaces Greybeard slot |
 |------|-----------------|------------|-------------|-------------------------|
@@ -3441,7 +3470,9 @@ the slot, not the Hack pixel size:
 | hires_18.c | 28 | 17 | 34 | lowres_18 (x2) |
 | hires_22.c | 34 | 21 | 41 | lowres_22 (x2) |
 | hires_26.c | 41 | 25 | 50 | lowres_26 (x2) |
-| hires_30.c | 47 | 28 | 58 | (Greybeard's slot 30 exists too, but is unrelated -- it is not pixel-doubled into this file, since HIDPI boards never fall back to Greybeard) |
+| hires_30.c | 47 | 28 | 58 | (none; the low-res slot 30 is hires_16) |
+| hires_34.c | 54 | 33 | 66 | (none; H2 of the 26 px base size) |
+| hires_38.c | 61 | 37 | 73 | (none; H1 of the 26 px base size) |
 
 Slot 9's heading fonts (h1/h2/h3) reuse the existing slot 11/14/16
 fonts rather than needing new dedicated assets -- the heading scale
@@ -3466,8 +3497,10 @@ layout options:
 | `hires_latina_NN.c` | same as `lowres_latina_NN.c` | Hack-Regular.ttf; schwa, capital sharp s and the dot-below consonants from Noto Sans Mono | `DRAFTLING_HAS_LATIN_EXT_A` |
 
 Hack has no Hebrew glyphs, so the Hebrew subset is rendered from the
-Greybeard TTFs. For slots 11-30, that's at twice the corresponding
-Greybeard slot's native pixel size (a clean 2x pixel-double that
+Greybeard TTFs. For slots 11-38, that's at twice the slot number,
+from the Greybeard source of that size (`Greybeard-22px.ttf` above
+22, e.g. 76 px for slot 38) -- for slots up to 22 twice the
+corresponding Greybeard slot's native pixel size (a clean 2x pixel-double that
 matches what the old scaled path produced). Slot 9 has no Greybeard
 source of its own to double (Greybeard's smallest is 11px), so
 `hires_hebrew_9.c` is instead rendered directly from
@@ -3487,19 +3520,22 @@ builds do not pay for them.
 
 The editor (`components/editor/editor_ui.cpp`) selects the family with
 a compile-time `#ifdef CONFIG_DRAFTLING_DISPLAY_HIDPI`: the `FONT_11`
-.. `FONT_26` macros (plus the HIDPI-only `FONT_9`, and `FONT_30`/
-`FONT_34` which are each defined only on one side of the `#ifdef`),
+.. `FONT_30` / `FONT_34` macros (plus the HIDPI-only `FONT_9` and
+`FONT_38` and the non-HIDPI-only `FONT_41`),
 `char_width_for_font()` and the boot-time init call all switch between
 Greybeard and Hack. Everything else in the editor is family-agnostic
 because it works through those slots. `FONT_9` is HIDPI-only, backing
 the HIDPI-only 9 px base font size, and has no Greybeard equivalent.
 `FONT_30` is defined on both sides but for unrelated fonts: on HIDPI
 boards it is `&hires_30`, backing the H1 heading of the HIDPI-only
-20 px base font size; on non-HIDPI boards it is `&lowres_30`,
-backing the H1 heading of the non-HIDPI 18 px base font size.
-`FONT_34` is non-HIDPI-only (`&lowres_34`), backing the H1 heading
-of the non-HIDPI 22 px base font size -- Hack has no matching slot
-since HIDPI's base font sizes top out at 20 px.
+20 px base font size; on non-HIDPI boards it is `&lowres_30` (a copy
+of `hires_16`), backing the H1 heading of the non-HIDPI 18 px base font
+size. `FONT_34` is likewise two fonts: `&hires_34` (HIDPI, H2 of the
+26 px base font size) and `&lowres_34` (a copy of `hires_18`, H1 of
+the non-HIDPI 22 px base font size, H2 of its 26 px one). The 26 px
+base font size, offered on both, uses `FONT_26` for the body and
+`FONT_30` / `FONT_34` / `FONT_38` (HIDPI) or `FONT_41` (non-HIDPI,
+`&lowres_41`, a copy of `hires_22`) for H3 / H2 / H1.
 
 ## Language packs
 
@@ -3537,8 +3573,37 @@ extra presets. To add a pack: a `DRAFTLING_LANG_PACK_*` choice option
 and `DRAFTLING_LANG_PACK_NAME` default in
 `components/kb_layout/Kconfig.projbuild`, its layout defaults, a
 `sdkconfig.defaults.lang_<pack>` setting every layout explicitly, the
-name in `LANG_PACKS` in `idf_ext.py`, and an NVS key for the active
-layouts in `editor_ui.cpp` (`NVS_KEY_ACTIVE_LAYOUTS`).
+name in `LANG_PACKS` in `idf_ext.py`, its base font sizes (see "Font
+sizes" below), and an NVS key for the active layouts in
+`editor_ui.cpp` (`NVS_KEY_ACTIVE_LAYOUTS`).
+
+**Font sizes.** Each pack names the base font sizes F1 -> Settings ->
+Editor -> "Base font size" offers, in two non-prompted strings in
+`components/kb_layout/Kconfig.projbuild`, one `default` line per pack:
+`DRAFTLING_FONT_SIZES_HIRES` (high-density boards; sizes 9 11 14 16
+20 26 exist) and `DRAFTLING_FONT_SIZES_LOWRES` (the others; 11 14 16
+18 22 26). The default and all packs offer all of them; jkv and
+chinese offer 16 20 26 hi-res, jkv 14 16 18 22 26 and chinese 16 18
+22 26 low-res; indic 11 16 20 26 hi-res and 14 16 18 22 26 low-res.
+`components/fonts/tools/font_slots.py` holds the table of each size's
+body / H3 / H2 / H1 slot (see "Sizes and Metrics"), adds the slots the
+editor's own screens use (11, 14, 16, 18), and writes `font_slots.h`:
+`DRAFTLING_{HIRES,LOWRES}_FONT_SIZES(X)` (X(px, body, h3, h2, h1), the
+editor's `FONT_SIZE_DEFS`, from which `body_font()` / `h1_font()` ...
+read), `DRAFTLING_HIRES_SLOTS(X)`, `DRAFTLING_LOWRES_SLOTS(X)`,
+`DRAFTLING_LOWRES_HK_SLOTS(X)` (X(slot, hires source)) and
+`DRAFTLING_{HIRES,LOWRES}_SLOT_<n>`. `hires.c`, `lowres.c`,
+`tamil_font.c` and `indic_font.c` build their slot tables and blob
+lists from it, and `editor_ui.cpp` defines `FONT_NN` only for the
+slots compiled in. `components/fonts/CMakeLists.txt` runs the script
+at configure time (header in the component's build directory, `gen/`)
+and compiles only those fonts and embeds only their Tamil / Indic
+blobs; `linux/draftling.mk`, `web_client/client.mk` and
+`online_demo/variant.mk` call it the same way (header in their pack
+directory). A new base font size or slot goes into the script's
+tables, `editor_ui.cpp`'s `FONT_NN` / `char_width_for_font()`, and the
+routers in `hires.c` / `lowres.c`. The fonts host tests generate the
+header with every size.
 
 Image sizes: default 2.7 MB (Guition JC4827W543C), jkv 5.3 MB
 (Freenove FNK0104B; a Japanese-only image was already 4.45 MB, over the
@@ -3628,7 +3693,10 @@ pair, the vowels, digits and symbols with HarfBuzz and renders them
 1 bpp with FreeType (hinted Noto Sans Tamil v2.004; the regular cut, not the UI one: fitted to the same line height its letters come out about a pixel taller) into one "DTAM"
 blob per slot, at the largest pixel size whose clusters fit the slot's
 line height (raised a pixel or two off the Latin baseline where the
-descenders need it). That line is about 30 % taller than the base
+descenders need it). A glyph entry's advance and box width are u8
+with a high byte in the entry's padding (bytes 13 / 14): the widest
+clusters of hires_34 / 38 pass 255 px, and the smaller slots' blobs
+stay byte-identical. That line is about 30 % taller than the base
 font's: Tamil syllables need roughly twice their body height for loops
 and hooks, and in a Greybeard-height line the body of the 14 / 16 px
 sizes was 5-7 px tall. With Tamil, Devanagari, Bengali or Telugu compiled in
