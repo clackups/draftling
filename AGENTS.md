@@ -9,7 +9,9 @@ The repository root also has `docs/`, `images/`, `3D_Prints/`, `misc/`
 (separate ESP-IDF projects, see "M5Stack Tab5 and ESP-Hosted" below),
 `online_demo/` (the WebAssembly demo, see "Online demo" below),
 `linux/` (the native Linux program, see "Linux application" below),
-`web_client/` (the browser application, see "Web client" below), and
+`web_client/` (the browser application, see "Web client" below),
+`flasher/` (the web flasher, https://flasher.draftling.art/, see
+"Publishing a Release" below), and
 the top-level `README.md` / `HARDWARE.md` / `BUILDING.md` / this file.
 
 ## Git Author
@@ -4749,9 +4751,8 @@ shows it in the F1 menu's bottom status row. Bump this string as the
 first step of every release.
 
 A release also publishes prebuilt binaries for the boards covered by
-the web flasher (https://flasher.draftling.art/, see below), in the
-separate `clackups/draftling-flasher` repository only -- never as
-GitHub release assets. Currently: `xteink_x4_pro`, `xteink_x4_classic`,
+the web flasher (https://flasher.draftling.art/, `flasher/`, see
+below) only -- never as GitHub release assets. Currently: `xteink_x4_pro`, `xteink_x4_classic`,
 `waveshare_rlcd42`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `freenove_fnk0104a`, `freenove_fnk0104s`,
@@ -4808,10 +4809,8 @@ keep pointing at an older tag until it is next rebuilt. Every board
 is tested on physical hardware before its images are published, so a
 manifest `description` carries no "untested" marker.
 
-Note: step 5 below refers to `firmware/` in the *`draftling-flasher`*
-repository -- its own binary-staging directory, named the same as (but unrelated to)
-the `firmware/` subdirectory on `main` that holds the actual build
-tree referenced in steps 1-4.
+Note: step 5 below refers to `flasher/firmware/` -- the flasher's
+binary folder, not the `firmware/` build tree of steps 1-4.
 
 1. Bump `PROJECT_VER` in `firmware/CMakeLists.txt`, move the
    `CHANGELOG.md` `[Unreleased]` entries under a new `[X.Y.Z]` heading
@@ -4855,8 +4854,8 @@ tree referenced in steps 1-4.
    ```bash
    gh release create vX.Y.Z --title "Release X.Y.Z" --notes-file notes.md
    ```
-5. Update the web flasher in the `clackups/draftling-flasher`
-   repository (see below). Each
+5. Update the web flasher in `flasher/` (its `README.md` has the
+   layout and rationale) and deploy it. Each
    board gets three images, named
    `draftling-<board>[-bootloader|-partition-table].bin` (from
    `firmware/build/<board>/bootloader/bootloader.bin`,
@@ -4878,12 +4877,15 @@ tree referenced in steps 1-4.
    default single-"factory"-app partition table like most other boards,
    so it needs only the usual three images.
 
-   The `draftling-flasher` repository
-   (https://github.com/clackups/draftling-flasher) has its own
-   `README.md` with the full layout and rationale. It is published via
-   GitHub Pages at https://flasher.draftling.art/ from its `main`
-   branch; clone it next to this checkout:
-   - Add `firmware/vX.Y.Z/` (in `draftling-flasher`) with those images, named
+   The site (`index.html`, `app.js`, `style.css`, `linux.html`,
+   `manifest.json`, `git-sync.html`) is in git; the binaries in
+   `flasher/firmware/<tag>/` (board images and Linux packages) are not
+   (`.gitignore`): they live in the checkout releases are made from,
+   and on the server. The site is served from the project's own web
+   server, from `/opt/flasher.draftling.art/www`; the server's SSH
+   destination is not recorded in this repository (ask the user if it
+   is not in your private notes).
+   - Add `flasher/firmware/vX.Y.Z/` with those images, named
      as above, for each board included in this release (including
      `draftling-xteink_x4_pro-otadata.bin`,
      `draftling-xteink_x4_classic-otadata.bin`,
@@ -4911,40 +4913,33 @@ tree referenced in steps 1-4.
      and the WiFi update reads the first release of each board
      (`docs/firmware-update.md`), so keep their names and put the newest
      release first.
-   - Delete every file under `firmware/` that neither a `manifest.json`
-     entry nor `linux.html` references any more (check every board, not
-     just the ones just updated; e.g. keep the `.deb` files `linux.html`
-     links to, delete that tag's board images), and empty
-     `firmware/<tag>/` directories.
-   - Before changing anything in the flasher, bring the clone up to
-     date (`git pull --ff-only origin main`; if the history was
-     squashed elsewhere: `git fetch origin && git reset --hard
-     origin/main` after checking nothing local is lost): the Debian
-     packages and site changes are pushed from other machines, and the
-     force-push below would silently drop them.
-   - Always squash the flasher's history into a single commit: GitHub
-     Pages fails to publish the site once the repository grows too big
-     with old binaries. Back up the old history first, then replace it
-     with one orphan commit and force-push:
+   - Delete every file under `flasher/firmware/` that neither a
+     `manifest.json` entry nor `linux.html` references any more (check
+     every board, not just the ones just updated; e.g. keep the `.deb`
+     files `linux.html` links to, delete that tag's board images), and
+     empty `firmware/<tag>/` directories.
+   - Commit the site files (`manifest.json`, `linux.html`, ...) on
+     `main`, then deploy:
      ```bash
-     cd ../draftling-flasher
-     git fetch origin   # the push below must replace exactly this tip
-     git bundle create ../draftling-flasher-history-$(date +%F).bundle --all
-     git checkout --orphan squashed
-     git add -A
-     git commit -m "Draftling web flasher" --author="clackups <clackups@gmail.com>"
-     git branch -D main
-     git branch -m main
-     git push --force-with-lease=main:origin/main origin main
+     flasher/deploy.sh <ssh destination>
      ```
-     GitHub Pages redeploys automatically; no separate deploy step.
-     Check afterwards that the Pages build succeeded
-     (`gh run list -R clackups/draftling-flasher`).
+     It refuses to deploy when a file `manifest.json` or `linux.html`
+     points to is missing, copies the whole folder (binaries included;
+     not `README.md`, `deploy.sh` or dot files) into
+     `/opt/flasher.draftling.art/www.new-<time>` on the server
+     (unchanged files hard-linked from the live site, so only new ones
+     are sent), and then renames it to `www`, removing the old copy.
+     Smaller changes (a one-off image, a fix to the page) are deployed
+     the same way.
+
+   The flasher used to be a GitHub Pages site
+   (github.com/clackups/draftling-flasher, history squashed into one
+   commit on every release because Pages failed on a large
+   repository). Until the DNS of `flasher.draftling.art` points at the
+   new server, that site is what visitors see; once it does, the
+   repository is retired and not updated any more.
 
 Note: the `gh` CLI here is authenticated with a fine-grained PAT that
 can create tags, releases, and release assets, but is *not* authorized
 to manage repository settings (e.g. `gh api repos/.../pages` returns
-403). GitHub Pages (with the `flasher.draftling.art` custom domain)
-for `draftling-flasher` only needed enabling once, in Settings ->
-Pages; it does not need to be touched again for routine
-releases.
+403).

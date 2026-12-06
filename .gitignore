@@ -6,3 +6,4 @@ dependencies.lock
 *.FCBak
 .vscode/
 .DS_Store
+/flasher/firmware/
