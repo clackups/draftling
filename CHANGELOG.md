@@ -6,8 +6,17 @@ in the git log.
 
 ## [Unreleased]
 
+## [1.0.35] - 2026-12-06
+
 ### Added
 
+- **More boards and every language in the web flasher**: the web
+  flasher (https://flasher.draftling.art/) now offers ready-made
+  images for the LilyGO T5 E-Paper S3 Pro / Pro Lite (also the H752
+  variant), the Waveshare ESP32-S3-Touch-LCD-3.49, the M5Stack PaperS3
+  and the OnePage Reader too, and every board there comes with every
+  language pack: default, Japanese / Korean / Vietnamese, Chinese and
+  Indic. Pick the language pack under the firmware version.
 - **Anti-aliased text on color screens**: on boards with a color LCD
   (and in the Linux and web versions) the letters now have smooth grey
   edges on diagonals and curves instead of hard stair steps, while
