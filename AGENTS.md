@@ -9,10 +9,11 @@ The repository root also has `docs/`, `images/`, `3D_Prints/`, `misc/`
 (separate ESP-IDF projects, see "M5Stack Tab5 and ESP-Hosted" below),
 `online_demo/` (the WebAssembly demo, see "Online demo" below),
 `linux/` (the native Linux program, see "Linux application" below),
-`web_client/` (the browser application, see "Web client" below),
-`flasher/` (the web flasher, https://flasher.draftling.art/, see
-"Publishing a Release" below), and
+`web_client/` (the browser application, see "Web client" below), and
 the top-level `README.md` / `HARDWARE.md` / `BUILDING.md` / this file.
+The web flasher, https://flasher.draftling.art/, is a repository of
+its own, github.com/clackups/draftling-flasher, checked out next to
+this one as `../draftling-flasher` (see "Publishing a Release" below).
 
 ## Git Author
 
@@ -4751,8 +4752,8 @@ shows it in the F1 menu's bottom status row. Bump this string as the
 first step of every release.
 
 A release also publishes prebuilt binaries for the boards covered by
-the web flasher (https://flasher.draftling.art/, `flasher/`, see
-below) only -- never as GitHub release assets. The flasher covers
+the web flasher (https://flasher.draftling.art/, the
+`draftling-flasher` repository, see below) only -- never as GitHub release assets. The flasher covers
 every board of the "Ready-made consumer grade hardware" list in
 `README.md` -- `xteink_x4_pro`, `xteink_x4_classic`,
 `seeed_reterminal_sticky`, `m5stack_papermono`,
@@ -4816,8 +4817,9 @@ keep pointing at an older tag until it is next rebuilt. Every board
 is tested on physical hardware before its images are published, so a
 manifest `description` carries no "untested" marker.
 
-Note: step 5 below refers to `flasher/firmware/` -- the flasher's
-binary folder, not the `firmware/` build tree of steps 1-4.
+Note: step 5 below refers to the flasher repository's `firmware/`
+folder (`../draftling-flasher/firmware/`, its binaries), not the
+`firmware/` build tree of steps 1-4.
 
 1. Bump `PROJECT_VER` in `firmware/CMakeLists.txt`, move the
    `CHANGELOG.md` `[Unreleased]` entries under a new `[X.Y.Z]` heading
@@ -4861,8 +4863,9 @@ binary folder, not the `firmware/` build tree of steps 1-4.
    ```bash
    gh release create vX.Y.Z --title "Release X.Y.Z" --notes-file notes.md
    ```
-5. Update the web flasher in `flasher/` (its `README.md` has the
-   layout and rationale) and deploy it. Each
+5. Update the web flasher in the `draftling-flasher` repository
+   (`../draftling-flasher`; its `README.md` has the layout and
+   rationale, its `AGENTS.md` the rules) and deploy it. Each
    board gets three images, named
    `draftling-<board>[-bootloader|-partition-table].bin` (from
    `firmware/build/<board>/bootloader/bootloader.bin`,
@@ -4886,13 +4889,13 @@ binary folder, not the `firmware/` build tree of steps 1-4.
 
    The site (`index.html`, `app.js`, `style.css`, `linux.html`,
    `manifest.json`, `git-sync.html`) is in git; the binaries in
-   `flasher/firmware/<tag>/` (board images and Linux packages) are not
+   its `firmware/<tag>/` (board images and Linux packages) are not
    (`.gitignore`): they live in the checkout releases are made from,
    and on the server. The site is served from the project's own web
    server, from `/opt/flasher.draftling.art/www`; the server's SSH
    destination is not recorded in this repository (ask the user if it
    is not in your private notes).
-   - Add `flasher/firmware/vX.Y.Z/` with those images, named
+   - Add `firmware/vX.Y.Z/` there with those images, named
      as above, for each board included in this release (including
      `draftling-xteink_x4_pro-otadata.bin`,
      `draftling-xteink_x4_classic-otadata.bin`,
@@ -4920,36 +4923,31 @@ binary folder, not the `firmware/` build tree of steps 1-4.
      (`docs/firmware-update.md`), so keep their names and put the newest
      release first.
    - Old versions are not removed: never delete a release entry or a
-     file under `flasher/firmware/` (here or on the server) unless the
+     file under its `firmware/` (there or on the server) unless the
      user explicitly asks for it. When asked, remove the entries and
      the files nothing refers to any more, and deploy with `--prune`.
    - Commit the site files (`manifest.json`, `linux.html`, ...) on
-     `main`, then deploy:
+     the flasher repository's `main`, push, then deploy from there:
      ```bash
-     flasher/deploy.sh <ssh destination>
+     cd ../draftling-flasher
+     ./deploy.sh <ssh destination>
      ```
      It first copies the live site on the server
      (`/opt/flasher.draftling.art/www`) to `www.new-<time>` (hard
      links), sends this folder's new and changed files into that copy
-     (binaries included; not `README.md`, `deploy.sh` or dot files)
+     (binaries included; not `README.md`, `AGENTS.md`, `deploy.sh` or
+     dot files)
      without removing anything, so images this checkout lacks stay on
      the server, checks that every file `manifest.json` and
      `linux.html` point to is there (otherwise it stops and the live
      site stays), and renames the copy to `www`, keeping the site it
      replaces as `www.prev` (rollback: `mv www www.bad && mv www.prev
-     www`). `flasher/deploy.sh --prune <ssh destination>` also removes
+     www`). `./deploy.sh --prune <ssh destination>` also removes
      from the server what is not in this folder -- only on the user's
      explicit request. Every change (a release, a one-off image, a fix
-     to the page) is a normal commit on `main` plus a deployment; the
-     history is never squashed or rewritten.
-
-   The flasher used to be a GitHub Pages site
-   (github.com/clackups/draftling-flasher, whose history had to be
-   squashed on every release because Pages failed on a large
-   repository; with the binaries out of git that is no longer
-   needed). Until the DNS of `flasher.draftling.art` points at the
-   new server, that site is what visitors see; once it does, the
-   repository is retired and not updated any more.
+     to the page) is a normal commit on the flasher repository's
+     `main`, pushed, plus a deployment; the history is never squashed
+     or rewritten, and there is no GitHub Pages.
 
 Note: the `gh` CLI here is authenticated with a fine-grained PAT that
 can create tags, releases, and release assets, but is *not* authorized
