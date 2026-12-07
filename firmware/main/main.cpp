@@ -1193,6 +1193,76 @@ static void pre_sleep_crowpanel_50_deinit(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50 */
 
+#if defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+/* The entry of WKS_DISPLAYS[] (main/boards/wks_s31_cb.h) for the
+ * display type in use (Ctrl+Alt+D steps through them). */
+static const wks_s31_display_t *wks_s31_display(void)
+{
+    int t = display_type_get();
+    if (t < 1 || t > (int)(sizeof(WKS_DISPLAYS) / sizeof(WKS_DISPLAYS[0]))) t = 1;
+    return &WKS_DISPLAYS[t - 1];
+}
+
+/* Bring up the RGB display of the type in use: panel size (read by
+ * DISPLAY_WIDTH / DISPLAY_HEIGHT from here on), pins and timings. Also
+ * keeps the speaker amplifier off and the camera / LCD reset line
+ * released. */
+static void wks_s31_display_init(void)
+{
+    const wks_s31_display_t *d = wks_s31_display();
+    display_panel_set_size(d->width, d->height);
+
+    gpio_config_t g = {};
+    g.mode         = GPIO_MODE_OUTPUT;
+    g.pin_bit_mask = (1ULL << BOARD_PA_CTRL_PIN) | (1ULL << LCD_RST_PIN);
+    gpio_hold_dis((gpio_num_t)BOARD_PA_CTRL_PIN);
+    gpio_config(&g);
+    gpio_set_level((gpio_num_t)BOARD_PA_CTRL_PIN, 0);
+    gpio_set_level((gpio_num_t)LCD_RST_PIN, 1);
+
+    static const int data[16] = LCD_RGB_DATA_PINS;
+    display_rgb_config_t rc = {};
+    rc.name  = d->name;
+    for (int i = 0; i < 16; i++) rc.data[i] = data[i];
+    rc.hsync = LCD_RGB_HSYNC_PIN;
+    rc.vsync = LCD_RGB_VSYNC_PIN;
+    rc.de    = LCD_RGB_DE_PIN;
+    rc.pclk  = LCD_RGB_PCLK_PIN;
+    rc.disp  = -1;
+    rc.bl    = LCD_BL_PIN;
+    rc.pclk_hz     = d->pclk_hz;
+    rc.hsync_pulse = d->hsync_pulse;
+    rc.hsync_back  = d->hsync_back;
+    rc.hsync_front = d->hsync_front;
+    rc.vsync_pulse = d->vsync_pulse;
+    rc.vsync_back  = d->vsync_back;
+    rc.vsync_front = d->vsync_front;
+    rc.pclk_active_neg = 1;
+    rc.pclk_idle_high  = 0;
+    display_rgb_config(&rc);
+    ESP_LOGI(TAG, "Display type %d: %s", display_type_get(), d->name);
+}
+
+static void pre_sleep_wks_s31_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: WKS ESP32-S31 CB peripheral teardown");
+
+    pre_sleep_autosave();
+    touchscreen_sleep();
+    (void)sd_card_deinit();
+
+    /* Speaker amplifier latched off. */
+    gpio_set_level((gpio_num_t)BOARD_PA_CTRL_PIN, 0);
+    gpio_hold_en((gpio_num_t)BOARD_PA_CTRL_PIN);
+
+    /* Backlight off and the RGB panel stopped (also arms the deep-sleep
+     * pad holds). Take the LVGL lock so no flush is in progress. */
+    bool locked = draftling_lvgl_port_lock(5000);
+    display_deep_sleep_prepare();
+    if (locked) draftling_lvgl_port_unlock();
+}
+#endif /* CONFIG_DRAFTLING_MODEL_WKS_S31_CB */
+
 #if defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043)
 static void pre_sleep_viewe_uedx80480043_deinit(void)
 {
@@ -2978,6 +3048,10 @@ extern "C" void app_main(void)
      * sends the ST7701 init sequence and then releases the shared
      * BOOT / SD pins, so it must stay ahead of the SD mount and the
      * BOOT-button poller. */
+#if defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+    /* Size, pins and timings of the display type in use. */
+    wks_s31_display_init();
+#endif
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #if defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_LCD_316)
     ws_lcd316_quiet_i2c_peripherals();
@@ -3931,6 +4005,23 @@ extern "C" void app_main(void)
         tcfg.mirror_x = TOUCH_MIRROR_X ? true : false;
         tcfg.mirror_y = TOUCH_MIRROR_Y ? true : false;
         tcfg.user_rotate_deg = 0;
+#if defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+        {
+            /* The touch controller of the display type in use, reporting
+             * in the panel's own frame. INT is held high through the
+             * reset pulse, so a GT1151 / GT911 takes address 0x14. */
+            const wks_s31_display_t *d = wks_s31_display();
+            tcfg.controller    = d->touch_ctrl;
+            tcfg.i2c_addr      = d->touch_addr;
+            tcfg.native_width  = d->width;
+            tcfg.native_height = d->height;
+            gpio_config_t ig = {};
+            ig.mode         = GPIO_MODE_INPUT;
+            ig.pin_bit_mask = 1ULL << TOUCH_INT_PIN;
+            ig.pull_up_en   = GPIO_PULLUP_ENABLE;
+            gpio_config(&ig);
+        }
+#endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPDIY) || defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD) || \
     defined(CONFIG_DRAFTLING_DISPLAY_XTEINK_EPD) || defined(CONFIG_DRAFTLING_HAS_CH422G) || \
     defined(CONFIG_DRAFTLING_DISPLAY_M5_PAPERMONO) || defined(CONFIG_DRAFTLING_HAS_PCA9557)
@@ -3996,6 +4087,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_rev8_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
     standby_set_pre_sleep_cb(pre_sleep_crowpanel_50_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+    standby_set_pre_sleep_cb(pre_sleep_wks_s31_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043)
     standby_set_pre_sleep_cb(pre_sleep_viewe_uedx80480043_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_GUITION_JC4827W543C)

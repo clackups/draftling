@@ -283,16 +283,27 @@ static inline bool scr_axes_swapped(void) { return !display_orientation_is_portr
 #else
 static inline bool scr_axes_swapped(void) { return display_orientation_is_portrait(); }
 #endif
+/* The panel size: on boards with display modules of different sizes
+ * (CONFIG_DRAFTLING_DISPLAY_SWITCHABLE) the one main.cpp set for the
+ * display type in use (display_panel.h, frozen for the session). */
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+#include "display_panel.h"
+#define PANEL_W      display_panel_width()
+#define PANEL_H      display_panel_height()
+#else
+#define PANEL_W      CONFIG_DRAFTLING_DISPLAY_WIDTH
+#define PANEL_H      CONFIG_DRAFTLING_DISPLAY_HEIGHT
+#endif
 /* The "2x scale" setting (display_scale.h, frozen for the session)
  * halves the LVGL canvas in both directions; the LVGL port draws every
  * pixel as a 2x2 block. */
 #define SCR_W        ((scr_axes_swapped() \
-    ? (CONFIG_DRAFTLING_DISPLAY_HEIGHT - display_margin_top()  - display_margin_bottom()) \
-    : (CONFIG_DRAFTLING_DISPLAY_WIDTH  - display_margin_left() - display_margin_right())) \
+    ? (PANEL_H - display_margin_top()  - display_margin_bottom()) \
+    : (PANEL_W - display_margin_left() - display_margin_right())) \
     / display_scale_factor())
 #define SCR_H        ((scr_axes_swapped() \
-    ? (CONFIG_DRAFTLING_DISPLAY_WIDTH  - display_margin_left() - display_margin_right()) \
-    : (CONFIG_DRAFTLING_DISPLAY_HEIGHT - display_margin_top()  - display_margin_bottom())) \
+    ? (PANEL_W - display_margin_left() - display_margin_right()) \
+    : (PANEL_H - display_margin_top()  - display_margin_bottom())) \
     / display_scale_factor())
 #endif
 /* Split panes top / bottom instead of left / right: on a portrait
@@ -11155,8 +11166,7 @@ static void build_hwinfo_text(std::string &out, int cols)
     snprintf(buf, sizeof(buf), "%d x %d", (int)SCR_W * display_scale_factor(),
              (int)SCR_H * display_scale_factor());
 #else
-    snprintf(buf, sizeof(buf), "%d x %d", CONFIG_DRAFTLING_DISPLAY_WIDTH,
-             CONFIG_DRAFTLING_DISPLAY_HEIGHT);
+    snprintf(buf, sizeof(buf), "%d x %d", (int)PANEL_W, (int)PANEL_H);
 #endif
     help_row(out, cols, kc, "Resolution", buf);
     snprintf(buf, sizeof(buf), "%d x %d%s", (int)SCR_W, (int)SCR_H,

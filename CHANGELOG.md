@@ -13,6 +13,12 @@ in the git log.
   types the letters of a Fountain scene heading as if Caps Lock were
   on: write `int. ` or a forcing `.` and the rest of the heading comes
   out in capitals without holding Shift.
+- **WKS ESP32-S31 CB**: new board, an ESP32-S31 board sold with a
+  4.3" 480x272, 4.3" 800x480, 5" 800x480 or 7" 1024x600 touch display
+  (`wks_s31_cb`). One image works with all four: it starts with the
+  smallest, and Ctrl+Alt+D steps to the next display until the
+  picture fills the screen. A USB keyboard in its USB-A port or a
+  Bluetooth keyboard can be used. See HARDWARE.md.
 
 ### Changed
 

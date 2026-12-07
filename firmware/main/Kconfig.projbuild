@@ -543,6 +543,30 @@ config DRAFTLING_MODEL_ONEPAGE_C61
         CrossPoint port (github.com/MoveCall/crosspoint-onepage).
         Tested on physical hardware.
 
+config DRAFTLING_MODEL_WKS_S31_CB
+    bool "WKS ESP32-S31 CB (ESP32-S31, 40-pin RGB color LCD, touch)"
+    depends on IDF_TARGET_ESP32S31
+    help
+        Waiken-Smart (WKS) ESP32-S31 CB V1.1 development board:
+        ESP32-S31-WROOM-3-N16R16V module (16 MB flash, 16 MB octal
+        PSRAM), a 40-pin RGB connector for one of the vendor's
+        displays, MicroSD on SDMMC (slot 0, IOMUX pins GPIO20-25), a
+        USB-A port on the chip's USB OTG controller (USB keyboard
+        host, powered from the board's 5 V), a CH343P USB-to-UART
+        bridge for flashing and the console, an ES8389 codec with two
+        speaker amplifiers (unused) and a camera connector (unused).
+        No battery.
+
+        The display is sold separately in four variants that the
+        firmware cannot tell apart; Ctrl+Alt+D steps through them
+        (DRAFTLING_DISPLAY_SWITCHABLE), starting with the smallest:
+        1 = 4.3" 480x272 (WKS43WQV063-WCT, GT1151 touch),
+        2 = 4.3" 800x480 (WKS43WV067-WCT, GT1151 touch),
+        3 = 5.0" 800x480 (WKS50WV050-WCT, GT911 touch),
+        4 = 7.0" 1024x600 (WKS70WSV078-WCT, FT5446 touch).
+        KEY0 (GPIO61) is not an LP IO, so the device wakes from deep
+        sleep with the RESET button. See main/boards/wks_s31_cb.h.
+
 config DRAFTLING_MODEL_LINUX
     bool "Linux (native application, linux/)"
     depends on IDF_TARGET_LINUX
@@ -747,6 +771,7 @@ config DRAFTLING_DISPLAY_HOST_ROTATE
 # instead of testing every individual board id.
 config DRAFTLING_DISPLAY_COLOR
     bool
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
     default y if DRAFTLING_MODEL_GUITION_JC3248W535
     default y if DRAFTLING_MODEL_M5STACK_TAB5
@@ -846,18 +871,23 @@ config DRAFTLING_RLCD_REV8_TYPE1
 # DRAFTLING_DISPLAY_TYPE_DEFAULT is the type of the first boot.
 config DRAFTLING_DISPLAY_SWITCHABLE
     bool
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
 
 config DRAFTLING_DISPLAY_TYPES
     int
     depends on DRAFTLING_DISPLAY_SWITCHABLE
+    default 4 if DRAFTLING_MODEL_WKS_S31_CB
     default 2 if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default 1
 
 config DRAFTLING_DISPLAY_TYPE_DEFAULT
     int
     depends on DRAFTLING_DISPLAY_SWITCHABLE
+    # WKS ESP32-S31 CB: type 1, the smallest display (4.3" 480x272),
+    # so the keyboard prompt fits whichever display is attached.
+    default 1 if DRAFTLING_MODEL_WKS_S31_CB
     # Rev.8: type 2, the YDP420H001-V3 module of current units.
     default 2 if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default 1
@@ -881,6 +911,7 @@ config DRAFTLING_DISPLAY_MIPI_DSI
 # symbol is set.
 config DRAFTLING_DISPLAY_RGB
     bool
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default y if DRAFTLING_MODEL_SUNTON_8048S070
     default y if DRAFTLING_MODEL_SUNTON_8048S043
     default y if DRAFTLING_MODEL_ELECROW_CROWPANEL_50
@@ -927,6 +958,18 @@ config DRAFTLING_RGB_BOARD_CROWPANEL_50
 config DRAFTLING_RGB_BOARD_UEDX80480043
     bool
     default y if DRAFTLING_MODEL_VIEWE_UEDX80480043
+    default n
+
+# DRAFTLING_RGB_BOARD_CONFIGURED: components/display/display_rgb.cpp
+# takes the pins, timings, data-line order and controller name from a
+# display_rgb_config_t that main.cpp fills from the board header and
+# passes to display_rgb_config() before display_init() (one entry per
+# display type on DRAFTLING_DISPLAY_SWITCHABLE boards), instead of a
+# build-time pin block in that file. The panel size comes from
+# display_panel_width() / display_panel_height() (display_panel.h).
+config DRAFTLING_RGB_BOARD_CONFIGURED
+    bool
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default n
 
 # DRAFTLING_HAS_PCA9557 compiles in the PCA9557 I2C IO-expander driver
@@ -1332,6 +1375,9 @@ config DRAFTLING_BACKLIGHT_PWM_HZ
     # VIEWE UEDX80480043E-WB: VIEWE's BSP uses 5 kHz, which whined
     # audibly on hardware.
     default 15000 if DRAFTLING_MODEL_VIEWE_UEDX80480043
+    # WKS ESP32-S31 CB: MP3302 boost LED driver, 20 kHz as in the
+    # esp-gbx project for this board.
+    default 20000 if DRAFTLING_MODEL_WKS_S31_CB
     default 1000
     help
         LEDC PWM frequency used to dim the backlight. A frequency in the
@@ -1635,6 +1681,8 @@ config DRAFTLING_HAS_MATRIX_KBD
 
 config DRAFTLING_HAS_USB_HOST
     bool
+    # WKS ESP32-S31 CB: USB-A port on the chip's USB OTG controller.
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default y if DRAFTLING_MODEL_M5STACK_TAB5
     default y if DRAFTLING_USB_HOST_NATIVE
     default n
@@ -1857,6 +1905,9 @@ config DRAFTLING_SD_SDMMC
     # M5Stack PaperMono: 4-bit wired, used in 1-bit mode. The card's
     # supply is switched by the M5IOE1 expander (main.cpp turns it on).
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
+    # WKS ESP32-S31 CB: SDMMC slot 0 (IOMUX pins CLK=24, CMD=25,
+    # D0..D3=20..23), used in 1-bit mode.
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default n
 
 # DRAFTLING_WAKEUP_GPIO is the per-board RTC-capable GPIO used as
@@ -1947,6 +1998,11 @@ config DRAFTLING_WAKEUP_GPIO
     # OnePage Reader: Power button on GPIO2 (active-low, an LP IO, so
     # it can wake the ESP32-C61 through EXT1; the chip has no EXT0).
     default 2  if DRAFTLING_MODEL_ONEPAGE_C61
+    # WKS ESP32-S31 CB: KEY0 (BOOT, GPIO61, active-low, no external
+    # pull-up). Only polled for the 2 s "forget keyboards" hold: it is
+    # not an LP IO (only GPIO0-7 are on the ESP32-S31), so standby arms
+    # no GPIO wake and the RESET button wakes the device.
+    default 61 if DRAFTLING_MODEL_WKS_S31_CB
     # Linux, web browser: no wake button.
     default -1 if DRAFTLING_MODEL_LINUX
     default -1 if DRAFTLING_MODEL_WEB
@@ -2062,6 +2118,8 @@ config DRAFTLING_TOUCHSCREEN
     default y if DRAFTLING_MODEL_GUITION_JC4827W543C
     default y if DRAFTLING_MODEL_NICEMCU_C5_28IPS
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
+    # WKS ESP32-S31 CB: every display variant has capacitive touch.
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     # Linux: the mouse (or a touchscreen) on the Wayland / X11 window
     # drives the LVGL pointer; in the web browser, the mouse, pen or
     # finger on the page's canvas.
@@ -2107,6 +2165,9 @@ config DRAFTLING_TOUCH_GT911
     default y if DRAFTLING_MODEL_XTEINK_X4_PRO
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
+    # WKS ESP32-S31 CB: GT1151 (same registers) or GT911 on display
+    # types 1-3; type 4 has an FT5446 (DRAFTLING_TOUCH_FT6336U).
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default n
     help
         Goodix GT911. Register-addressed protocol: 16-bit register
@@ -2127,6 +2188,10 @@ config DRAFTLING_TOUCH_FT6336U
     # NiceMCU-C5E-DEV_2.8IPS: CST816D (0x15) or FT6336G (0x38); the
     # CST816D's first touch point sits at the same registers.
     default y if DRAFTLING_MODEL_NICEMCU_C5_28IPS
+    # WKS ESP32-S31 CB: the 7" display's FT5446 (display type 4),
+    # next to DRAFTLING_TOUCH_GT911; touchscreen_config_t::controller
+    # picks one at run time.
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default n
     help
         FocalTech FT6336U. Register-addressed protocol: 8-bit
@@ -2163,7 +2228,7 @@ config DRAFTLING_TOUCH_ST77922
 config DRAFTLING_TOUCH_INT_GPIO
     int
     depends on DRAFTLING_TOUCHSCREEN
-    range -1 54
+    range -1 63
     default 3  if DRAFTLING_MODEL_GUITION_JC3248W535
     default 3  if DRAFTLING_MODEL_GUITION_JC4827W543C
     default 48 if DRAFTLING_MODEL_M5STACK_PAPERS3
@@ -2211,6 +2276,8 @@ config DRAFTLING_TOUCH_INT_GPIO
     # NiceMCU-C5E-DEV_2.8IPS: CTP INT on GPIO1. Its RST line is tied
     # to the chip's EN (reset) net.
     default 1  if DRAFTLING_MODEL_NICEMCU_C5_28IPS
+    # WKS ESP32-S31 CB: TP_INT on GPIO55 (the RGB connector's CTP-INT).
+    default 55 if DRAFTLING_MODEL_WKS_S31_CB
     default -1
 
 # Touchscreen reset GPIO. The reset line is often tied to the LCD
@@ -2223,7 +2290,7 @@ config DRAFTLING_TOUCH_INT_GPIO
 config DRAFTLING_TOUCH_RST_GPIO
     int
     depends on DRAFTLING_TOUCHSCREEN
-    range -1 54
+    range -1 63
     default 9  if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default 41 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
     default 38 if DRAFTLING_MODEL_SUNTON_8048S070
@@ -2242,6 +2309,8 @@ config DRAFTLING_TOUCH_RST_GPIO
     default 4  if DRAFTLING_MODEL_XTEINK_X4_PRO
     # Seeed reTerminal Sticky: GT911 RST.
     default 41 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
+    # WKS ESP32-S31 CB: TP_RST on GPIO39 (the RGB connector's CTP-RST).
+    default 39 if DRAFTLING_MODEL_WKS_S31_CB
     default -1
 
 
@@ -2371,6 +2440,10 @@ config DRAFTLING_DISPLAY_WIDTH
     # NiceMCU-C5E-DEV_2.8IPS: native 240x320 portrait panel, rendered
     # landscape by the display backend (MADCTL MV).
     default 320 if DRAFTLING_MODEL_NICEMCU_C5_28IPS
+    # WKS ESP32-S31 CB: display type 1 (4.3" 480x272). The other types
+    # are 800x480 and 1024x600; main.cpp sets the size of the type in
+    # use with display_panel_set_size() (display_panel.h).
+    default 480 if DRAFTLING_MODEL_WKS_S31_CB
     # Linux, web browser: the initial window size; the window can be
     # resized.
     default 1024 if DRAFTLING_MODEL_LINUX
@@ -2414,6 +2487,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     default 240 if DRAFTLING_MODEL_NICEMCU_C5_28IPS
+    default 272 if DRAFTLING_MODEL_WKS_S31_CB
     default 640 if DRAFTLING_MODEL_LINUX
     default 640 if DRAFTLING_MODEL_WEB
     help
@@ -2506,6 +2580,9 @@ config DRAFTLING_DISPLAY_HIDPI
     # Waveshare ESP32-S3-ePaper-3.97 above (~235 DPI).
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
+    # WKS ESP32-S31 CB: three of its four displays are 800x480 or
+    # 1024x600 (170-220 DPI); the 4.3" 480x272 one gets the same fonts.
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     # Linux, web browser: computer screens get the Hack fonts only.
     default y if DRAFTLING_MODEL_LINUX
     default y if DRAFTLING_MODEL_WEB

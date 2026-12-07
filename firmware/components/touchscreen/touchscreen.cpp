@@ -88,6 +88,29 @@ static i2c_master_dev_handle_t s_dev = NULL;
 static SemaphoreHandle_t s_mux = NULL;
 static lv_indev_t *s_indev = NULL;
 
+/* Which compiled-in controller this board uses: with both the GT911 and
+ * the FocalTech driver in the build, touchscreen_config_t::controller
+ * picks one at run time (GT911 by default). */
+static inline bool ts_is_gt911(void)
+{
+#if defined(CONFIG_DRAFTLING_TOUCH_GT911) && defined(CONFIG_DRAFTLING_TOUCH_FT6336U)
+    return s_cfg.controller != TOUCHSCREEN_CTRL_FT6336U;
+#elif defined(CONFIG_DRAFTLING_TOUCH_GT911)
+    return true;
+#else
+    return false;
+#endif
+}
+
+static inline bool ts_is_ft6336u(void)
+{
+#if defined(CONFIG_DRAFTLING_TOUCH_FT6336U)
+    return !ts_is_gt911();
+#else
+    return false;
+#endif
+}
+
 #if defined(DRAFTLING_TOUCH_BSP_M5STACK_TAB5)
 /* esp_lcd_touch handle owned by the m5stack_tab5 BSP. Created by
  * bsp_touch_new() in touchscreen_init() when the Tab5 backend is
@@ -464,7 +487,9 @@ static bool poll_ft6336u(int *out_x, int *out_y)
     const uint8_t *pt = buf + FT6336U_REG_TD_STATUS;
 
     uint8_t points = pt[0] & 0x0F;
-    if (points < 1 || points > 2) return false;
+    /* FT6336U: up to 2 points; FT5446 (WKS 7" display): up to 5. Only
+     * the first is used. */
+    if (points < 1 || points > 5) return false;
 
     int nx = ((int)(pt[1] & 0x0F) << 8) | pt[2];
     int ny = ((int)(pt[3] & 0x0F) << 8) | pt[4];
@@ -612,6 +637,9 @@ static bool poll_controller(int *out_x, int *out_y)
 #if defined(DRAFTLING_TOUCH_BSP_M5STACK_TAB5)
     return poll_bsp_touch(out_x, out_y);
 #elif defined(CONFIG_DRAFTLING_TOUCH_GT911)
+#if defined(CONFIG_DRAFTLING_TOUCH_FT6336U)
+    if (ts_is_ft6336u()) return poll_ft6336u(out_x, out_y);
+#endif
     return poll_gt911(out_x, out_y);
 #elif defined(CONFIG_DRAFTLING_TOUCH_AXS5106L)
     return poll_axs5106l(out_x, out_y);
@@ -758,7 +786,7 @@ extern "C" void touchscreen_init(const touchscreen_config_t *cfg)
         g.pull_down_en = GPIO_PULLDOWN_DISABLE;
         gpio_config(&g);
 #if defined(CONFIG_DRAFTLING_TOUCH_GT911)
-        vTaskDelay(pdMS_TO_TICKS(10));
+        if (ts_is_gt911()) vTaskDelay(pdMS_TO_TICKS(10));
 #endif
     }
 
@@ -798,7 +826,7 @@ extern "C" void touchscreen_init(const touchscreen_config_t *cfg)
      * so probe both possible addresses and stick with whichever one
      * acknowledges. The configured value (s_cfg.i2c_addr, typically
      * 0x5D) is tried first; the alternate is the fallback. */
-    {
+    if (ts_is_gt911()) {
         uint8_t primary = s_cfg.i2c_addr;
         uint8_t alt     = (primary == 0x5D) ? 0x14 :
                           (primary == 0x14) ? 0x5D : primary;
@@ -832,7 +860,7 @@ extern "C" void touchscreen_init(const touchscreen_config_t *cfg)
      * and the configured one does not: a CST816D in its idle
      * auto-sleep does not answer either, and wakes on the first
      * touch, so the configured address stays the default. */
-    if (s_cfg.i2c_addr_alt != 0 && s_cfg.i2c_addr_alt != s_cfg.i2c_addr &&
+    if (ts_is_ft6336u() && s_cfg.i2c_addr_alt != 0 && s_cfg.i2c_addr_alt != s_cfg.i2c_addr &&
         i2c_master_probe(s_bus, s_cfg.i2c_addr, 100) != ESP_OK &&
         i2c_master_probe(s_bus, s_cfg.i2c_addr_alt, 100) == ESP_OK) {
         ESP_LOGI(TAG, "Touch controller responded at 0x%02X (configured 0x%02X)",
@@ -880,8 +908,10 @@ extern "C" void touchscreen_init(const touchscreen_config_t *cfg)
      *     definitively. Failure is logged but not fatal: the runtime
      *     gt911_try_recover() path in poll_gt911() will retry if the
      *     chip remains unresponsive. */
-    (void)gt911_write_reg(GT911_REG_COMMAND, 0x00);
-    (void)gt911_write_reg(GT911_REG_STATUS,  0x00);
+    if (ts_is_gt911()) {
+        (void)gt911_write_reg(GT911_REG_COMMAND, 0x00);
+        (void)gt911_write_reg(GT911_REG_STATUS,  0x00);
+    }
 #elif defined(CONFIG_DRAFTLING_TOUCH_ST77922)
     st77922t_wait_ready();
 #endif
@@ -899,7 +929,9 @@ extern "C" void touchscreen_init(const touchscreen_config_t *cfg)
     }
 
     s_initialized = true;
-#if defined(CONFIG_DRAFTLING_TOUCH_GT911)
+#if defined(CONFIG_DRAFTLING_TOUCH_GT911) && defined(CONFIG_DRAFTLING_TOUCH_FT6336U)
+    const char *ctrl = ts_is_gt911() ? "GT911" : "FT6336U";
+#elif defined(CONFIG_DRAFTLING_TOUCH_GT911)
     const char *ctrl = "GT911";
 #elif defined(CONFIG_DRAFTLING_TOUCH_AXS5106L)
     const char *ctrl = "AXS5106L";
@@ -956,7 +988,7 @@ extern "C" void touchscreen_sleep(void)
                      esp_err_to_name(err));
         }
     }
-#elif defined(CONFIG_DRAFTLING_TOUCH_GT911)
+#elif defined(CONFIG_DRAFTLING_TOUCH_GT911) && !defined(CONFIG_DRAFTLING_TOUCH_FT6336U)
     if (!s_dev) return;
     /* GT911 datasheet, section 6 (command register 0x8040):
      * writing 0x05 puts the controller into sleep mode (typical
@@ -975,6 +1007,20 @@ extern "C" void touchscreen_sleep(void)
     }
 #elif defined(CONFIG_DRAFTLING_TOUCH_FT6336U)
     if (!s_dev) return;
+#if defined(CONFIG_DRAFTLING_TOUCH_GT911)
+    /* Both drivers compiled in: the GT911 sleep command (see above). */
+    if (ts_is_gt911()) {
+        if (s_mux && xSemaphoreTake(s_mux, pdMS_TO_TICKS(50)) == pdTRUE) {
+            esp_err_t err = gt911_write_reg(GT911_REG_COMMAND, GT911_CMD_SLEEP);
+            xSemaphoreGive(s_mux);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "GT911 sleep cmd failed: %s",
+                         esp_err_to_name(err));
+            }
+        }
+        return;
+    }
+#endif
     /* FocalTech power-mode register ID_G_PMODE (0xA5): 0x03 =
      * hibernate (tens of uA instead of a few mA while scanning). Only
      * a reset pulse brings the chip out of it, so skip it on boards

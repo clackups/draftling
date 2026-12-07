@@ -72,6 +72,33 @@ typedef struct {
 void display_nv3041a_config(const display_nv3041a_config_t *cfg);
 
 /*
+ * Board wiring and panel timings for the parallel RGB backend
+ * (display_rgb.cpp) on boards with CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED.
+ * data[0] is the RGB565 LSB (B0), data[15] the MSB (R4): list the GPIOs
+ * in B0-B4, G0-G5, R0-R4 order of the panel's colour lines. A board
+ * with several display types fills it from the entry of the type in
+ * use. The panel size comes from display_init()'s width / height.
+ */
+typedef struct {
+    const char *name;      /* shown as the display controller */
+    int data[16];
+    int hsync, vsync, de, pclk;
+    int disp;              /* DISP enable GPIO, -1 if none */
+    int bl;                /* active-high PWM backlight, -1 if none */
+    int pclk_hz;
+    int hsync_pulse, hsync_back, hsync_front;
+    int vsync_pulse, vsync_back, vsync_front;
+    int pclk_active_neg;   /* 1: data latched on the falling PCLK edge */
+    int pclk_idle_high;
+} display_rgb_config_t;
+
+/* Only implemented by display_rgb.cpp with
+ * CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED. Must be called before
+ * display_init(); the structure is copied. Such boards stop the panel
+ * and latch the backlight off in display_deep_sleep_prepare(). */
+void display_rgb_config(const display_rgb_config_t *cfg);
+
+/*
  * Board wiring for the generic SSD1677 SPI e-paper backend
  * (display_ssd1677_spi.cpp, 800x480). miso is wired when another
  * device (a MicroSD card) shares the bus; -1 otherwise.

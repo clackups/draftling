@@ -66,6 +66,7 @@ Features used in the table:
 | [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8` | 4.2" 400x300 reflective LCD | - | - | - | yes |
 | [NiceMCU-C5E-DEV_2.8IPS](#nicemcu-c5e-dev_28ips) | `nicemcu_c5_28ips` | 2.8" 320x240 IPS | yes | yes | - | - |
 | [OnePage Reader](#onepage-reader) | `onepage_c61` | 4.26" 800x480 e-paper | - | - | yes | - |
+| [WKS ESP32-S31 CB](#wks-esp32-s31-cb) | `wks_s31_cb` | 4.3" / 5" / 7" color LCD (480x272 to 1024x600) | yes | yes | - | - |
 
 
 ## Waveshare ESP32-S3-RLCD-4.2
@@ -698,6 +699,44 @@ body.
   [Arduino board support](https://github.com/MoveCall/onepage-reader-sdk-arduino)
   and [CrossPoint port](https://github.com/MoveCall/crosspoint-onepage)
   (MIT).
+
+
+## WKS ESP32-S31 CB
+
+[WKS ESP32-S31 CB](https://github.com/zhing2006/esp-gbx/blob/main/docs/boards/wks_s31_cb.md)
+(V1.1): an ESP32-S31 board (Wi-Fi 6, BLE, 16 MB flash, 16 MB PSRAM)
+with a 40-pin RGB connector. The display is sold separately, in four
+variants; one image drives all of them:
+
+| Display type | Display | Touch |
+| --- | --- | --- |
+| 1 | 4.3" 480x272 IPS (WKS43WQV063-WCT) | GT1151 |
+| 2 | 4.3" 800x480 IPS (WKS43WV067-WCT) | GT1151 |
+| 3 | 5.0" 800x480 IPS (WKS50WV050-WCT) | GT911 |
+| 4 | 7.0" 1024x600 IPS (WKS70WSV078-WCT) | FT5446 |
+
+- The board cannot tell which display is attached. It starts with
+  type 1, the smallest, so the keyboard prompt can be read on any of
+  them (on the larger displays the picture is garbled or fills only a
+  part of the screen). Connect a keyboard, then press Ctrl+Alt+D until
+  the picture fills the screen: each press saves your documents,
+  switches to the next type and restarts. The choice is kept for later
+  starts; F1 -> System & Storage -> Hardware information shows it.
+- Keyboard: a USB keyboard in the USB-A port, or a Bluetooth keyboard.
+  A USB keyboard plugged in at start is used and Bluetooth stays idle;
+  without one the device looks for a Bluetooth keyboard, and unplugging
+  the USB keyboard turns the Bluetooth search back on.
+- Backlight.
+- No battery input.
+- KEY0 (BOOT): hold 2 s to forget the paired keyboards. It cannot wake
+  the ESP32-S31: press RESET to wake the device.
+- Use the USB-C port for flashing and logs (USB-to-UART chip). No SD
+  card via USB or Sync via browser.
+- The ESP32-S31 is a preview target in ESP-IDF 6.1: build with
+  `idf.py --preview --preset wks_s31_cb build`.
+- The speakers, microphone and camera connector are not used.
+- Sources: the board's V1.1 schematic and the
+  [esp-gbx](https://github.com/zhing2006/esp-gbx) project.
 
 
 ## USB keyboard host

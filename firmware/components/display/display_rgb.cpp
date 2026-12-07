@@ -74,6 +74,7 @@
 #include <esp_log.h>
 #include <esp_heap_caps.h>
 #include <driver/gpio.h>
+#include "soc/soc_caps.h"
 #include <driver/ledc.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_rgb.h>
@@ -97,9 +98,42 @@ static const char *TAG = "DisplayRGB";
  * R[15:11] G[10:5] B[4:0]. Each board's data array is listed in the
  * order its panel wiring requires so a standard RGB565 pixel lands on
  * the correct color lines. */
-#define RGB_DISP_GPIO       -1
+#if defined(CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED)
+/* Pins, timings and data-line order from the board header, passed in
+ * by main.cpp through display_rgb_config() before display_init() (one
+ * entry per display type on the WKS ESP32-S31 CB). The panel is
+ * stopped and the backlight latched off for deep sleep. */
+static display_rgb_config_t s_rgbcfg = {};
+#define RGB_DISP_GPIO       (s_rgbcfg.disp)
+#define RGB_BL_GPIO         (s_rgbcfg.bl)
+#define RGB_PCLK_HZ         (s_rgbcfg.pclk_hz)
+#define RGB_HSYNC_GPIO      (s_rgbcfg.hsync)
+#define RGB_VSYNC_GPIO      (s_rgbcfg.vsync)
+#define RGB_DE_GPIO         (s_rgbcfg.de)
+#define RGB_PCLK_GPIO       (s_rgbcfg.pclk)
+#define RGB_HSYNC_PULSE     (s_rgbcfg.hsync_pulse)
+#define RGB_HSYNC_BACK      (s_rgbcfg.hsync_back)
+#define RGB_HSYNC_FRONT     (s_rgbcfg.hsync_front)
+#define RGB_VSYNC_PULSE     (s_rgbcfg.vsync_pulse)
+#define RGB_VSYNC_BACK      (s_rgbcfg.vsync_back)
+#define RGB_VSYNC_FRONT     (s_rgbcfg.vsync_front)
+#define RGB_PCLK_ACTIVE_NEG (s_rgbcfg.pclk_active_neg ? 1 : 0)
+#define RGB_PCLK_IDLE_HIGH  (s_rgbcfg.pclk_idle_high ? 1 : 0)
+#define RGB_STOP_PANEL_ON_SLEEP 1
+#define kDataGpios          (s_rgbcfg.data)
 
-#if defined(CONFIG_DRAFTLING_RGB_PANEL_ST7701)
+extern "C" void display_rgb_config(const display_rgb_config_t *cfg)
+{
+    if (cfg) s_rgbcfg = *cfg;
+}
+
+#else
+#define RGB_DISP_GPIO       -1
+#endif
+
+#if defined(CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED)
+/* see above */
+#elif defined(CONFIG_DRAFTLING_RGB_PANEL_ST7701)
 /* ---- Waveshare ESP32-S3-LCD-3.16 (3.16", ST7701, 320x820) ----
  * Unlike the ST7262 panels below, the ST7701 is a full controller
  * that stays blank until it gets the vendor's register sequence
@@ -536,8 +570,11 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
      * autohold (gpio_deep_sleep_hold_en()), which survives the wake
      * reset on the ESP32-S3 and would keep the non-RTC sync / data
      * pads (39-41, 45-48) frozen, so the panel would get no HSYNC /
-     * VSYNC / DE. */
+     * VSYNC / DE. Chips that hold single pads through deep sleep
+     * (ESP32-S31: gpio_hold_en() alone) have no such chip-wide hold. */
+#if !SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP
     gpio_deep_sleep_hold_dis();
+#endif
 #endif
 
     esp_lcd_rgb_panel_config_t cfg = {};
@@ -747,7 +784,9 @@ extern "C" void display_deep_sleep_prepare(void)
     gpio_set_direction((gpio_num_t)s_bl_pin, GPIO_MODE_OUTPUT);
     gpio_set_level((gpio_num_t)s_bl_pin, 0);
     gpio_hold_en((gpio_num_t)s_bl_pin);
+#if !SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP
     gpio_deep_sleep_hold_en();
+#endif
 
     /* Stop the scan-out so the panel is not left with a frozen clock,
      * and leave PCLK as a plain input. */
@@ -778,7 +817,9 @@ extern "C" void display_set_shared_i2c_bus(void * /*bus_handle*/)
 
 const char *display_controller_name(void)
 {
-#if defined(CONFIG_DRAFTLING_RGB_PANEL_ST7701)
+#if defined(CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED)
+    return s_rgbcfg.name ? s_rgbcfg.name : "RGB parallel TFT";
+#elif defined(CONFIG_DRAFTLING_RGB_PANEL_ST7701)
     return "ST7701 (RGB)";
 #elif defined(CONFIG_DRAFTLING_HAS_CH422G) || defined(CONFIG_DRAFTLING_RGB_BOARD_S043) || \
       defined(CONFIG_DRAFTLING_RGB_BOARD_UEDX80480043)
