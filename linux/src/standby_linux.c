@@ -122,3 +122,10 @@ bool linux_standby_wake(void)
     display_wake();
     return true;
 }
+
+/* The editor's key path asks this too; the LVGL port has already
+ * swallowed the waking input, so it finds the screen on. */
+bool standby_wake(void)
+{
+    return linux_standby_wake();
+}

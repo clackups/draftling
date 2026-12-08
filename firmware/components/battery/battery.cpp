@@ -444,7 +444,9 @@ extern "C" int battery_init(int gpio_num, int enable_gpio, int divider)
         return -1;
     }
 
-    /* Try to create calibration scheme (curve fitting on ESP32-S3) */
+    /* Try to create calibration scheme (curve fitting on ESP32-S3;
+     * chips without it, e.g. the ESP32-S31, use the raw conversion) */
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
     adc_cali_curve_fitting_config_t cali_cfg = {};
     cali_cfg.unit_id  = ADC_UNIT_1;
     cali_cfg.chan     = s_channel;
@@ -456,6 +458,7 @@ extern "C" int battery_init(int gpio_num, int enable_gpio, int divider)
         ESP_LOGW(TAG, "ADC calibration not available, using raw conversion");
         s_cali_handle = NULL;
     }
+#endif
 
     /* Seed the smoother with the first reading (unless it is
      * implausible, see ADC_BATT_MAX_PLAUSIBLE_MV). */
@@ -1527,6 +1530,7 @@ extern "C" int battery_read_aux_mv(int gpio)
         esp_err_t err = adc_oneshot_config_channel(s_adc_handle, chan, &chan_cfg);
         xSemaphoreGive(s_adc_lock);
         if (err != ESP_OK) return -1;
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
         if (s_aux_cali) {
             adc_cali_delete_scheme_curve_fitting(s_aux_cali);
             s_aux_cali = NULL;
@@ -1539,6 +1543,7 @@ extern "C" int battery_read_aux_mv(int gpio)
         if (adc_cali_create_scheme_curve_fitting(&cali_cfg, &s_aux_cali) != ESP_OK) {
             s_aux_cali = NULL;
         }
+#endif
         s_aux_chan = chan;
         s_aux_gpio = gpio;
     }

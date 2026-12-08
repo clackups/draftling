@@ -62,6 +62,15 @@ void standby_set_idle_inhibit(bool inhibit);
  */
 void standby_enter_sleep(void);
 
+/**
+ * Display-off standby (CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF): if the
+ * display is off, turn it on again and return true -- the caller then
+ * drops the input that woke it (a key press, a tap). Returns false
+ * otherwise, and always on builds that deep-sleep. Call on the LVGL
+ * task.
+ */
+bool standby_wake(void);
+
 /* Boards with CONFIG_DRAFTLING_HAS_QUIT (the Linux application) only:
  * run the pre-sleep hook (saves every document) and end the program.
  * Does not return. The F1 menu's "Quit Draftling" calls it. */

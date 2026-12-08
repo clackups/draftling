@@ -13,6 +13,26 @@ in the git log.
   types the letters of a Fountain scene heading as if Caps Lock were
   on: write `int. ` or a forcing `.` and the rest of the heading comes
   out in capitals without holding Shift.
+- **WKS ESP32-S31 CB**: new board, an ESP32-S31 board sold with a
+  4.3" 480x272, 4.3" 800x480, 5" 800x480 or 7" 1024x600 touch display
+  (`wks_s31_cb`). One image works with all four: it starts with the
+  smallest, and Ctrl+Alt+D steps to the next display until the
+  picture fills the screen; after the restart the new display type is
+  shown for five seconds. A USB keyboard in its USB-A port or a
+  Bluetooth keyboard can be used. Sleep turns the display off, and a
+  key press or a tap turns it on again; the board is not made for
+  battery power. See HARDWARE.md.
+
+### Changed
+
+- **MicroJournal Rev.8: one image for both display modules**: the
+  `microjournal_rev8` image drives the current "type 2" display module
+  and the older "type 1" one. It starts with type 2; if the screen
+  shows only a band in the middle or nothing readable, press
+  Ctrl+Alt+D to switch to the other module. The device saves your
+  documents and restarts, shows the new display type for five seconds
+  and remembers the choice for later starts. The separate `microjournal_rev8_type2` and `microjournal_rev8_type1`
+  images are replaced by this one.
 
 ## [1.0.35] - 2026-12-06
 

@@ -63,9 +63,10 @@ Features used in the table:
 | [Viewe UEDX24320028E-WB-A + UEED035HV](#viewe-uedx24320028e-wb-a-with-ueed035hv-rx40-l001-display) | `viewe_uedx24320028_ueed035hv` | 3.5" 480x320 transflective | yes | yes | - | yes |
 | [MicroJournal Rev 5.0 / 5.1](#microjournal-rev-50--51) | `microjournal_rev5` | 2.8" 320x240 LCD | - | - | - | - |
 | [MicroJournal Rev.6](#microjournal-rev6) | `microjournal_rev6`, `microjournal_rev6_n8r2` | 2.8" 320x240 LCD | - | - | - | - |
-| [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8_type2`, `microjournal_rev8_type1` | 4.2" 400x300 reflective LCD | - | - | - | yes |
+| [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8` | 4.2" 400x300 reflective LCD | - | - | - | yes |
 | [NiceMCU-C5E-DEV_2.8IPS](#nicemcu-c5e-dev_28ips) | `nicemcu_c5_28ips` | 2.8" 320x240 IPS | yes | yes | - | - |
 | [OnePage Reader](#onepage-reader) | `onepage_c61` | 4.26" 800x480 e-paper | - | - | yes | - |
+| [WKS ESP32-S31 CB](#wks-esp32-s31-cb) | `wks_s31_cb` | 4.3" / 5" / 7" color LCD (480x272 to 1024x600) | yes | yes | - | - |
 
 
 ## Waveshare ESP32-S3-RLCD-4.2
@@ -344,8 +345,8 @@ The storage is formatted on first boot. The build refuses a storage
 partition smaller than 1 MB. On a 4 MB flash only the default language
 pack fits, and on an 8 MB flash every pack but jkv.
 
-The `seeed_trmnl_75_og_diy`, `microjournal_rev8_type2` and
-`microjournal_rev8_type1` presets are built this way.
+The `seeed_trmnl_75_og_diy` and `microjournal_rev8` presets are built
+this way.
 
 
 ## Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI Display
@@ -628,11 +629,14 @@ All Micro Journal revisions, for users:
 - 4.2" 400x300 reflective LCD: no backlight, readable in daylight.
   Two display modules exist, which the firmware cannot tell apart: the
   current Osptek YDP420H001-V3 (ST7306), which the upstream firmware
-  calls "type 2" (preset `microjournal_rev8_type2`), and the older "type 1"
-  module (preset `microjournal_rev8_type1`). Flash the image for your
-  module: with the other one the picture fills only a band in the
-  middle of the screen. Both show every pixel (on type 1 the stock
-  firmware draws two neighbouring columns as one dot).
+  calls "type 2", and the older "type 1" module. One image
+  (`microjournal_rev8`) drives both and starts with type 2. If the
+  picture fills only a band in the middle of the screen, or nothing
+  readable shows, press Ctrl+Alt+D: the device saves the open
+  documents, switches to the other display type and restarts. The
+  choice is kept for later starts, and F1 -> System & Storage ->
+  Hardware information shows it. Both show every pixel (on type 1 the
+  stock firmware draws two neighbouring columns as one dot).
 - Built-in 69-key ISO keyboard, wired straight to the ESP32-S3 (no
   Bluetooth or USB keyboard needed; Bluetooth is left out). Ctrl, Alt,
   AltGr and the Windows key work as on a computer. Fn + the number row
@@ -695,6 +699,55 @@ body.
   [Arduino board support](https://github.com/MoveCall/onepage-reader-sdk-arduino)
   and [CrossPoint port](https://github.com/MoveCall/crosspoint-onepage)
   (MIT).
+
+
+## WKS ESP32-S31 CB
+
+[WKS ESP32-S31 CB](https://github.com/zhing2006/esp-gbx/blob/main/docs/boards/wks_s31_cb.md)
+(V1.1): an ESP32-S31 board (Wi-Fi 6, BLE, 16 MB flash, 16 MB PSRAM)
+with a 40-pin RGB connector. The display is sold separately, in four
+variants; one image drives all of them:
+
+| Display type | Display | Touch |
+| --- | --- | --- |
+| 1 | 4.3" 480x272 IPS (WKS43WQV063-WCT) | GT1151 |
+| 2 | 4.3" 800x480 IPS (WKS43WV067-WCT) | GT1151 |
+| 3 | 5.0" 800x480 IPS (WKS50WV050-WCT) | GT911 |
+| 4 | 7.0" 1024x600 IPS (WKS70WSV078-WCT) | FT5446 |
+
+- The board cannot tell which display is attached. It starts with
+  type 1, the smallest, so the keyboard prompt can be read on any of
+  them (on the larger displays the picture is garbled or fills only a
+  part of the screen). Connect a keyboard, then press Ctrl+Alt+D until
+  the picture fills the screen: each press saves your documents,
+  switches to the next type and restarts. The choice is kept for later
+  starts; F1 -> System & Storage -> Hardware information shows it.
+- Keyboard: a USB keyboard in the USB-A port, or a Bluetooth keyboard.
+  A USB keyboard plugged in at start is used and Bluetooth stays idle;
+  without one the device looks for a Bluetooth keyboard, and unplugging
+  the USB keyboard turns the Bluetooth search back on.
+- Backlight.
+- No battery input. The board is not designed for battery power: it
+  has no switch on the display's supply, the USB-A port's 5 V or its
+  3.3 V regulator. In deep sleep, with every chip the firmware can
+  reach put to sleep, it still drew 27 mA at its USB port with the
+  5" display and a USB keyboard attached (about 18 mA of it the
+  display, 5 mA the keyboard).
+- Sleep (Ctrl+P, F1 -> Sleep now, the standby timeout) therefore does
+  not deep-sleep: it saves your documents and turns the display off,
+  and the next key press or tap turns it on again (that key or tap is
+  not typed). The ESP32-S31 could only wake from deep sleep on
+  GPIO0-7, which neither the touch controller nor a keyboard reaches.
+  With the display off the board draws about 117 mA at its USB port
+  (0.6 W; 5" display and USB keyboard attached).
+- KEY0 (BOOT): hold 2 s to forget the paired keyboards.
+- Use the USB-C port for flashing and logs (USB-to-UART chip). No SD
+  card via USB or Sync via browser.
+- The ESP32-S31 is a preview target in ESP-IDF 6.1: build with
+  `idf.py --preview --preset wks_s31_cb build`.
+- The speakers, microphone and camera connector are not used.
+- Sources: the board's V1.1 schematic and the
+  [esp-gbx](https://github.com/zhing2006/esp-gbx) project.
 
 
 ## USB keyboard host

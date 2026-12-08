@@ -21,7 +21,7 @@
     defined(CONFIG_DRAFTLING_DISPLAY_M5_PAPERMONO) || \
     defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_LCD_316) || \
     defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_RLCD42) || \
-    defined(CONFIG_DRAFTLING_HAS_PCA9557)
+    defined(CONFIG_DRAFTLING_HAS_PCA9557) || defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
 #include <driver/i2c_master.h>
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_MIPI_DSI)
@@ -38,6 +38,7 @@
 
 #include "app_config.h"
 #include "display.h"
+#include "display_type.h"
 #include "lvgl_port.h"
 #include "sd_card.h"
 #include "ble_keyboard.h"
@@ -272,6 +273,17 @@ static void pre_sleep_autosave(void)
 static void ws2812_off(void)
 {
     gpio_hold_dis((gpio_num_t)BOARD_WS2812_PIN);
+    /* Line low for well over a reset time first (WS2812B: > 50 us,
+     * some compatible parts such as the XL-2121RGBC-2812B want
+     * > 280 us), so the frame below starts cleanly. */
+    {
+        gpio_config_t g = {};
+        g.pin_bit_mask = 1ULL << BOARD_WS2812_PIN;
+        g.mode         = GPIO_MODE_OUTPUT;
+        gpio_config(&g);
+        gpio_set_level((gpio_num_t)BOARD_WS2812_PIN, 0);
+        esp_rom_delay_us(500);
+    }
 
     rmt_channel_handle_t chan = NULL;
     rmt_tx_channel_config_t ccfg = {};
@@ -293,8 +305,16 @@ static void ws2812_off(void)
         rmt_enable(chan) == ESP_OK) {
         static const uint8_t off[3] = { 0, 0, 0 };
         rmt_transmit_config_t tcfg = {};
-        if (rmt_transmit(chan, enc, off, sizeof(off), &tcfg) == ESP_OK) {
-            rmt_tx_wait_all_done(chan, 100);
+        /* Three black frames, each followed by a reset gap: one lost
+         * bit would otherwise leave the LED on a random colour. */
+        esp_err_t err = ESP_OK;
+        for (int i = 0; i < 3 && err == ESP_OK; i++) {
+            err = rmt_transmit(chan, enc, off, sizeof(off), &tcfg);
+            if (err == ESP_OK) err = rmt_tx_wait_all_done(chan, 100);
+            esp_rom_delay_us(500);
+        }
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "WS2812 LED: off frame failed: %s", esp_err_to_name(err));
         }
         rmt_disable(chan);
     } else {
@@ -1191,6 +1211,167 @@ static void pre_sleep_crowpanel_50_deinit(void)
     if (locked) draftling_lvgl_port_unlock();
 }
 #endif /* CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50 */
+
+#if defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+/* The entry of WKS_DISPLAYS[] (main/boards/wks_s31_cb.h) for the
+ * display type in use (Ctrl+Alt+D steps through them). */
+static const wks_s31_display_t *wks_s31_display(void)
+{
+    int t = display_type_get();
+    if (t < 1 || t > (int)(sizeof(WKS_DISPLAYS) / sizeof(WKS_DISPLAYS[0]))) t = 1;
+    return &WKS_DISPLAYS[t - 1];
+}
+
+/* Outputs that stay at a fixed level all the time: the speaker
+ * amplifiers off, the camera powered down and in reset, and the I2S
+ * lines into the unused ES8389 low so its inputs do not float. Every
+ * rail on this board is always on, so these chips can only be put to
+ * sleep, not switched off. */
+static const struct { int pin; int level; } WKS_PARKED[] = {
+    { BOARD_PA_CTRL_PIN,  0 },
+    { CAM_PWDN_PIN,       1 },
+    { LCD_RST_PIN,        0 },
+    { I2S_MCLK_PIN,       0 },
+    { I2S_SCLK_PIN,       0 },
+    { I2S_LRCK_PIN,       0 },
+    { I2S_DSDIN_PIN,      0 },
+};
+
+static void wks_s31_park_pins(void)
+{
+    for (size_t i = 0; i < sizeof(WKS_PARKED) / sizeof(WKS_PARKED[0]); i++) {
+        gpio_num_t p = (gpio_num_t)WKS_PARKED[i].pin;
+        gpio_hold_dis(p);
+        gpio_config_t g = {};
+        g.mode         = GPIO_MODE_OUTPUT;
+        g.pin_bit_mask = 1ULL << WKS_PARKED[i].pin;
+        gpio_config(&g);
+        gpio_set_level(p, WKS_PARKED[i].level);
+    }
+    /* The codec's data output: pulled down while it is high-Z. */
+    gpio_config_t g = {};
+    g.mode         = GPIO_MODE_INPUT;
+    g.pin_bit_mask = 1ULL << I2S_ASDOUT_PIN;
+    g.pull_down_en = GPIO_PULLDOWN_ENABLE;
+    gpio_config(&g);
+}
+
+/* The I2C bus on GPIO0 / GPIO1: touch controller, ES8389, camera. */
+static i2c_master_bus_handle_t s_wks_i2c_bus = NULL;
+
+static esp_err_t es8389_update_bits(i2c_master_dev_handle_t dev, uint8_t reg,
+                                    uint8_t mask, uint8_t val)
+{
+    uint8_t v = 0;
+    esp_err_t err = i2c_master_transmit_receive(dev, &reg, 1, &v, 1, 50);
+    if (err != ESP_OK) return err;
+    v = (uint8_t)((v & ~mask) | (val & mask));
+    const uint8_t w[2] = { reg, v };
+    return i2c_master_transmit(dev, w, 2, 50);
+}
+
+/* ES8389 power-down: the suspend sequence of Espressif's esp_codec_dev
+ * es8389 driver (es8389_suspend()). The codec's supply (an RT9013 LDO)
+ * is always on and keeps the setting through deep sleep. Run in its
+ * own task: the sequence waits about 0.6 s. */
+static void wks_s31_codec_off_task(void *arg)
+{
+    (void)arg;
+    i2c_device_config_t dc = {};
+    dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dc.device_address  = ES8389_I2C_ADDR;
+    dc.scl_speed_hz    = 100000;
+    i2c_master_dev_handle_t dev = NULL;
+    esp_err_t err = i2c_master_bus_add_device(s_wks_i2c_bus, &dc, &dev);
+    if (err == ESP_OK) {
+        uint8_t reg = 0xFD, id[2] = { 0, 0 };
+        err = i2c_master_transmit_receive(dev, &reg, 1, &id[0], 1, 50);
+        if (err == ESP_OK) {
+            reg = 0xFE;
+            err = i2c_master_transmit_receive(dev, &reg, 1, &id[1], 1, 50);
+        }
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "ES8389 id %02X %02X", id[0], id[1]);
+#define W(r, v) do { const uint8_t b_[2] = { (r), (v) }; \
+                     if (err == ESP_OK) err = i2c_master_transmit(dev, b_, 2, 50); } while (0)
+            err = es8389_update_bits(dev, 0x40, 0x03, 0x03);
+            W(0x10, 0xD4);
+            vTaskDelay(pdMS_TO_TICKS(70));
+            W(0x61, 0x59);
+            W(0x64, 0x00);
+            W(0x63, 0x00);
+            W(0x00, 0x7E);
+            if (err == ESP_OK) err = es8389_update_bits(dev, 0x40, 0x03, 0x00);
+            W(0x01, 0x28);
+            if (err == ESP_OK) err = es8389_update_bits(dev, 0x69, 0x20, 0x00);
+            W(0x60, 0x00);
+            W(0x00, 0x00);
+            W(0x10, 0xCC);
+            vTaskDelay(pdMS_TO_TICKS(500));
+            W(0x10, 0x00);
+            W(0x61, 0x08);
+            W(0xF3, 0xC1);
+            W(0xF2, 0x00);
+#undef W
+        }
+        i2c_master_bus_rm_device(dev);
+    }
+    ESP_LOGI(TAG, "ES8389 power-down: %s", esp_err_to_name(err));
+    vTaskDelete(NULL);
+}
+
+static void wks_s31_quiet_peripherals(void)
+{
+    wks_s31_park_pins();
+
+    i2c_master_bus_config_t bc = {};
+    bc.i2c_port          = -1;
+    bc.sda_io_num        = (gpio_num_t)I2C_SDA_PIN;
+    bc.scl_io_num        = (gpio_num_t)I2C_SCL_PIN;
+    bc.clk_source        = I2C_CLK_SRC_DEFAULT;
+    bc.glitch_ignore_cnt = 7;
+    bc.flags.enable_internal_pullup = true;
+    esp_err_t err = i2c_new_master_bus(&bc, &s_wks_i2c_bus);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "I2C bus init failed: %s; codec left powered up",
+                 esp_err_to_name(err));
+        s_wks_i2c_bus = NULL;
+        return;
+    }
+    xTaskCreate(wks_s31_codec_off_task, "codec_off", 3072, NULL, 2, NULL);
+}
+
+/* Bring up the RGB display of the type in use: panel size (read by
+ * DISPLAY_WIDTH / DISPLAY_HEIGHT from here on), pins and timings. */
+static void wks_s31_display_init(void)
+{
+    const wks_s31_display_t *d = wks_s31_display();
+    display_panel_set_size(d->width, d->height);
+
+    static const int data[16] = LCD_RGB_DATA_PINS;
+    display_rgb_config_t rc = {};
+    rc.name  = d->name;
+    for (int i = 0; i < 16; i++) rc.data[i] = data[i];
+    rc.hsync = LCD_RGB_HSYNC_PIN;
+    rc.vsync = LCD_RGB_VSYNC_PIN;
+    rc.de    = LCD_RGB_DE_PIN;
+    rc.pclk  = LCD_RGB_PCLK_PIN;
+    rc.disp  = -1;
+    rc.bl    = LCD_BL_PIN;
+    rc.pclk_hz     = d->pclk_hz;
+    rc.hsync_pulse = d->hsync_pulse;
+    rc.hsync_back  = d->hsync_back;
+    rc.hsync_front = d->hsync_front;
+    rc.vsync_pulse = d->vsync_pulse;
+    rc.vsync_back  = d->vsync_back;
+    rc.vsync_front = d->vsync_front;
+    rc.pclk_active_neg = 1;
+    rc.pclk_idle_high  = 0;
+    display_rgb_config(&rc);
+    ESP_LOGI(TAG, "Display type %d: %s", display_type_get(), d->name);
+}
+
+#endif /* CONFIG_DRAFTLING_MODEL_WKS_S31_CB */
 
 #if defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043)
 static void pre_sleep_viewe_uedx80480043_deinit(void)
@@ -2463,6 +2644,11 @@ extern "C" void app_main(void)
      * sized from DISPLAY_SCALE below. */
     display_scale_init();
 
+    /* Load the display type (boards with several display modules the
+     * firmware cannot tell apart, CONFIG_DRAFTLING_DISPLAY_SWITCHABLE;
+     * Ctrl+Alt+D changes it) before display_init() reads it. */
+    display_type_init();
+
 #if defined(BOARD_WS2812_PIN)
     ws2812_off();
 #endif
@@ -2972,6 +3158,12 @@ extern "C" void app_main(void)
      * sends the ST7701 init sequence and then releases the shared
      * BOOT / SD pins, so it must stay ahead of the SD mount and the
      * BOOT-button poller. */
+#if defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+    /* Unused chips quieted (they cannot be switched off), then the
+     * size, pins and timings of the display type in use. */
+    wks_s31_quiet_peripherals();
+    wks_s31_display_init();
+#endif
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #if defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_LCD_316)
     ws_lcd316_quiet_i2c_peripherals();
@@ -3780,15 +3972,13 @@ extern "C" void app_main(void)
 
     /* Initialize Bluetooth keyboard.
      *
-     * We always bring BLE up so it can take over as soon as the
-     * user unplugs the USB keyboard (the USB disconnect handler in
-     * usb_kbd.cpp calls ble_keyboard_enable() which restarts
-     * scanning) or chooses "BLE: Start scan" from the menu. When a
-     * wired keyboard (USB or the Tab5 attachable keyboard) is
-     * already present at boot we initialise BLE and immediately
-     * disable it; the BT controller stays up but the host stops
-     * scanning and stops dispatching key events / status text until
-     * it is re-enabled. */
+     * Without a wired keyboard BLE comes up at once and scans. When a
+     * wired keyboard (USB or the Tab5 attachable keyboard) is already
+     * present at boot, ble_keyboard_init_idle() leaves the BT
+     * controller and Bluedroid off (on the Tab5's hosted controller:
+     * up but idle); the USB disconnect handler in usb_kbd.cpp or F1 ->
+     * Connectivity -> Bluetooth -> "Scan for keyboard" calls
+     * ble_keyboard_enable(), which starts them and scans. */
     /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6, Rev.8):
      * pins and keymap from the board header. Like the Tab5 keyboard it
      * is always there, so the file browser comes up at once (both
@@ -3828,8 +4018,9 @@ extern "C" void app_main(void)
             draftling_lvgl_port_unlock();
         }
 #if defined(CONFIG_BT_ENABLED) && !defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
-        ble_keyboard_init();
-        ble_keyboard_disable();
+        /* Bond list only; the radio stays off until the USB keyboard
+         * is unplugged or a scan is asked for (ble_keyboard_enable()). */
+        ble_keyboard_init_idle();
 #endif
     } else {
 #if defined(CONFIG_BT_ENABLED) && !defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
@@ -3925,6 +4116,44 @@ extern "C" void app_main(void)
         tcfg.mirror_x = TOUCH_MIRROR_X ? true : false;
         tcfg.mirror_y = TOUCH_MIRROR_Y ? true : false;
         tcfg.user_rotate_deg = 0;
+#if defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+        {
+            /* The touch controller of the display type in use, reporting
+             * in the panel's own frame. */
+            const wks_s31_display_t *d = wks_s31_display();
+            tcfg.i2c_bus       = (void *)s_wks_i2c_bus;
+            tcfg.controller    = d->touch_ctrl;
+            tcfg.i2c_addr      = d->touch_addr;
+            tcfg.native_width  = d->width;
+            tcfg.native_height = d->height;
+            if (d->touch_ctrl == TOUCHSCREEN_CTRL_GT911) {
+                /* Goodix reset (GT911 / GT1151, as Linux's goodix
+                 * driver does it): INT driven HIGH across the RST rising
+                 * edge selects address 0x14, then INT driven LOW for
+                 * 50 ms ("INT sync") before it becomes an input. With
+                 * INT only pulled up and no sync the 5" display's GT911
+                 * gave no touches; the reTerminal Sticky's GT911 needed
+                 * the same sequence. */
+                gpio_config_t g = {};
+                g.mode         = GPIO_MODE_OUTPUT;
+                g.pin_bit_mask = (1ULL << TOUCH_RST_PIN) | (1ULL << TOUCH_INT_PIN);
+                gpio_hold_dis((gpio_num_t)TOUCH_RST_PIN);
+                gpio_hold_dis((gpio_num_t)TOUCH_INT_PIN);
+                gpio_config(&g);
+                gpio_set_level((gpio_num_t)TOUCH_INT_PIN, 1);
+                gpio_set_level((gpio_num_t)TOUCH_RST_PIN, 0);
+                vTaskDelay(pdMS_TO_TICKS(10));
+                gpio_set_level((gpio_num_t)TOUCH_RST_PIN, 1);
+                vTaskDelay(pdMS_TO_TICKS(6));
+                gpio_set_level((gpio_num_t)TOUCH_INT_PIN, 0);
+                vTaskDelay(pdMS_TO_TICKS(55));
+                gpio_set_direction((gpio_num_t)TOUCH_INT_PIN, GPIO_MODE_INPUT);
+                gpio_set_pull_mode((gpio_num_t)TOUCH_INT_PIN, GPIO_FLOATING);
+                vTaskDelay(pdMS_TO_TICKS(50));
+                tcfg.rst = -1;     /* reset done; do not pulse RST again */
+            }
+        }
+#endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPDIY) || defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD) || \
     defined(CONFIG_DRAFTLING_DISPLAY_XTEINK_EPD) || defined(CONFIG_DRAFTLING_HAS_CH422G) || \
     defined(CONFIG_DRAFTLING_DISPLAY_M5_PAPERMONO) || defined(CONFIG_DRAFTLING_HAS_PCA9557)
@@ -4003,6 +4232,10 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_microjournal_rev6_deinit);
 #else
     standby_set_pre_sleep_cb(pre_sleep_autosave);
+#endif
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    /* Display-off standby: a tap only turns the display on again. */
+    touchscreen_set_wake_hook(standby_wake);
 #endif
 
     /* Wire up the physical buttons that can trigger standby_enter_sleep()

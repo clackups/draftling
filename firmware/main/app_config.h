@@ -5,10 +5,14 @@
 #include "display_orientation.h"
 #include "display_flip.h"
 #include "display_scale.h"
+#include "display_panel.h"
 
-/* Display dimensions (derived from Kconfig hardware model selection) */
-#define DISPLAY_WIDTH   CONFIG_DRAFTLING_DISPLAY_WIDTH
-#define DISPLAY_HEIGHT  CONFIG_DRAFTLING_DISPLAY_HEIGHT
+/* Display dimensions: CONFIG_DRAFTLING_DISPLAY_WIDTH / HEIGHT (derived
+ * from the Kconfig hardware model selection), unless main.cpp set the
+ * size of the display type in use with display_panel_set_size() (boards
+ * with display modules of different sizes, display_panel.h). */
+#define DISPLAY_WIDTH   (display_panel_width())
+#define DISPLAY_HEIGHT  (display_panel_height())
 
 /* Build-time base rotation for the board's panel (0 for most boards,
  * 90 for the natively-portrait Freenove panels, 270 for the Tab5). */
@@ -125,6 +129,8 @@
 #include "boards/nicemcu_c5_28ips.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_ONEPAGE_C61)
 #include "boards/onepage_c61.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+#include "boards/wks_s31_cb.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_LINUX)
 #include "boards/linux.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_WEB)

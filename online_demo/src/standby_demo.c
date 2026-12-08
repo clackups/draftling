@@ -92,3 +92,8 @@ void standby_enter_sleep(void)
     demo_host_sleep();
     demo_halt();
 }
+
+bool standby_wake(void)
+{
+    return false;
+}

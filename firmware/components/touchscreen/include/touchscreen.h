@@ -35,6 +35,12 @@ extern "C" {
  * further math. Rendering is 1:1, so these equal the panel pixels.
  */
 
+enum {
+    TOUCHSCREEN_CTRL_DEFAULT = 0,
+    TOUCHSCREEN_CTRL_GT911   = 1,   /* also GT1151 (same registers) */
+    TOUCHSCREEN_CTRL_FT6336U = 2,   /* FocalTech layout: FT6336U, FT5446 */
+};
+
 typedef struct {
     int sda;            /* I2C SDA GPIO */
     int scl;            /* I2C SCL GPIO */
@@ -46,6 +52,12 @@ typedef struct {
      * (FT6336U-family driver only), for boards that ship with one of
      * two controllers sharing the same register layout. 0 = none. */
     uint8_t i2c_addr_alt;
+    /* Touch controller, on builds with more than one driver compiled
+     * in (both CONFIG_DRAFTLING_TOUCH_GT911 and _FT6336U: boards with
+     * several display modules, e.g. the WKS ESP32-S31 CB). 0
+     * (TOUCHSCREEN_CTRL_DEFAULT) = the build's controller, GT911 when
+     * both are there. */
+    uint8_t controller;
     int i2c_port;       /* 0 or 1 (I2C_NUM_0 / I2C_NUM_1) */
     uint32_t i2c_hz;    /* I2C clock, typically 400 kHz */
 
@@ -133,6 +145,14 @@ void touchscreen_set_button_callback(touchscreen_button_cb_t cb);
  * On non-GT911 backends and on the no-touchscreen build this is
  * a no-op so callers don't need conditional compilation. */
 void touchscreen_sleep(void);
+
+/**
+ * Called on the LVGL task when a touch begins; returning true means the
+ * touch only woke the device (display-off standby, standby_wake()), so
+ * it is not passed to LVGL until the finger lifts. NULL = none.
+ */
+typedef bool (*touchscreen_wake_hook_t)(void);
+void touchscreen_set_wake_hook(touchscreen_wake_hook_t hook);
 
 #ifdef __cplusplus
 }

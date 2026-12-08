@@ -74,6 +74,13 @@ typedef void (*ble_connect_cb_t)(bool connected);
 typedef void (*ble_status_text_cb_t)(const char *text);
 
 void ble_keyboard_init(void);
+/* For boards booting with a wired keyboard: load the bond list but
+ * leave the BT controller and Bluedroid off (no radio power) and the
+ * component disabled. The first ble_keyboard_enable() (the USB keyboard
+ * unplugged, or "Scan for keyboard") starts them. On a hosted
+ * controller (ESP32-P4) this is ble_keyboard_init() +
+ * ble_keyboard_disable(). */
+void ble_keyboard_init_idle(void);
 /* Stop all BLE keyboard activity (scanning, reconnection timers,
  * status text updates) and disconnect from any currently paired
  * keyboard. Safe to call at any time, including before
@@ -91,8 +98,9 @@ void ble_keyboard_init(void);
 void ble_keyboard_disable(void);
 /* Resume BLE keyboard activity that was suspended by
  * ble_keyboard_disable(). Restarts scanning so the next BLE
- * keyboard the user powers on can pair / reconnect. No-op if BLE
- * is already enabled or has never been initialised. */
+ * keyboard the user powers on can pair / reconnect. After
+ * ble_keyboard_init_idle() it starts the BLE stack first. No-op if
+ * BLE is already enabled or has never been initialised. */
 void ble_keyboard_enable(void);
 /* Like ble_keyboard_disable(), but ble_keyboard_enable() is a no-op
  * afterwards. Called before sleep, so a keyboard that disappears

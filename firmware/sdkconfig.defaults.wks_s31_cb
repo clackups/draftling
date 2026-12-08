@@ -1,0 +1,11 @@
+# CMakePresets.json board defaults: WKS ESP32-S31 CB
+# Sets the hardware model and IDF target used by the "wks_s31_cb" preset.
+
+CONFIG_IDF_TARGET="esp32s31"
+CONFIG_DRAFTLING_MODEL_WKS_S31_CB=y
+
+# The console is UART0 (GPIO58 / GPIO59), which the board routes to its
+# CH343P USB-to-UART bridge (flashing and logs). The chip's own USB is
+# the USB-A keyboard host, so no USB console output.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
