@@ -783,6 +783,17 @@ Public API: `ble_keyboard_init()`, `ble_keyboard_start_scan()`,
 several other callback registration
 functions.
 
+With a wired keyboard present at boot main.cpp calls
+`ble_keyboard_init_idle()` instead of `ble_keyboard_init()`: only the
+bond list is loaded, the BT controller and Bluedroid stay off
+(`s_deferred`, component disabled), and the first
+`ble_keyboard_enable()` (the USB keyboard unplugged, or "Scan for
+keyboard") starts them on a task of its own (`ble_bring_up_task()`;
+a failure is reported in the status text instead of aborting). A
+`ble_keyboard_forget_all()` meanwhile removes Bluedroid's own bonds once
+the stack is up. On a hosted controller (Tab5) it is still init +
+disable.
+
 (Re)connection is scan-driven: the host scans continuously and connects
 to the first advertiser that is either bonded (by Draftling's own NVS
 list or by Bluedroid's bond list, any advertisement type -- directed
@@ -1138,7 +1149,12 @@ Per-board display backends behind a single C API:
   deletes in the browser) calls `switch_display_type()`:
   `display_type_select_next()`, a busy message pop-up, the open
   documents saved (`editor_ui_save_all_docs()`, unless the card is
-  handed off) and `esp_restart()`. The help page lists the shortcut
+  handed off) and `esp_restart()`. `display_type_select_next()` also
+  stores a one-shot NVS flag (key `switched`), which
+  `display_type_init()` reads and erases; with it
+  `display_type_just_switched()` is true and `editor_ui_init()` shows
+  "Display type N of M" and `display_controller_name()` in a box on
+  `lv_layer_top()` for 5 s (`show_display_type_notice()`). The help page lists the shortcut
   and the Hardware information page the type. Without the option the
   shortcut, the help row and the page row are compiled out, and
   `display_type_get()` is 1. To give a board this option: the
@@ -4283,18 +4299,43 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   `display_rgb_config()` for `display_type_get()` before
   `display_init()`. Touch on I2C SDA=0 / SCL=1 (shared with the unused
   ES8389 codec and camera), INT=55, RST=39: GT1151 (GT911 registers) /
-  GT911 at 0x14 (INT held high through the reset) on types 1-3, FT5446
-  at 0x38 on type 4 -- both drivers compiled in,
+  GT911 at 0x14 on types 1-3 (main.cpp resets it the Goodix way: INT
+  driven high across the RST rising edge, then low for 50 ms before it
+  becomes an input; with INT only pulled up the 5" display's GT911
+  answered on I2C but reported no touch, as on the reTerminal Sticky),
+  FT5446 at 0x38 on type 4 -- both drivers compiled in,
   `touchscreen_config_t::controller` picks one. MicroSD on SDMMC slot 0
   (IOMUX CLK=24, CMD=25, D0=20; 1-bit). USB-A on the chip's USB OTG
   (`DRAFTLING_HAS_USB_HOST`, the host library installed by
-  `usb_kbd_init()`; a USB keyboard present at boot keeps BLE idle, as
-  on the Tab5). Console UART0 through a CH343P
+  `usb_kbd_init()`; with a USB keyboard present at boot the BLE stack
+  is not started, `ble_keyboard_init_idle()`). Console UART0 through a CH343P
   (`CONFIG_ESP_CONSOLE_SECONDARY_NONE`), no USB MSC / Kermit. KEY0
   (GPIO61) is polled for the 2 s forget-keyboards hold only: the S31
   wakes only from LP IOs (GPIO0-7, EXT1), so RESET wakes the device.
-  Speaker amplifier enable (GPIO7) held LOW, WS2812 (GPIO37) off, no
-  battery. S31 specifics: no chip-wide deep-sleep pad hold
+  Every rail is always on (3.3 V DC-DC, the codec's LDO, the panel's
+  5 V, USB-A VBUS: no switch GPIO), so unused chips are only put to
+  sleep: `wks_s31_quiet_peripherals()` at boot parks the outputs in
+  `WKS_PARKED[]` (speaker amplifier enable GPIO7 LOW, camera PWDN
+  GPIO42 HIGH and RESET GPIO60 LOW, the ES8389's I2S inputs GPIO2-5
+  LOW; its output GPIO6 pulled down) and powers the ES8389 (0x10, on
+  the touch I2C bus `s_wks_i2c_bus`, which main.cpp creates and hands
+  to the touchscreen) down with esp_codec_dev's `es8389_suspend()`
+  sequence on a task of its own (0.6 s of waits). WS2812 (GPIO37,
+  XL-2121RGBC-2812B behind a non-inverting MOSFET level shifter) off:
+  `ws2812_off()` (a > 280 us reset, three black frames, line held
+  LOW), at boot and again in the pre-sleep hook.
+  `pre_sleep_wks_s31_deinit()`: GT911 / GT1151 INT driven LOW before
+  its sleep command and held, RST held HIGH (the FT5446 hibernates,
+  RST held by `touchscreen_sleep()`), SD card released, the parked
+  pins held, backlight latched off and the panel stopped with all its
+  RGB lines driven LOW and held (`rgb_park_line()` in
+  `display_rgb.cpp`, `DRAFTLING_RGB_BOARD_CONFIGURED` only; released
+  in `display_init()`). No battery. S31 specifics: `CONFIG_FREERTOS_IN_IRAM`
+  (`sdkconfig.defaults.esp32s31`): with FreeRTOS in flash the v0.0 chip
+  panicked with "Cache error" on core 1 at the first NVS read of every
+  boot, depending only on the code layout (any small change could
+  bring it on): core 1 spins in `spi_flash_op_block_func()` while the
+  cache is off and its next call, `xTaskResumeAll()`, was in flash; no chip-wide deep-sleep pad hold
   (`SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP`, `gpio_hold_en()` alone),
   no ADC curve-fitting calibration, BLE 5.0 features off
   (`sdkconfig.defaults.bluetooth.esp32s31`), and its `esp_bt.h` needs

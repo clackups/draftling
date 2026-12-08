@@ -57,6 +57,7 @@ void ble_keyboard_init(void)
     ESP_LOGW(TAG_STUB, "Bluedroid host not enabled in sdkconfig; "
                        "BLE keyboard support is disabled on this build.");
 }
+void ble_keyboard_init_idle(void)                                        {}
 void ble_keyboard_disable(void)                                          {}
 void ble_keyboard_enable(void)                                           {}
 void ble_keyboard_forget_all(void)                                       {}
@@ -191,6 +192,12 @@ static bool s_dev_bda_valid = false;
 static volatile bool s_disabled = false;
 /* Set by ble_keyboard_shutdown(): BLE stays off until the next boot. */
 static volatile bool s_shutdown = false;
+/* Set by ble_keyboard_init_idle(): the controller and Bluedroid are not
+ * started yet; the first ble_keyboard_enable() starts them. */
+static bool s_deferred = false;
+/* ble_keyboard_forget_all() while deferred: remove Bluedroid's own
+ * bonds once the stack is up. */
+static bool s_forget_stack_pending = false;
 
 /* Helper: notify the UI of a human-readable status message */
 static void notify_status(const char *fmt, ...)
@@ -2389,7 +2396,18 @@ static void ble_init_task(void *arg)
 
 /* ---- Public API ---- */
 
-extern "C" void ble_keyboard_init(void)
+/* Log and return a failed bring-up step (the boot path turns it into
+ * an abort with ESP_ERROR_CHECK, as before; a deferred bring-up only
+ * logs it). */
+#define BLE_TRY(x) do {                                                  \
+        esp_err_t err_ = (x);                                            \
+        if (err_ != ESP_OK) {                                            \
+            ESP_LOGE(TAG, "%s failed: %s", #x, esp_err_to_name(err_));   \
+            return err_;                                                 \
+        }                                                                \
+    } while (0)
+
+static esp_err_t ble_bring_up(void)
 {
     /* Synchronous bring-up of the BT controller and Bluedroid stack.
      *
@@ -2431,26 +2449,42 @@ extern "C" void ble_keyboard_init(void)
     hosted_bt.stack = ESP_HOSTED_BT_HOST_STACK_BLUEDROID;
     hosted_bt.bring_up_controller = true;
     hosted_bt.controller_ready_timeout_ms = EH_BT_CTRL_DEFAULT_READY_TIMEOUT_MS;
-    ESP_ERROR_CHECK(esp_hosted_bt_host_stack_setup(&hosted_bt));
+    BLE_TRY(esp_hosted_bt_host_stack_setup(&hosted_bt));
     ESP_LOGI(TAG, "Hosted BLE controller up, Bluedroid bound to hosted HCI");
 #else
     /* Native BT controller path (ESP32-S3). */
 
     /* Release Classic BT memory (ESP32-S3 is BLE-only) */
-    ESP_ERROR_CHECK(esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT));
+    BLE_TRY(esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT));
     ESP_LOGI(TAG, "Classic BT memory released");
 
     /* Initialize BT controller in BLE mode */
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_bt_controller_init(&bt_cfg));
-    ESP_ERROR_CHECK(esp_bt_controller_enable(ESP_BT_MODE_BLE));
+    BLE_TRY(esp_bt_controller_init(&bt_cfg));
+    BLE_TRY(esp_bt_controller_enable(ESP_BT_MODE_BLE));
     ESP_LOGI(TAG, "BT controller enabled (BLE mode)");
 #endif /* CONFIG_BT_CONTROLLER_DISABLED */
 
     /* Initialize Bluedroid */
-    ESP_ERROR_CHECK(esp_bluedroid_init());
-    ESP_ERROR_CHECK(esp_bluedroid_enable());
+    BLE_TRY(esp_bluedroid_init());
+    BLE_TRY(esp_bluedroid_enable());
     ESP_LOGI(TAG, "Bluedroid enabled");
+
+    if (s_forget_stack_pending) {
+        /* Keyboards forgotten while the stack was down. */
+        s_forget_stack_pending = false;
+        int n = esp_ble_get_bond_device_num();
+        if (n > 0) {
+            esp_ble_bond_dev_t *list = (esp_ble_bond_dev_t *)
+                calloc((size_t)n, sizeof(*list));
+            if (list && esp_ble_get_bond_device_list(&n, list) == ESP_OK) {
+                for (int i = 0; i < n; i++) {
+                    esp_ble_remove_bond_device(list[i].bd_addr);
+                }
+            }
+            free(list);
+        }
+    }
 
     /* Register the GATTC callback BEFORE esp_hidh_init().
      *
@@ -2471,7 +2505,7 @@ extern "C" void ble_keyboard_init(void)
      * gattc_event_handler() forwards every event to it, holding back
      * OPEN while a new keyboard pairs (see "Pair before service
      * discovery"). */
-    ESP_ERROR_CHECK(
+    BLE_TRY(
         esp_ble_gattc_register_callback(gattc_event_handler));
     ESP_LOGI(TAG, "GATTC callback registered");
 
@@ -2479,8 +2513,46 @@ extern "C" void ble_keyboard_init(void)
      * subsequent scan/security setup asynchronously.  HIDH init
      * itself blocks on a semaphore that the BTC task signals, so
      * it must not run on the priority-1 main task. */
-    xTaskCreate(ble_init_task, "ble_init", BLE_INIT_TASK_STACK,
-                NULL, 3, NULL);
+    if (xTaskCreate(ble_init_task, "ble_init", BLE_INIT_TASK_STACK,
+                    NULL, 3, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "ble_init task creation failed");
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+extern "C" void ble_keyboard_init(void)
+{
+    ESP_ERROR_CHECK(ble_bring_up());
+}
+
+extern "C" void ble_keyboard_init_idle(void)
+{
+#if defined(CONFIG_BT_CONTROLLER_DISABLED)
+    /* Hosted controller (Tab5): brought up with the co-processor link
+     * and kept idle, as before. */
+    ble_keyboard_init();
+    ble_keyboard_disable();
+#else
+    bonded_load();
+    s_deferred = true;
+    s_disabled = true;
+    ESP_LOGI(TAG, "BLE left off until a keyboard scan is needed");
+#endif
+}
+
+/* The deferred bring-up, off the caller's task (the USB host task or
+ * the LVGL task). */
+static void ble_bring_up_task(void *arg)
+{
+    (void)arg;
+    esp_err_t err = ble_bring_up();
+    if (err != ESP_OK) {
+        notify_status("Bluetooth failed to start (%s)", esp_err_to_name(err));
+        s_shutdown = true;
+        s_disabled = true;
+    }
+    vTaskDelete(NULL);
 }
 
 extern "C" void ble_keyboard_set_callback(kb_event_callback_t callback)
@@ -2547,6 +2619,18 @@ extern "C" void ble_keyboard_shutdown(void)
 extern "C" void ble_keyboard_enable(void)
 {
     if (!s_disabled || s_shutdown) return;
+    if (__atomic_exchange_n(&s_deferred, false, __ATOMIC_SEQ_CST)) {
+        ESP_LOGI(TAG, "Starting BLE (first keyboard scan)");
+        s_disabled = false;
+        notify_status("Searching for BLE keyboard...");
+        if (xTaskCreate(ble_bring_up_task, "ble_up", 4096, NULL, 3,
+                        NULL) != pdPASS) {
+            ESP_LOGE(TAG, "ble_up task creation failed");
+            s_disabled = true;
+            s_deferred = true;
+        }
+        return;
+    }
     ESP_LOGI(TAG, "Re-enabling BLE keyboard (USB keyboard gone)");
     s_disabled = false;
     notify_status("Searching for BLE keyboard...");
@@ -2597,9 +2681,14 @@ extern "C" void ble_keyboard_forget_all(void)
     }
 
     /* Remove all bonds from the Bluedroid stack so the controller
-     * will not attempt encrypted reconnects to stale devices. */
-    for (int i = 0; i < s_bonded_count; i++) {
-        esp_ble_remove_bond_device(s_bonded[i].bda);
+     * will not attempt encrypted reconnects to stale devices. While
+     * the stack is not started yet, that waits for its bring-up. */
+    if (s_deferred) {
+        s_forget_stack_pending = true;
+    } else {
+        for (int i = 0; i < s_bonded_count; i++) {
+            esp_ble_remove_bond_device(s_bonded[i].bda);
+        }
     }
 
     /* Clear the in-memory bond list. */

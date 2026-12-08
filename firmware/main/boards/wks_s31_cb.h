@@ -16,8 +16,9 @@
  * display type (components/display/display_type.cpp) picks one and
  * Ctrl+Alt+D steps to the next (CONFIG_DRAFTLING_DISPLAY_SWITCHABLE).
  * The first boot uses type 1, the smallest display, whose picture
- * shows (cropped or squeezed) on the larger ones as well, so the
- * keyboard prompt can be read on any of them. main.cpp takes the
+ * shows on the larger ones as well (on the 5" 800x480 display twice,
+ * one copy above the other), so the keyboard prompt can be read on any
+ * of them. main.cpp takes the
  * entry of the type in use from WKS_DISPLAYS[] below: panel size,
  * RGB timings and touch controller.
  *
@@ -44,8 +45,8 @@
 #define LCD_RGB_VSYNC_PIN 45
 /* MP3302 LED boost driver EN: active-high PWM, pulled down. */
 #define LCD_BL_PIN        38
-/* LCD_RST also resets the camera; the displays do not use it. main.cpp
- * drives it HIGH. */
+/* LCD_RST: the displays do not use it (pin 40 of the connector is not
+ * connected); it is the camera's RESET. main.cpp holds it LOW. */
 #define LCD_RST_PIN       60
 
 /* One entry per display type (display_type_get() - 1). Type 2's timings
@@ -103,8 +104,22 @@ static const wks_s31_display_t WKS_DISPLAYS[4] = {
 #define TOUCH_MIRROR_X  0
 #define TOUCH_MIRROR_Y  0
 
-/* Speaker amplifier enable (pulled down): driven LOW. */
+/* Speaker amplifiers (two NS4150B) enable, pulled down: driven LOW. */
 #define BOARD_PA_CTRL_PIN 7
+
+/* ES8389 codec (unused) at 0x10 on the touch I2C bus, on an always-on
+ * LDO: powered down over I2C at boot. Its I2S inputs are driven LOW,
+ * its data output pulled down. */
+#define ES8389_I2C_ADDR   0x10
+#define I2S_MCLK_PIN      2
+#define I2S_SCLK_PIN      3
+#define I2S_LRCK_PIN      4
+#define I2S_DSDIN_PIN     5
+#define I2S_ASDOUT_PIN    6
+
+/* Camera connector (unused) PWDN, 10k pull-down (= powered up): driven
+ * HIGH so a fitted camera stays powered down. */
+#define CAM_PWDN_PIN      42
 
 /* WS2812 RGB LED (through a level shifter): switched off at boot. */
 #define BOARD_WS2812_PIN  37

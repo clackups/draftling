@@ -17,7 +17,8 @@ in the git log.
   4.3" 480x272, 4.3" 800x480, 5" 800x480 or 7" 1024x600 touch display
   (`wks_s31_cb`). One image works with all four: it starts with the
   smallest, and Ctrl+Alt+D steps to the next display until the
-  picture fills the screen. A USB keyboard in its USB-A port or a
+  picture fills the screen; after the restart the new display type is
+  shown for five seconds. A USB keyboard in its USB-A port or a
   Bluetooth keyboard can be used. See HARDWARE.md.
 
 ### Changed
@@ -27,8 +28,8 @@ in the git log.
   and the older "type 1" one. It starts with type 2; if the screen
   shows only a band in the middle or nothing readable, press
   Ctrl+Alt+D to switch to the other module. The device saves your
-  documents and restarts, and remembers the choice for later starts.
-  The separate `microjournal_rev8_type2` and `microjournal_rev8_type1`
+  documents and restarts, shows the new display type for five seconds
+  and remembers the choice for later starts. The separate `microjournal_rev8_type2` and `microjournal_rev8_type1`
   images are replaced by this one.
 
 ## [1.0.35] - 2026-12-06

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -23,6 +25,11 @@ void display_type_init(void);
 
 /* Frozen session value, 1 .. display_type_count(). */
 int display_type_get(void);
+
+/* True when this boot follows display_type_select_next(), i.e. the
+ * display type was just switched (the editor then shows the new type
+ * for a moment). */
+bool display_type_just_switched(void);
 
 /* Number of display types this board offers (1 = no choice). */
 int display_type_count(void);

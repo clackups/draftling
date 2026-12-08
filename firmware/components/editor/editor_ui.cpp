@@ -9016,7 +9016,7 @@ static void wifi_file_server_show_screen(void)
 
         s_wifi_file_server_info = lv_label_create(s_scr_wifi_file_server);
         lv_obj_set_width(s_wifi_file_server_info, SCR_W - qr_size - 48);
-        lv_label_set_long_mode(s_wifi_file_server_info, LV_LABEL_LONG_MODE_WRAP);
+        lv_label_set_long_mode(s_wifi_file_server_info, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_color(s_wifi_file_server_info, theme_fg(), 0);
         lv_obj_set_style_text_font(s_wifi_file_server_info, FONT_11, 0);
         s_wifi_file_server_qr_right = -1;
@@ -9024,7 +9024,7 @@ static void wifi_file_server_show_screen(void)
 
         s_wifi_file_server_status = lv_label_create(s_scr_wifi_file_server);
         lv_obj_set_width(s_wifi_file_server_status, SCR_W - 32);
-        lv_label_set_long_mode(s_wifi_file_server_status, LV_LABEL_LONG_MODE_WRAP);
+        lv_label_set_long_mode(s_wifi_file_server_status, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_color(s_wifi_file_server_status, theme_fg(), 0);
         lv_obj_set_style_text_font(s_wifi_file_server_status, FONT_11, 0);
         lv_obj_align(s_wifi_file_server_status, LV_ALIGN_BOTTOM_MID, 0, -52);
@@ -16030,6 +16030,48 @@ static void switch_display_type(void)
 }
 #endif
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+/* After a Ctrl+Alt+D restart: the new display type in a box on the top
+ * layer (over whatever screen comes up) for DISPLAY_TYPE_NOTICE_MS. */
+#define DISPLAY_TYPE_NOTICE_MS 5000
+
+static void display_type_notice_done_cb(lv_timer_t *t)
+{
+    lv_obj_t *box = (lv_obj_t *)lv_timer_get_user_data(t);
+    if (box) lv_obj_delete(box);
+}
+
+static void show_display_type_notice(void)
+{
+    char text[128];
+    snprintf(text, sizeof(text), "Display type %d of %d\n%s",
+             display_type_get(), display_type_count(),
+             display_controller_name());
+    lv_obj_t *box = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(box, SCR_W - 20, 0);
+    lv_obj_set_style_bg_color(box, theme_bg(), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(box, theme_fg(), 0);
+    lv_obj_set_style_border_width(box, 2, 0);
+    lv_obj_set_style_radius(box, 4, 0);
+    lv_obj_set_style_pad_all(box, OVERLAY_PAD * 2, 0);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *lbl = lv_label_create(box);
+    lv_obj_set_style_text_font(lbl, FONT_18, 0);
+    lv_obj_set_style_text_color(lbl, theme_fg(), 0);
+    lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_max_width(lbl, SCR_W - 24 - 4 * OVERLAY_PAD, 0);
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(lbl, text);
+    lv_obj_center(box);
+    lv_timer_t *t = lv_timer_create(display_type_notice_done_cb,
+                                    DISPLAY_TYPE_NOTICE_MS, box);
+    lv_timer_set_repeat_count(t, 1);
+}
+#endif
+
 /* Process a single key event (must be called with LVGL lock held). */
 static void process_key_event(const kb_event_t *ev)
 {
@@ -18521,6 +18563,10 @@ extern "C" void editor_ui_init(void)
         s_split_mode = SPLIT_NONE;     /* force apply to run the enable path */
         editor_ui_apply_split_mode(m);
     }
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+    if (display_type_just_switched()) show_display_type_notice();
+#endif
 
     ESP_LOGI(TAG, "Editor UI initialized");
 }

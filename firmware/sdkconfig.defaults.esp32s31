@@ -17,3 +17,11 @@ CONFIG_ESP_WIFI_DYNAMIC_RX_MGMT_BUF=1
 CONFIG_ESP_WIFI_MGMT_SBUF_NUM=6
 CONFIG_ESP_WIFI_AMPDU_TX_ENABLED=n
 CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n
+
+# FreeRTOS in IRAM. While one core runs a flash operation with the
+# cache disabled, the other spins in spi_flash_op_block_func(), whose
+# next call (xTaskResumeAll()) is otherwise in flash. On the ESP32-S31
+# v0.0 that call target was fetched during the spin, depending on the
+# code layout, and the board panicked with "Cache error" on core 1 at
+# the first NVS read of every boot.
+CONFIG_FREERTOS_IN_IRAM=y

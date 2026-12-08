@@ -127,6 +127,30 @@ extern "C" void display_rgb_config(const display_rgb_config_t *cfg)
     if (cfg) s_rgbcfg = *cfg;
 }
 
+/* The panel's signal lines: on these boards the panel supply cannot be
+ * switched off, so for deep sleep they are driven LOW and held rather
+ * than left floating into a powered panel (rgb_park_lines()), and
+ * released again in display_init(). */
+static void rgb_for_each_line(void (*fn)(gpio_num_t))
+{
+    const int sig[4] = { s_rgbcfg.hsync, s_rgbcfg.vsync, s_rgbcfg.de, s_rgbcfg.pclk };
+    for (int i = 0; i < 4; i++) if (sig[i] >= 0) fn((gpio_num_t)sig[i]);
+    for (int i = 0; i < 16; i++) if (s_rgbcfg.data[i] >= 0) fn((gpio_num_t)s_rgbcfg.data[i]);
+}
+
+static void rgb_park_line(gpio_num_t p)
+{
+    gpio_reset_pin(p);
+    gpio_set_direction(p, GPIO_MODE_OUTPUT);
+    gpio_set_level(p, 0);
+    gpio_hold_en(p);
+}
+
+static void rgb_release_line(gpio_num_t p)
+{
+    gpio_hold_dis(p);
+}
+
 #else
 #define RGB_DISP_GPIO       -1
 #endif
@@ -576,6 +600,9 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     gpio_deep_sleep_hold_dis();
 #endif
 #endif
+#if defined(CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED)
+    rgb_for_each_line(rgb_release_line);
+#endif
 
     esp_lcd_rgb_panel_config_t cfg = {};
     cfg.clk_src   = LCD_CLK_SRC_DEFAULT;
@@ -794,7 +821,11 @@ extern "C" void display_deep_sleep_prepare(void)
         esp_lcd_panel_del(s_panel);
         s_panel = NULL;
     }
+#if defined(CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED)
+    rgb_for_each_line(rgb_park_line);
+#else
     gpio_reset_pin((gpio_num_t)RGB_PCLK_GPIO);
+#endif
 #elif RGB_BL_ACTIVE_LOW
     /* LEDC is powered down in deep sleep, and an undriven active-low
      * backlight pin would light the panel. Park it high and latch it
