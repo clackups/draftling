@@ -451,6 +451,12 @@ holding the cursor. Three editing helpers are available:
   pick a name, Enter or Tab inserts it, Esc closes the list; any other
   key just keeps typing. Turn it off with F1 -> Settings -> Editor ->
   "Suggest character names".
+- **Capitalized scene headings**: with F1 -> Settings -> Editor ->
+  "Capitalize scene headings" on (off by default), letters typed into
+  a scene heading come out as if Caps Lock were on -- everything after
+  `int. ` / `ext. ` (and the other scene prefixes) or after a forcing
+  `.` at the start of the line. Shift then types lower case, as with
+  Caps Lock.
 
 
 

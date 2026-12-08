@@ -105,6 +105,11 @@ typedef struct {
      * cursor; returns false (s->count 0) when there are none. NULL
      * when the format offers none. */
     bool (*suggest)(fmt_suggest_t *s);
+    /* A letter typed at the cursor now would be part of a heading the
+     * format writes in capitals (Fountain: a Scene Heading), so the
+     * editor may type it as if Caps Lock were on. NULL when the
+     * format has none. */
+    bool (*caps_at_cursor)(void);
 } editor_format_t;
 
 extern const editor_format_t md_editor_format;

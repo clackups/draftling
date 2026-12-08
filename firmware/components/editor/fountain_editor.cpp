@@ -414,6 +414,54 @@ static const fmt_help_row_t ftn_help[] = {
     { NULL, NULL },
 };
 
+/* ---- Capitals in Scene Headings ----
+ *
+ * Whether a letter typed at the cursor would land in a Scene Heading:
+ * the cursor line is classified as if a letter were already inserted
+ * there, so the first letter after a forcing "." or after "INT. " is
+ * capitalized too. The whole document above is classified (an element
+ * depends on the lines before it), so a quick look at the line's start
+ * rules out every line that cannot be a Scene Heading first. */
+static bool may_be_scene(const char *s, size_t n)
+{
+    size_t i = 0;
+    while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+    if (i >= n) return false;
+    char c = (char)toupper((unsigned char)s[i]);
+    return c == '.' || c == 'I' || c == 'E';
+}
+
+static bool ftn_caps_at_cursor(void)
+{
+    if (editor_selection_active()) return false;
+    int line, col;
+    editor_get_cursor_pos(&line, &col);
+    size_t ll, off;
+    const char *lt = editor_get_line_off(line, &ll, &off);
+    size_t cur = editor_get_cursor();
+    if (cur < off || cur > off + ll) return false;
+    size_t at = cur - off;
+    std::string probe(lt, at);
+    probe += 'X';
+    probe.append(lt + at, ll - at);
+    if (!may_be_scene(probe.data(), probe.size())) return false;
+
+    static md_line_info_t mi;   /* UI task only; too big for the stack */
+    fmt_scan_t sc;
+    editor_format_scan_begin(&fountain_editor_format, &sc);
+    for (int i = 0; i < line; i++) {
+        size_t nl;
+        const char *nt = editor_get_line(i, &nl);
+        ftn_parse(&sc, nt, nl, &mi);
+    }
+    ftn_parse(&sc, probe.data(), probe.size(), &mi);
+    if (mi.type != MD_LINE_FTN_SCENE) return false;
+    /* Only inside the heading's text, not in a trailing "#1#" scene
+     * number or after the line's content. */
+    const char *x = probe.data() + at;
+    return x >= mi.content && x < mi.content + mi.content_len;
+}
+
 extern const editor_format_t fountain_editor_format = {
     ftn_scan_init,
     ftn_parse,
@@ -425,4 +473,5 @@ extern const editor_format_t fountain_editor_format = {
     "Fountain formatting",
     ftn_help,
     ftn_suggest,
+    ftn_caps_at_cursor,
 };

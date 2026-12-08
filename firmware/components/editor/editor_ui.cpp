@@ -926,6 +926,35 @@ static void save_name_suggest_to_nvs(void)
     }
 }
 
+/* ---- Capitals in Fountain Scene Headings ----
+ * Toggled from F1 -> Settings -> Editor and persisted in NVS; off by
+ * default. While on, letters typed into a Scene Heading come out as if
+ * Caps Lock were on -- see the format's caps_at_cursor hook. */
+#define NVS_KEY_SCENE_CAPS "scenecaps"
+static bool s_scene_caps = false;
+
+static void load_scene_caps_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_SCENE_CAPS, &v) == ESP_OK) {
+            s_scene_caps = (v != 0);
+        }
+        nvs_close(h);
+    }
+}
+
+static void save_scene_caps_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_SCENE_CAPS, s_scene_caps ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 /* ---- Cursor position on opening a document ----
  * F1 -> Settings -> Editor, persisted in NVS: where the last session
  * left it (the default), where it was at the last save, or the end of
@@ -6915,6 +6944,7 @@ enum settings_item_t {
     SET_ITEM_FONTSZ,
     SET_ITEM_APPEND_ONLY,
     SET_ITEM_NAME_SUGGEST,
+    SET_ITEM_SCENE_CAPS,
     SET_ITEM_OPEN_POS,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
@@ -7020,6 +7050,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Suggest character names: %s",
                  s_name_suggest ? "on" : "off");
         settings_add(SET_ITEM_NAME_SUGGEST, buf);
+        /* Fountain Scene Headings typed in capitals */
+        snprintf(buf, sizeof(buf), "Capitalize scene headings: %s",
+                 s_scene_caps ? "on" : "off");
+        settings_add(SET_ITEM_SCENE_CAPS, buf);
         /* Where the cursor is when a document is opened */
         snprintf(buf, sizeof(buf), "Cursor on opening: %s",
                  OPEN_POS_LABELS[s_open_pos]);
@@ -7552,6 +7586,12 @@ static bool settings_cycle_item(int row, int dir)
         /* Only two states, so either direction toggles it. */
         s_name_suggest = !s_name_suggest;
         save_name_suggest_to_nvs();
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_SCENE_CAPS) {
+        /* Only two states, so either direction toggles it. */
+        s_scene_caps = !s_scene_caps;
+        save_scene_caps_to_nvs();
         refresh_settings_items();
         return true;
     } else if (idx == SET_ITEM_OPEN_POS) {
@@ -15381,8 +15421,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
         editor_ui_show_file_browser();
         return;
     default: {
-        /* Use keyboard layout to translate keycode to UTF-8 */
+        /* Use keyboard layout to translate keycode to UTF-8. In a
+         * Fountain Scene Heading, with "Capitalize scene headings" on,
+         * the key is translated as if Caps Lock were on. */
+        bool force_caps = false;
+        if (s_scene_caps && !kb_layout_get_caps_lock()) {
+            const editor_format_t *f = editor_format_active();
+            force_caps = f->caps_at_cursor && f->caps_at_cursor();
+        }
+        if (force_caps) kb_layout_set_caps_lock(true);
         const char *text = kb_layout_translate(ev->keycode, ev->modifier);
+        if (force_caps) kb_layout_set_caps_lock(false);
         if (text) {
             content_changed = true;
             bool had_sel = editor_selection_active();
@@ -18344,6 +18393,7 @@ extern "C" void editor_ui_init(void)
 #endif
     load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
+    load_scene_caps_from_nvs();
     load_open_pos_from_nvs();
     load_hide_bars_from_nvs();
     load_active_layouts_from_nvs();

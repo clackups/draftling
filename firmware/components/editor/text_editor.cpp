@@ -71,4 +71,5 @@ extern const editor_format_t text_editor_format = {
     "Plain text",
     txt_help,
     NULL,
+    NULL,
 };

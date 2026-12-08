@@ -1774,7 +1774,13 @@ header `s_lbl_settings_hdr`):
 
 ```
 Editor...     Base font size, Append-only editing, Suggest character
-              names, Cursor on opening (where left / where last saved /
+              names, Capitalize scene headings (Fountain, NVS
+              `scenecaps`, off by default: `handle_editor_key()`
+              translates a key with Caps Lock forced on while the
+              format's `caps_at_cursor` hook -- `ftn_caps_at_cursor()`,
+              the cursor line classified with a letter inserted at the
+              cursor -- says it would land in a Scene Heading), Cursor
+              on opening (where left / where last saved /
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
               save; a reload of the file a document shows keeps its

@@ -167,4 +167,5 @@ extern const editor_format_t md_editor_format = {
     "Markdown formatting",
     md_help,
     NULL,
+    NULL,
 };

@@ -6,6 +6,14 @@ in the git log.
 
 ## [Unreleased]
 
+### Added
+
+- **Capitalize Fountain scene headings**: a new setting, F1 ->
+  Settings -> Editor -> "Capitalize scene headings" (off by default),
+  types the letters of a Fountain scene heading as if Caps Lock were
+  on: write `int. ` or a forcing `.` and the rest of the heading comes
+  out in capitals without holding Shift.
+
 ## [1.0.35] - 2026-12-06
 
 ### Added
