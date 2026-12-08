@@ -2356,12 +2356,16 @@ config DRAFTLING_STANDBY_DISPLAY_OFF
     # it on again.
     default y if DRAFTLING_MODEL_LINUX
     default y if DRAFTLING_MODEL_WEB
+    # WKS ESP32-S31 CB: the chip wakes from deep sleep only on GPIO0-7,
+    # and neither the touch INT nor a keyboard can reach them; the
+    # display's and USB-A port's supplies cannot be switched off anyway.
+    default y if DRAFTLING_MODEL_WKS_S31_CB
     default n
     help
         On standby, blank the display and put the panel into its
         low-power sleep mode instead of deep-sleeping the MCU.
-        Any LVGL input event (touch, BLE keyboard) wakes the
-        display.
+        The next key press or tap turns the display on again
+        (that input is not passed on).
 
         Use this on boards with no RTC-capable wake source (no
         BOOT button on an RTC GPIO and no touch INT on an RTC

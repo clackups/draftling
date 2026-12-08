@@ -727,9 +727,20 @@ variants; one image drives all of them:
   without one the device looks for a Bluetooth keyboard, and unplugging
   the USB keyboard turns the Bluetooth search back on.
 - Backlight.
-- No battery input.
-- KEY0 (BOOT): hold 2 s to forget the paired keyboards. It cannot wake
-  the ESP32-S31: press RESET to wake the device.
+- No battery input. The board is not designed for battery power: it
+  has no switch on the display's supply, the USB-A port's 5 V or its
+  3.3 V regulator. In deep sleep, with every chip the firmware can
+  reach put to sleep, it still drew 27 mA at its USB port with the
+  5" display and a USB keyboard attached (about 18 mA of it the
+  display, 5 mA the keyboard).
+- Sleep (Ctrl+P, F1 -> Sleep now, the standby timeout) therefore does
+  not deep-sleep: it saves your documents and turns the display off,
+  and the next key press or tap turns it on again (that key or tap is
+  not typed). The ESP32-S31 could only wake from deep sleep on
+  GPIO0-7, which neither the touch controller nor a keyboard reaches.
+  With the display off the board draws about 117 mA at its USB port
+  (0.6 W; 5" display and USB keyboard attached).
+- KEY0 (BOOT): hold 2 s to forget the paired keyboards.
 - Use the USB-C port for flashing and logs (USB-to-UART chip). No SD
   card via USB or Sync via browser.
 - The ESP32-S31 is a preview target in ESP-IDF 6.1: build with

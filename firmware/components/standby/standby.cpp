@@ -18,12 +18,11 @@
  *     device. Preferred on boards with no user buttons.
  *
  *   * CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF (display off, MCU
- *     running): blank the display via display_sleep() and block in
- *     a low-priority FreeRTOS poll loop until any input arrives
- *     (touch INT low, or BLE keyboard press), then display_wake()
- *     and return without losing editor state. Draws more power than
- *     deep sleep but works on hardware with no RTC-capable wake
- *     source.
+ *     running): save, blank the display via display_sleep() and
+ *     return at once; the next key or tap calls standby_wake(),
+ *     which turns it on again (display_wake()) and swallows that
+ *     input. The editor keeps its state. Draws more power than deep
+ *     sleep but works on hardware with no usable wake source.
  *
  * This file is otherwise board-agnostic. The editor state lives in
  * PSRAM/heap and IS preserved across the display-off path; deep
@@ -92,10 +91,8 @@ static volatile bool s_idle_inhibit = false; /* see standby_set_idle_inhibit() *
 static esp_timer_handle_t s_kb_wait_timer = NULL;
 
 #if defined(CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF)
-/* Forward declaration -- the display-off wait loop is implemented
- * further down, but standby_reset_timer() needs to flip this flag
- * to wake the loop when a BLE key event arrives. */
-static volatile bool s_display_off_wake_req = false;
+/* Display-off standby: true while the display is off. */
+static volatile bool s_display_off = false;
 #endif
 
 /* ---- timer callback ---- */
@@ -238,13 +235,6 @@ extern "C" void standby_init(void)
 
 extern "C" void standby_reset_timer(void)
 {
-#if defined(CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF)
-    /* If the display is currently off, signal the wait loop to
-     * exit. Whichever code path delivered this activity (BLE key,
-     * touch, "Sleep now" cancelled) will then return through
-     * enter_display_off and continue normally. */
-    s_display_off_wake_req = true;
-#endif
     if (s_timeout_sec > 0) {
         start_timer();
     }
@@ -303,59 +293,38 @@ static gpio_num_t resolve_wake_gpio(void)
 
 #if defined(CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF)
 
-/* Display-off standby: blank the display and idle the MCU until any
- * input arrives. Implemented as a busy wait inline on the caller's
- * task (the only caller is standby_enter_sleep, invoked from either
- * the LVGL timer callback or the inactivity esp_timer). The poll
- * loop checks:
- *   - touch INT GPIO low (any tap), or
- *   - BLE keyboard key event (ble_keyboard_is_connected -> reset
- *     timer in editor_ui resumes us via standby_reset_timer)
- * To keep this simple we poll only the touch INT and rely on
- * standby_reset_timer() being called from the BLE callback path
- * to invoke standby_display_off_wake() externally; in practice
- * the polling loop returns as soon as a touch is detected, which
- * is the primary input on display-off boards. */
-
+/* Display-off standby: run the pre-sleep hook (save) and turn the
+ * display off; the MCU keeps running and so does the editor. The
+ * next key or tap turns the display on again through standby_wake(),
+ * which the input paths call on the LVGL task; that input only wakes. */
 static void enter_display_off(void)
 {
+    if (s_display_off) return;
     ESP_LOGI(TAG, "Standby: turning display off");
     if (s_pre_sleep_cb) {
         s_pre_sleep_cb();
     }
     display_sleep();
+    s_display_off = true;
+}
 
-    s_display_off_wake_req = false;
-
-#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
-    int int_gpio = touchscreen_get_int_gpio();
-#else
-    int int_gpio = -1;
-#endif
-
-    /* Block until we see a wake signal. Poll every 100 ms; that is
-     * fast enough to feel instant after a tap (a touch frame is
-     * 10-20 ms) without burning the CPU. */
-    while (!s_display_off_wake_req) {
-        if (int_gpio >= 0 &&
-            gpio_get_level((gpio_num_t)int_gpio) == 0) {
-            break;
-        }
-        if (ble_keyboard_is_connected()) {
-            /* BLE keyboard events route through editor_ui's
-             * key handler which calls standby_reset_timer(); that
-             * function flips s_display_off_wake_req. */
-        }
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-
-    ESP_LOGI(TAG, "Standby: waking display");
+extern "C" bool standby_wake(void)
+{
+    if (!s_display_off) return false;
+    ESP_LOGI(TAG, "Standby: input, turning display on");
+    s_display_off = false;
     display_wake();
     /* Rearm the inactivity timer so we go back to sleep after the
      * user finishes interacting. */
-    start_timer();
+    if (s_timeout_sec > 0) start_timer();
+    return true;
 }
 
+#else
+extern "C" bool standby_wake(void)
+{
+    return false;
+}
 #endif /* CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF */
 
 /* Timer wake used when the wake pin is still LOW at sleep entry and

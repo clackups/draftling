@@ -146,6 +146,14 @@ void touchscreen_set_button_callback(touchscreen_button_cb_t cb);
  * a no-op so callers don't need conditional compilation. */
 void touchscreen_sleep(void);
 
+/**
+ * Called on the LVGL task when a touch begins; returning true means the
+ * touch only woke the device (display-off standby, standby_wake()), so
+ * it is not passed to LVGL until the finger lifts. NULL = none.
+ */
+typedef bool (*touchscreen_wake_hook_t)(void);
+void touchscreen_set_wake_hook(touchscreen_wake_hook_t hook);
+
 #ifdef __cplusplus
 }
 #endif

@@ -660,6 +660,14 @@ static bool poll_controller(int *out_x, int *out_y)
  * decide whether a finger is currently down. The INT GPIO is still
  * used by the standby manager as the EXT0 deep-sleep wake source. */
 
+static touchscreen_wake_hook_t s_wake_hook;
+static bool s_wake_swallow;   /* this touch woke the device */
+
+extern "C" void touchscreen_set_wake_hook(touchscreen_wake_hook_t hook)
+{
+    s_wake_hook = hook;
+}
+
 static void indev_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
     (void)indev;
@@ -682,7 +690,17 @@ static void indev_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         s_pressed_latch = false;
     }
 
-    if (s_pressed_latch) {
+    /* A touch that wakes the device is not passed on; the next one is. */
+    bool report = s_pressed_latch;
+    if (s_wake_swallow) {
+        if (!s_pressed_latch) s_wake_swallow = false;
+        report = false;
+    } else if (s_pressed_latch && s_wake_hook && s_wake_hook()) {
+        s_wake_swallow = true;
+        report = false;
+    }
+
+    if (report) {
         data->state = LV_INDEV_STATE_PRESSED;
         data->point.x = s_x_latch;
         data->point.y = s_y_latch;

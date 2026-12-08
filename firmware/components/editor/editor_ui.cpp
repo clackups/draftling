@@ -16075,6 +16075,14 @@ static void show_display_type_notice(void)
 /* Process a single key event (must be called with LVGL lock held). */
 static void process_key_event(const kb_event_t *ev)
 {
+    /* Display-off standby: a key press while the display is off only
+     * turns it on (standby_wake()); holding it does not repeat. */
+    if (standby_wake()) {
+        s_repeat_held   = false;
+        s_repeat_firing = false;
+        return;
+    }
+
     /* Normalize Keypad Enter to regular Enter so all handlers
      * only need to check for KB_KEY_ENTER. */
     kb_event_t norm = *ev;

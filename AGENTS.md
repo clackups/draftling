@@ -2982,6 +2982,20 @@ range. The countdown is only armed on boards with
 skips it, since there is nothing to conserve and unexpectedly
 blanking the display during bring-up is more disruptive than helpful.
 
+`CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF` (prompted; default on the WKS
+ESP32-S31 CB, Linux and web, which have their own `standby_linux.c`):
+`standby_enter_sleep()` runs the pre-sleep hook, calls
+`display_sleep()` and returns; the MCU and the editor keep running.
+`standby_wake()` (false on deep-sleep builds; also in
+`standby_linux.c` and the online demo's stand-in) turns the display on
+again (`display_wake()`, inactivity timer re-armed) and returns true
+when it was off, and the caller drops that input:
+`process_key_event()` in `editor_ui.cpp` (and cancels the key
+repeat), and the touchscreen's `indev_read_cb()` through the hook
+main.cpp sets, `touchscreen_set_wake_hook(standby_wake)` (touchscreen
+cannot require standby, which requires it), which reports the touch
+as released until the finger lifts. Both run on the LVGL task.
+
 `standby_set_idle_inhibit(true)` only stops the inactivity and
 no-keyboard timers from putting the device to sleep;
 `standby_enter_sleep()` still works (Ctrl+P, power buttons). The
@@ -4310,8 +4324,15 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   `usb_kbd_init()`; with a USB keyboard present at boot the BLE stack
   is not started, `ble_keyboard_init_idle()`). Console UART0 through a CH343P
   (`CONFIG_ESP_CONSOLE_SECONDARY_NONE`), no USB MSC / Kermit. KEY0
-  (GPIO61) is polled for the 2 s forget-keyboards hold only: the S31
-  wakes only from LP IOs (GPIO0-7, EXT1), so RESET wakes the device.
+  (GPIO61) is polled for the 2 s forget-keyboards hold only. Standby
+  is `DRAFTLING_STANDBY_DISPLAY_OFF` (see components/standby/): the S31
+  wakes from deep sleep only on LP IOs (GPIO0-7, EXT1), which neither
+  touch INT (GPIO55) nor a keyboard reaches, and deep sleep with every
+  reachable chip asleep still drew 27 mA at the USB port (5" display
+  and USB keyboard attached; about 18 mA the display, 5 mA the
+  keyboard, 4 mA the rest), so the board is documented as not made
+  for battery power. Display-off standby draws about 117 mA (0.6 W)
+  at the USB port with the same attachments.
   Every rail is always on (3.3 V DC-DC, the codec's LDO, the panel's
   5 V, USB-A VBUS: no switch GPIO), so unused chips are only put to
   sleep: `wks_s31_quiet_peripherals()` at boot parks the outputs in
@@ -4323,14 +4344,11 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   sequence on a task of its own (0.6 s of waits). WS2812 (GPIO37,
   XL-2121RGBC-2812B behind a non-inverting MOSFET level shifter) off:
   `ws2812_off()` (a > 280 us reset, three black frames, line held
-  LOW), at boot and again in the pre-sleep hook.
-  `pre_sleep_wks_s31_deinit()`: GT911 / GT1151 INT driven LOW before
-  its sleep command and held, RST held HIGH (the FT5446 hibernates,
-  RST held by `touchscreen_sleep()`), SD card released, the parked
-  pins held, backlight latched off and the panel stopped with all its
-  RGB lines driven LOW and held (`rgb_park_line()` in
-  `display_rgb.cpp`, `DRAFTLING_RGB_BOARD_CONFIGURED` only; released
-  in `display_init()`). No battery. S31 specifics: `CONFIG_FREERTOS_IN_IRAM`
+  LOW) at boot. The pre-sleep hook is `pre_sleep_autosave()`.
+  `display_deep_sleep_prepare()` of `DRAFTLING_RGB_BOARD_CONFIGURED`
+  stops the panel and drives its RGB lines LOW and holds them
+  (`rgb_park_line()`, released in `display_init()`), though nothing
+  calls it with display-off standby. No battery. S31 specifics: `CONFIG_FREERTOS_IN_IRAM`
   (`sdkconfig.defaults.esp32s31`): with FreeRTOS in flash the v0.0 chip
   panicked with "Cache error" on core 1 at the first NVS read of every
   boot, depending only on the code layout (any small change could

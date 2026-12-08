@@ -19,7 +19,9 @@ in the git log.
   smallest, and Ctrl+Alt+D steps to the next display until the
   picture fills the screen; after the restart the new display type is
   shown for five seconds. A USB keyboard in its USB-A port or a
-  Bluetooth keyboard can be used. See HARDWARE.md.
+  Bluetooth keyboard can be used. Sleep turns the display off, and a
+  key press or a tap turns it on again; the board is not made for
+  battery power. See HARDWARE.md.
 
 ### Changed
 

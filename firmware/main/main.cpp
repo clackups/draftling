@@ -1222,8 +1222,7 @@ static const wks_s31_display_t *wks_s31_display(void)
     return &WKS_DISPLAYS[t - 1];
 }
 
-/* Outputs that stay at a fixed level all the time, through deep sleep
- * as well (pre_sleep_wks_s31_deinit() holds them): the speaker
+/* Outputs that stay at a fixed level all the time: the speaker
  * amplifiers off, the camera powered down and in reset, and the I2S
  * lines into the unused ES8389 low so its inputs do not float. Every
  * rail on this board is always on, so these chips can only be put to
@@ -1372,41 +1371,6 @@ static void wks_s31_display_init(void)
     ESP_LOGI(TAG, "Display type %d: %s", display_type_get(), d->name);
 }
 
-static void pre_sleep_wks_s31_deinit(void)
-{
-    ESP_LOGI(TAG, "Pre-sleep: WKS ESP32-S31 CB peripheral teardown");
-
-    pre_sleep_autosave();
-
-    /* Touch: a Goodix chip gets INT driven LOW before the sleep command
-     * and kept there (INT high wakes it), and RST held HIGH so it does
-     * not fall into reset; touchscreen_sleep() holds the FT5446's RST
-     * itself. */
-    if (wks_s31_display()->touch_ctrl == TOUCHSCREEN_CTRL_GT911) {
-        gpio_set_direction((gpio_num_t)TOUCH_INT_PIN, GPIO_MODE_OUTPUT);
-        gpio_set_level((gpio_num_t)TOUCH_INT_PIN, 0);
-        touchscreen_sleep();
-        vTaskDelay(pdMS_TO_TICKS(60));
-        gpio_hold_en((gpio_num_t)TOUCH_INT_PIN);
-        gpio_set_level((gpio_num_t)TOUCH_RST_PIN, 1);
-        gpio_hold_en((gpio_num_t)TOUCH_RST_PIN);
-    } else {
-        touchscreen_sleep();
-    }
-    (void)sd_card_deinit();
-
-    /* Amplifiers, camera and codec lines held at their parked levels. */
-    for (size_t i = 0; i < sizeof(WKS_PARKED) / sizeof(WKS_PARKED[0]); i++) {
-        gpio_set_level((gpio_num_t)WKS_PARKED[i].pin, WKS_PARKED[i].level);
-        gpio_hold_en((gpio_num_t)WKS_PARKED[i].pin);
-    }
-
-    /* Backlight off and the RGB panel stopped (also arms the deep-sleep
-     * pad holds). Take the LVGL lock so no flush is in progress. */
-    bool locked = draftling_lvgl_port_lock(5000);
-    display_deep_sleep_prepare();
-    if (locked) draftling_lvgl_port_unlock();
-}
 #endif /* CONFIG_DRAFTLING_MODEL_WKS_S31_CB */
 
 #if defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043)
@@ -4255,8 +4219,6 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_rev8_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
     standby_set_pre_sleep_cb(pre_sleep_crowpanel_50_deinit);
-#elif defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
-    standby_set_pre_sleep_cb(pre_sleep_wks_s31_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043)
     standby_set_pre_sleep_cb(pre_sleep_viewe_uedx80480043_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_GUITION_JC4827W543C)
@@ -4270,6 +4232,10 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_microjournal_rev6_deinit);
 #else
     standby_set_pre_sleep_cb(pre_sleep_autosave);
+#endif
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    /* Display-off standby: a tap only turns the display on again. */
+    touchscreen_set_wake_hook(standby_wake);
 #endif
 
     /* Wire up the physical buttons that can trigger standby_enter_sleep()

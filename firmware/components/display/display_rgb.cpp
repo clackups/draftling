@@ -789,7 +789,11 @@ extern "C" void display_request_full_refresh(void)
 
 extern "C" void display_sleep(void)
 {
-    if (s_bl_pin >= 0) display_set_backlight(0);
+    /* Backlight off, keeping s_bl_last_pct for display_wake(). */
+    if (s_bl_pin < 0) return;
+    int pct = s_bl_last_pct;
+    display_set_backlight(0);
+    s_bl_last_pct = pct;
 }
 
 extern "C" void display_wake(void)
