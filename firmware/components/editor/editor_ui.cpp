@@ -15228,20 +15228,19 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
         case 'r':
-            /* Ctrl+R: force a full e-paper refresh to clear ghosting
-             * and any stale "overwritten" pixels left behind by partial
-             * refreshes. Re-displaying the existing framebuffer is not
-             * enough -- the garbage lives in the framebuffer itself, so
-             * wipe it to the background colour and invalidate the active
-             * screen to make LVGL repaint every widget from scratch
-             * (display_clear() also flags the next flush as a full
-             * refresh). Mirrors the font-size-change path above. */
+            /* A Sticky redraw can reconstruct the exact last frame, so
+             * diffing would discard it; explicitly refresh that panel.
+             * Other e-paper backends retain their clear-and-repaint path. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
+            display_full_refresh();
+#else
 #if defined(CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND)
             display_clear(0x00);
 #else
             display_clear(0xFF);
 #endif
             lv_obj_invalidate(lv_scr_act());
+#endif
             return;
 #endif
         default: break;
@@ -15836,18 +15835,18 @@ static void handle_browser_key(const kb_event_t *ev)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
         if (ck == 'r') {
-            /* Ctrl+R: force a full e-paper refresh to clear ghosting
-             * and any stale "overwritten" pixels left behind by partial
-             * refreshes. Wipe the framebuffer to the background colour
-             * and invalidate the active screen so LVGL repaints every
-             * widget from scratch (display_clear() also flags the next
-             * flush as a full refresh). */
+            /* Keep Ctrl+R consistent with the editor path, including
+             * the Sticky-specific explicit refresh. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
+            display_full_refresh();
+#else
 #if defined(CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND)
             display_clear(0x00);
 #else
             display_clear(0xFF);
 #endif
             lv_obj_invalidate(lv_scr_act());
+#endif
             return;
         }
 #endif

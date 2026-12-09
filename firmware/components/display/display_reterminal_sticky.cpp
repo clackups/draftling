@@ -23,15 +23,12 @@
  * them apart by a chip-ID read (command 0x70) or, where the panel SDO
  * is not wired to MISO, by BUSY polarity after reset.
  *
- *   - SSD1677 (tested on physical hardware): the same reset timing,
- *     booster, borders and 0xFC refresh sequences as
- *     display_ws_epd397.cpp (full refresh = RED loaded with the
- *     inverse frame), the standard SSD1677 method in AGENTS.md. It
- *     ghosts much less here than the sticky-micronotes sequences
- *     (full 0xF7, fast 0xFF) used before. An earlier 0xFC attempt
- *     showed nothing, but the panel was blank then anyway because of
- *     the unpowered SD card. Only the first refresh after power-on is
- *     a full one; every later refresh is a fast one (display_flush()).
+ *   - SSD1677: uses the Sticky-specific 110-byte text LUT and 0xCC
+ *     activation for quick differential updates, with byte-aligned
+ *     dirty windows. A vendor 0xF7 refresh initializes the display and
+ *     periodically cleans it after 120 updates and a 600 ms pause.
+ *     The analog rails stay on while writing and are powered down
+ *     after 5 s without an update.
  *   - SSD2677 (tested on physical hardware): ported from
  *     Seeed_GFX2's Driver_SSD2677.cpp, with the frame turned 180
  *     degrees; see the section below.
@@ -49,6 +46,7 @@
 #include <esp_lcd_panel_io.h>
 #include <esp_log.h>
 #include <esp_timer.h>
+#include <lvgl.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -85,6 +83,12 @@ static const char *TAG = "DisplayReterminalSticky";
  * card. Revisit once real hardware confirms the bus tolerates more. */
 #define STICKY_SPI_CLOCK_HZ  (10 * 1000 * 1000)
 
+static constexpr size_t STICKY_FAST_WINDOW_MAX_BYTES = 8192;
+static constexpr int STICKY_FAST_BEFORE_CLEAN = 120;
+static constexpr uint32_t STICKY_CLEAN_AFTER_MS = 600;
+static constexpr uint32_t STICKY_RAILS_OFF_AFTER_MS = 5000;
+static constexpr uint32_t STICKY_IDLE_TIMER_MS = 50;
+
 /* On enclosures whose cover overlaps the panel (user-adjustable via
  * Settings -> Screen margins, zero by default -- see
  * display_margins.h), every incoming coordinate (from LVGL, already
@@ -104,17 +108,26 @@ static epd_fb_t s_epdfb = EPD_FB_INIT(PANEL_WIDTH, PANEL_HEIGHT);
 #define s_dirty_x1        (s_epdfb.x1)
 #define s_dirty_y1        (s_epdfb.y1)
 #define s_dirty_area_sum  (s_epdfb.area)
-/* SSD1677: inverted frame for a full refresh, see
- * sticky_display(). SSD2677: the previous frame (s_prev). */
-static uint8_t  *s_fb_inv = NULL;
+/* SSD2677: previous frame. */
+static uint8_t  *s_prev = NULL;
 static bool      s_initialized = false;
-/* SSD1677: copy of the frame being shown. A refresh is started
- * without waiting for it to finish (see sticky_refresh()), so LVGL can
- * keep changing s_fb meanwhile; RED RAM is re-synced from this copy
- * once the panel is idle again. */
+/* SSD1677: the last frame sent to the panel. RED RAM is synchronized
+ * from this snapshot after each differential refresh completes. */
 static uint8_t  *s_shown = NULL;
 static bool      s_refresh_pending = false;
-static bool      s_red_stale = false;
+static bool      s_ram_stale = false;
+static int       s_pending_col0 = 0;
+static int       s_pending_row0 = 0;
+static int       s_pending_cols = PANEL_WIDTH_BYTES;
+static int       s_pending_rows = PANEL_HEIGHT;
+static bool      s_sticky_fast_lut_loaded = false;
+static bool      s_sticky_rails_on = false;
+static bool      s_sticky_clean_pending = false;
+static bool      s_sticky_force_full = false;
+static bool      s_sticky_idle_timer_failed = false;
+static int       s_sticky_partial_count = 0;
+static uint32_t  s_sticky_last_refresh_ms = 0;
+static lv_timer_t *s_sticky_idle_timer = NULL;
 
 /* Sticky units ship with one of two panel controllers, mixed in
  * production (Seeed_GFX2's Driver_Sticky_Auto): an SSD1677, or an
@@ -133,7 +146,6 @@ static sticky_ctrl_t s_ctrl = STICKY_CTRL_SSD1677;
  * waveform currently latched (0 = none) and whether the panel's
  * driving voltages are on (fast refreshes leave them on). */
 #define SSD2677_TX_BYTES     (FRAMEBUFFER_BYTES * 2)
-static uint8_t  *s_prev = NULL;
 static uint8_t  *s_tx = NULL;
 static uint8_t   s_ssd2677_latched = 0;
 static bool      s_ssd2677_powered = false;
@@ -194,28 +206,43 @@ static void epd_reset_pulse(void)
  * refresh) -- same as display_ws_epd397.cpp.
  * ============================================================ */
 
-static void sticky_set_ram_area_full(void)
+static void sticky_set_ram_area(int x, int y, int w, int h)
 {
     /* Data-entry: X increment, Y decrement (no mirror). Gates are
      * addressed from the bottom, so the Y window is computed from
-     * the bottom -- y_win is 0 for the full-frame window. */
-    int y = 0, h = PANEL_HEIGHT, w = PANEL_WIDTH;
+     * the bottom. */
     int y_win = PANEL_HEIGHT - y - h;
+    int y_top = y_win + h - 1;
+    int x_end = x + w - 1;
 
     epd_cmd(0x11); epd_data1(0x01); /* DATA_ENTRY_MODE */
 
     epd_cmd(0x44); /* SET_RAM_X_RANGE */
-    epd_data1(0x00); epd_data1(0x00);
-    epd_data1((uint8_t)(((w - 1)) & 0xFF)); epd_data1((uint8_t)(((w - 1) >> 8) & 0xFF));
+    epd_data1((uint8_t)(x & 0xFF)); epd_data1((uint8_t)((x >> 8) & 0xFF));
+    epd_data1((uint8_t)(x_end & 0xFF)); epd_data1((uint8_t)((x_end >> 8) & 0xFF));
 
     epd_cmd(0x45); /* SET_RAM_Y_RANGE */
-    epd_data1((uint8_t)((y_win + h - 1) & 0xFF)); epd_data1((uint8_t)(((y_win + h - 1) >> 8) & 0xFF));
+    epd_data1((uint8_t)(y_top & 0xFF)); epd_data1((uint8_t)((y_top >> 8) & 0xFF));
     epd_data1((uint8_t)(y_win & 0xFF)); epd_data1((uint8_t)((y_win >> 8) & 0xFF));
 
-    epd_cmd(0x4E); epd_data1(0x00); epd_data1(0x00); /* SET_RAM_X_COUNTER */
+    epd_cmd(0x4E); epd_data1((uint8_t)(x & 0xFF)); epd_data1((uint8_t)((x >> 8) & 0xFF));
 
     epd_cmd(0x4F); /* SET_RAM_Y_COUNTER */
-    epd_data1((uint8_t)((y_win + h - 1) & 0xFF)); epd_data1((uint8_t)(((y_win + h - 1) >> 8) & 0xFF));
+    epd_data1((uint8_t)(y_top & 0xFF)); epd_data1((uint8_t)((y_top >> 8) & 0xFF));
+}
+
+static void sticky_set_ram_area_full(void)
+{
+    sticky_set_ram_area(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+}
+
+static void sticky_send_window(uint8_t ram_command, const uint8_t *fb,
+                              int col0, int row0, int cols, int rows)
+{
+    epd_cmd(ram_command);
+    for (int row = row0; row < row0 + rows; ++row) {
+        epd_data(fb + (size_t)row * PANEL_WIDTH_BYTES + col0, (size_t)cols);
+    }
 }
 
 /* BUSY bound for the controller init sequences. Each step takes a few
@@ -251,70 +278,205 @@ static bool sticky_ctrl_init(void)
     return epd_wait_busy_ms(STICKY_INIT_BUSY_MS);
 }
 
-/* Both full and fast refreshes use CTRL1 normal, border 0xC0 and the
- * 0xFC differential sequence, as display_ws_epd397.cpp does; a full
- * refresh differs only in loading RED with the inverse of the new
- * frame (see sticky_display()). */
 /* Starts the refresh and returns without waiting for it: the
- * waveform takes ~0.4 s, and blocking here would block the LVGL task
+ * waveform takes about 0.2 s, and blocking here would block the LVGL task
  * (this runs from its flush callback), so touch input would not be
  * polled and the second tap of a double-tap would be lost.
  * sticky_wait_idle() waits before the next command. */
-static void sticky_refresh(void)
+static void sticky_refresh(uint8_t sequence, int col0, int row0,
+                           int cols, int rows, bool red_stale)
 {
     epd_cmd(0x21); epd_data1(0x00); /* DISPLAY_UPDATE_CTRL1 */
     epd_cmd(0x3C); epd_data1(0xC0); /* BORDER_WAVEFORM, all modes */
-    epd_cmd(0x22); epd_data1(0xFC); /* DISPLAY_UPDATE_CTRL2 */
+    epd_cmd(0x22); epd_data1(sequence); /* DISPLAY_UPDATE_CTRL2 */
     epd_cmd(0x20);                  /* MASTER_ACTIVATION */
     vTaskDelay(pdMS_TO_TICKS(2));   /* let BUSY rise */
     s_refresh_pending = true;
-    s_red_stale = true;
+    s_ram_stale = red_stale;
+    s_pending_col0 = col0;
+    s_pending_row0 = row0;
+    s_pending_cols = cols;
+    s_pending_rows = rows;
+    s_sticky_rails_on = sequence == 0xCC || sequence == 0x0C || sequence == 0xFC;
+    s_sticky_last_refresh_ms = (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-/* Waits for a refresh started by sticky_refresh() to finish, then
- * re-syncs both planes to the frame now shown so the next fast
- * refresh diffs against a clean baseline (display_ws_epd397.cpp's
- * post-sync). */
+/* The Sticky text LUT keeps the unchanged transition classes at VSS.
+ * These values are tuned for the reTerminal Sticky SSD1677 V1 panel. */
+static void sticky_load_fast_lut(void)
+{
+    if (s_sticky_fast_lut_loaded) return;
+
+    uint8_t lut[110] = {};
+    lut[10] = 0xA8; /* LUT1: black-to-white transition */
+    lut[20] = 0x54; /* LUT2: white-to-black transition */
+    lut[50] = 3;
+    lut[51] = 6;
+    lut[52] = 1;
+    lut[53] = 1;
+    lut[54] = 0;
+    lut[100] = 0x42;
+    for (int i = 101; i < 105; ++i) lut[i] = 0x22;
+    lut[105] = 0x17; /* VGH */
+    lut[106] = 0x41; /* VSH1 */
+    lut[107] = 0xA8; /* VSH2 */
+    lut[108] = 0x32; /* VSL */
+    lut[109] = 0x30; /* VCOM */
+
+    epd_cmd(0x32); epd_data(lut, 105);       /* WRITE_LUT_REGISTER */
+    epd_cmd(0x03); epd_data1(lut[105]);      /* GATE_VOLTAGE */
+    epd_cmd(0x04); epd_data(&lut[106], 3);   /* SOURCE_VOLTAGE */
+    epd_cmd(0x2C); epd_data1(lut[109]);      /* VCOM */
+    s_sticky_fast_lut_loaded = true;
+}
+
+/* Finish an asynchronous SSD1677 refresh and synchronize both controller
+ * RAM planes for the window now shown on glass. */
+static void sticky_complete_refresh(void)
+{
+    s_refresh_pending = false;
+    if (s_ram_stale) {
+        sticky_set_ram_area(s_pending_col0 * 8, s_pending_row0,
+                            s_pending_cols * 8, s_pending_rows);
+        sticky_send_window(0x24, s_shown, s_pending_col0, s_pending_row0,
+                           s_pending_cols, s_pending_rows);
+        sticky_set_ram_area(s_pending_col0 * 8, s_pending_row0,
+                            s_pending_cols * 8, s_pending_rows);
+        sticky_send_window(0x26, s_shown, s_pending_col0, s_pending_row0,
+                           s_pending_cols, s_pending_rows);
+        s_ram_stale = false;
+    }
+    s_sticky_last_refresh_ms = (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+/* Waits for any outstanding update and synchronizes its changed window
+ * before the next differential update. */
 static void sticky_wait_idle(void)
 {
     if (s_refresh_pending) {
         epd_wait_busy();
-        s_refresh_pending = false;
-    }
-    if (s_red_stale) {
-        sticky_set_ram_area_full();
-        epd_cmd(0x24); epd_data(s_shown, FRAMEBUFFER_BYTES);
-        epd_cmd(0x26); epd_data(s_shown, FRAMEBUFFER_BYTES);
-        s_red_stale = false;
+        sticky_complete_refresh();
     }
 }
 
-static void sticky_display(const uint8_t *fb, bool full)
+static void sticky_display_full(const uint8_t *fb)
 {
     sticky_wait_idle();
-
-    /* sticky_wait_idle() may have queued writes from s_shown; this
-     * sends commands, which waits for the queued transfers to finish,
-     * so s_shown is free to overwrite below. */
-    sticky_set_ram_area_full();
-
-    /* Snapshot the frame: the SPI transfers below are queued, and LVGL
-     * may change fb again once this returns. The last command sent
-     * here (in sticky_refresh()) drains the queue, so s_shown and
-     * s_fb_inv are no longer in use by then. */
     memcpy(s_shown, fb, FRAMEBUFFER_BYTES);
+    sticky_set_ram_area_full();
+    epd_cmd(0x24); epd_data(s_shown, FRAMEBUFFER_BYTES); /* WRITE_RAM_BW */
+    epd_cmd(0x26); epd_data(s_shown, FRAMEBUFFER_BYTES); /* WRITE_RAM_RED */
+    sticky_refresh(0xF7, 0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT, false);
+    s_needs_initial_full = false;
+    s_sticky_fast_lut_loaded = false;
+    s_sticky_force_full = false;
+    s_sticky_clean_pending = false;
+    s_sticky_partial_count = 0;
+}
 
-    epd_cmd(0x24); epd_data(s_shown, FRAMEBUFFER_BYTES); /* WRITE_RAM_BW = new frame */
-    if (full) {
-        /* RED = inverse of the new frame, so every pixel reads as
-         * changed and is re-driven by the differential waveform. */
-        for (size_t i = 0; i < FRAMEBUFFER_BYTES; ++i) {
-            s_fb_inv[i] = (uint8_t)~s_shown[i];
+/* Compare only the flushed area to the current panel image and return the
+ * byte-aligned bounds of pixels which actually changed. */
+static bool sticky_find_dirty_window(const uint8_t *fb, int x0, int y0,
+                                     int x1, int y1, int *col0, int *row0,
+                                     int *cols, int *rows)
+{
+    int first_col = PANEL_WIDTH_BYTES;
+    int first_row = PANEL_HEIGHT;
+    int last_col = -1;
+    int last_row = -1;
+    int first_byte = x0 / 8;
+    int last_byte = x1 / 8;
+
+    for (int row = y0; row <= y1; ++row) {
+        const size_t row_offset = (size_t)row * PANEL_WIDTH_BYTES;
+        for (int col = first_byte; col <= last_byte; ++col) {
+            const size_t offset = row_offset + (size_t)col;
+            if (fb[offset] == s_shown[offset]) continue;
+            if (col < first_col) first_col = col;
+            if (col > last_col) last_col = col;
+            if (row < first_row) first_row = row;
+            if (row > last_row) last_row = row;
         }
-        epd_cmd(0x26); epd_data(s_fb_inv, FRAMEBUFFER_BYTES); /* WRITE_RAM_RED */
     }
-    /* Fast: RED already holds the previous frame (sticky_wait_idle()). */
-    sticky_refresh();
+
+    if (last_col < first_col || last_row < first_row) return false;
+    *col0 = first_col;
+    *row0 = first_row;
+    *cols = last_col - first_col + 1;
+    *rows = last_row - first_row + 1;
+    return true;
+}
+
+static void sticky_display_fast(const uint8_t *fb, int col0, int row0,
+                               int cols, int rows)
+{
+    const size_t window_bytes = (size_t)cols * (size_t)rows;
+    sticky_load_fast_lut();
+    const uint8_t sequence = s_sticky_rails_on ? 0x0C : 0xCC;
+
+    if (window_bytes <= STICKY_FAST_WINDOW_MAX_BYTES) {
+        for (int row = row0; row < row0 + rows; ++row) {
+            memcpy(s_shown + (size_t)row * PANEL_WIDTH_BYTES + col0,
+                   fb + (size_t)row * PANEL_WIDTH_BYTES + col0,
+                   (size_t)cols);
+        }
+        sticky_set_ram_area(col0 * 8, row0, cols * 8, rows);
+        sticky_send_window(0x24, s_shown, col0, row0, cols, rows);
+        sticky_refresh(sequence, col0, row0, cols, rows, true);
+    } else {
+        memcpy(s_shown, fb, FRAMEBUFFER_BYTES);
+        sticky_set_ram_area_full();
+        epd_cmd(0x24); epd_data(s_shown, FRAMEBUFFER_BYTES);
+        sticky_refresh(sequence, 0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT, true);
+    }
+
+    ++s_sticky_partial_count;
+    if (s_sticky_partial_count >= STICKY_FAST_BEFORE_CLEAN) {
+        s_sticky_clean_pending = true;
+    }
+}
+
+static void sticky_power_off_rails(void)
+{
+    epd_cmd(0x3C); epd_data1(0x80); /* Park the border */
+    epd_cmd(0x22); epd_data1(0x03); /* Power off analog and clock rails */
+    epd_cmd(0x20);
+    vTaskDelay(pdMS_TO_TICKS(200));
+    (void)epd_wait_busy_ms(3000);
+    s_sticky_rails_on = false;
+}
+
+static void sticky_idle_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (!s_initialized || s_ctrl != STICKY_CTRL_SSD1677) return;
+
+    if (s_refresh_pending) {
+        if (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) == 0) {
+            sticky_complete_refresh();
+        } else {
+            return;
+        }
+    }
+
+    const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    const uint32_t since = now - s_sticky_last_refresh_ms;
+    if (s_sticky_clean_pending && since >= STICKY_CLEAN_AFTER_MS) {
+        sticky_display_full(s_shown);
+    } else if (s_sticky_rails_on && since >= STICKY_RAILS_OFF_AFTER_MS) {
+        sticky_power_off_rails();
+    }
+}
+
+static void sticky_ensure_idle_timer(void)
+{
+    if (s_sticky_idle_timer || s_sticky_idle_timer_failed) return;
+    s_sticky_idle_timer = lv_timer_create(sticky_idle_timer_cb,
+                                          STICKY_IDLE_TIMER_MS, NULL);
+    if (!s_sticky_idle_timer) {
+        s_sticky_idle_timer_failed = true;
+        ESP_LOGE(TAG, "Failed to create SSD1677 refresh idle timer");
+    }
 }
 
 /* ============================================================
@@ -569,15 +731,13 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     }
     memset(s_fb, 0xFF, FRAMEBUFFER_BYTES);
 
-    /* Full-refresh scratch for the SSD1677, previous frame for the
-     * SSD2677 -- one buffer serves whichever controller is fitted. */
-    s_fb_inv = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_fb_inv) s_fb_inv = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_8BIT);
-    if (!s_fb_inv) {
-        ESP_LOGE(TAG, "Full-refresh scratch buffer allocation failed");
+    /* Previous frame for the SSD2677 fast-transition encoding. */
+    s_prev = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_prev) s_prev = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_8BIT);
+    if (!s_prev) {
+        ESP_LOGE(TAG, "Previous-frame buffer allocation failed");
         return;
     }
-    s_prev = s_fb_inv;
 
     s_shown = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_shown) s_shown = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_8BIT);
@@ -661,6 +821,12 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     }
 
     s_needs_initial_full = true;
+    s_sticky_fast_lut_loaded = false;
+    s_sticky_rails_on = false;
+    s_sticky_clean_pending = false;
+    s_sticky_force_full = false;
+    s_sticky_partial_count = 0;
+    s_sticky_last_refresh_ms = (uint32_t)(esp_timer_get_time() / 1000);
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
 
@@ -726,6 +892,7 @@ extern "C" void display_flush(void)
 {
     if (!s_initialized || !s_fb) return;
     if (s_dirty_x0 < 0) return;
+    if (s_ctrl == STICKY_CTRL_SSD1677) sticky_ensure_idle_timer();
 
     int x0 = s_dirty_x0, y0 = s_dirty_y0, x1 = s_dirty_x1, y1 = s_dirty_y1;
     epd_fb_clear_dirty(&s_epdfb);
@@ -743,41 +910,54 @@ extern "C" void display_flush(void)
         return;
     }
 
-    /* Only the first refresh after power-on is a full one -- what
-     * the glass still shows from before is unknown, and a fast
-     * refresh only drives pixels that differ from the previous frame.
-     * Every other refresh, a whole-screen change, Ctrl+R and the
-     * pre-sleep screen included, is a fast refresh: on hardware
-     * (SSD1677) a full refresh made the following fast refreshes
-     * darken the whole screen much sooner -- the same in every release
-     * since the board was added -- while fast refreshes alone keep it
-     * clean. The SSD2677 path does the same. */
-    if (s_needs_initial_full) {
-        if (s_ctrl == STICKY_CTRL_SSD2677) ssd2677_display_full(s_fb);
-        else                               sticky_display(s_fb, true);
-        s_needs_initial_full = false;
+    if (s_ctrl == STICKY_CTRL_SSD2677) {
+        /* Preserve the SSD2677 transition-pair path unchanged. */
+        if (s_needs_initial_full) {
+            ssd2677_display_full(s_fb);
+            s_needs_initial_full = false;
+        } else {
+            ssd2677_display_fast(s_fb);
+        }
     } else {
-        if (s_ctrl == STICKY_CTRL_SSD2677) ssd2677_display_fast(s_fb);
-        else                               sticky_display(s_fb, false);
+        sticky_wait_idle();
+        const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+        const bool idle_clean_due = s_sticky_idle_timer_failed &&
+                                    s_sticky_clean_pending &&
+                                    now - s_sticky_last_refresh_ms >= STICKY_CLEAN_AFTER_MS;
+        if (s_needs_initial_full || s_sticky_force_full || idle_clean_due) {
+            sticky_display_full(s_fb);
+        } else {
+            int col0, row0, cols, rows;
+            if (sticky_find_dirty_window(s_fb, x0, y0, x1, y1,
+                                         &col0, &row0, &cols, &rows)) {
+                const size_t window_bytes = (size_t)cols * (size_t)rows;
+                if (window_bytes > STICKY_FAST_WINDOW_MAX_BYTES) {
+                    sticky_display_fast(s_fb, 0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT);
+                } else {
+                    sticky_display_fast(s_fb, col0, row0, cols, rows);
+                }
+            }
+        }
     }
 
     s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
 }
 
-/* Redraws the whole screen, with a fast refresh like everything else
- * (see display_flush()). */
+/* Redraws the whole screen with the panel's full-refresh waveform. */
 extern "C" void display_full_refresh(void)
 {
     if (!s_initialized) return;
     s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
+    if (s_ctrl == STICKY_CTRL_SSD1677) s_sticky_force_full = true;
     epd_fb_mark_dirty(&s_epdfb, 0, 0, s_width, s_height);
     display_flush();
 }
 
-/* No-op: this backend never does a full refresh after the first one
- * (see display_flush()). */
 extern "C" void display_request_full_refresh(void)
 {
+    if (s_initialized && s_ctrl == STICKY_CTRL_SSD1677) {
+        s_sticky_force_full = true;
+    }
 }
 
 extern "C" void display_sleep(void)
