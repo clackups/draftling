@@ -110,6 +110,11 @@ typedef struct {
      * editor may type it as if Caps Lock were on. NULL when the
      * format has none. */
     bool (*caps_at_cursor)(void);
+    /* Called after a character was typed: when it completed the start
+     * of such a heading (Fountain: "int" + "." or space), put the
+     * heading's tag before the cursor in capitals. Returns true when
+     * it changed the text. NULL when the format has none. */
+    bool (*caps_fix_tag)(void);
 } editor_format_t;
 
 extern const editor_format_t md_editor_format;

@@ -431,6 +431,22 @@ static bool may_be_scene(const char *s, size_t n)
     return c == '.' || c == 'I' || c == 'E';
 }
 
+/* Classify text as line number `line` of the document, after every
+ * line above it (an element depends on the lines before it). */
+static md_line_info_t *classify_as_line(int line, const std::string &text)
+{
+    static md_line_info_t mi;   /* UI task only; too big for the stack */
+    fmt_scan_t sc;
+    editor_format_scan_begin(&fountain_editor_format, &sc);
+    for (int i = 0; i < line; i++) {
+        size_t nl;
+        const char *nt = editor_get_line(i, &nl);
+        ftn_parse(&sc, nt, nl, &mi);
+    }
+    ftn_parse(&sc, text.data(), text.size(), &mi);
+    return &mi;
+}
+
 static bool ftn_caps_at_cursor(void)
 {
     if (editor_selection_active()) return false;
@@ -446,20 +462,59 @@ static bool ftn_caps_at_cursor(void)
     probe.append(lt + at, ll - at);
     if (!may_be_scene(probe.data(), probe.size())) return false;
 
-    static md_line_info_t mi;   /* UI task only; too big for the stack */
-    fmt_scan_t sc;
-    editor_format_scan_begin(&fountain_editor_format, &sc);
-    for (int i = 0; i < line; i++) {
-        size_t nl;
-        const char *nt = editor_get_line(i, &nl);
-        ftn_parse(&sc, nt, nl, &mi);
-    }
-    ftn_parse(&sc, probe.data(), probe.size(), &mi);
-    if (mi.type != MD_LINE_FTN_SCENE) return false;
+    md_line_info_t *mi = classify_as_line(line, probe);
+    if (mi->type != MD_LINE_FTN_SCENE) return false;
     /* Only inside the heading's text, not in a trailing "#1#" scene
      * number or after the line's content. */
     const char *x = probe.data() + at;
-    return x >= mi.content && x < mi.content + mi.content_len;
+    return x >= mi->content && x < mi->content + mi->content_len;
+}
+
+/* The heading's tag ("int", "ext", "est", "int./ext", "int/ext",
+ * "i/e") is typed before the line is a Scene Heading: only the "." or
+ * space after it makes it one. So once that separator has just been
+ * typed, the tag before it is put in capitals. */
+static bool ftn_caps_fix_tag(void)
+{
+    if (editor_selection_active()) return false;
+    int line, col;
+    editor_get_cursor_pos(&line, &col);
+    size_t ll, off;
+    const char *lt = editor_get_line_off(line, &ll, &off);
+    size_t cur = editor_get_cursor();
+    if (cur < off || cur > off + ll) return false;
+    size_t at = cur - off;
+    size_t sp = 0;
+    while (sp < at && (lt[sp] == ' ' || lt[sp] == '\t')) sp++;
+    if (at < sp + 2) return false;
+    char sep = lt[at - 1];
+    if (sep != '.' && sep != ' ') return false;
+    size_t n = at - 1 - sp;     /* the tag's length */
+    static const char *const tags[] = {
+        "INT./EXT", "INT/EXT", "I/E", "INT", "EXT", "EST",
+    };
+    bool match = false, lower = false;
+    for (const char *t : tags) {
+        if (strlen(t) != n) continue;
+        size_t i = 0;
+        for (; i < n; i++) {
+            if (toupper((unsigned char)lt[sp + i]) != t[i]) break;
+        }
+        if (i == n) { match = true; break; }
+    }
+    if (!match) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (islower((unsigned char)lt[sp + i])) lower = true;
+    }
+    if (!lower) return false;
+    /* A tag can also start an Action line (a blank line must come
+     * before a Scene Heading), so classify the line in its context. */
+    std::string probe(lt, ll);
+    if (classify_as_line(line, probe)->type != MD_LINE_FTN_SCENE)
+        return false;
+    std::string up(lt + sp, n + 1);
+    for (char &c : up) c = (char)toupper((unsigned char)c);
+    return editor_replace_before(n + 1, up.c_str());
 }
 
 extern const editor_format_t fountain_editor_format = {
@@ -474,4 +529,5 @@ extern const editor_format_t fountain_editor_format = {
     ftn_help,
     ftn_suggest,
     ftn_caps_at_cursor,
+    ftn_caps_fix_tag,
 };

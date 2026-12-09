@@ -15467,14 +15467,23 @@ static void handle_editor_key_main(const kb_event_t *ev)
             } else {
                 editor_delete_selection();
             }
-            if (!editor_insert_text(text, strlen(text)))
+            bool tag_fixed = false;
+            if (!editor_insert_text(text, strlen(text))) {
                 editor_ui_set_status("Buffer full -- increase editor size in menuconfig");
+            } else if (s_scene_caps) {
+                /* The separator after "int" / "ext" / ... has made the
+                 * line a Scene Heading: capitalize that tag too. */
+                const editor_format_t *f = editor_format_active();
+                tag_fixed = f->caps_fix_tag && f->caps_fix_tag();
+            }
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
             /* The fast-path clip only handles edits that started
              * without a selection -- replacing a selection
-             * potentially repaints multiple lines. */
-            if (!had_sel) fast_path_eligible = true;
+             * potentially repaints multiple lines -- and that changed
+             * nothing left of the cursor. */
+            if (!had_sel && !tag_fixed) fast_path_eligible = true;
 #else
+            (void)tag_fixed;
             (void)had_sel;
 #endif
         }

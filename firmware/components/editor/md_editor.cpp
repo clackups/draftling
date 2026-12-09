@@ -168,4 +168,5 @@ extern const editor_format_t md_editor_format = {
     md_help,
     NULL,
     NULL,
+    NULL,
 };
