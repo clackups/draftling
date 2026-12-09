@@ -655,18 +655,15 @@ static const int BACKLIGHT_OPTIONS[] = {
      * this step. */
     0,
 #endif
-#if (CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT <= 5) && \
-    (defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO) || \
-     defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752))
-    /* Extra-dim step for the LilyGO T5 E-Paper S3 Pro / Pro Lite
-     * front-light: 10 % is already usable in a dark room but some
-     * users want an even lower setting for night reading. The
-     * e-paper panel itself stays readable without the front-light,
-     * so 5 % is well above the "barely visible" threshold. */
+#if CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT <= 5
+    /* Extra-dim step for night reading. */
     5,
 #endif
 #if CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT <= 10
     10,
+#endif
+#if CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT <= 15
+    15,
 #endif
 #if CONFIG_DRAFTLING_BACKLIGHT_MIN_PCT <= 25
     25,

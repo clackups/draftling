@@ -27,6 +27,10 @@ in the git log.
 
 ### Changed
 
+- **Finer brightness steps**: the backlight / front-light setting
+  (F1 -> Settings -> Display, Ctrl+B) now also offers 5 % and 15 %,
+  for writing in a dark room. The Waveshare ESP32-S3-LCD-3.16, whose
+  screen is too dark below 25 %, keeps its steps.
 - **MicroJournal Rev.8: one image for both display modules**: the
   `microjournal_rev8` image drives the current "type 2" display module
   and the older "type 1" one. It starts with type 2; if the screen

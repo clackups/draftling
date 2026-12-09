@@ -1405,9 +1405,8 @@ config DRAFTLING_DISPLAY_BACKLIGHT_BINARY
     default n
 
 # Minimum backlight percentage offered by the Settings menu. The
-# editor cycles through the steps {0, 10, 25, 50, 75, 100} % (with
-# an extra 5 % step on the LilyGO T5 E-Paper S3 Pro / Pro Lite
-# front-light), but on some panels the lowest steps are too dark
+# editor cycles through the steps {0, 5, 10, 15, 25, 50, 75, 100} %,
+# but on some panels the lowest steps are too dark
 # to be usable. Bumping this value drops the dim steps from the
 # cycle so the user cannot accidentally land on an unreadable
 # brightness. The 0 % step is
@@ -1433,7 +1432,7 @@ config DRAFTLING_BACKLIGHT_MIN_PCT
     default 25 if DRAFTLING_MODEL_WAVESHARE_LCD_316
     # X4 Classic has no front-light, so DRAFTLING_DISPLAY_HAS_BACKLIGHT
     # is off there and this value is never consulted.
-    default 10
+    default 5
 
 # DRAFTLING_BL_DUTY_FLOOR_PCT shifts the bottom of the PWM duty
 # range so that the lowest UI brightness steps are still visible
