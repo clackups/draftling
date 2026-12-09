@@ -3078,8 +3078,12 @@ board's pre-sleep hook arms as an EXT1 any-low wake (any key wakes);
 counts as a wired keyboard like the Tab5's: no BLE prompt (both
 MicroJournal boards build without Bluetooth, `DRAFTLING_NO_BLUETOOTH`),
 the file browser at boot, no no-keyboard sleep, and a "Built-in" row on
-the Hardware information page. The engine was tested on the host with
-stub ESP-IDF headers (key sequences through `key_changed()`).
+the Hardware information page. Host test: `test/host/run.sh`
+(stub ESP-IDF headers, the driver's scan loop on a simulated matrix
+with the Rev.8 keymap, `kb_layout` against the Linux build's
+`sdkconfig.h`; checks the bottom row and Ctrl+Alt+D with either Alt,
+either Shift and the modifiers in every order); run it after changing
+the driver or a matrix keymap.
 The scan task's stack is in internal RAM (`xTaskCreate()`), so it
 keeps running while flash writes have the cache, and PSRAM, off
 (the Rev.8 keeps its documents in flash).

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Host test of the key matrix driver with the MicroJournal Rev.8 keymap
+# (see test_rev8.cpp). kb_layout is built against the Linux program's
+# sdkconfig.h, which has every layout: run `make` in linux/ first.
+#
+#   ./run.sh            build into ./out and run
+#   OUT=/tmp/x ./run.sh build and run elsewhere
+set -e
+H=$(cd "$(dirname "$0")" && pwd)
+C=$(cd "$H/../.." && pwd)
+F=$(cd "$C/../.." && pwd)
+OUT=${OUT:-$H/out}
+SDK=$(ls -d "$F"/../linux/build/p/all-*/ 2>/dev/null | head -1)
+if [ -z "$SDK" ] || [ ! -f "$SDK/sdkconfig.h" ]; then
+    echo "no linux/build/p/all-*/sdkconfig.h: run make in linux/ first" >&2
+    exit 1
+fi
+mkdir -p "$OUT"
+g++ -Wall -Wextra -Werror -std=gnu++17 -fsanitize=address,undefined \
+    -I"$H/stub" -I"$C/include" -I"$C/../ble_keyboard/include" \
+    -I"$C/../kb_layout/include" -I"$F/main/boards" -I"$SDK" \
+    "$H/test_rev8.cpp" "$C/../kb_layout/kb_layout.cpp" -o "$OUT/test_rev8"
+"$OUT/test_rev8"
