@@ -1805,7 +1805,14 @@ Ctrl+G and Sync -> Synchronize (`start_project_sync()`) connect WiFi
 first when it is down (`wifi_connect_async()`, as Ctrl+W does) and
 leaves the project in `s_sync_after_wifi`; `sync_wifi_done()`, called
 from `wifi_state_cb()` / `wifi_connect_task()`, starts the sync on
-CONNECTED and drops it on failure. `sync_project()` never saves
+CONNECTED and drops it on failure. A connection started this way is
+`s_sync_wifi_owned`: `sync_wifi_settle()` disconnects it once no sync
+waits (WiFi, the save prompt) or runs -- from `sync_wifi_done()`, the
+sync save prompt and `git_sync_cb()`'s final state (via
+`lv_async_call()`) -- and `s_sync_wifi_quiet_off` keeps the Git summary
+in the status bar; Ctrl+W, the WiFi menu, Draftbox, the firmware
+update and the web file server call `sync_wifi_disown()`, which leaves
+the connection up. `sync_project()` never saves
 silently: while a document of the project has unsaved changes
 (`project_unsaved_docs()`, both panes; untitled documents and other
 projects' are not synced and do not count) it raises the leave prompt

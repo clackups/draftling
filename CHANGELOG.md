@@ -27,6 +27,13 @@ in the git log.
 
 ### Changed
 
+- **WiFi switched off after a sync that turned it on**: when Ctrl+G
+  (or F1 -> Sync -> Synchronize) has to connect WiFi first, the
+  connection is closed again once the sync has finished, which saves
+  battery. A connection you made yourself stays on, and so does one
+  used meanwhile for something else (Ctrl+W, the WiFi menu, Draftbox,
+  a firmware update or the web file server).
+
 - **Seeed reTerminal Sticky: choice of refresh method**: on units with
   an SSD1677 panel controller, F1 -> Settings -> Display -> "Refresh"
   (restart to apply) switches between the standard method, the

@@ -7996,6 +7996,17 @@ static void wifi_scan_task(void *arg);
 static void wifi_scan_async(void);
 static void wifi_connect_picked_task(void *arg);
 static void wifi_connect_picked_async(const char *ssid, const char *password);
+/* True while the WiFi connection was brought up by Ctrl+G / Sync ->
+ * Synchronize (sync_project()) for a sync: sync_wifi_settle() takes it
+ * down again once no sync is pending or running. Any other use of the
+ * WiFi (Ctrl+W, the WiFi menu, Draftbox, firmware update, web file
+ * server) makes the connection the user's (sync_wifi_disown()). */
+static bool s_sync_wifi_owned = false;
+/* The next WiFi DISCONNECTED notice comes from sync_wifi_settle(): it
+ * does not replace the Git summary in the status bar. */
+static bool s_sync_wifi_quiet_off = false;
+static void sync_wifi_disown(void) { s_sync_wifi_owned = false; }
+static void sync_wifi_settle(void);
 static void draftbox_connect_async(const char *site, const char *otp);
 /* Forward declaration: the password prompt's Esc handler returns to
  * the picker list defined further down. */
@@ -8402,6 +8413,7 @@ static void refresh_dbx_prompt(void)
 
 static void show_dbx_prompt(bool wait_wifi)
 {
+    sync_wifi_disown();   /* Draftbox needs the connection too */
     s_dbx_step = wait_wifi ? DBX_STEP_WIFI : DBX_STEP_SERVER;
     s_dbx_site_pos = (int)strlen(s_dbx_site);
     memset(s_dbx_otp, 0, sizeof(s_dbx_otp));
@@ -9297,6 +9309,7 @@ static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
         return;
     }
 
+    sync_wifi_disown();   /* the server keeps or drops it itself */
     s_wifi_file_server_mode = mode;
     esp_err_t err = wifi_file_server_start(mode);
     if (err != ESP_OK) {
@@ -10246,6 +10259,7 @@ static void open_fwu_net(void)
         editor_ui_set_status(why);
         return;
     }
+    sync_wifi_disown();   /* the update needs the connection too */
     if (!wifi_manager_network_up()) {
         s_fwu_after_wifi = true;
         s_fwu_checking = true;   /* the menu waits, Esc gives up */
@@ -10383,6 +10397,7 @@ static void sync_project(const char *p, bool connect_wifi)
         /* An attempt already running reports to wifi_state_cb() too. */
         if (wifi_manager_get_state() != WIFI_STATE_CONNECTING) {
             editor_ui_set_status("WiFi: connecting...");
+            s_sync_wifi_owned = true;
             wifi_connect_async();
         }
         return;
@@ -10402,17 +10417,41 @@ static void sync_project(const char *p, bool connect_wifi)
  * (LVGL lock held). On failure the WiFi status message stays. */
 static void sync_wifi_done(bool connected)
 {
-    if (!s_sync_after_wifi[0]) return;
+    if (!s_sync_after_wifi[0]) {
+        if (!connected) sync_wifi_settle();
+        return;
+    }
     project_name_t p;
     snprintf(p, sizeof(p), "%s", s_sync_after_wifi);
     s_sync_after_wifi[0] = '\0';
-    if (!connected) return;
-    if (const char *busy = sd_handed_off_msg()) {
-        editor_ui_set_status(busy);
-        return;
+    if (connected) {
+        if (const char *busy = sd_handed_off_msg())
+            editor_ui_set_status(busy);
+        else if (project_exists(p))
+            sync_project(p, false);
     }
-    if (!project_exists(p)) return;
-    sync_project(p, false);
+    sync_wifi_settle();
+}
+
+/* Take down the WiFi connection sync_project() brought up, once no
+ * sync waits for it (WiFi or the save prompt) or runs (LVGL lock
+ * held). */
+static void sync_wifi_settle(void)
+{
+    if (!s_sync_wifi_owned) return;
+    if (s_sync_after_wifi[0] || s_sync_prompt_project[0] ||
+        git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
+        return;
+    s_sync_wifi_owned = false;
+    if (!wifi_manager_is_connected()) return;
+    s_sync_wifi_quiet_off = true;
+    wifi_manager_disconnect();
+}
+
+/* sync_wifi_settle() on the LVGL task, after a sync has finished. */
+static void sync_wifi_settle_async(void *)
+{
+    sync_wifi_settle();
 }
 
 /* Ctrl+G and F1 -> Sync -> Synchronize: sync context_project(),
@@ -10473,6 +10512,7 @@ static void menu_activate_item(int row)
         close_menu();
         break;
     case MENU_ITEM_WIFI_TOGGLE:
+        sync_wifi_disown();
         if (wifi_manager_is_connected()) {
             wifi_manager_disconnect();
             editor_ui_set_status("WiFi: disconnected");
@@ -13583,14 +13623,13 @@ static void exit_prompt_activate(void)
         s_sync_prompt_project[0] = '\0';
         if (s_exit_sel != EXIT_OPT_SAVE) {
             editor_ui_set_status("Git: sync cancelled");
-            return;
-        }
-        if (!project_unsaved_docs(p, true, NULL)) {
+        } else if (!project_unsaved_docs(p, true, NULL)) {
             editor_ui_set_status("Git: save failed, not synced");
-            return;
+        } else {
+            if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+            if (project_exists(p)) sync_project(p, true);
         }
-        if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
-        if (project_exists(p)) sync_project(p, true);
+        sync_wifi_settle();
         return;
     }
 
@@ -15226,6 +15265,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
             break;   /* the host's network */
 #endif
+            sync_wifi_disown();
             if (!wifi_manager_is_connected()) {
                 editor_ui_set_status("WiFi: connecting...");
                 wifi_connect_async();
@@ -15853,6 +15893,7 @@ static void handle_browser_key(const kb_event_t *ev)
 #if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
             return;   /* the host's network */
 #endif
+            sync_wifi_disown();
             if (!wifi_manager_is_connected()) {
                 editor_ui_set_status("WiFi: connecting...");
                 wifi_connect_async();
@@ -16904,6 +16945,7 @@ static void wifi_connect_picked_task(void *arg)
 
 static void wifi_connect_picked_async(const char *ssid, const char *password)
 {
+    sync_wifi_disown();
     wifi_connect_args_t *args = (wifi_connect_args_t *)malloc(sizeof(wifi_connect_args_t));
     if (!args) {
         editor_ui_set_status("WiFi: out of memory");
@@ -17101,12 +17143,17 @@ static void wifi_state_apply(wifi_state_t state)
             break;
         }
         case WIFI_STATE_DISCONNECTED:
-            editor_ui_set_status("WiFi: disconnected");
+            /* Turned off after a sync: the Git summary stays. */
+            if (!s_sync_wifi_quiet_off)
+                editor_ui_set_status("WiFi: disconnected");
             break;
         default:
             break;
         }
     }
+
+    if (state == WIFI_STATE_DISCONNECTED || state == WIFI_STATE_CONNECTING)
+        s_sync_wifi_quiet_off = false;
 
     /* A Draftbox prompt waiting for this connection (independent of the
      * Git-sync status suppression above). DISCONNECTED is not a failure
@@ -17224,6 +17271,11 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
     default:
         break;
     }
+
+    /* A WiFi connection Ctrl+G brought up for this sync goes down
+     * again, from the LVGL task once the sync task is done. */
+    if (final && s_sync_wifi_owned)
+        lv_async_call(sync_wifi_settle_async, NULL);
 
     draftling_lvgl_port_unlock();
 }

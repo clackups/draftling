@@ -44,7 +44,10 @@ Ctrl+G (or F1 -> Sync -> Synchronize) syncs the current project,
 connecting WiFi first when it is down: the project of
 the document being edited, or the one shown or selected in the file
 browser. A project without `git.cfg` is not synced. Only one sync runs
-at a time.
+at a time. A WiFi connection the sync brought up is switched off again
+when the sync ends (or is cancelled); one you connected yourself, or
+used meanwhile for something else (Ctrl+W, the WiFi menu, Draftbox,
+a firmware update, the web file server), stays on.
 
 When a document of the project that is open in the editor (in either
 pane of a split) has unsaved changes, the sync does not start on its
