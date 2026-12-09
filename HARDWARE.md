@@ -283,10 +283,14 @@ a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
   puts it to sleep on a short press (asking first about unsaved
   changes) and forgets the paired keyboards on a 2 s hold. On battery,
   sleep switches the device off completely; on USB power it sleeps.
-- SSD1677 refreshes use the Sticky-specific fast LUT with byte-aligned
-  dirty windows; a full cleanup runs after 120 updates and a 600 ms
-  pause, and the panel rails are parked after 5 s idle. This tuning is
-  for SSD1677 V1 only; SSD2677 keeps its separate existing path.
+- Units with an SSD1677 panel controller (F1 -> System & Storage ->
+  Hardware information names it) offer two refresh methods, F1 ->
+  Settings -> Display -> "Refresh" (restart to apply): standard, the
+  default, and fast, which updates only the changed part of the screen
+  with the Sticky's own waveform and cleans the whole screen after 120
+  updates once typing pauses. Fast reacts sooner but leaves more
+  visible artifacts; Ctrl+R then redraws the whole screen. Units with
+  an SSD2677 have one method and no such setting.
 - No SD card via USB or Sync via browser: the USB-C port goes through a
   USB-to-UART bridge.
 - Dual-OTA partition table, so the Crosspoint firmware can be installed

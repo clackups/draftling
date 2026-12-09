@@ -86,6 +86,7 @@
 #include "display_margins.h"
 #include "display_orientation.h"
 #include "display_flip.h"
+#include "display_refresh_mode.h"
 #include "display_scale.h"
 #if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
 #include "display_type.h"
@@ -1125,6 +1126,12 @@ static bool s_pending_upside_down = false;
  * session like the orientation (see display_scale.h); this local
  * tracks the NVS-persisted value that will apply on the next restart. */
 static bool s_pending_scale2x = false;
+
+#if CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
+/* Pending e-paper refresh method (Settings -> Display -> Refresh),
+ * frozen for the session like the 2x scale (display_refresh_mode.h). */
+static bool s_pending_fast_refresh = false;
+#endif
 
 /* Set whenever a restart-only display setting -- a margin, the
  * display orientation, the upside-down flip or the 2x scale -- is
@@ -6968,6 +6975,7 @@ enum settings_item_t {
     SET_ITEM_UPSIDE_DOWN,    /* otherwise: the same turn, after a restart */
     SET_ITEM_INVERT,         /* DISPLAY_CAN_INVERT */
     SET_ITEM_SCALE2X,
+    SET_ITEM_EPD_REFRESH,    /* DISPLAY_FAST_REFRESH_OPTION */
     SET_ITEM_CORNERS,        /* DISPLAY_ROUND_CORNERS */
     SET_ITEM_HOST_ORIENT,    /* DISPLAY_HOST_ROTATE: the host turns the screen */
     SET_ITEM_HOST_ROTATE,
@@ -7144,6 +7152,14 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "2x scale (large view): %s (restart to apply)",
                  s_pending_scale2x ? "on" : "off");
         settings_add(SET_ITEM_SCALE2X, buf);
+#if CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
+        /* E-paper refresh method: the backend picks it at boot. */
+        if (display_fast_refresh_supported()) {
+            snprintf(buf, sizeof(buf), "Refresh: %s (restart to apply)",
+                     s_pending_fast_refresh ? "fast" : "standard");
+            settings_add(SET_ITEM_EPD_REFRESH, buf);
+        }
+#endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
         /* Rounded screen corners: the bars cover the corners. Applied
          * at once on color builds, after a restart elsewhere. */
@@ -7682,6 +7698,16 @@ static bool settings_cycle_item(int row, int dir)
         if (s_corner_pending != s_corner_size) s_restart_needed = true;
         refresh_settings_items();
 #endif
+        return true;
+#endif
+#if CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
+    } else if (idx == SET_ITEM_EPD_REFRESH) {
+        /* Two states, either direction toggles; applies on a restart
+         * (display_refresh_mode.h), offered by settings_go_back(). */
+        s_pending_fast_refresh = !s_pending_fast_refresh;
+        display_refresh_set_fast(s_pending_fast_refresh);
+        s_restart_needed = true;
+        refresh_settings_items();
         return true;
 #endif
     } else if (idx == SET_ITEM_SCALE2X) {
@@ -14903,6 +14929,25 @@ static void editor_undo_redo(bool redo)
     editor_ui_refresh();
 }
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+/* Ctrl+R in the editor and the file browser (see there). */
+static void epd_ctrl_r_refresh(void)
+{
+#if CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
+    if (display_refresh_fast()) {
+        display_full_refresh();
+        return;
+    }
+#endif
+#if defined(CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND)
+    display_clear(0x00);
+#else
+    display_clear(0xFF);
+#endif
+    lv_obj_invalidate(lv_scr_act());
+}
+#endif
+
 static void handle_editor_key_main(const kb_event_t *ev)
 {
     bool ctrl  = (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) != 0;
@@ -15228,19 +15273,18 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
         case 'r':
-            /* A Sticky redraw can reconstruct the exact last frame, so
-             * diffing would discard it; explicitly refresh that panel.
-             * Other e-paper backends retain their clear-and-repaint path. */
-#if defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
-            display_full_refresh();
-#else
-#if defined(CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND)
-            display_clear(0x00);
-#else
-            display_clear(0xFF);
-#endif
-            lv_obj_invalidate(lv_scr_act());
-#endif
+            /* Ctrl+R: force a full e-paper refresh to clear ghosting
+             * and any stale "overwritten" pixels left behind by partial
+             * refreshes. Re-displaying the existing framebuffer is not
+             * enough -- the garbage lives in the framebuffer itself, so
+             * wipe it to the background colour and invalidate the active
+             * screen to make LVGL repaint every widget from scratch
+             * (display_clear() also flags the next flush as a full
+             * refresh). Mirrors the font-size-change path above.
+             * The fast refresh method (display_refresh_mode.h) diffs
+             * the repainted frame against the last one, which would
+             * discard it, so it refreshes the panel explicitly. */
+            epd_ctrl_r_refresh();
             return;
 #endif
         default: break;
@@ -15835,18 +15879,8 @@ static void handle_browser_key(const kb_event_t *ev)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
         if (ck == 'r') {
-            /* Keep Ctrl+R consistent with the editor path, including
-             * the Sticky-specific explicit refresh. */
-#if defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
-            display_full_refresh();
-#else
-#if defined(CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND)
-            display_clear(0x00);
-#else
-            display_clear(0xFF);
-#endif
-            lv_obj_invalidate(lv_scr_act());
-#endif
+            /* Ctrl+R: as in the editor. */
+            epd_ctrl_r_refresh();
             return;
         }
 #endif
@@ -18517,6 +18551,9 @@ extern "C" void editor_ui_init(void)
     s_pending_portrait = display_orientation_get_pending_portrait();
     s_pending_upside_down = display_flip_get_pending_upside_down();
     s_pending_scale2x = display_scale_get_pending_2x();
+#if CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
+    s_pending_fast_refresh = display_refresh_get_pending_fast();
+#endif
     init_styles();
 
     /* Create key-event queue (must exist before BLE callback is set) */

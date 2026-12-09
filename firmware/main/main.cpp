@@ -2644,6 +2644,12 @@ extern "C" void app_main(void)
      * sized from DISPLAY_SCALE below. */
     display_scale_init();
 
+#if CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
+    /* Load the e-paper refresh method (Settings -> Display -> Refresh;
+     * standard on a fresh install) before display_init() reads it. */
+    display_refresh_mode_init();
+#endif
+
     /* Load the display type (boards with several display modules the
      * firmware cannot tell apart, CONFIG_DRAFTLING_DISPLAY_SWITCHABLE;
      * Ctrl+Alt+D changes it) before display_init() reads it. */

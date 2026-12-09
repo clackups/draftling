@@ -1279,6 +1279,17 @@ config DRAFTLING_DISPLAY_RETERMINAL_STICKY
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default n
 
+# DRAFTLING_DISPLAY_FAST_REFRESH_OPTION: the e-paper backend has a
+# second, quicker refresh method next to the standard one, and F1 ->
+# Settings -> Display offers "Refresh: standard / fast" (restart to
+# apply; display_refresh_mode.h). The backend implements
+# display_fast_refresh_supported() (the Sticky: SSD1677 only).
+config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
+    bool
+    depends on !DRAFTLING_TARGET_ONLINE_DEMO
+    default y if DRAFTLING_DISPLAY_RETERMINAL_STICKY
+    default n
+
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper
 # backend for the M5Stack PaperMono / PaperMono-Lite
 # (components/display/display_m5_papermono.cpp): the same single

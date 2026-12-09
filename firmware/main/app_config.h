@@ -6,6 +6,7 @@
 #include "display_flip.h"
 #include "display_scale.h"
 #include "display_panel.h"
+#include "display_refresh_mode.h"
 
 /* Display dimensions: CONFIG_DRAFTLING_DISPLAY_WIDTH / HEIGHT (derived
  * from the Kconfig hardware model selection), unless main.cpp set the

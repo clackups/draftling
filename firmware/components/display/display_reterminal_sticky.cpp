@@ -23,12 +23,22 @@
  * them apart by a chip-ID read (command 0x70) or, where the panel SDO
  * is not wired to MISO, by BUSY polarity after reset.
  *
- *   - SSD1677: uses the Sticky-specific 110-byte text LUT and 0xCC
- *     activation for quick differential updates, with byte-aligned
- *     dirty windows. A vendor 0xF7 refresh initializes the display and
- *     periodically cleans it after 120 updates and a 600 ms pause.
- *     The analog rails stay on while writing and are powered down
- *     after 5 s without an update.
+ *   - SSD1677: two refresh methods, chosen by the user (F1 ->
+ *     Settings -> Display -> "Refresh", display_refresh_mode.h,
+ *     frozen at boot):
+ *     - standard (the default): the same reset timing, booster,
+ *       borders and 0xFC refresh sequences as display_ws_epd397.cpp
+ *       (full refresh = RED loaded with the inverse frame), the
+ *       standard SSD1677 method in AGENTS.md. Only the first refresh
+ *       after power-on is a full one; every later refresh is a fast
+ *       one (display_flush()).
+ *     - fast: the Sticky-specific 110-byte text LUT and 0xCC
+ *       activation for quick differential updates, with byte-aligned
+ *       dirty windows. A vendor 0xF7 refresh initializes the display
+ *       and periodically cleans it after 120 updates and a 600 ms
+ *       pause. The analog rails stay on while writing and are powered
+ *       down after 5 s without an update. Quicker, but leaves more
+ *       visible artifacts.
  *   - SSD2677 (tested on physical hardware): ported from
  *     Seeed_GFX2's Driver_SSD2677.cpp, with the frame turned 180
  *     degrees; see the section below.
@@ -53,6 +63,7 @@
 #include "display.h"
 #include "epd_fb.h"
 #include "display_margins.h"
+#include "display_refresh_mode.h"
 
 static const char *TAG = "DisplayReterminalSticky";
 
@@ -111,6 +122,9 @@ static epd_fb_t s_epdfb = EPD_FB_INIT(PANEL_WIDTH, PANEL_HEIGHT);
 /* SSD2677: previous frame. */
 static uint8_t  *s_prev = NULL;
 static bool      s_initialized = false;
+/* SSD1677: the user's refresh method for this session (see the top
+ * of the file); false = standard. */
+static bool      s_fast = false;
 /* SSD1677: the last frame sent to the panel. RED RAM is synchronized
  * from this snapshot after each differential refresh completes. */
 static uint8_t  *s_shown = NULL;
@@ -362,8 +376,11 @@ static void sticky_wait_idle(void)
 static void sticky_display_full(const uint8_t *fb)
 {
     sticky_wait_idle();
-    memcpy(s_shown, fb, FRAMEBUFFER_BYTES);
+    /* sticky_wait_idle() may have queued RAM writes from s_shown; a
+     * command waits for queued transfers to finish, so set the window
+     * before overwriting s_shown. */
     sticky_set_ram_area_full();
+    if (fb != s_shown) memcpy(s_shown, fb, FRAMEBUFFER_BYTES);
     epd_cmd(0x24); epd_data(s_shown, FRAMEBUFFER_BYTES); /* WRITE_RAM_BW */
     epd_cmd(0x26); epd_data(s_shown, FRAMEBUFFER_BYTES); /* WRITE_RAM_RED */
     sticky_refresh(0xF7, 0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT, false);
@@ -374,22 +391,27 @@ static void sticky_display_full(const uint8_t *fb)
     s_sticky_partial_count = 0;
 }
 
-/* Compare only the flushed area to the current panel image and return the
- * byte-aligned bounds of pixels which actually changed. */
-static bool sticky_find_dirty_window(const uint8_t *fb, int x0, int y0,
-                                     int x1, int y1, int *col0, int *row0,
+/* Compare the whole frame to the image on the glass (s_shown) and
+ * return the byte-aligned bounds of the pixels that changed. The whole
+ * frame, not the flushed area: the editor's typing clip
+ * (display_set_partial_clip()) and the dirty box only narrow what the
+ * other backends send, which write the whole frame anyway; comparing
+ * only inside them left part of an erased character on the glass
+ * (Backspace), and s_shown then kept the stale pixels for good. A
+ * whole-frame compare costs well under a millisecond. */
+static bool sticky_find_dirty_window(const uint8_t *fb, int *col0, int *row0,
                                      int *cols, int *rows)
 {
     int first_col = PANEL_WIDTH_BYTES;
     int first_row = PANEL_HEIGHT;
     int last_col = -1;
     int last_row = -1;
-    int first_byte = x0 / 8;
-    int last_byte = x1 / 8;
 
-    for (int row = y0; row <= y1; ++row) {
+    for (int row = 0; row < PANEL_HEIGHT; ++row) {
         const size_t row_offset = (size_t)row * PANEL_WIDTH_BYTES;
-        for (int col = first_byte; col <= last_byte; ++col) {
+        if (memcmp(fb + row_offset, s_shown + row_offset,
+                   PANEL_WIDTH_BYTES) == 0) continue;
+        for (int col = 0; col < PANEL_WIDTH_BYTES; ++col) {
             const size_t offset = row_offset + (size_t)col;
             if (fb[offset] == s_shown[offset]) continue;
             if (col < first_col) first_col = col;
@@ -414,18 +436,21 @@ static void sticky_display_fast(const uint8_t *fb, int col0, int row0,
     sticky_load_fast_lut();
     const uint8_t sequence = s_sticky_rails_on ? 0x0C : 0xCC;
 
+    /* As in sticky_display_full(): the RAM-window commands come before
+     * s_shown is overwritten, so the RED-plane sync that
+     * sticky_wait_idle() queued from it has been sent. */
     if (window_bytes <= STICKY_FAST_WINDOW_MAX_BYTES) {
+        sticky_set_ram_area(col0 * 8, row0, cols * 8, rows);
         for (int row = row0; row < row0 + rows; ++row) {
             memcpy(s_shown + (size_t)row * PANEL_WIDTH_BYTES + col0,
                    fb + (size_t)row * PANEL_WIDTH_BYTES + col0,
                    (size_t)cols);
         }
-        sticky_set_ram_area(col0 * 8, row0, cols * 8, rows);
         sticky_send_window(0x24, s_shown, col0, row0, cols, rows);
         sticky_refresh(sequence, col0, row0, cols, rows, true);
     } else {
-        memcpy(s_shown, fb, FRAMEBUFFER_BYTES);
         sticky_set_ram_area_full();
+        memcpy(s_shown, fb, FRAMEBUFFER_BYTES);
         epd_cmd(0x24); epd_data(s_shown, FRAMEBUFFER_BYTES);
         sticky_refresh(sequence, 0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT, true);
     }
@@ -434,6 +459,38 @@ static void sticky_display_fast(const uint8_t *fb, int col0, int row0,
     if (s_sticky_partial_count >= STICKY_FAST_BEFORE_CLEAN) {
         s_sticky_clean_pending = true;
     }
+}
+
+/* Standard method: CTRL1 normal, border 0xC0 and the 0xFC
+ * differential sequence, as display_ws_epd397.cpp does; a full refresh
+ * differs only in loading RED with the inverse of the new frame. Fast:
+ * RED already holds the previous frame (sticky_wait_idle() re-syncs
+ * both planes to it). */
+static void sticky_display_std(const uint8_t *fb, bool full)
+{
+    sticky_wait_idle();
+
+    /* sticky_wait_idle() may have queued writes from s_shown; this
+     * sends commands, which waits for the queued transfers to finish,
+     * so s_shown is free to overwrite below. */
+    sticky_set_ram_area_full();
+
+    /* Snapshot the frame: the SPI transfers below are queued, and LVGL
+     * may change fb again once this returns. The last command sent
+     * here (in sticky_refresh()) drains the queue. */
+    memcpy(s_shown, fb, FRAMEBUFFER_BYTES);
+
+    epd_cmd(0x24); epd_data(s_shown, FRAMEBUFFER_BYTES); /* WRITE_RAM_BW = new frame */
+    if (full) {
+        /* RED = inverse of the new frame, so every pixel reads as
+         * changed and is re-driven by the differential waveform. The
+         * SSD2677's previous-frame buffer is free on the SSD1677. */
+        for (size_t i = 0; i < FRAMEBUFFER_BYTES; ++i) {
+            s_prev[i] = (uint8_t)~s_shown[i];
+        }
+        epd_cmd(0x26); epd_data(s_prev, FRAMEBUFFER_BYTES); /* WRITE_RAM_RED */
+    }
+    sticky_refresh(0xFC, 0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT, true);
 }
 
 static void sticky_power_off_rails(void)
@@ -449,7 +506,7 @@ static void sticky_power_off_rails(void)
 static void sticky_idle_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
-    if (!s_initialized || s_ctrl != STICKY_CTRL_SSD1677) return;
+    if (!s_initialized || s_ctrl != STICKY_CTRL_SSD1677 || !s_fast) return;
 
     if (s_refresh_pending) {
         if (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) == 0) {
@@ -731,7 +788,8 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     }
     memset(s_fb, 0xFF, FRAMEBUFFER_BYTES);
 
-    /* Previous frame for the SSD2677 fast-transition encoding. */
+    /* Previous frame for the SSD2677 fast-transition encoding; the
+     * SSD1677's standard full refresh uses it for the inverse frame. */
     s_prev = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_prev) s_prev = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_8BIT);
     if (!s_prev) {
@@ -820,6 +878,7 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
         }
     }
 
+    s_fast = (s_ctrl == STICKY_CTRL_SSD1677) && display_refresh_fast();
     s_needs_initial_full = true;
     s_sticky_fast_lut_loaded = false;
     s_sticky_rails_on = false;
@@ -830,9 +889,10 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
 
-    ESP_LOGI(TAG, "Seeed reTerminal Sticky e-paper initialized (%dx%d, %s)",
+    ESP_LOGI(TAG, "Seeed reTerminal Sticky e-paper initialized (%dx%d, %s, %s refresh)",
              s_width, s_height,
-             s_ctrl == STICKY_CTRL_SSD2677 ? "SSD2677" : "SSD1677");
+             s_ctrl == STICKY_CTRL_SSD2677 ? "SSD2677" : "SSD1677",
+             s_fast ? "fast" : "standard");
 }
 
 extern "C" void display_clear(uint8_t color)
@@ -892,7 +952,7 @@ extern "C" void display_flush(void)
 {
     if (!s_initialized || !s_fb) return;
     if (s_dirty_x0 < 0) return;
-    if (s_ctrl == STICKY_CTRL_SSD1677) sticky_ensure_idle_timer();
+    if (s_ctrl == STICKY_CTRL_SSD1677 && s_fast) sticky_ensure_idle_timer();
 
     int x0 = s_dirty_x0, y0 = s_dirty_y0, x1 = s_dirty_x1, y1 = s_dirty_y1;
     epd_fb_clear_dirty(&s_epdfb);
@@ -910,8 +970,18 @@ extern "C" void display_flush(void)
         return;
     }
 
-    if (s_ctrl == STICKY_CTRL_SSD2677) {
-        /* Preserve the SSD2677 transition-pair path unchanged. */
+    /* Standard method and the SSD2677: only the first refresh after
+     * power-on is a full one -- what the glass still shows from before
+     * is unknown, and a fast refresh only drives pixels that differ
+     * from the previous frame. Every other refresh, a whole-screen
+     * change, Ctrl+R and the pre-sleep screen included, is a fast
+     * refresh: on hardware (SSD1677) a full refresh made the following
+     * fast refreshes darken the whole screen much sooner, while fast
+     * refreshes alone keep it clean. */
+    if (s_ctrl == STICKY_CTRL_SSD1677 && !s_fast) {
+        sticky_display_std(s_fb, s_needs_initial_full);
+        s_needs_initial_full = false;
+    } else if (s_ctrl == STICKY_CTRL_SSD2677) {
         if (s_needs_initial_full) {
             ssd2677_display_full(s_fb);
             s_needs_initial_full = false;
@@ -928,8 +998,7 @@ extern "C" void display_flush(void)
             sticky_display_full(s_fb);
         } else {
             int col0, row0, cols, rows;
-            if (sticky_find_dirty_window(s_fb, x0, y0, x1, y1,
-                                         &col0, &row0, &cols, &rows)) {
+            if (sticky_find_dirty_window(s_fb, &col0, &row0, &cols, &rows)) {
                 const size_t window_bytes = (size_t)cols * (size_t)rows;
                 if (window_bytes > STICKY_FAST_WINDOW_MAX_BYTES) {
                     sticky_display_fast(s_fb, 0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT);
@@ -943,19 +1012,23 @@ extern "C" void display_flush(void)
     s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
 }
 
-/* Redraws the whole screen with the panel's full-refresh waveform. */
+/* Fast method: redraws the whole screen with the panel's full-refresh
+ * waveform. Otherwise a fast refresh like everything else (see
+ * display_flush()). */
 extern "C" void display_full_refresh(void)
 {
     if (!s_initialized) return;
     s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
-    if (s_ctrl == STICKY_CTRL_SSD1677) s_sticky_force_full = true;
+    if (s_ctrl == STICKY_CTRL_SSD1677 && s_fast) s_sticky_force_full = true;
     epd_fb_mark_dirty(&s_epdfb, 0, 0, s_width, s_height);
     display_flush();
 }
 
+/* Fast method only; the others never do a full refresh after the
+ * first one (see display_flush()). */
 extern "C" void display_request_full_refresh(void)
 {
-    if (s_initialized && s_ctrl == STICKY_CTRL_SSD1677) {
+    if (s_initialized && s_ctrl == STICKY_CTRL_SSD1677 && s_fast) {
         s_sticky_force_full = true;
     }
 }
@@ -983,6 +1056,11 @@ extern "C" void display_deep_sleep_prepare(void)
     s_initialized = false;
 }
 
+
+extern "C" bool display_fast_refresh_supported(void)
+{
+    return s_ctrl == STICKY_CTRL_SSD1677;
+}
 
 const char *display_controller_name(void)
 {

@@ -1116,6 +1116,25 @@ Per-board display backends behind a single C API:
   release since the board was added, found by comparing v1.0.20 /
   v1.0.21 with and without a Ctrl+R before typing -- while fast
   refreshes alone keep it clean. The SSD2677 path follows suit.
+  That is the SSD1677's "standard" method; the user can pick a "fast"
+  one instead (F1 -> Settings -> Display -> "Refresh", restart to
+  apply, `display_refresh_fast()` read once in `display_init()`, see
+  `DRAFTLING_DISPLAY_FAST_REFRESH_OPTION`; from PR #138): a
+  Sticky-specific 110-byte LUT with 0xCC / 0x0C activations on
+  byte-aligned changed windows only (found by comparing the whole
+  frame with `s_shown`: the editor's typing clip and the dirty box are
+  not exact enough to limit a windowed update -- every other SSD1677
+  backend writes the whole frame -- and comparing only inside them
+  left part of a character erased by Backspace on the glass), a
+  vendor 0xF7 full refresh at
+  power-on, on Ctrl+R (`display_full_refresh()`) and, from an LVGL
+  idle timer, after 120 updates and a 600 ms pause; the timer also
+  powers the analog rails off after 5 s without an update. Quicker,
+  but with more visible artifacts on hardware. Both methods share
+  `sticky_wait_idle()` / `sticky_complete_refresh()`, which re-sync
+  the RAM planes of the last refreshed window from `s_shown` with
+  queued transfers: a RAM-window command (which waits for them) must
+  come before `s_shown` is overwritten.
 - **display_m5_papermono.cpp** -- from-scratch SPI e-paper backend
   for the M5Stack PaperMono / PaperMono-Lite, gated on
   `CONFIG_DRAFTLING_DISPLAY_M5_PAPERMONO`. Same single-SSD1677
@@ -1840,7 +1859,9 @@ Display...    Backlight, Color theme, Anti-aliased text (color
               landscape / portrait and Rotate 180, applied at once by
               the host), Invert display, 2x scale, Rounded screen
               corners (at once on color builds, else restart to
-              apply),
+              apply), Refresh (standard / fast, restart to apply,
+              DRAFTLING_DISPLAY_FAST_REFRESH_OPTION boards whose
+              panel has it, `display_fast_refresh_supported()`),
               Screen margins... (Left, Right, Top, Bottom)
 Keyboard...   Active layouts
 System...     Standby timeout, Factory reset
@@ -4586,6 +4607,7 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_SSD1683         | Selects `display_ssd1683.cpp` (dual-controller plain-SPI e-paper backend) | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
+| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | Seeed reTerminal Sticky (SSD1677 only) |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |
 | DRAFTLING_DISPLAY_ILI9341         | Selects `display_ili9341.cpp` (shared ILI9341/ST7796 SPI backend) with the ILI9341 init sequence | Freenove FNK0104A / FNK0104B, MicroJournal Rev 5 / Rev.6 |

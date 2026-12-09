@@ -27,6 +27,14 @@ in the git log.
 
 ### Changed
 
+- **Seeed reTerminal Sticky: choice of refresh method**: on units with
+  an SSD1677 panel controller, F1 -> Settings -> Display -> "Refresh"
+  (restart to apply) switches between the standard method, the
+  default, and a fast one that updates only the changed part of the
+  screen and redraws the whole screen after 120 updates once typing
+  pauses. The fast method reacts sooner but leaves more visible
+  artifacts; Ctrl+R redraws the screen with it.
+
 - **Finer brightness steps**: the backlight / front-light setting
   (F1 -> Settings -> Display, Ctrl+B) now also offers 5 % and 15 %,
   for writing in a dark room. The Waveshare ESP32-S3-LCD-3.16, whose
