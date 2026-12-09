@@ -184,6 +184,17 @@ static bool json_get_string(const char *json, const char *key, char *out, size_t
     return json_string(p, out, out_sz, &vtrunc) != NULL && !vtrunc;
 }
 
+/* An optional string: missing or null leaves out empty and succeeds; a
+ * string that does not fit (or a value of another type) fails, so a
+ * value cut short or dropped is never taken for an absent one. */
+static bool json_opt_string(const char *json, const char *key, char *out, size_t out_sz)
+{
+    out[0] = '\0';
+    const char *p = json_find(json, key);
+    if (!p || strncmp(p, "null", 4) == 0) return true;
+    return json_get_string(json, key, out, out_sz);
+}
+
 /* Whether a top-level key is present with the value null. */
 static bool json_is_null(const char *json, const char *key)
 {
@@ -313,18 +324,18 @@ esp_err_t draftbox_token_exchange(const char *site, const char *otp,
             /* A null or missing user leaves it empty, and git.cfg then
              * gets no username= line. A missing branch (a server that
              * predates the field) likewise gets no branch= line, so the
-             * default main applies. */
-            if (!json_get_string(resp, "user", res->user, sizeof(res->user)))
-                res->user[0] = '\0';
-            if (!json_get_string(resp, "branch", res->branch, sizeof(res->branch)))
-                res->branch[0] = '\0';
-            if (!json_get_string(resp, "repository", res->repository,
+             * default main applies. One too long to store is an error:
+             * dropping it would sync another branch or log in as nobody. */
+            bool fits =
+                json_opt_string(resp, "user", res->user, sizeof(res->user)) &&
+                json_opt_string(resp, "branch", res->branch, sizeof(res->branch));
+            if (!json_opt_string(resp, "repository", res->repository,
                                  sizeof(res->repository)))
-                res->repository[0] = '\0';
+                res->repository[0] = '\0';   /* only shown in a message */
             char access[16] = "";
             json_get_string(resp, "access", access, sizeof(access));
             res->read_only = (strcmp(access, "read") == 0);
-            if (cfg_safe(res->token) && cfg_safe(res->clone_url) &&
+            if (fits && cfg_safe(res->token) && cfg_safe(res->clone_url) &&
                 cfg_safe(res->user) && cfg_safe(res->branch) &&
                 (!res->branch[0] || git_branch_name_ok(res->branch))) {
                 ret = ESP_OK;

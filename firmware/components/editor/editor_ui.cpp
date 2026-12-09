@@ -16091,6 +16091,14 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
 static void switch_display_type(void)
 {
     int next = display_type_select_next();
+    if (next == 0) {
+        /* A restart would only bring the same display back. */
+        ESP_LOGE(TAG, "Display type: cannot save the next type");
+        show_msg_popup("Display type",
+                       "Cannot save the display type: the setting storage "
+                       "is not writable. The display stays as it is.", false);
+        return;
+    }
     ESP_LOGW(TAG, "Display type %d -> %d, restarting", display_type_get(), next);
     char text[96];
     snprintf(text, sizeof(text),

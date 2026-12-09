@@ -35,7 +35,8 @@ bool display_type_just_switched(void);
 int display_type_count(void);
 
 /* Store the type after the current one (wrapping) in NVS for the next
- * boot and return it. Does not change display_type_get(). */
+ * boot and return it, or 0 when it could not be stored. Does not
+ * change display_type_get(). */
 int display_type_select_next(void);
 
 #ifdef __cplusplus

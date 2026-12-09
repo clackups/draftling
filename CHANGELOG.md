@@ -55,6 +55,21 @@ in the git log.
   and remembers the choice for later starts. The separate `microjournal_rev8_type2` and `microjournal_rev8_type1`
   images are replaced by this one.
 
+### Fixed
+
+- **Draftbox: long branch or user names refused instead of dropped**:
+  when a Draftbox server sent a branch or user name too long for the
+  device to store, connecting went ahead without it, so later syncs
+  could use the `main` branch or no user name. Connecting now fails
+  with "invalid server response" and leaves `git.cfg` unchanged.
+- **Ctrl+Alt+D reports when the display type cannot be saved**: if the
+  settings storage cannot be written, a message says so instead of
+  restarting into the same display.
+- **Clearer error for an oversized firmware list**: "Update firmware
+  over WiFi" now says the firmware list is too large instead of
+  reporting that its download broke off, and an image path too long
+  for the device is refused instead of being cut short.
+
 ## [1.0.35] - 2026-12-06
 
 ### Added

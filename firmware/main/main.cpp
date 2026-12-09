@@ -152,7 +152,7 @@ static void charger_maint_start(void)
 /* NVS keys for the deep-sleep drain estimator. Written by
  * pre_sleep_t5_deinit on the way into deep sleep; read back here on
  * the next cold boot to compute "uA average" across the sleep
- * interval. esp_sleep_get_wakeup_cause() distinguishes wake-from-
+ * interval. esp_sleep_get_wakeup_causes() distinguishes wake-from-
  * deep-sleep (we have a meaningful delta) from a real cold boot
  * (we don't -- the SOC drop, if any, came from active use, not
  * sleep). The wall-clock anchor is uptime since wake; combined with
@@ -166,8 +166,7 @@ static void log_boot_power_telemetry(void)
     ESP_LOGI(TAG, "Boot telemetry: %dmV %d%% %dmA (signed: +charge / -load)",
              mv, soc, cur);
 
-    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-    if (cause == ESP_SLEEP_WAKEUP_UNDEFINED) {
+    if (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_UNDEFINED)) {
         /* Power-on / RESET / brown-out: no prior sleep entry to
          * compare against, so the persisted entry SOC is stale. */
         return;
@@ -185,7 +184,7 @@ static void log_boot_power_telemetry(void)
     if (e1 != ESP_OK || entry_soc > 100 || soc < 0) return;
 
     int delta_soc = (int)entry_soc - soc;
-    /* esp_sleep_get_wakeup_cause is set on the wake that just
+    /* esp_sleep_get_wakeup_causes() is set on the wake that just
      * happened; uptime since wake is a good proxy for "time spent
      * post-wake" but the *sleep duration* is what we actually want.
      * ESP-IDF exposes that only on targets with RTC slow clock
@@ -767,7 +766,7 @@ static void pre_sleep_t5_deinit(void)
                  * use uptime in microseconds (esp_timer_get_time)
                  * because no RTC time-of-day is guaranteed to be
                  * synced; on the next cold boot we can read RTC
-                 * residual time via esp_sleep_get_wakeup_cause +
+                 * residual time via esp_sleep_get_wakeup_causes +
                  * gpio_dump_io_configuration, but the simplest
                  * portable proxy is "store wall time if SNTP got us
                  * one, else nothing". Always store SOC. */
@@ -2580,9 +2579,9 @@ extern "C" void app_main(void)
      *                                read UNDEFINED. */
     {
         esp_reset_reason_t        rst  = esp_reset_reason();
-        esp_sleep_wakeup_cause_t  wake = esp_sleep_get_wakeup_cause();
-        ESP_LOGI(TAG, "Boot: reset_reason=%d wakeup_cause=%d",
-                 (int)rst, (int)wake);
+        uint32_t           wake = esp_sleep_get_wakeup_causes();
+        ESP_LOGI(TAG, "Boot: reset_reason=%d wakeup_causes=0x%" PRIx32,
+                 (int)rst, wake);
     }
 
     /* Initialize NVS - required for WiFi and BT */

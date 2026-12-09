@@ -297,9 +297,11 @@ static bool js_eat(js_t *j, char c)
 }
 
 /* A string into out (escapes other than \" \\ \/ are kept as they
- * are: the names looked for have none); out may be NULL. */
-static bool js_str(js_t *j, char *out, size_t n)
+ * are: the names looked for have none); out may be NULL. *cut (may be
+ * NULL) tells whether it did not fit. */
+static bool js_str_cut(js_t *j, char *out, size_t n, bool *cut)
 {
+    if (cut) *cut = false;
     if (!js_eat(j, '"')) return false;
     size_t k = 0;
     while (j->p < j->end && *j->p != '"') {
@@ -309,9 +311,18 @@ static bool js_str(js_t *j, char *out, size_t n)
             c = (e == '"' || e == '\\' || e == '/') ? e : '?';
         }
         if (out && k + 1 < n) out[k++] = c;
+        else if (out && cut) *cut = true;
     }
     if (out && n) out[k] = '\0';
     return js_eat(j, '"');
+}
+
+/* A string value: one that does not fit fails, since a path or tag cut
+ * short would point at another file. */
+static bool js_str(js_t *j, char *out, size_t n)
+{
+    bool cut = false;
+    return js_str_cut(j, out, n, &cut) && !cut;
 }
 
 static bool js_skip(js_t *j, int depth)
@@ -349,7 +360,9 @@ static bool js_object(js_t *j, js_member_fn cb, void *ctx)
     if (js_eat(j, '}')) return true;
     char key[32];
     do {
-        if (!js_str(j, key, sizeof(key)) || !js_eat(j, ':')) return false;
+        /* A longer key is one we do not know: cut short, it matches
+         * none of ours and its value is skipped. */
+        if (!js_str_cut(j, key, sizeof(key), NULL) || !js_eat(j, ':')) return false;
         if (!cb(j, key, ctx)) return false;
     } while (js_eat(j, ','));
     return js_eat(j, '}');
@@ -405,7 +418,14 @@ typedef struct {
 static bool pack_member(js_t *j, const char *key, void *ctx)
 {
     pack_ctx_t *pc = (pack_ctx_t *)ctx;
-    if (strcmp(key, "id") == 0) return js_str(j, pc->id, sizeof(pc->id));
+    if (strcmp(key, "id") == 0) {
+        /* Another board's or pack's long id must not spoil the list:
+         * one that does not fit just matches nothing. */
+        bool cut;
+        if (!js_str_cut(j, pc->id, sizeof(pc->id), &cut)) return false;
+        if (cut) pc->id[0] = '\0';
+        return true;
+    }
     if (strcmp(key, "parts") == 0) return js_array(j, part_elem, &pc->parts);
     return js_skip(j, 0);
 }
@@ -466,8 +486,9 @@ static bool board_member(js_t *j, const char *key, void *ctx)
     board_ctx_t *bc = (board_ctx_t *)ctx;
     if (strcmp(key, "id") == 0) {
         char id[48];
-        if (!js_str(j, id, sizeof(id))) return false;
-        bc->is_ours = (strcmp(id, draftling_custom_desc.board) == 0);
+        bool cut;
+        if (!js_str_cut(j, id, sizeof(id), &cut)) return false;
+        bc->is_ours = !cut && strcmp(id, draftling_custom_desc.board) == 0;
         return true;
     }
     if (strcmp(key, "releases") == 0) {
@@ -578,6 +599,11 @@ static esp_err_t manifest_find(const char *manifest_url, char *url, size_t url_s
         n += (size_t)r;
     }
     net_close(c);
+    if (len > MANIFEST_MAX) {
+        free(buf);
+        *why = "the firmware list is too large";
+        return ESP_ERR_INVALID_SIZE;
+    }
     if (len > 0 && n != (size_t)len) {
         free(buf);
         *why = "the download of the firmware list broke off";

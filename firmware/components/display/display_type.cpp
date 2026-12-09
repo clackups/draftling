@@ -70,11 +70,10 @@ extern "C" int display_type_select_next(void)
 {
     int next = s_type % TYPE_COUNT + 1;
     nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, NVS_KEY_TYPE, (uint8_t)next);
-        nvs_set_u8(h, NVS_KEY_SWITCHED, 1);
-        nvs_commit(h);
-        nvs_close(h);
-    }
-    return next;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return 0;
+    bool ok = nvs_set_u8(h, NVS_KEY_TYPE, (uint8_t)next) == ESP_OK &&
+              nvs_set_u8(h, NVS_KEY_SWITCHED, 1) == ESP_OK &&
+              nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok ? next : 0;
 }

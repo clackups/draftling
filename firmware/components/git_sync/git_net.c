@@ -323,8 +323,7 @@ esp_err_t git_http_fetch_pack(const git_remote *r,
                 break;
             }
             if (plen == 0) { if (sec == SEC_PACKFILE) sec = SEC_NONE; continue; }
-            if (plen >= 1 && plen <= 3) continue;  /* delim / keepalive / end */
-            if (plen < 4) break;
+            if (plen <= 3) continue;  /* delim / keepalive / end */
 
             const uint8_t *pl = pkt;
             int pll = plen - 4;

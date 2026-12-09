@@ -557,12 +557,15 @@ main/                       Application entry point and hardware config
   app_config.h              Display macros; includes the active board header
   boards/                   Per-board pin definitions (one .h file per board)
   Kconfig.projbuild         Menuconfig: hardware model, display size, rotation
-  idf_component.yml         IDF component manifest (depends on lvgl ^9.2)
+  idf_component.yml         IDF component manifest (pins lvgl 9.6.0~1)
   CMakeLists.txt            Registers main as an IDF component
 components/                 Reusable IDF components
-  battery/                  Battery voltage monitor (ADC)
+  battery/                  Battery monitor: ADC divider, fuel gauges
+                            (BQ27220, CW2017), PMICs (AXP2101, M5PM1),
+                            INA226
   ble_keyboard/             BLE HID keyboard host (Bluedroid)
-  display/                  RLCD SPI display driver and LVGL port
+  display/                  Display backends (RLCD, e-paper, SPI / QSPI /
+                            RGB / MIPI-DSI color LCDs) and the LVGL port
   editor/                   Gap-buffer text editor, Markdown / Fountain
                             parsers, Markdown / Fountain / plain-text
                             format hooks, LVGL UI, EPUB reader (epub.cpp)
@@ -575,8 +578,9 @@ components/                 Reusable IDF components
   harfbuzz/                 HarfBuzz 15.0.0 text shaper (vendored, only
                             the files the HB_TINY build uses), for
                             Devanagari, Bengali and Telugu
-  io_expander/              CH422G (Waveshare Touch-LCD-7) and M5IOE1
-                            (M5Stack PaperMono) I2C IO-expander drivers
+  io_expander/              CH422G (Waveshare Touch-LCD-7), M5IOE1
+                            (M5Stack PaperMono) and PCA9557 (Elecrow
+                            CrowPanel 5.0") I2C IO-expander drivers
   ime/                      Input methods: Vietnamese Telex, Korean
                             Hangul, Japanese kana-kanji, Chinese pinyin,
                             Tamil 99 / Typewriter / Taravinyas, Bengali
@@ -586,21 +590,28 @@ components/                 Reusable IDF components
                             Kconfig
   kermit/                   Kermit file server on the serial console
                             ("Sync via browser")
+  fastepd/                  FastEPD (vendored) for the shift-register
+                            e-paper panels (LilyGO T5 4.7" S3, H752)
   fw_update/                Firmware update from an image file on the
                             SD card or from the web flasher over WiFi
                             (OTA slots) + the Draftling app description
                             in every image
   power/                    TCA9554-latched battery rail + PWR-button driver
-  sd_card/                  SD card (SDMMC 1-bit) file operations
+  sd_card/                  SD card (SDMMC 1-bit or SPI) and internal-
+                            flash document storage, file operations
   standby/                  Deep-sleep / standby inactivity timer
   matrix_kbd/               Keyboard matrix on GPIO pins (MicroJournal
                             Rev.6, Rev.8)
   tab5_kbd/                 M5Stack Tab5 attachable keyboard (I2C + INT)
+  touchscreen/              Touch controllers (GT911 / GT1151, FT6336U /
+                            FT5446, ST77922, ...) as an LVGL input device
   wifi_manager/             WiFi STA connection manager (+ the access
                             point of the web file server)
   wifi_file_server/         Web file server: browser file manager over
                             WiFi, password-protected
   usb_kbd/                  USB HID keyboard host (boot protocol)
+  usb_msc/                  "SD card via USB": the card as a USB mass-
+                            storage device (TinyUSB)
 ```
 
 ## Component Details
@@ -1756,7 +1767,7 @@ the focused pane's buffer, unsaved changes included) or in either file
 browser (`show_browser_fileinfo()`, the selected file read from the SD
 card) shows `build_fileinfo_text()` on the help screen, like the
 hardware information page: name, format, size in bytes, word /
-paragraph / line / character counts (`count_text()`: a word needs a
+paragraph / line / character counts (`counts_feed()`: a word needs a
 letter or digit, a paragraph is a blank-line-separated block with a
 word) and the Git status from `git_sync_file_diff()`, followed by the
 project information (`build_projectinfo_text()`: name, document count,
@@ -2015,8 +2026,8 @@ correctly:
 | BOM bytes          | Encoding   | Handling                          |
 |--------------------|------------|-----------------------------------|
 | `EF BB BF`         | UTF-8      | BOM stripped, rest stored as-is   |
-| `FF FE`            | UTF-16 LE  | Transcoded to UTF-8 via `transcode_utf16_to_utf8()` |
-| `FE FF`            | UTF-16 BE  | Transcoded to UTF-8 via `transcode_utf16_to_utf8()` |
+| `FF FE`            | UTF-16 LE  | `transcode_utf16_file()`          |
+| `FE FF`            | UTF-16 BE  | `transcode_utf16_file()`          |
 | (none)             | UTF-8      | Stored as-is                      |
 
 Without this conversion a UTF-16 file (Windows Notepad still defaults
@@ -4430,7 +4441,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
 Pixels of physical panel hidden under an opaque bezel/enclosure cover
 on each edge -- e.g. a recessed cutout whose cover overlaps the
 glass -- are a **runtime, NVS-persisted** setting, not a per-board
-Kconfig default: `components/display/display_margins.h` /
+Kconfig default: `components/display/include/display_margins.h` /
 `display_margins.cpp` expose `display_margin_left/right/top/bottom()`
 (a frozen, session-lifetime value loaded by `display_margins_init()`,
 which `main.cpp` calls immediately after `nvs_flash_init()` -- before
