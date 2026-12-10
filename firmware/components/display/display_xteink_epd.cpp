@@ -57,6 +57,8 @@
 #include "bl_ledc.h"
 #include "epd_fb.h"
 #include "display_margins.h"
+#include "display_refresh_mode.h"
+#include "epd_ssd1677_quick.h"
 
 static const char *TAG = "DisplayXteink";
 
@@ -159,6 +161,9 @@ static bool      s_bl_inited = false;
 #endif
 static bool      s_needs_initial_full = true;
 static bool      s_force_full = true;
+/* The fast refresh method (display_refresh_mode.h, epd_ssd1677_quick.h)
+ * runs this session: SSD1677 units only. */
+static bool      s_quick = false;
 static int       s_partial_count = 0;
 static xteink_ctrl_t s_ctrl = XTEINK_CTRL_SSD1677;
 static bool       s_uc81xx_screen_on = false;
@@ -746,6 +751,20 @@ static void ctrl_deep_sleep(void)
     }
 }
 
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+static void quick_param(const uint8_t *d, size_t n)
+{
+    esp_lcd_panel_io_tx_param(s_io, -1, d, n);
+}
+
+static bool quick_reinit(void)
+{
+    epd_reset_pulse(0);
+    ssd1677_init();
+    return true;
+}
+#endif
+
 /* ---- Front-light (dual-channel PWM) ---- */
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT)
@@ -869,6 +888,21 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
 
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+    if (s_ctrl == XTEINK_CTRL_SSD1677 && display_refresh_fast()) {
+        epd_quick_cfg_t qc = {};
+        qc.cmd = epd_cmd;
+        qc.param = quick_param;
+        qc.data = epd_data;
+        qc.busy_gpio = EPD_BUSY_PIN;
+        qc.width = PANEL_WIDTH;
+        qc.height = PANEL_HEIGHT;
+        qc.type_frames = CONFIG_DRAFTLING_EPD_QUICK_FRAMES;
+        qc.reinit = quick_reinit;
+        s_quick = epd_quick_init(&qc);
+    }
+#endif
+
     ESP_LOGI(TAG, "Xteink X4 e-paper initialized (%dx%d, controller=%d)",
              s_width, s_height, (int)s_ctrl);
 }
@@ -917,6 +951,18 @@ extern "C" void display_flush(void)
 {
     if (!s_initialized || !s_fb) return;
     if (s_dirty_x0 < 0) return;
+
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+    if (s_quick) {
+        /* The engine compares the whole frame with the glass, so the
+         * dirty box and the typing clip are not needed. */
+        epd_fb_clear_dirty(&s_epdfb);
+        s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
+        epd_quick_show(s_fb, s_force_full);
+        s_force_full = false;
+        return;
+    }
+#endif
 
     int x0 = s_dirty_x0, y0 = s_dirty_y0, x1 = s_dirty_x1, y1 = s_dirty_y1;
     epd_fb_clear_dirty(&s_epdfb);
@@ -993,9 +1039,23 @@ extern "C" void display_deep_sleep_prepare(void)
     }
 #endif
 
-    if (s_initialized) ctrl_deep_sleep();
+    if (s_initialized) {
+        bool asleep = false;
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+        if (s_quick) asleep = epd_quick_prepare_sleep();
+#endif
+        if (!asleep) ctrl_deep_sleep();
+    }
     s_initialized = false;
 }
+
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+/* The UC8179 / UC8279 units have the standard method only. */
+extern "C" bool display_fast_refresh_supported(void)
+{
+    return s_ctrl == XTEINK_CTRL_SSD1677;
+}
+#endif
 
 
 const char *display_controller_name(void)

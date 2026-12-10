@@ -1279,15 +1279,42 @@ config DRAFTLING_DISPLAY_RETERMINAL_STICKY
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default n
 
+# DRAFTLING_EPD_SSD1677_QUICK: the SSD1677 backend of an 800x480
+# panel can run XType's quick refresh as its fast method
+# (components/display/epd_ssd1677_quick.cpp): short custom waveforms on
+# the changed window, a settle pass when typing pauses, rails off and
+# controller deep sleep when idle. Only the SSD1677 unit of the Xteink
+# boards: the backend checks the controller it detected.
+config DRAFTLING_EPD_SSD1677_QUICK
+    bool
+    depends on !DRAFTLING_TARGET_ONLINE_DEMO
+    default y if DRAFTLING_DISPLAY_WS_EPD397
+    default y if DRAFTLING_DISPLAY_M5_PAPERMONO
+    default y if DRAFTLING_DISPLAY_XTEINK_EPD
+    default y if DRAFTLING_DISPLAY_SSD1677_SPI
+    default n
+
+# DRAFTLING_EPD_QUICK_FRAMES: frames (20 ms each) of the quick refresh's
+# typing waveform: XType's value for the Xteink X4's 4.26" panel; the
+# 3.97" panels get more.
+config DRAFTLING_EPD_QUICK_FRAMES
+    int
+    depends on DRAFTLING_EPD_SSD1677_QUICK
+    default 8 if DRAFTLING_DISPLAY_WS_EPD397
+    default 8 if DRAFTLING_DISPLAY_M5_PAPERMONO
+    default 4
+
 # DRAFTLING_DISPLAY_FAST_REFRESH_OPTION: the e-paper backend has a
 # second, quicker refresh method next to the standard one, and F1 ->
 # Settings -> Display offers "Refresh: standard / fast" (restart to
 # apply; display_refresh_mode.h). The backend implements
-# display_fast_refresh_supported() (the Sticky: SSD1677 only).
+# display_fast_refresh_supported() (the Sticky and the Xteink boards:
+# SSD1677 only).
 config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
     default y if DRAFTLING_DISPLAY_RETERMINAL_STICKY
+    default y if DRAFTLING_EPD_SSD1677_QUICK
     default n
 
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper

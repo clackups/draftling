@@ -202,6 +202,14 @@ similar device.
 - Battery level (1150 mAh); the charging mark shows on USB power.
 - Button A: Page Up; wakes the device; hold 2 s to forget the paired
   keyboards. Button B: Page Down; hold 2 s to go to sleep.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): standard, the default, and fast, XType's quick update:
+  only the changed part of the screen is redrawn with a short
+  waveform, so typed text appears sooner without the screen blinking.
+  When typing pauses, one pass darkens the new text; large changes (a
+  new screen, scrolling) use the panel's own partial update, and every
+  250 updates the next one redraws the whole screen. Ctrl+R redraws it
+  at any time.
 - SD card via USB and Sync via browser.
 - The full PaperMono's NFC reader and LoRa module are not used; one
   firmware serves both models.
@@ -225,6 +233,16 @@ Xteink X4 Pro e-reader.
 - Buttons: Left / Right = Page Up / Page Down. Power wakes the device,
   puts it to sleep on a short press (asking first about unsaved
   changes) and forgets the paired keyboards on a 2 s hold.
+- Units with an SSD1677 panel controller (F1 -> System & Storage ->
+  Hardware information names it) offer two refresh methods, F1 ->
+  Settings -> Display -> "Refresh" (restart to apply): standard, the
+  default, and fast, XType's quick update: only the changed part of the
+  screen is redrawn with a short waveform, so typed text appears sooner
+  without the screen blinking. When typing pauses, one pass darkens the
+  new text; large changes (a new screen, scrolling) use the panel's own
+  partial update, and every 250 updates the next one redraws the whole
+  screen. Ctrl+R redraws it at any time. UC8179 and UC8279 units have
+  the standard method only.
 - SD card via USB and Sync via browser.
 - The enclosure's cover hides a band at the edge of the panel (about
   12 px on the left and 8 px on top on the unit it was tuned on). Set
@@ -246,6 +264,7 @@ the X4 Pro.
 - Eight buttons drive the editor without a keyboard: Power = F1 menu
   (wakes the device, forgets the paired keyboards on a 2 s hold), side
   keys = Up / Down, bottom keys = Left / Right / Enter / Esc.
+- The refresh methods of the X4 Pro (fast on SSD1677 units).
 - SD card via USB and Sync via browser.
 - Screen margins and the dual-OTA partition table as on the X4 Pro.
 - Source: the FreeInk SDK (`docs/xteink-x4c-support.md`).
@@ -261,6 +280,14 @@ the X4 Pro.
 - Buttons: Up / Down = arrow keys, Function = Enter (hold 2 s to go to
   sleep; it also wakes the device). BOOT wakes the device and forgets
   the paired keyboards on a 2 s hold.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): standard, the default, and fast, XType's quick update:
+  only the changed part of the screen is redrawn with a short
+  waveform, so typed text appears sooner without the screen blinking.
+  When typing pauses, one pass darkens the new text; large changes (a
+  new screen, scrolling) use the panel's own partial update, and every
+  250 updates the next one redraws the whole screen. Ctrl+R redraws it
+  at any time.
 - SD card via USB and Sync via browser.
 - The RTC, temperature / humidity sensor, motion sensor and audio codec
   are not used.
@@ -699,6 +726,14 @@ body.
   for 2 s forgets the paired keyboards. While a keyboard is connected,
   short presses also work: Power = F1 menu, side keys = Up / Down,
   front keys = Esc / Left / Right / Enter.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): standard, the default, and fast, XType's quick update:
+  only the changed part of the screen is redrawn with a short
+  waveform, so typed text appears sooner without the screen blinking.
+  When typing pauses, one pass darkens the new text; large changes (a
+  new screen, scrolling) use the panel's own partial update, and every
+  250 updates the next one redraws the whole screen. Ctrl+R redraws it
+  at any time.
 - No SD card via USB or Sync via browser: the ESP32-C61 has no USB
   device support (the USB-C port is its serial / debug port).
 - No web file server: the ESP32-C61 has too little internal RAM for it.

@@ -54,6 +54,8 @@
 #include "display.h"
 #include "epd_fb.h"
 #include "display_margins.h"
+#include "display_refresh_mode.h"
+#include "epd_ssd1677_quick.h"
 
 static const char *TAG = "DisplayWsEpd397";
 
@@ -120,6 +122,9 @@ static bool      s_needs_initial_full = true;
 static bool      s_force_full = true;
 static int       s_partial_count = 0;
 static void     *s_shared_i2c_bus = NULL;
+/* The fast refresh method (display_refresh_mode.h, epd_ssd1677_quick.h)
+ * runs this session. */
+static bool      s_quick = false;
 
 static int s_clip_x0 = -1, s_clip_y0 = -1, s_clip_x1 = -1, s_clip_y1 = -1;
 /* s_dirty_area_sum: the sum of the (clamped) area of every
@@ -301,6 +306,20 @@ static void ws_epd397_deep_sleep(void)
     epd_cmd(0x10); epd_data1(0x03); /* DEEP_SLEEP mode 2 */
 }
 
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+static void quick_param(const uint8_t *d, size_t n)
+{
+    esp_lcd_panel_io_tx_param(s_io, -1, d, n);
+}
+
+static bool quick_reinit(void)
+{
+    epd_reset_pulse();
+    ws_epd397_ctrl_init();
+    return true;
+}
+#endif
+
 /* ---- display.h public API ---- */
 
 extern "C" void display_set_shared_i2c_bus(void *bus_handle)
@@ -387,6 +406,21 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
 
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+    if (display_refresh_fast()) {
+        epd_quick_cfg_t qc = {};
+        qc.cmd = epd_cmd;
+        qc.param = quick_param;
+        qc.data = epd_data;
+        qc.busy_gpio = EPD_BUSY_PIN;
+        qc.width = PANEL_WIDTH;
+        qc.height = PANEL_HEIGHT;
+        qc.type_frames = CONFIG_DRAFTLING_EPD_QUICK_FRAMES;
+        qc.reinit = quick_reinit;
+        s_quick = epd_quick_init(&qc);
+    }
+#endif
+
     ESP_LOGI(TAG, "Waveshare ESP32-S3-ePaper-3.97 e-paper initialized (%dx%d)",
              s_width, s_height);
 }
@@ -435,6 +469,18 @@ extern "C" void display_flush(void)
 {
     if (!s_initialized || !s_fb) return;
     if (s_dirty_x0 < 0) return;
+
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+    if (s_quick) {
+        /* The engine compares the whole frame with the glass, so the
+         * dirty box and the typing clip are not needed. */
+        epd_fb_clear_dirty(&s_epdfb);
+        s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
+        epd_quick_show(s_fb, s_force_full);
+        s_force_full = false;
+        return;
+    }
+#endif
 
     int x0 = s_dirty_x0, y0 = s_dirty_y0, x1 = s_dirty_x1, y1 = s_dirty_y1;
     long dirty_area_sum = s_dirty_area_sum;
@@ -507,9 +553,22 @@ extern "C" void display_set_backlight(int /*percent*/)
 
 extern "C" void display_deep_sleep_prepare(void)
 {
-    if (s_initialized) ws_epd397_deep_sleep();
+    if (s_initialized) {
+        bool asleep = false;
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+        if (s_quick) asleep = epd_quick_prepare_sleep();
+#endif
+        if (!asleep) ws_epd397_deep_sleep();
+    }
     s_initialized = false;
 }
+
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+extern "C" bool display_fast_refresh_supported(void)
+{
+    return true;
+}
+#endif
 
 
 const char *display_controller_name(void)
