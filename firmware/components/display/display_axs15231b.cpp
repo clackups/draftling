@@ -48,6 +48,7 @@
  * backend and will abort.
  */
 
+#include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -854,8 +855,8 @@ extern "C" void display_axs15231b_init(const display_axs15231b_config_t *cfg)
      * the display-on state through deep sleep so we never enter
      * that stuck state in the first place. See
      * docs/deep-sleep-black-screen-investigation.md. */
-    ESP_LOGI(TAG, "init: reset_reason=%d wake_cause=%d",
-             (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
+    ESP_LOGI(TAG, "init: reset_reason=%d wake_causes=0x%" PRIx32,
+             (int)esp_reset_reason(), esp_sleep_get_wakeup_causes());
 
     /* If a deep-sleep-only BL cut pin is configured, release any
      * hold latched by a previous deep-sleep cycle and explicitly

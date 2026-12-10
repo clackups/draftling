@@ -718,14 +718,11 @@ static bool resolve(const char *name, char *full, size_t cap, char *rel)
     size_t olen = 0;
     out[0] = '\0';
 
-    if (name[0] == '/' || name[0] == '\\') {
-        snprintf(tmp, sizeof(tmp), "%s", name);
-    } else if (s_cwd[0]) {
-        if ((size_t)snprintf(tmp, sizeof(tmp), "%s/%s", s_cwd, name) >= sizeof(tmp))
-            return false;
-    } else {
-        snprintf(tmp, sizeof(tmp), "%s", name);
-    }
+    /* A cut-short name would resolve to another file: refuse it. */
+    int tl0 = (name[0] != '/' && name[0] != '\\' && s_cwd[0])
+                  ? snprintf(tmp, sizeof(tmp), "%s/%s", s_cwd, name)
+                  : snprintf(tmp, sizeof(tmp), "%s", name);
+    if (tl0 < 0 || (size_t)tl0 >= sizeof(tmp)) return false;
 
     char *save = NULL;
     for (char *c = tmp; *c; c++) if (*c == '\\') *c = '/';
