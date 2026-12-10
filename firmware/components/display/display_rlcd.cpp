@@ -7,6 +7,7 @@
 #include <freertos/task.h>
 #include <esp_log.h>
 #include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
 #include <esp_lcd_panel_io.h>
@@ -14,6 +15,7 @@
 #include "display.h"
 #include "display_margins.h"
 #include "display_type.h"
+#include "rlcd_rgb565.h"
 
 /* RLCD_T1: the MicroJournal Rev.8 "type 1" module is compiled in.
  * RLCD_T2: the panel(s) with the 2x4-pixel RAM layout (Waveshare
@@ -52,7 +54,11 @@ static bool s_t1 = false;
 static const bool s_t1 = false;
 #endif
 
-#if defined(RLCD_T2)
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+static bool s_dirty = true;
+#endif
+
+#if defined(RLCD_T2) && !defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
 /* Landscape LUT: for each (x,y) store the byte index and bit mask */
 static uint16_t *s_pixel_index_lut = NULL;  /* width * height entries */
 static uint8_t  *s_pixel_bit_lut   = NULL;  /* width * height entries */
@@ -100,7 +106,7 @@ static uint8_t *s_invert_buf = NULL;
 static uint8_t *s_panel_buf = NULL;
 #endif
 
-#if defined(RLCD_T2)
+#if defined(RLCD_T2) && !defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
 static void init_landscape_lut(int width, int height)
 {
     int h4 = height / 4;
@@ -131,9 +137,11 @@ static void send_data(uint8_t data)
     esp_lcd_panel_io_tx_param(s_io_handle, -1, &data, 1);
 }
 
-static void send_buffer(const uint8_t *data, int len)
+static bool send_buffer(const uint8_t *data, int len)
 {
-    esp_lcd_panel_io_tx_color(s_io_handle, -1, data, len);
+    esp_err_t err = esp_lcd_panel_io_tx_color(s_io_handle, -1, data, len);
+    if (err != ESP_OK) ESP_LOGE(TAG, "RLCD transfer failed: %s", esp_err_to_name(err));
+    return err == ESP_OK;
 }
 
 #if defined(RLCD_T1)
@@ -213,7 +221,7 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
         assert(s_panel_buf);
     }
 #endif
-#if defined(RLCD_T2)
+#if defined(RLCD_T2) && !defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
     if (!s_t1) {
         /* Allocate and initialise LUTs in PSRAM */
         int total_pixels = width * height;
@@ -382,6 +390,9 @@ static void init_seq_type2(void)
 extern "C" void display_clear(uint8_t color)
 {
     memset(s_disp_buf, color, s_disp_len);
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+    s_dirty = true;
+#endif
 }
 
 extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
@@ -399,6 +410,25 @@ extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
     }
 #endif
 #if defined(RLCD_T2)
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+    /* LVGL hands us coordinates in the margin-shrunk logical canvas
+     * (see app_config.h's DISPLAY_LOGICAL_WIDTH/HEIGHT); offset into
+     * the full physical panel by the left/top margin so unused panel
+     * area lands on the correct edges (same convention as
+     * display_ws_epd397.cpp / display_xteink_epd.cpp). */
+    int px = (int)x + display_margin_left();
+    int py = (int)y + display_margin_top();
+    if (px < 0 || py < 0 || px >= s_width || py >= s_height) return;
+    int inv_y = s_height - 1 - py;
+    int idx = (px / 2) * (s_height / 4) + inv_y / 4;
+    uint8_t mask = (uint8_t)(1u << (7 - 2 * (inv_y & 3) - (px & 1)));
+    uint8_t prev = s_disp_buf[idx];
+    if (color)
+        s_disp_buf[idx] |= mask;
+    else
+        s_disp_buf[idx] &= ~mask;
+    s_dirty |= prev != s_disp_buf[idx];
+#else
     /* LVGL hands us coordinates in the margin-shrunk logical canvas
      * (see app_config.h's DISPLAY_LOGICAL_WIDTH/HEIGHT); offset into
      * the full physical panel by the left/top margin so unused panel
@@ -414,6 +444,7 @@ extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
     else
         s_disp_buf[idx] &= ~mask;
 #endif
+#endif
 }
 
 #if defined(RLCD_T1)
@@ -427,6 +458,9 @@ static inline bool t1_ink(int x, int y)
 
 extern "C" void display_flush(void)
 {
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+    if (!s_dirty || s_asleep) return;
+#endif
 #if defined(RLCD_T1)
     if (s_t1) {
         /* Panel row r: landscape columns 2r, 2r + 1. Byte c of it: panel
@@ -460,19 +494,28 @@ extern "C" void display_flush(void)
     send_command(0x2A); send_data(0x12); send_data(0x2A);
     send_command(0x2B); send_data(0x00); send_data(0xC7);
     send_command(0x2C);
+    bool sent;
     if (s_invert) {
         for (int i = 0; i < s_disp_len; i++)
             s_invert_buf[i] = (uint8_t)~s_disp_buf[i];
-        send_buffer(s_invert_buf, s_disp_len);
+        sent = send_buffer(s_invert_buf, s_disp_len);
     } else {
-        send_buffer(s_disp_buf, s_disp_len);
+        sent = send_buffer(s_disp_buf, s_disp_len);
     }
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+    if (sent) s_dirty = false;
+#else
+    (void)sent;
+#endif
 }
 
 extern "C" void display_set_invert(bool on)
 {
     if (s_invert == on) return;
     s_invert = on;
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+    s_dirty = true;
+#endif
     display_flush();
 }
 
@@ -480,23 +523,125 @@ extern "C" void display_full_refresh(void)
 {
     /* The RLCD has no ghosting and no separate partial mode, so a full
      * refresh is just a normal flush. */
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+    s_dirty = true;
+#endif
     display_flush();
 }
 
 extern "C" void display_request_full_refresh(void)
 {
-    /* No partial-refresh state machine on this backend; nothing to
-     * latch. The next display_flush() already pushes the full
-     * framebuffer. */
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+    s_dirty = true;
+#endif
 }
 
-extern "C" bool display_push_rgb565(int /*x*/, int /*y*/, int /*w*/, int /*h*/,
-                                    const void * /*color_map*/)
+extern "C" bool display_push_rgb565(int x, int y, int w, int h,
+                                    const void *color_map)
 {
-    /* No fast path on RLCD - lvgl_port.cpp falls back to the
-     * per-pixel display_set_pixel conversion. */
+#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+    if (!s_disp_buf || !color_map || w <= 0 || h <= 0) return false;
+    s_dirty |= rlcd_blit_rgb565(s_disp_buf, s_width, s_height,
+                                x + display_margin_left(),
+                                y + display_margin_top(), w, h,
+                                (const uint16_t *)color_map);
+    return true;
+#else
+    (void)x; (void)y; (void)w; (void)h; (void)color_map;
     return false;
+#endif
 }
+
+#ifdef CONFIG_DRAFTLING_RLCD_STARTUP_BENCH
+static __attribute__((noinline)) void bench_legacy_pixel(
+    uint8_t *dst, const uint16_t *indices, const uint8_t *masks,
+    int x, int y, int height, uint16_t color)
+{
+    int i = x * height + y;
+    if (color >= 0x7FFF) dst[indices[i]] |= masks[i];
+    else dst[indices[i]] &= (uint8_t)~masks[i];
+}
+
+extern "C" void display_rlcd_run_benchmark(void)
+{
+    const char *tag = "RLCDPerf";
+    const int pixels = s_width * s_height;
+    uint16_t *src = (uint16_t *)heap_caps_malloc(pixels * 2, MALLOC_CAP_SPIRAM);
+    uint16_t *indices = (uint16_t *)heap_caps_malloc(pixels * 2, MALLOC_CAP_SPIRAM);
+    uint8_t *masks = (uint8_t *)heap_caps_malloc(pixels, MALLOC_CAP_SPIRAM);
+    uint8_t *old = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
+    uint8_t *packed = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
+    bool equal = true;
+    int64_t legacy_sum = 0, packed_sum = 0, spi_sum = 0;
+    int64_t legacy_max = 0, packed_max = 0, spi_max = 0;
+    const int repeats = 20, band_h = 24;
+    const int band_y[2] = {s_height / 3, s_height - band_h};
+    if (!src || !indices || !masks || !old || !packed || s_height < 72) {
+        ESP_LOGE(tag, "Insufficient memory or unsupported dimensions");
+        goto cleanup;
+    }
+    for (int y = 0; y < s_height; y++) {
+        for (int x = 0; x < s_width; x++) {
+            int inv_y = s_height - 1 - y, i = x * s_height + y;
+            indices[i] = (x / 2) * (s_height / 4) + inv_y / 4;
+            masks[i] = (uint8_t)(1u << (7 - 2 * (inv_y & 3) - (x & 1)));
+            src[y * s_width + x] = (x + y) & 1 ? 0xFFFF : 0;
+        }
+    }
+    memset(old, 0xFF, s_disp_len);
+    memset(packed, 0xFF, s_disp_len);
+    rlcd_blit_rgb565(packed, s_width, s_height, 0, 0, s_width, s_height, src);
+    for (int n = -2; n < repeats; n++) {
+        for (int b = 0; b < 2; b++)
+            for (int y = band_y[b]; y < band_y[b] + band_h; y++)
+                for (int x = 0; x < s_width; x++)
+                    src[y * s_width + x] ^= 0xFFFF;
+        int64_t start = esp_timer_get_time();
+        for (int y = 0; y < s_height; y++)
+            for (int x = 0; x < s_width; x++)
+                bench_legacy_pixel(old, indices, masks, x, y, s_height,
+                                   src[y * s_width + x]);
+        int64_t legacy_us = esp_timer_get_time() - start;
+        start = esp_timer_get_time();
+        for (int b = 0; b < 2; b++)
+            rlcd_blit_rgb565(packed, s_width, s_height, 0, band_y[b],
+                             s_width, band_h, src + band_y[b] * s_width);
+        int64_t packed_us = esp_timer_get_time() - start;
+        equal &= memcmp(old, packed, s_disp_len) == 0;
+        if (n >= 0) {
+            legacy_sum += legacy_us;
+            packed_sum += packed_us;
+            if (legacy_us > legacy_max) legacy_max = legacy_us;
+            if (packed_us > packed_max) packed_max = packed_us;
+        }
+        vTaskDelay(1);
+    }
+    /* A parameter transaction waits for queued color transfers to finish.
+     * Reissuing the existing column address fences the DMA upload without
+     * changing panel timing, voltage or framebuffer contents. */
+    send_command(0x2A); send_data(0x12); send_data(0x2A);
+    for (int n = 0; n < repeats; n++) {
+        int64_t start = esp_timer_get_time();
+        display_full_refresh();
+        send_command(0x2A); send_data(0x12); send_data(0x2A);
+        int64_t us = esp_timer_get_time() - start;
+        spi_sum += us;
+        if (us > spi_max) spi_max = us;
+        vTaskDelay(1);
+    }
+    ESP_LOGI(tag, "cpu_config_mhz=%d samples=%d equivalent=%d full_pixels=%d dirty_pixels=%d",
+             CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ, repeats, equal, pixels, s_width * band_h * 2);
+    ESP_LOGI(tag, "legacy_conversion_us mean=%lld max=%lld", legacy_sum / repeats, legacy_max);
+    ESP_LOGI(tag, "packed_conversion_us mean=%lld max=%lld", packed_sum / repeats, packed_max);
+    ESP_LOGI(tag, "completed_upload_us mean=%lld max=%lld bytes=%d", spi_sum / repeats, spi_max, s_disp_len);
+cleanup:
+    heap_caps_free(src);
+    heap_caps_free(indices);
+    heap_caps_free(masks);
+    heap_caps_free(old);
+    heap_caps_free(packed);
+}
+#endif
 
 extern "C" void display_set_partial_clip(int /*x*/, int /*y*/,
                                          int /*w*/, int /*h*/)
