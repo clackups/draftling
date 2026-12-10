@@ -9,7 +9,8 @@ in the git log.
 ### Added
 
 - **Fast refresh on more e-paper boards**: the Xteink X4 Pro and X4
-  Classic (units with an SSD1677 panel controller), the OnePage Reader,
+  Classic (units with an SSD1677 or a UC8179 panel controller), the
+  OnePage Reader,
   the Waveshare ESP32-S3-ePaper-3.97, the M5Stack PaperMono and the
   Seeed reTerminal Sticky (SSD1677 units; it replaces the Sticky's
   earlier fast method, which left more artifacts) now

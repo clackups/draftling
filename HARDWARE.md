@@ -234,8 +234,9 @@ Xteink X4 Pro e-reader.
 - Buttons: Left / Right = Page Up / Page Down. Power wakes the device,
   puts it to sleep on a short press (asking first about unsaved
   changes) and forgets the paired keyboards on a 2 s hold.
-- Units with an SSD1677 panel controller (F1 -> System & Storage ->
-  Hardware information names it) offer two refresh methods, F1 ->
+- Units with an SSD1677 or a UC8179 panel controller (F1 -> System &
+  Storage -> Hardware information names it) offer two refresh
+  methods, F1 ->
   Settings -> Display -> "Refresh" (restart to apply): fast, the
   default, XType's quick update: only the changed part of the
   screen is redrawn with a short waveform, so typed text appears sooner
@@ -243,8 +244,8 @@ Xteink X4 Pro e-reader.
   new text; large changes (a new screen, scrolling) use the panel's own
   partial update, and every 250 updates the next one redraws the whole
   screen. Ctrl+R redraws it at any time. Standard, the panel's own
-  partial update, is there if you prefer it. UC8179 and UC8279 units
-  have the standard method only.
+  partial update, is there if you prefer it. UC8279 units have the
+  standard method only.
 - SD card via USB and Sync via browser.
 - The enclosure's cover hides a band at the edge of the panel (about
   12 px on the left and 8 px on top on the unit it was tuned on). Set
@@ -266,7 +267,8 @@ the X4 Pro.
 - Eight buttons drive the editor without a keyboard: Power = F1 menu
   (wakes the device, forgets the paired keyboards on a 2 s hold), side
   keys = Up / Down, bottom keys = Left / Right / Enter / Esc.
-- The refresh methods of the X4 Pro (fast on SSD1677 units).
+- The refresh methods of the X4 Pro (fast on SSD1677 and UC8179
+  units).
 - SD card via USB and Sync via browser.
 - Screen margins and the dual-OTA partition table as on the X4 Pro.
 - Source: the FreeInk SDK (`docs/xteink-x4c-support.md`).
