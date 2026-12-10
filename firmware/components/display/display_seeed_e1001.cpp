@@ -491,6 +491,8 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
         qc.psr_otp[0] = 0x1F;
         qc.psr_len = 1;
         qc.cdi_idle[0] = 0x29; qc.cdi_idle[1] = 0x07; /* as uc8179_init_display() */
+        qc.pfs = -1;       /* neither is set by uc8179_init_display() */
+        qc.gate_scan = -1;
         qc.frames = CONFIG_DRAFTLING_EPD_UC8179_QUICK_FRAMES;
         qc.power_on = &s_power_on;
         qc.clean = quick_clean;

@@ -32,6 +32,12 @@ typedef struct {
     uint8_t psr_otp[2];          /* PANEL_SETTING the backend uses */
     uint8_t psr_len;             /* 1 or 2 */
     uint8_t cdi_idle[2];         /* VCOM_DATA_INTERVAL between updates */
+    /* POWER_OFF_SEQUENCE (0x03) and GATE_SCAN (0xE1) values the
+     * backend's own init uses, re-sent before each update; -1: the
+     * backend never sets it, not sent (0xE1 0x02 on a panel set up
+     * without it drew every gate twice: double-height text). */
+    int pfs;
+    int gate_scan;
     int frames;                  /* typing waveform frames at PLL 0x0F */
     bool *power_on;              /* the backend's POWER_ON state */
     /* Clean refresh: every pixel re-driven, both RAM planes = fb, the

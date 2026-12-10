@@ -166,8 +166,8 @@ static void send_window(uint8_t ram, int col0, int row0, int cols, int rows)
 static void prepare(lut_t lut)
 {
     s_cfg.param(0x00, s_cfg.psr_custom, s_cfg.psr_len); /* custom LUT */
-    param1(0x03, 0x20);                                  /* PFS */
-    param1(0xE1, 0x02);                                  /* GATE_SCAN */
+    if (s_cfg.pfs >= 0) param1(0x03, (uint8_t)s_cfg.pfs);
+    if (s_cfg.gate_scan >= 0) param1(0xE1, (uint8_t)s_cfg.gate_scan);
     static const uint8_t cdi_active[2] = { 0x29, 0x07 };
     s_cfg.param(0x50, cdi_active, 2);
     param1(0xE0, 0x02);                                  /* CCSET */

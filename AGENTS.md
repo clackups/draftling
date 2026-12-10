@@ -1225,7 +1225,9 @@ Per-board display backends behind a single C API:
   before `lv_init()`). The backend passes its row order
   (`rows_bottom_first`: the X4 sends rows bottom first into an 800x600
   frame), its PANEL_SETTING bytes (the engine restores the OTP one after
-  each update), the idle VCOM_DATA_INTERVAL, its POWER_ON flag, and two
+  each update), the idle VCOM_DATA_INTERVAL, the POWER_OFF_SEQUENCE /
+  GATE_SCAN values its init sets (-1: not sent; the X4's GATE_SCAN 0x02
+  on the E1001 drew every gate twice), its POWER_ON flag, and two
   callbacks: `clean` (its full refresh: first update, Ctrl+R, after
   `display_clear()`, the next large change after 250 updates) and
   `otp_partial` (its OTP partial refresh over the frame, for windows

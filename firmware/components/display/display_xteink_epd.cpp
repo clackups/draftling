@@ -790,6 +790,8 @@ static bool ucq_start(void)
     qc.psr_otp[0] = 0x1F;    qc.psr_otp[1] = 0x0A;
     qc.psr_len = 2;
     qc.cdi_idle[0] = 0xA9;   qc.cdi_idle[1] = 0x07;
+    qc.pfs = 0x20;          /* as uc8179_init() */
+    qc.gate_scan = 0x02;
     qc.frames = CONFIG_DRAFTLING_EPD_UC8179_QUICK_FRAMES;
     qc.power_on = &s_uc81xx_screen_on;
     qc.clean = uc8179_display_full;
