@@ -24,6 +24,11 @@ in the git log.
   Bluetooth keyboard can be used. Sleep turns the display off, and a
   key press or a tap turns it on again; the board is not made for
   battery power. See HARDWARE.md.
+- **Waveshare ESP32-S3-Touch-LCD-7B**: new board, the 7" 1024x600
+  version of the Touch-LCD-7 with a battery input
+  (`waveshare_touch_lcd_7b`): GT911 touch, dimmable backlight, battery
+  level, SD card via USB and Sync via browser. It has no wake button:
+  press RESET after sleep. See HARDWARE.md.
 
 ### Changed
 

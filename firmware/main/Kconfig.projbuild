@@ -200,6 +200,21 @@ config DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
         capacitive touchscreen's I2C bus. 16 MB flash, 8 MB PSRAM
         (ESP32-S3N16R8 module).
 
+config DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
+    bool "Waveshare ESP32-S3-Touch-LCD-7B (ESP32-S3, 7\" RGB color LCD, 1024x600, touch, battery)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        Waveshare ESP32-S3-Touch-LCD-7B development board: 7" IPS color
+        LCD, 1024x600, on a 16-bit parallel RGB565 interface driven by
+        the ESP32-S3 LCD RGB peripheral. GT911 capacitive touch, the
+        touch and LCD reset lines, the backlight (dimmable), the
+        MicroSD card's CS / D3 line, the USB / CAN select and the
+        battery voltage sit behind Waveshare's "IO EXTENSION" I2C
+        expander at 0x24 (SDA=8, SCL=9). MicroSD on SDMMC 1-bit.
+        Single-cell LiPo input with a CS8501 charger.
+        ESP32-S3-WROOM-1-N16R8 (16 MB flash, 8 MB PSRAM). Not the
+        800x480 ESP32-S3-Touch-LCD-7 (CH422G expander).
+
 config DRAFTLING_MODEL_WAVESHARE_LCD_316
     bool "Waveshare ESP32-S3-LCD-3.16 (ESP32-S3, 3.16\" RGB color LCD, 320x820, no touch)"
     depends on IDF_TARGET_ESP32S3
@@ -781,6 +796,7 @@ config DRAFTLING_DISPLAY_COLOR
     default y if DRAFTLING_MODEL_VIEWE_UEDX80480043
     default y if DRAFTLING_MODEL_GUITION_JC4827W543C
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     default y if DRAFTLING_MODEL_WAVESHARE_LCD_316
     default y if DRAFTLING_MODEL_FREENOVE_FNK0104A
     default y if DRAFTLING_MODEL_FREENOVE_FNK0104B
@@ -917,6 +933,7 @@ config DRAFTLING_DISPLAY_RGB
     default y if DRAFTLING_MODEL_ELECROW_CROWPANEL_50
     default y if DRAFTLING_MODEL_VIEWE_UEDX80480043
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     default y if DRAFTLING_MODEL_WAVESHARE_LCD_316
     default n
 
@@ -970,6 +987,7 @@ config DRAFTLING_RGB_BOARD_UEDX80480043
 config DRAFTLING_RGB_BOARD_CONFIGURED
     bool
     default y if DRAFTLING_MODEL_WKS_S31_CB
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     default n
 
 # DRAFTLING_HAS_PCA9557 compiles in the PCA9557 I2C IO-expander driver
@@ -999,6 +1017,19 @@ config DRAFTLING_HAS_PCA9557
 config DRAFTLING_HAS_CH422G
     bool
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default n
+
+# DRAFTLING_HAS_WS_IOEXT compiles in the driver of Waveshare's "IO
+# EXTENSION" I2C expander (0x24, a programmed microcontroller with
+# outputs, a PWM output and an ADC; components/io_expander/
+# io_expander_ws_ioext.cpp, stubs otherwise). On the Waveshare
+# ESP32-S3-Touch-LCD-7B it carries the touch and LCD reset lines, the
+# backlight enable and dimming, the MicroSD card's CS / D3 line, the
+# USB / CAN select and the battery voltage; main.cpp brings it up
+# before display_init() (see main/boards/waveshare_touch_lcd_7b.h).
+config DRAFTLING_HAS_WS_IOEXT
+    bool
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     default n
 
 # DRAFTLING_DISPLAY_ILI9341 is set automatically when the selected
@@ -1528,6 +1559,9 @@ config DRAFTLING_HAS_BATTERY
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
     # OnePage Reader: cell voltage through a 1:2 divider on GPIO5.
     default y if DRAFTLING_MODEL_ONEPAGE_C61
+    # Waveshare ESP32-S3-Touch-LCD-7B: cell voltage through a 1:3
+    # divider into the IO expander's ADC (battery_init_external()).
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     # Linux: the laptop battery from /sys/class/power_supply (hidden
     # when the computer has none). Not in the Flatpak.
     default y if DRAFTLING_MODEL_LINUX && !DRAFTLING_LINUX_FLATPAK
@@ -1756,6 +1790,7 @@ config DRAFTLING_HAS_USB_MSC
     default y if DRAFTLING_MODEL_FREENOVE_FNK0104S
     default y if DRAFTLING_MODEL_FREENOVE_FNK0104N
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     default y if DRAFTLING_MODEL_WAVESHARE_LCD_316
     default y if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
@@ -1918,6 +1953,9 @@ config DRAFTLING_SD_SDMMC
     # WKS ESP32-S31 CB: SDMMC slot 0 (IOMUX pins CLK=24, CMD=25,
     # D0..D3=20..23), used in 1-bit mode.
     default y if DRAFTLING_MODEL_WKS_S31_CB
+    # Waveshare ESP32-S3-Touch-LCD-7B: CLK=12, CMD=11, D0=13 (1-bit);
+    # D3 / CS is the IO expander's EXIO4, held high.
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     default n
 
 # DRAFTLING_WAKEUP_GPIO is the per-board RTC-capable GPIO used as
@@ -1964,6 +2002,10 @@ config DRAFTLING_WAKEUP_GPIO
     # wakes by RESET.
     default -1 if DRAFTLING_MODEL_ELECROW_CROWPANEL_50
     default 0  if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    # Waveshare ESP32-S3-Touch-LCD-7B: GPIO0 (BOOT) is an RGB data
+    # line (G3), held LOW with the others in deep sleep; the device
+    # wakes by RESET.
+    default -1 if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     # Waveshare ESP32-S3-LCD-3.16: BOOT button on GPIO0 (also the
     # ST7701's SPI chip-select during display init).
     default 0  if DRAFTLING_MODEL_WAVESHARE_LCD_316
@@ -2114,6 +2156,7 @@ config DRAFTLING_TOUCHSCREEN
     # block in main.cpp. Default touch on to match the "Touch-LCD"
     # naming and the reliable wiring.
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     # Seeed reTerminal Sticky: GT911 capacitive touch on its own,
     # dedicated I2C bus -- the board has only two page-turn buttons
     # plus a combined Power/confirm button, so touch is the primary
@@ -2174,6 +2217,7 @@ config DRAFTLING_TOUCH_GT911
     default y if DRAFTLING_MODEL_GUITION_JC4827W543C
     default y if DRAFTLING_MODEL_XTEINK_X4_PRO
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     # WKS ESP32-S31 CB: GT1151 (same registers) or GT911 on display
     # types 1-3; type 4 has an FT5446 (DRAFTLING_TOUCH_FT6336U).
@@ -2269,6 +2313,7 @@ config DRAFTLING_TOUCH_INT_GPIO
     # used on the M5Stack Tab5, minus the TOUCH_EN power-cycle since
     # this board's GT911 does have a dedicated reset line).
     default 4  if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default 4  if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     # Freenove FNK0104B / FNK0104S: FT6336U INT_N_PIN.
     default 17 if DRAFTLING_MODEL_FREENOVE_FNK0104B
     default 17 if DRAFTLING_MODEL_FREENOVE_FNK0104S
@@ -2424,6 +2469,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 800 if DRAFTLING_MODEL_VIEWE_UEDX80480043
     default 480 if DRAFTLING_MODEL_GUITION_JC4827W543C
     default 800 if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default 1024 if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     # Waveshare ESP32-S3-LCD-3.16: native 320x820 portrait panel; the
     # 270-degree base rotation (DRAFTLING_DISPLAY_ROTATE) renders the
     # editor landscape at 820x320.
@@ -2484,6 +2530,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_VIEWE_UEDX80480043
     default 272 if DRAFTLING_MODEL_GUITION_JC4827W543C
     default 480 if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default 600 if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     default 820 if DRAFTLING_MODEL_WAVESHARE_LCD_316
     default 240 if DRAFTLING_MODEL_FREENOVE_FNK0104A
     default 240 if DRAFTLING_MODEL_FREENOVE_FNK0104B
@@ -2578,6 +2625,7 @@ config DRAFTLING_DISPLAY_HIDPI
     default y if DRAFTLING_MODEL_VIEWE_UEDX80480043
     default y if DRAFTLING_MODEL_XTEINK_X4
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7
+    default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B
     # Waveshare ESP32-S3-LCD-3.16: 320x820 on a 3.16" panel is ~280
     # DPI, denser than any other board here.
     default y if DRAFTLING_MODEL_WAVESHARE_LCD_316

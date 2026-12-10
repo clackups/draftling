@@ -197,6 +197,18 @@ int battery_init_axp2101(void *i2c_master_bus);
 int battery_init_m5pm1(void *i2c_master_bus);
 
 /*
+ * Battery voltage read by the board through a function of its own
+ * (e.g. an IO expander's ADC, Waveshare ESP32-S3-Touch-LCD-7B).
+ * read_mv returns the cell voltage in mV, or <= 0 when it cannot be
+ * read. The readings are smoothed like the ADC backend's, the
+ * percentage comes from the same LiPo discharge LUT, and the charging
+ * state is unknown (battery_read_charging() returns -1).
+ *
+ * Returns 0 on success, non-zero on failure.
+ */
+int battery_init_external(int (*read_mv)(void));
+
+/*
  * Set the M5Stack PaperMono front-light (M5PM1 GPIO3 / PWM0) to
  * percent (0..100; 0 turns the PWM channel off). Returns 0 on
  * success, non-zero on failure or before battery_init_m5pm1().

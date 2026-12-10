@@ -59,6 +59,7 @@ enum batt_backend {
     BATT_BACKEND_CW2017,
     BATT_BACKEND_AXP2101,
     BATT_BACKEND_M5PM1,
+    BATT_BACKEND_EXTERNAL,
 };
 static enum batt_backend s_backend = BATT_BACKEND_NONE;
 
@@ -1294,8 +1295,34 @@ extern "C" int battery_init_bq25896(void *i2c_master_bus)
     return 0;
 }
 
+/* ---- external backend (battery_init_external()) ---- */
+static int (*s_ext_read_mv)(void) = NULL;
+static uint32_t s_ext_smooth_acc = 0;   /* mV * SMOOTH_SAMPLES; 0 = none yet */
+
+extern "C" int battery_init_external(int (*read_mv)(void))
+{
+    if (s_backend != BATT_BACKEND_NONE) return 0;
+    if (!read_mv) return -1;
+    s_ext_read_mv = read_mv;
+    s_backend = BATT_BACKEND_EXTERNAL;
+    ESP_LOGI(TAG, "External battery reader, battery %d mV", battery_read_mv());
+    return 0;
+}
+
 extern "C" int battery_read_mv(void)
 {
+    if (s_backend == BATT_BACKEND_EXTERNAL) {
+        int mv = s_ext_read_mv();
+        if (mv <= 0) return 0;
+        if (s_ext_smooth_acc == 0) {
+            s_ext_smooth_acc = (uint32_t)mv * SMOOTH_SAMPLES;
+        } else {
+            s_ext_smooth_acc = s_ext_smooth_acc
+                             - (s_ext_smooth_acc / SMOOTH_SAMPLES)
+                             + (uint32_t)mv;
+        }
+        return (int)(s_ext_smooth_acc / SMOOTH_SAMPLES);
+    }
     if (s_backend == BATT_BACKEND_BQ27220) {
         uint16_t mv = 0;
         if (bq27220_read_u16(BQ27220_REG_VOLTAGE, &mv) != 0) return 0;
@@ -1496,6 +1523,10 @@ extern "C" int battery_read_percent(void)
         uint8_t pct = 0;
         if (axp2101_read_u8(AXP2101_REG_BAT_PERCENT, &pct) != 0) return -1;
         return (pct > 100) ? 100 : (int)pct;
+    }
+    if (s_backend == BATT_BACKEND_EXTERNAL) {
+        int mv = battery_read_mv();
+        return (mv > 0) ? mv_to_percent(mv) : -1;
     }
     if (s_backend == BATT_BACKEND_M5PM1) {
         /* The M5PM1 measures voltage only; no fuel gauge. */

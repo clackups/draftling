@@ -49,6 +49,7 @@ Features used in the table:
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
 | [Waveshare ESP32-S3-Touch-LCD-3.49](#waveshare-esp32-s3-touch-lcd-349) | `waveshare_touch_lcd_349` | 3.49" 640x172 IPS | yes | yes | yes | yes |
 | [Waveshare ESP32-S3-Touch-LCD-7](#waveshare-esp32-s3-touch-lcd-7) | `waveshare_touch_lcd_7` | 7" 800x480 IPS | yes | on / off only | - | yes |
+| [Waveshare ESP32-S3-Touch-LCD-7B](#waveshare-esp32-s3-touch-lcd-7b) | `waveshare_touch_lcd_7b` | 7" 1024x600 IPS | yes | yes | yes | yes |
 | [Waveshare ESP32-S3-LCD-3.16](#waveshare-esp32-s3-lcd-316) | `waveshare_lcd_316` | 3.16" 820x320 IPS | - | yes | yes | yes |
 | [Guition JC3248W535](#guition-jc3248w535) | `guition_jc3248w535` | 3.5" 480x320 IPS | yes | yes | - | - |
 | [Guition JC4827W543C](#guition-jc4827w543c) | `guition_jc4827w543c` | 4.3" 480x272 IPS | yes | yes | - | - |
@@ -422,6 +423,23 @@ a desktop writer; too bulky for a portable one.
 - No battery level.
 - SD card via USB and Sync via browser.
 - Some SD cards fail to read on this board.
+
+
+## Waveshare ESP32-S3-Touch-LCD-7B
+
+[Waveshare ESP32-S3-Touch-LCD-7B](https://docs.waveshare.com/ESP32-S3-Touch-LCD-7B):
+the 1024x600 sibling of the Touch-LCD-7, with a battery input. Check
+for the "7B" on the board: the two need different images.
+
+- 7" 1024x600 IPS color LCD.
+- GT911 touch.
+- Backlight, 5 % to 100 %.
+- Battery level (PH2.0 connector for a single-cell LiPo); the charging
+  state is not available.
+- No wake button (BOOT is wired to the screen): after sleep, press
+  RESET.
+- SD card via USB and Sync via browser on the USB port; the second
+  USB-C port is the serial console.
 
 
 ## Waveshare ESP32-S3-LCD-3.16

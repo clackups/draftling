@@ -21,7 +21,8 @@
     defined(CONFIG_DRAFTLING_DISPLAY_M5_PAPERMONO) || \
     defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_LCD_316) || \
     defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_RLCD42) || \
-    defined(CONFIG_DRAFTLING_HAS_PCA9557) || defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB)
+    defined(CONFIG_DRAFTLING_HAS_PCA9557) || defined(CONFIG_DRAFTLING_MODEL_WKS_S31_CB) || \
+    defined(CONFIG_DRAFTLING_HAS_WS_IOEXT)
 #include <driver/i2c_master.h>
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_MIPI_DSI)
@@ -57,6 +58,7 @@
 #include "io_expander_ch422g.h"
 #include "io_expander_m5ioe1.h"
 #include "io_expander_pca9557.h"
+#include "io_expander_ws_ioext.h"
 #if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
 #include "usb_kbd.h"
 #endif
@@ -1390,6 +1392,75 @@ static void pre_sleep_viewe_uedx80480043_deinit(void)
     if (locked) draftling_lvgl_port_unlock();
 }
 #endif /* CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043 */
+
+#if defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B)
+/* Backlight through the IO EXTENSION: EXIO2 switches it, the PWM
+ * register dims it (0 = full brightness). Called by display_rgb.cpp
+ * through display_rgb_config_t::bl_set. */
+static void ws7b_set_backlight(int percent)
+{
+    if (percent <= 0) {
+        ws_ioext_set_pin(IOEXT_BL_EN_PIN, false);
+        return;
+    }
+    int dim = 100 - percent;
+    if (dim > IOEXT_PWM_MAX_DIM_PCT) dim = IOEXT_PWM_MAX_DIM_PCT;
+    ws_ioext_set_pwm((uint8_t)(dim * 255 / 100));
+    ws_ioext_set_pin(IOEXT_BL_EN_PIN, true);
+}
+
+static void ws7b_display_init(void)
+{
+    static const int data[16] = LCD_RGB_DATA_PINS;
+    display_rgb_config_t rc = {};
+    rc.name  = "RGB parallel TFT, 1024x600";
+    for (int i = 0; i < 16; i++) rc.data[i] = data[i];
+    rc.hsync = LCD_RGB_HSYNC_PIN;
+    rc.vsync = LCD_RGB_VSYNC_PIN;
+    rc.de    = LCD_RGB_DE_PIN;
+    rc.pclk  = LCD_RGB_PCLK_PIN;
+    rc.disp  = -1;
+    rc.bl    = -1;
+    rc.bl_set = ws7b_set_backlight;
+    rc.pclk_hz     = LCD_RGB_PCLK_HZ;
+    rc.hsync_pulse = LCD_RGB_HSYNC_PULSE;
+    rc.hsync_back  = LCD_RGB_HSYNC_BACK;
+    rc.hsync_front = LCD_RGB_HSYNC_FRONT;
+    rc.vsync_pulse = LCD_RGB_VSYNC_PULSE;
+    rc.vsync_back  = LCD_RGB_VSYNC_BACK;
+    rc.vsync_front = LCD_RGB_VSYNC_FRONT;
+    rc.pclk_active_neg = 1;
+    rc.pclk_idle_high  = 0;
+    display_rgb_config(&rc);
+}
+
+/* Cell voltage from the expander's ADC (1:3 divider), in mV; 0 when
+ * it cannot be read. */
+static int ws7b_battery_mv(void)
+{
+    uint16_t raw = 0;
+    if (ws_ioext_read_adc(&raw) != ESP_OK || raw > 1023) return 0;
+    return IOEXT_BATT_MV(raw);
+}
+
+static void pre_sleep_ws7b_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: Waveshare Touch-LCD-7B peripheral teardown");
+
+    pre_sleep_autosave();
+    /* GT911 to sleep; the reset at the next boot wakes it. */
+    touchscreen_sleep();
+    (void)sd_card_deinit();
+
+    /* Backlight off, the RGB panel stopped and its lines held LOW,
+     * then the panel supply off. The expander keeps its outputs
+     * through deep sleep; ws_ioext_init() sets them again at boot. */
+    bool locked = draftling_lvgl_port_lock(5000);
+    display_deep_sleep_prepare();
+    if (locked) draftling_lvgl_port_unlock();
+    ws_ioext_set_pin(IOEXT_LCD_VDD_PIN, false);
+}
+#endif /* CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B */
 
 #if defined(CONFIG_DRAFTLING_MODEL_GUITION_JC4827W543C)
 /* The NS4168 speaker amplifier is unused and its enable is not wired
@@ -2843,7 +2914,7 @@ extern "C" void app_main(void)
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPDIY) || defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD) || \
     defined(CONFIG_DRAFTLING_DISPLAY_XTEINK_EPD) || defined(CONFIG_DRAFTLING_HAS_CH422G) || \
     defined(CONFIG_DRAFTLING_DISPLAY_WS_EPD397) || defined(CONFIG_DRAFTLING_DISPLAY_M5_PAPERMONO) || \
-    defined(CONFIG_DRAFTLING_HAS_PCA9557)
+    defined(CONFIG_DRAFTLING_HAS_PCA9557) || defined(CONFIG_DRAFTLING_HAS_WS_IOEXT)
     /* The LilyGO T5 E-Paper S3 Pro / Pro Lite shares its on-board
      * I2C bus between epdiy (TPS65185 EPD power IC + PCA9535 IO
      * expander), the GT911 capacitive touch controller and the
@@ -2952,6 +3023,32 @@ extern "C" void app_main(void)
         gpio_reset_pin((gpio_num_t)TOUCH_INT_PIN);
     }
 #endif
+#endif
+#if defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B)
+    /* Waveshare ESP32-S3-Touch-LCD-7B: the IO EXTENSION chip carries
+     * the panel supply, the LCD and touch resets, the backlight and
+     * the SD card's CS / D3, so it comes up before display_init().
+     * Then the GT911 is reset with INT held LOW so it answers at 0x5D
+     * (Waveshare's touch_gt911_init() sequence); touchscreen_init()
+     * takes INT back as an input. */
+    if (ws_ioext_init((void *)shared_i2c_bus, IOEXT_BOOT_LEVELS) == ESP_OK) {
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN) && (TOUCH_INT_PIN >= 0)
+        gpio_config_t int_cfg = {};
+        int_cfg.intr_type    = GPIO_INTR_DISABLE;
+        int_cfg.mode         = GPIO_MODE_OUTPUT;
+        int_cfg.pin_bit_mask = (1ULL << TOUCH_INT_PIN);
+        gpio_config(&int_cfg);
+        gpio_set_level((gpio_num_t)TOUCH_INT_PIN, 0);
+        ws_ioext_set_pin(IOEXT_TOUCH_RST_PIN, false);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        ws_ioext_set_pin(IOEXT_TOUCH_RST_PIN, true);
+        vTaskDelay(pdMS_TO_TICKS(200));
+        gpio_reset_pin((gpio_num_t)TOUCH_INT_PIN);
+#endif
+    } else {
+        ESP_LOGE(TAG, "IO EXTENSION init failed -- no backlight, touch "
+                      "or battery reading");
+    }
 #endif
 #if defined(CONFIG_DRAFTLING_HAS_PCA9557)
     /* Elecrow CrowPanel 5.0" v3.0: the GT911's RST and INT lines sit on
@@ -3168,6 +3265,8 @@ extern "C" void app_main(void)
      * size, pins and timings of the display type in use. */
     wks_s31_quiet_peripherals();
     wks_s31_display_init();
+#elif defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B)
+    ws7b_display_init();
 #endif
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #if defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_LCD_316)
@@ -3445,6 +3544,10 @@ extern "C" void app_main(void)
      * up battery-voltage/percent/charging reporting on top of it. */
     if (battery_init_axp2101(shared_i2c_bus) != 0) {
         ESP_LOGW(TAG, "AXP2101 init failed; battery indicator disabled");
+    }
+#elif defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B)
+    if (battery_init_external(ws7b_battery_mv) != 0) {
+        ESP_LOGW(TAG, "Battery reader init failed; battery indicator disabled");
     }
 #elif defined(CONFIG_DRAFTLING_BATTERY_M5PM1)
     /* M5Stack PaperMono: already brought up before display_init()
@@ -4161,7 +4264,8 @@ extern "C" void app_main(void)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPDIY) || defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD) || \
     defined(CONFIG_DRAFTLING_DISPLAY_XTEINK_EPD) || defined(CONFIG_DRAFTLING_HAS_CH422G) || \
-    defined(CONFIG_DRAFTLING_DISPLAY_M5_PAPERMONO) || defined(CONFIG_DRAFTLING_HAS_PCA9557)
+    defined(CONFIG_DRAFTLING_DISPLAY_M5_PAPERMONO) || defined(CONFIG_DRAFTLING_HAS_PCA9557) || \
+    defined(CONFIG_DRAFTLING_HAS_WS_IOEXT)
         tcfg.i2c_bus = (void *)shared_i2c_bus;
 #elif defined(CONFIG_DRAFTLING_DISPLAY_MIPI_DSI)
         /* The m5stack_tab5 BSP owns the I2C master bus (created
@@ -4226,6 +4330,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_crowpanel_50_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043)
     standby_set_pre_sleep_cb(pre_sleep_viewe_uedx80480043_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B)
+    standby_set_pre_sleep_cb(pre_sleep_ws7b_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_GUITION_JC4827W543C)
     standby_set_pre_sleep_cb(pre_sleep_jc4827w543c_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_FREENOVE_FNK0104A) || \
