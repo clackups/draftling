@@ -8,9 +8,11 @@ extern "C" {
 
 /*
  * User-selectable e-paper refresh method on boards whose backend has
- * two (CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION, currently the
- * Seeed reTerminal Sticky's SSD1677): "standard" (the default) or
- * "fast". F1 -> Settings -> Display -> "Refresh".
+ * two (CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION: the Seeed
+ * reTerminal Sticky's SSD1677 and the epd_ssd1677_quick.h boards):
+ * "standard" or "fast". F1 -> Settings -> Display -> "Refresh". Until
+ * the user picks one, fast on CONFIG_DRAFTLING_EPD_FAST_REFRESH_DEFAULT
+ * boards (the epd_ssd1677_quick.h ones), else standard.
  *
  * FROZEN for the life of the session, like display_flip.h: main.cpp
  * calls display_refresh_mode_init() before display_init(), and the

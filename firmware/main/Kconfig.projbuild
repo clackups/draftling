@@ -1317,6 +1317,15 @@ config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     default y if DRAFTLING_EPD_SSD1677_QUICK
     default n
 
+# DRAFTLING_EPD_FAST_REFRESH_DEFAULT: "Refresh: fast" is the default
+# until the user picks a method; the standard one stays available. Not
+# on the Sticky, whose own fast method leaves more artifacts.
+config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
+    bool
+    depends on DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
+    default y if DRAFTLING_EPD_SSD1677_QUICK
+    default n
+
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper
 # backend for the M5Stack PaperMono / PaperMono-Lite
 # (components/display/display_m5_papermono.cpp): the same single

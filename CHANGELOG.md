@@ -11,14 +11,15 @@ in the git log.
 - **Fast refresh on more e-paper boards**: the Xteink X4 Pro and X4
   Classic (units with an SSD1677 panel controller), the OnePage Reader,
   the Waveshare ESP32-S3-ePaper-3.97 and the M5Stack PaperMono now
-  offer F1 -> Settings -> Display -> "Refresh: fast" (restart to
-  apply), after the quick update of the XType firmware: only the
+  use a fast refresh by default, after the quick update of the XType
+  firmware: only the
   changed part of the screen is redrawn with a short waveform, so typed
   text appears sooner and the screen does not blink. When typing
   pauses, one pass darkens the new text; large changes use the panel's
   own partial update, and every 250 updates the next one redraws the
-  whole screen. Ctrl+R redraws it at any time. The standard method
-  stays the default.
+  whole screen. Ctrl+R redraws it at any time. If you prefer the
+  previous behaviour, F1 -> Settings -> Display -> "Refresh: standard"
+  (restart to apply) brings it back.
 - **Capitalize Fountain scene headings**: a new setting, F1 ->
   Settings -> Editor -> "Capitalize scene headings" (off by default),
   types the letters of a Fountain scene heading as if Caps Lock were

@@ -1185,7 +1185,8 @@ Per-board display backends behind a single C API:
   h752). Each keeps one `epd_fb_t` (`s_epdfb`) and aliases its old
   `s_fb` / `s_width` / `s_dirty_*` names onto it.
 - **epd_ssd1677_quick.cpp** (`epd_ssd1677_quick.h`) -- the fast
-  refresh method (F1 -> Settings -> Display -> "Refresh", see
+  refresh method, the default on these boards (F1 -> Settings ->
+  Display -> "Refresh", see
   `DRAFTLING_DISPLAY_FAST_REFRESH_OPTION`) of the SSD1677 backends of
   800x480 panels: `display_xteink_epd.cpp` (SSD1677 units),
   `display_ssd1677_spi.cpp`, `display_ws_epd397.cpp` and
@@ -1273,8 +1274,8 @@ Waveshare ePaper-3.97 and the Seeed reTerminal Sticky):
 
 Board-specific needs (SPI clock, pins, power rails, a non-blocking
 refresh as on the Sticky) may differ; the register sequence should not.
-This is the standard method, the default. The opt-in fast method
-("Refresh: fast") is `epd_ssd1677_quick.cpp` (the Sticky's own in
+This is the standard method ("Refresh: standard"). The fast method,
+the default on the `DRAFTLING_EPD_SSD1677_QUICK` boards, is `epd_ssd1677_quick.cpp` (the Sticky's own in
 `display_reterminal_sticky.cpp`), which uses custom waveforms and
 these sequences for its clean and large-change refreshes.
 
@@ -4690,7 +4691,7 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_SSD1683         | Selects `display_ssd1683.cpp` (dual-controller plain-SPI e-paper backend) | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
-| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | Seeed reTerminal Sticky (SSD1677 only), every DRAFTLING_EPD_SSD1677_QUICK board (Xteink: SSD1677 units only) |
+| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK` boards, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | Seeed reTerminal Sticky (SSD1677 only), every DRAFTLING_EPD_SSD1677_QUICK board (Xteink: SSD1677 units only) |
 | DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | Xteink X4 Pro / X4 Classic (4), OnePage Reader (4), Waveshare ESP32-S3-ePaper-3.97 (8), M5Stack PaperMono (8) |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |
