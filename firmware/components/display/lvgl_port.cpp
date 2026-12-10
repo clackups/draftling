@@ -16,7 +16,7 @@ static const char *TAG = "LvglPort";
 
 #define LVGL_TICK_PERIOD_MS    5
 #define LVGL_TASK_MAX_DELAY_MS 500
-#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER)
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
 /* Respect the editor's 20 ms key timer instead of imposing a 50 ms
  * polling floor on this fast, non-EPD display. */
 #define LVGL_TASK_MIN_DELAY_MS 5
@@ -268,7 +268,8 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *color_m
     /* Fast path: if the backend supports it, push the LVGL RGB565
      * framebuffer directly to the panel without going through our
      * per-pixel 1-bpp conversion. The epdiy and color LCD backends
-     * use this, as does the RLCD packed-monochrome converter. */
+     * use this, as does the RLCD 2x4-pixel layout (not the Rev.8 type 1
+     * module, which uses the per-pixel path below). */
     if (display_push_rgb565(phys_x, phys_y, phys_w, phys_h, push_buf)) {
         /* LVGL may slice a single dirty region into multiple
          * draw-buffer-sized chunks (in PARTIAL render mode) or invalidate
@@ -377,7 +378,7 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
      * this is the mirrored quarter turn, not s_rotate_deg directly). */
     lv_display_set_rotation(disp, lvgl_rotation_for_port_deg(s_rotate_deg));
 
-#if defined(CONFIG_DRAFTLING_RLCD_PACKED_RENDER) || \
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD) || \
     defined(CONFIG_DRAFTLING_DISPLAY_EPD) || \
     defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
     /* RLCD / e-paper / colour LCD path: use PARTIAL render mode so flush_cb is

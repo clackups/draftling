@@ -12,8 +12,12 @@ then called a per-pixel converter that read two column-major PSRAM
 lookup tables. The GUI task also imposed a 50 ms minimum sleep even
 though its keyboard-queue timer was configured for 20 ms.
 
-The packed RLCD path now uses LVGL PARTIAL rendering and converts only invalidated
-tiles directly to packed ST7305 bytes. Odd tile boundaries, screen
+Both reflective LCD boards (Waveshare ESP32-S3-RLCD-4.2 and
+MicroJournal Rev.8) now use LVGL PARTIAL rendering. On the panels with
+the 2x4-pixel RAM layout (the Waveshare panel and the Rev.8 type 2
+module) only invalidated tiles are converted, directly to packed
+ST7305 bytes; the Rev.8 type 1 module converts the same tiles pixel
+by pixel into its row-major frame. Odd tile boundaries, screen
 margins, clipping and monochrome thresholds preserve the old mapping.
 The GUI sleep floor is 5 ms, allowing the existing 20 ms input timer
 to run at its intended cadence. Explicit refresh and invert still
@@ -23,7 +27,7 @@ force a transfer; identical pixels skip a transfer.
 | --- | --- | --- |
 | LVGL render mode | FULL | PARTIAL |
 | Two RGB565 draw buffers | 480,000 bytes | 60,000 bytes |
-| Pixel lookup tables | 360,000 bytes | 0 |
+| Pixel lookup tables (2x4 layout) | 360,000 bytes | 0 |
 | GUI minimum sleep | 50 ms | 5 ms |
 | CPU clock | 80 MHz | 80 MHz |
 | SPI clock | 10 MHz | 10 MHz |
@@ -33,10 +37,7 @@ This frees 780,000 bytes of display allocations. More frequent timer
 service can increase idle CPU wakeups; the CPU clock and the panel's
 voltage, scan configuration and SPI clock are unchanged.
 
-`DRAFTLING_RLCD_PACKED_RENDER` selects this path only for RLCD images
-without `DRAFTLING_RLCD_REV8_TYPE1`. Switchable images containing the
-older type 1 panel retain their existing FULL rendering, pixel mapping,
-lookup tables and 50 ms GUI sleep floor. Panel init sequences are not
+Panel init sequences, the CPU clock and the SPI clock are not
 changed.
 
 ## Reproducible checks
@@ -68,16 +69,6 @@ processed 120,000 pixels per update in FULL mode and 19,200 in PARTIAL
 mode (84% less); mean host CPU rendering/conversion time was 244 us
 versus 46 us. These numbers describe that synthetic scene and host,
 not a universal speedup or a measurement on the ESP32-S3.
-
-For an optional startup conversion/SPI profiler, enable
-`CONFIG_DRAFTLING_RLCD_STARTUP_BENCH` in menuconfig and rebuild. It runs
-before editor initialization using temporary PSRAM, compares legacy
-full-frame lookup conversion with two packed 24-row dirty bands,
-checks identical output, and logs 20 samples after two warmups. It also
-times full uploads fenced by a blocking panel-parameter transaction.
-The profiler does not read or write documents; disable it for normal
-firmware. It excludes LVGL painting, keyboard transport and optical
-response, so its conversion timings are not total input latency.
 
 ## What the numbers do not measure
 

@@ -450,12 +450,6 @@ void display_set_shared_i2c_bus(void *bus_handle);
  */
 const char *display_controller_name(void);
 
-#ifdef CONFIG_DRAFTLING_RLCD_STARTUP_BENCH
-/* Optional startup profiler. Call before creating the editor, with the
- * LVGL lock held. Uses temporary RAM and does not access documents. */
-void display_rlcd_run_benchmark(void);
-#endif
-
 #ifdef __cplusplus
 }
 #endif

@@ -124,14 +124,12 @@ in the git log.
 
 ### Fixed
 
-- **RLCD typing no longer repaints the whole GUI for each update**:
-  the 4.2-inch reflective LCD renders changed regions and converts
-  their pixels directly to the display's packed format. It also
-  checks input timers without the former 50 ms minimum GUI sleep,
-  skips unchanged display transfers, and frees 780 KB of display
-  buffers and lookup tables at 400x300. The CPU stays at 80 MHz and
-  the screen's electrical settings are unchanged. See
-  [RLCD input latency](docs/rlcd-performance.md).
+- **Faster typing on the 4.2" reflective LCD boards** (Waveshare
+  ESP32-S3-RLCD-4.2, MicroJournal Rev.8): the screen no longer
+  redraws all of itself on every key, the keyboard is read every
+  20 ms instead of at most every 50 ms, and nothing is sent to the
+  panel when the picture did not change, so typed text appears
+  sooner. It also leaves about 780 KB more memory free.
 
 - **Status bars in the book reader**: the status bars now hide while
   you turn the pages of a book, as they do while you type, and come

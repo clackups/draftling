@@ -32,7 +32,7 @@ Features used in the table:
 
 | Board | Preset | Display | Touch | Light | Battery | USB |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Waveshare ESP32-S3-RLCD-4.2](#waveshare-esp32-s3-rlcd-42) | `waveshare_rlcd42` | 4.2" 400x300 reflective LCD, partial GUI redraw | - | - | yes | yes |
+| [Waveshare ESP32-S3-RLCD-4.2](#waveshare-esp32-s3-rlcd-42) | `waveshare_rlcd42` | 4.2" 400x300 reflective LCD | - | - | yes | yes |
 | [LilyGO T5 E-Paper S3 Pro / Pro Lite](#lilygo-t5-e-paper-s3-pro-and-pro-lite) | `lilygo_t5_epd_s3_pro` | 4.7" 960x540 e-paper | yes | front-light | yes | yes |
 | [LilyGO T5 E-Paper S3 Pro (H752)](#lilygo-t5-e-paper-s3-pro-h752) | `lilygo_t5_epd_s3_pro_h752` | 4.7" 960x540 e-paper | yes | front-light | yes | yes |
 | [LilyGO T5 4.7" E-Paper (ESP32-S3)](#lilygo-t5-47-e-paper-esp32-s3) | `lilygo_t5_47_s3` | 4.7" 960x540 e-paper | - | - | - | yes |
@@ -75,10 +75,6 @@ Features used in the table:
 
 - 4.2" 400x300 reflective LCD: no backlight, readable in daylight. Fast
   and responsive, but the contrast is low, so it needs good lighting.
-- Partial GUI redraws and packed pixel conversion reduce typing work
-  at the preset's 80 MHz CPU clock. The display still receives a full
-  15 KB SPI frame when pixels change. See
-  [input-latency notes](docs/rlcd-performance.md).
 - No touch.
 - Battery level.
 - The button on GPIO18 (not BOOT) wakes the device and forgets the

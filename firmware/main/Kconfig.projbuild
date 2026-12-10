@@ -27,8 +27,6 @@ config DRAFTLING_MODEL_WAVESHARE_RLCD42
     help
         Waveshare ESP32-S3-RLCD-4.2 board with 400x300 reflective LCD
         and GPIO18 deep-sleep wakeup button.
-        The GUI renders changed regions into packed monochrome RAM;
-        changed frames are sent over SPI without a full GUI repaint.
 
 config DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     bool "LilyGO T5 E-Paper S3 Pro / Pro Lite"
@@ -843,23 +841,6 @@ config DRAFTLING_DISPLAY_RLCD
     default y if DRAFTLING_MODEL_WAVESHARE_RLCD42
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
-
-# Packed PARTIAL rendering is restricted to the 2x4-pixel RAM path.
-# Keep switchable images with the older row-major type 1 module on
-# their existing rendering/conversion path.
-config DRAFTLING_RLCD_PACKED_RENDER
-    bool
-    default y if DRAFTLING_DISPLAY_RLCD && !DRAFTLING_RLCD_REV8_TYPE1
-    default n
-
-config DRAFTLING_RLCD_STARTUP_BENCH
-    bool "Profile RLCD conversion and transfer at startup"
-    depends on DRAFTLING_RLCD_PACKED_RENDER
-    default n
-    help
-        Compare legacy full-frame conversion with two packed dirty bands
-        in temporary RAM, then time completed SPI uploads. Runs before
-        editor initialization without accessing documents. Off for normal use.
 
 # DRAFTLING_RLCD_PANEL_YDP420 makes display_rlcd.cpp use the init
 # sequence of the Osptek YDP420H001-V3 module (MicroJournal Rev.8
