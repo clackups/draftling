@@ -1956,7 +1956,9 @@ Editor...     Base font size, Append-only editing, Suggest character
               translates a key with Caps Lock forced on while the
               format's `caps_at_cursor` hook -- `ftn_caps_at_cursor()`,
               the cursor line classified with a letter inserted at the
-              cursor -- says it would land in a Scene Heading), Cursor
+              cursor -- says it would land in a Scene Heading), Use
+              keyboard.json (HAS_MATRIX_KBD, NVS `kbdjson`, see
+              components/matrix_kbd/), Cursor
               on opening (where left / where last saved /
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
@@ -3235,13 +3237,53 @@ the Hardware information page. Host test: `test/host/run.sh`
 with the Rev.8 keymap, `kb_layout` against the Linux build's
 `sdkconfig.h`; checks the bottom row and Ctrl+Alt+D with either Alt,
 either Shift and the modifiers in every order); run it after changing
-the driver or a matrix keymap.
+the driver or a matrix keymap. The same script builds `test_json.cpp`
+for the Rev.6 and the Rev.8 header: keyboard.json with the upstream
+default keymaps (`rev6_default.json`, `rev8_default.json`, from the
+Micro Journal user guides), the example of `docs/keyboard-json.md`
+(`rev6_example.json`, keep the two in step) and the parser's errors.
 The scan task's stack is in internal RAM (`xTaskCreate()`), so it
 keeps running while flash writes have the cache, and PSRAM, off
 (the Rev.8 keeps its documents in flash).
 
+**keyboard.json** (`matrix_kbd_json.cpp`, `include/matrix_kbd_json.h`;
+user docs `docs/keyboard-json.md`, issue #146): the user's keymap in
+the format of the upstream Micro Journal firmware's editor keymap
+(layers `main`, `lower`, `raise`, `alt`, `fn`, each with an optional
+`-shift` layer; entries are characters, upstream key names, decimal
+codes in Windows-1252), plus Draftling names for Ctrl / Alt / GUI and
+one-shot modifiers. A small JSON reader (no cJSON in IDF v6) makes
+tokens, which become matrix actions: a character of the US layout is
+its US key (`MKBD_KC`, or `MKBD_KC_SHIFT`, which adds Shift, for the
+shifted ones; `MKBD_KC_NOSHIFT` for an unshifted one in a `-shift`
+layer), so Ctrl shortcuts and Caps Lock work; any other character is
+a custom character of kb_layout (`kb_layout_set_custom_chars()`: HID
+usages `KB_LAYOUT_CUSTOM_KEY_FIRST` 0xA5 .. 0xDF, unused by keyboards,
+which `kb_layout_translate()` turns into those characters in every
+layout; at most 59). A `-shift` layer's key that differs from the
+unshifted layer's is sent without Shift, an identical one keeps it.
+The result is installed with `matrix_kbd_set_keymap()`
+(`matrix_kbd_keymap_t`: per-layer plain and shift tables; a key
+resolves the active layer's shift table, its plain table, then layer
+0's, first non-`MKBD_TRANS` wins); the old one is freed after a few
+scan periods. `editor_ui.cpp` owns the setting (F1 -> Settings ->
+Editor -> "Use keyboard.json", NVS `kbdjson`, off by default, applied
+at once): `editor_ui_keyboard_json_init()`, called by main.cpp after
+`matrix_kbd_init()` (storage is mounted by then), and the toggle call
+`kbd_json_apply()`, which loads `<mount point>/keyboard.json`. While
+the setting is on, the active layouts are forced to US in memory
+(`kbd_json_force_us()`; the saved mask and current layout are left
+alone, `save_active_layouts_to_nvs()` / `save_current_layout_to_nvs()`
+skip, the Active layouts picker refuses), also when the file is
+missing or broken: then the board's keymap stays and
+`s_kbd_json_notice` is shown in the message pop-up (on the toggle, or
+by `check_project_setup()` after a boot).
+
 Public API: `matrix_kbd_init()`, `matrix_kbd_is_present()`,
-`matrix_kbd_set_callback()`, `matrix_kbd_prepare_sleep()`.
+`matrix_kbd_set_callback()`, `matrix_kbd_prepare_sleep()`,
+`matrix_kbd_set_keymap()`, `matrix_kbd_key_count()`,
+`matrix_kbd_json_apply()`, `matrix_kbd_json_load()`,
+`matrix_kbd_json_unload()`.
 
 ### components/tab5_kbd/
 

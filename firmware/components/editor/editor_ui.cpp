@@ -45,6 +45,7 @@
 #endif
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
 #include "matrix_kbd.h"
+#include "matrix_kbd_json.h"
 #endif
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
 #include "usb_msc.h"
@@ -1004,6 +1005,93 @@ static void save_open_pos_to_nvs(void)
     }
 }
 
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+/* ---- keyboard.json ----
+ * F1 -> Settings -> Editor -> "Use keyboard.json" (the
+ * built-in keyboard of the MicroJournal Rev.6 / Rev.8; NVS `kbdjson`,
+ * off by default): the keymap comes from keyboard.json in the root of
+ * the card (format: matrix_kbd_json.h). The file names the characters
+ * itself, so while the setting is on the editor types with the US
+ * layout only (the active layouts are kept for when it is turned off,
+ * and not saved meanwhile). A missing or broken file leaves the board's
+ * keymap with the US layout, and the user is told why. */
+#define NVS_KEY_KBD_JSON "kbdjson"
+static bool s_kbd_json;             /* the setting */
+static bool s_kbd_json_loaded;      /* the file's keymap is in use */
+static uint64_t s_kbd_saved_mask;   /* the active layouts before */
+static kb_layout_id_t s_kbd_saved_layout = KB_LAYOUT_COUNT;  /* COUNT: none saved */
+static char s_kbd_json_notice[200]; /* why the file is not used */
+
+static void kbd_json_force_us(bool on)
+{
+    if (on) {
+        if (s_kbd_saved_layout == KB_LAYOUT_COUNT) {
+            s_kbd_saved_mask = kb_layout_get_active_mask();
+            s_kbd_saved_layout = kb_layout_get();
+        }
+        kb_layout_set_active_mask(1ull << KB_LAYOUT_US);
+        kb_layout_select(KB_LAYOUT_US);
+    } else if (s_kbd_saved_layout != KB_LAYOUT_COUNT) {
+        kb_layout_set_active_mask(s_kbd_saved_mask);
+        kb_layout_select(s_kbd_saved_layout);
+        s_kbd_saved_layout = KB_LAYOUT_COUNT;
+    }
+}
+
+/* Load the file (setting on) or go back to the board's keymap (off).
+ * False when the file could not be used; s_kbd_json_notice says why. */
+static bool kbd_json_apply(void)
+{
+    s_kbd_json_notice[0] = '\0';
+    if (!s_kbd_json) {
+        if (s_kbd_json_loaded) matrix_kbd_json_unload();
+        s_kbd_json_loaded = false;
+        kbd_json_force_us(false);
+        return true;
+    }
+    kbd_json_force_us(true);
+    char err[128] = "";
+    if (!sd_card_is_mounted()) {
+        snprintf(err, sizeof(err), "No " STORAGE_NAME ", so no keyboard.json");
+    } else {
+        const char *mp = sd_card_get_mount_point();
+        char path[48];
+        snprintf(path, sizeof(path), "%s/keyboard.json", mp ? mp : "/sdcard");
+        if (matrix_kbd_json_load(path, err, sizeof(err)) == 0) {
+            s_kbd_json_loaded = true;
+            return true;
+        }
+    }
+    if (s_kbd_json_loaded) matrix_kbd_json_unload();
+    s_kbd_json_loaded = false;
+    snprintf(s_kbd_json_notice, sizeof(s_kbd_json_notice),
+             "keyboard.json: %s.\nThe keyboard keeps its built-in keys, "
+             "with the US-English layout.", err);
+    return false;
+}
+
+static void save_kbd_json_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_KBD_JSON, s_kbd_json ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+extern "C" void editor_ui_keyboard_json_init(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_KBD_JSON, &v) == ESP_OK) s_kbd_json = (v != 0);
+        nvs_close(h);
+    }
+    if (s_kbd_json) kbd_json_apply();
+}
+#endif
+
 /* ---- Active language layouts ----
  * Toggled from the F1 -> Settings menu and persisted in NVS. Selects
  * which of the compiled-in keyboard layouts (see kb_layout.h) Ctrl+L /
@@ -1051,6 +1139,9 @@ static void load_active_layouts_from_nvs(void)
 
 static void save_active_layouts_to_nvs(void)
 {
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+    if (s_kbd_json) return;   /* forced to US, not the user's choice */
+#endif
     nvs_handle_t h;
     if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
 #if defined(NVS_ACTIVE_LAYOUTS_U64)
@@ -1091,6 +1182,9 @@ static void load_current_layout_from_nvs(void)
 static void save_current_layout_to_nvs(void)
 {
     static kb_layout_id_t s_saved = KB_LAYOUT_COUNT;
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+    if (s_kbd_json) return;   /* forced to US, not the user's choice */
+#endif
     kb_layout_id_t cur = kb_layout_get();
     if (cur == s_saved) return;
     nvs_handle_t h;
@@ -5838,6 +5932,13 @@ static void check_project_setup(void)
         return;
     }
 #endif
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+    if (s_kbd_json_notice[0]) {
+        show_msg_popup("Keyboard layout", s_kbd_json_notice, false);
+        s_kbd_json_notice[0] = '\0';
+        return;
+    }
+#endif
     if (sd_handed_off_msg()) return;
     if (!sd_card_is_ready()) {
         if (s_setup_dismissed) return;
@@ -6970,6 +7071,7 @@ enum settings_item_t {
     SET_ITEM_APPEND_ONLY,
     SET_ITEM_NAME_SUGGEST,
     SET_ITEM_SCENE_CAPS,
+    SET_ITEM_KBD_JSON,       /* HAS_MATRIX_KBD */
     SET_ITEM_OPEN_POS,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
@@ -7080,6 +7182,12 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Capitalize scene headings: %s",
                  s_scene_caps ? "on" : "off");
         settings_add(SET_ITEM_SCENE_CAPS, buf);
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+        /* The built-in keyboard's keymap from keyboard.json */
+        snprintf(buf, sizeof(buf), "Use keyboard.json: %s",
+                 !s_kbd_json ? "off" : s_kbd_json_loaded ? "on" : "on (not loaded)");
+        settings_add(SET_ITEM_KBD_JSON, buf);
+#endif
         /* Where the cursor is when a document is opened */
         snprintf(buf, sizeof(buf), "Cursor on opening: %s",
                  OPEN_POS_LABELS[s_open_pos]);
@@ -7223,6 +7331,9 @@ static void refresh_settings_items(void)
                 snprintf(names, sizeof(names), "%d layouts", kb_layout_active_count());
             }
             snprintf(buf, sizeof(buf), "Active layouts: %s (Enter to edit)", names);
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+            if (s_kbd_json) snprintf(buf, sizeof(buf), "Active layouts: from keyboard.json");
+#endif
             settings_add(SET_ITEM_LAYOUTS, buf);
         }
         break;
@@ -7622,6 +7733,21 @@ static bool settings_cycle_item(int row, int dir)
         save_name_suggest_to_nvs();
         refresh_settings_items();
         return true;
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+    } else if (idx == SET_ITEM_KBD_JSON) {
+        /* Applied at once; read again every time it is turned on. */
+        s_kbd_json = !s_kbd_json;
+        save_kbd_json_to_nvs();
+        if (kbd_json_apply()) {
+            set_status_with_timeout(s_kbd_json ? "keyboard.json loaded"
+                                               : "Built-in keyboard layouts", 3000);
+        } else {
+            show_msg_popup("Keyboard layout", s_kbd_json_notice, false);
+            s_kbd_json_notice[0] = '\0';
+        }
+        refresh_settings_items();
+        return true;
+#endif
     } else if (idx == SET_ITEM_SCENE_CAPS) {
         /* Only two states, so either direction toggles it. */
         s_scene_caps = !s_scene_caps;
@@ -7785,6 +7911,12 @@ static void settings_activate_item(int row)
     } else if (idx == SET_ITEM_SYSTEM_MENU) {
         settings_enter_level(SET_LVL_SYSTEM);
     } else if (idx == SET_ITEM_LAYOUTS) {
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+        if (s_kbd_json) {
+            set_status_with_timeout("keyboard.json is on: see Settings -> Editor", 3000);
+            return;
+        }
+#endif
         /* Open the active-layouts checklist sub-list. Each row toggles
          * immediately on Enter (applied + persisted on the spot); Esc
          * returns to the settings list. */
