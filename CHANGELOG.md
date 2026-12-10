@@ -124,6 +124,23 @@ in the git log.
 
 ### Fixed
 
+- **Faster typing on the 4.2" reflective LCD boards** (Waveshare
+  ESP32-S3-RLCD-4.2, MicroJournal Rev.8): the screen no longer
+  redraws all of itself on every key, the keyboard is read every
+  20 ms instead of at most every 50 ms, and nothing is sent to the
+  panel when the picture did not change, so typed text appears
+  sooner. Typing in a long paragraph redraws only the rows from the
+  cursor on, not the whole paragraph. It also leaves about 780 KB
+  more memory free.
+
+- **Typing in long paragraphs lagged**: every key in a paragraph that
+  wraps over many rows took longer the longer the paragraph was --
+  on the 4.2" reflective LCD about 70-100 ms per key in a paragraph
+  of a dozen rows, so a fast typist got ahead of the screen. The editor
+  now measures such a paragraph several times faster (about 35 ms per
+  key there). This affects every device and the desktop and web
+  versions.
+
 - **Status bars in the book reader**: the status bars now hide while
   you turn the pages of a book, as they do while you type, and come
   back after the idle time set in F1 -> Settings -> Editor. Until now

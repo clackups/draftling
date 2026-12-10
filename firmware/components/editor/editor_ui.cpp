@@ -22,6 +22,10 @@
 #include "sdkconfig.h"
 #include "lvgl.h"
 #include "widgets/label/lv_label_private.h"  /* offset / text_size of scrolling menu labels */
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#include "display/lv_display_private.h"  /* inv_areas: RowClipGuard */
+#include "core/lv_obj_draw_private.h"     /* lv_obj_get_ext_draw_size() */
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
@@ -2536,6 +2540,7 @@ typedef struct {
     int  y;                /* content-area top (screen y) */
     int  h;                /* content-area height */
     bool cursor_on_screen; /* last refresh placed the cursor in view */
+    int  cur_slot;         /* label slot of the cursor line, -1 if none */
 
     /* Per-pane view state (cursor / scroll / selection). When the same
      * file is open in both panes they share one editor_doc_t (one
@@ -4193,6 +4198,7 @@ static void refresh_active_pane(bool draw_cursor)
      * When that happens, increment scroll and re-render (bounded). */
     for (int _scroll_retry = 0; _scroll_retry < MAX_LINE_LABELS;
          _scroll_retry++) {
+        s_rp->cur_slot = -1;
         int scroll = editor_get_scroll_line();
         const editor_format_t *fmt = editor_format_active();
         fmt_scan_t scan;
@@ -4536,6 +4542,7 @@ static void refresh_active_pane(bool draw_cursor)
              * text can differ from the raw line (hidden markers in an
              * unfocused pane, expanded tabs). */
             if (line_idx == cur_line) {
+                s_rp->cur_slot = i;
                 int col_in_display = view_raw_to_disp(
                     view, utf8_byte_of_char(lt, ll, cur_col));
 
@@ -14111,6 +14118,160 @@ struct ClipGuard {
 };
 #endif /* CONFIG_DRAFTLING_DISPLAY_EPD */
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+/* Typing redraw narrowing for the reflective LCD.
+ *
+ * Every edit rebuilds the cursor line's label (styles, then the text),
+ * and LVGL invalidates the whole label: every wrapped row of the
+ * paragraph is rendered and converted again on each key, which at
+ * 80 MHz made typing in a long paragraph slow. Only the rows from the
+ * first changed character on can change, though, plus the row before
+ * it: with greedy word wrap the text before the change wraps the same
+ * way, except that a row may take back the first word of the next one.
+ *
+ * RowClipGuard records the label's display text and styling before a
+ * key and the display's invalidation list position; afterwards it
+ * finds the first display character that differs and cuts every area
+ * invalidated during this key that lies inside the label's box down
+ * to the rows from there on. Areas outside the label (the title bar,
+ * other lines that moved, the other pane) are left as they are, and so
+ * are areas from earlier keys. */
+struct RowClipGuard {
+    bool          eligible = false;
+    bool          valid    = false;
+    pane_t       *pane     = NULL;
+    lv_display_t *disp     = NULL;
+    int           slot     = -1;
+    int           line     = -1;
+    int           scroll   = -1;
+    int           type     = -1;
+    int           pane_y   = 0;
+    int           pane_h   = 0;
+    int           dir      = 0;
+    int32_t       cur_y    = 0;
+    uint32_t      inv_start = 0;
+    bool          bars_hidden = false;
+    bool          hr       = false;
+    uint8_t       bullet_level = 0;
+    std::string   text;
+    std::vector<uint8_t> flags;
+
+    RowClipGuard()
+    {
+        disp = lv_display_get_default();
+        pane = s_rp;
+        /* Not the HIDDEN flag: the blink timer toggles it. */
+        if (!disp || !pane || !s_cursor || !s_cursor_on_screen) return;
+        if (editor_selection_active()) return;
+        slot = pane->cur_slot;
+        if (slot < 0 || slot >= MAX_LINE_LABELS) return;
+        lv_obj_t *label = pane->line_labels[slot];
+        if (!label || lv_obj_is_hidden(label)) return;
+        if (pane->view[slot].img) return;
+        int col;
+        editor_get_cursor_pos(&line, &col);
+        scroll       = editor_get_scroll_line();
+        type         = pane->prev_line_type[slot];
+        pane_y       = pane->y;
+        pane_h       = pane->h;
+        bars_hidden  = s_bars_hidden;
+        text         = pane->prev_line_text[slot];
+        flags        = pane->view[slot].flags;
+        hr           = pane->view[slot].hr;
+        bullet_level = pane->view[slot].bullet_level;
+        dir          = utf8_first_strong_dir(text.data(), text.size());
+        lv_area_t ca;
+        lv_obj_get_coords(s_cursor, &ca);
+        cur_y        = ca.y1;
+        inv_start    = disp->inv_p;
+        valid        = true;
+    }
+
+    ~RowClipGuard()
+    {
+        if (eligible && valid) apply();
+    }
+
+    void apply()
+    {
+        if (s_rp != pane || pane->cur_slot != slot) return;
+        if (disp->rendering_in_progress) return;
+        /* The list overflowed and was reset to the whole screen. */
+        if (disp->inv_p <= inv_start) return;
+        if (!s_cursor || !s_cursor_on_screen) return;
+        if (editor_selection_active()) return;
+        int l, col;
+        editor_get_cursor_pos(&l, &col);
+        if (l != line || editor_get_scroll_line() != scroll) return;
+        if (pane->y != pane_y || pane->h != pane_h) return;
+        if (s_bars_hidden != bars_hidden) return;
+        const line_view_t &v = pane->view[slot];
+        if (pane->prev_line_type[slot] != type || v.hr != hr ||
+            v.bullet_level != bullet_level || v.img) return;
+        const std::string &post = pane->prev_line_text[slot];
+        /* The base direction comes from the first strong character; a
+         * change of it realigns every row. */
+        if (utf8_first_strong_dir(post.data(), post.size()) != dir) return;
+
+        /* First differing display character: the common byte prefix,
+         * cut back to a character start, then the styling. */
+        size_t n = text.size() < post.size() ? text.size() : post.size();
+        size_t b = 0;
+        while (b < n && text[b] == post[b]) b++;
+        while (b > 0 && ((unsigned char)post[b] & 0xC0) == 0x80) b--;
+        uint32_t d = 0;
+        for (size_t k = 0; k < b; k++)
+            if (((unsigned char)post[k] & 0xC0) != 0x80) d++;
+        size_t fn = flags.size() < v.flags.size() ? flags.size() : v.flags.size();
+        for (size_t k = 0; k < fn && k < d; k++) {
+            if (flags[k] != v.flags[k]) { d = (uint32_t)k; break; }
+        }
+        if (flags.size() != v.flags.size() && fn < d) d = (uint32_t)fn;
+
+        lv_obj_t *label = pane->line_labels[slot];
+        lv_area_t lr;
+        lv_obj_get_coords(label, &lr);
+        lv_point_t p;
+        lv_label_get_letter_pos(label, d, &p);
+        lv_point_t cofs = label_content_offset(label);
+        int32_t top = lr.y1 + cofs.y + p.y;
+        lv_area_t ca;
+        lv_obj_get_coords(s_cursor, &ca);
+        if (ca.y1 < top) top = ca.y1;
+        if (cur_y < top) top = cur_y;
+        const lv_font_t *font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
+        int32_t row = lv_font_get_line_height(font ? font : body_font()) +
+                      lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
+        /* One row more for a word moving back up, and the decorations'
+         * extra draw size (line_deco_ext_size_cb()). */
+        top -= row + 4;
+        if (top <= lr.y1 - 4) return;
+
+        /* The label's box with its extra draw size (LVGL's own for
+         * italics, line_deco_ext_size_cb()'s): areas inside it come
+         * from the label (and the cursor bar over it). Not clipped to
+         * the pane: the label's own areas reach past it by that extra
+         * size (above the first row, below the last). Another pane's
+         * areas are outside the box or below the cut. */
+        int32_t ext = lv_obj_get_ext_draw_size(label) + 2;
+        int32_t bx1 = lr.x1 - ext, by1 = lr.y1 - ext;
+        int32_t bx2 = lr.x2 + ext, by2 = lr.y2 + ext;
+        uint32_t w = inv_start;
+        for (uint32_t r = inv_start; r < disp->inv_p; r++) {
+            lv_area_t a = disp->inv_areas[r];
+            bool inside = a.x1 >= bx1 && a.y1 >= by1 &&
+                          a.x2 <= bx2 && a.y2 <= by2;
+            if (inside && a.y1 < top) {
+                a.y1 = top;
+                if (a.y1 > a.y2) continue;  /* nothing left: drop it */
+            }
+            disp->inv_areas[w++] = a;
+        }
+        disp->inv_p = w;
+    }
+};
+#endif /* CONFIG_DRAFTLING_DISPLAY_RLCD */
+
 /* Return true when the line containing the cursor is rendered
  * right-to-left.  We mirror LVGL's auto base-direction detection
  * (CONFIG_LV_BIDI_BASE_DIR_DEF_AUTO): scan the raw line UTF-8 and
@@ -15015,6 +15176,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
     ClipGuard clip_guard;
     bool &fast_path_eligible = clip_guard.eligible;
 #endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+    RowClipGuard row_clip;
+#endif
 
     /* Forget the "preferred column" used by visual Up/Down navigation
      * the moment the user presses anything else -- otherwise typing,
@@ -15473,6 +15637,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
             fast_path_eligible = true;
 #endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+            row_clip.eligible = true;
+#endif
         }
         break;
     case KB_KEY_DELETE:
@@ -15485,6 +15652,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
             editor_delete_forward();
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
             fast_path_eligible = true;
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+            row_clip.eligible = true;
 #endif
         }
         break;
@@ -15566,6 +15736,11 @@ static void handle_editor_key_main(const kb_event_t *ev)
             (void)tag_fixed;
             (void)had_sel;
 #endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+            /* A replaced selection is refused by the guard itself; a
+             * fixed tag is a change like any other. */
+            row_clip.eligible = true;
+#endif
         }
         break;
     }
@@ -15587,6 +15762,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
     if (suggest_update(content_changed)) {
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
         fast_path_eligible = false;
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+        row_clip.eligible = false;
 #endif
     }
     /* Partial-refresh clip is set/cleared by ClipGuard's destructor

@@ -854,6 +854,29 @@ Per-board display backends behind a single C API:
   `display_flush()` packs it into `s_panel_buf`. A type-2 frame on
   a type-1 panel lands in the middle half of its column window,
   squeezed to half height (seen on hardware).
+  Both layouts render in LVGL PARTIAL mode with a 5 ms LVGL task
+  sleep floor (`lvgl_port.cpp`, `DRAFTLING_DISPLAY_RLCD`; it was FULL
+  mode and 50 ms, which delayed the editor's 20 ms key timer). The
+  2x4-pixel layout takes each tile through `display_push_rgb565()`:
+  `rlcd_rgb565.h` (`rlcd_blit_rgb565()`, clipped to the panel) writes
+  it straight into the packed RAM image; the type 1 module declines it
+  at run time (`s_t1`) and takes the per-pixel `display_set_pixel()`
+  path. `s_dirty` is set when a pixel changes (and by clear, invert
+  and the refresh calls), and `display_flush()` (on the last tile)
+  sends the whole frame only then, keeping the flag when the transfer
+  fails. Typing in a long paragraph would still redraw the whole
+  paragraph, since the editor rebuilds the cursor line's label and
+  LVGL invalidates all of it: `RowClipGuard` in `editor_ui.cpp`
+  (`DRAFTLING_DISPLAY_RLCD` only; typed text, Backspace, Delete
+  without a selection) compares the label's display text and styling
+  before and after the key (`pane_t::cur_slot` is the cursor line's
+  slot) and cuts the areas invalidated during that key inside the
+  label's box (with its extra draw size) down to the rows from the
+  first changed character, less one row for a word moving back up;
+  it gives up when the cursor line, scroll, bars, line type or base
+  direction changed. Host test: `test/rlcd/run.sh` (the blit against the scalar
+  mapping, ASan / UBSan); `test/rlcd/render_bench.cpp` compares FULL
+  and PARTIAL frames with real LVGL (see `docs/rlcd-performance.md`).
 - **display_epdiy.cpp** -- E-paper backend for the M5Stack PaperS3
   ED047TC1 panel and the LilyGO T5 E-Paper S3 Pro / Pro Lite
   ED047TC2 panel, both driven by the `vroland/epdiy` managed
@@ -1244,7 +1267,15 @@ is compiled into the `lvgl__lvgl` library (like `lv_mem_psram.c`) and
 linked with `-Wl,--wrap=lv_text_get_line_width` (display
 `CMakeLists.txt`): for a row that `lv_bidi_detect_base_dir()` finds
 right to left it counts the trailing spaces. Still unfixed in LVGL
-master; drop the wrapper once LVGL handles it.
+master; drop the wrapper once LVGL handles it. The wrapper must not
+call `lv_bidi_detect_base_dir()` itself on the common path: it decodes
+and classifies every character to the end of the string, and the
+wrapper runs for every soft-wrapped row, so each label measurement
+walked the rest of the paragraph once per row (a 620-character
+paragraph took 68 ms to measure instead of 10 ms on an 80 MHz S3, and
+typing in long paragraphs lagged). `text_has_rtl()` is the same test
+as a byte scan for the UTF-8 forms of LVGL's right-to-left set
+(`lv_bidi_letter_is_rtl()`); keep the two in step.
 
 **Anti-aliased text.** Every font is 1 bpp. `lv_glyph_aa.c` (in
 `lvgl__lvgl`, linked with

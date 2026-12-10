@@ -14,6 +14,7 @@
 #include "display.h"
 #include "display_margins.h"
 #include "display_type.h"
+#include "rlcd_rgb565.h"
 
 /* RLCD_T1: the MicroJournal Rev.8 "type 1" module is compiled in.
  * RLCD_T2: the panel(s) with the 2x4-pixel RAM layout (Waveshare
@@ -52,11 +53,10 @@ static bool s_t1 = false;
 static const bool s_t1 = false;
 #endif
 
-#if defined(RLCD_T2)
-/* Landscape LUT: for each (x,y) store the byte index and bit mask */
-static uint16_t *s_pixel_index_lut = NULL;  /* width * height entries */
-static uint8_t  *s_pixel_bit_lut   = NULL;  /* width * height entries */
-#endif
+/* s_disp_buf differs from the frame on the panel (or a refresh was
+ * asked for): display_flush() sends it only then. LVGL renders PARTIAL
+ * tiles, so a cycle that changed no pixel sends nothing. */
+static bool s_dirty = true;
 
 /* Runtime "Inverted screen" toggle (Settings menu, persisted in NVS by
  * the editor). When set, display_flush() sends the bitwise complement
@@ -100,27 +100,6 @@ static uint8_t *s_invert_buf = NULL;
 static uint8_t *s_panel_buf = NULL;
 #endif
 
-#if defined(RLCD_T2)
-static void init_landscape_lut(int width, int height)
-{
-    int h4 = height / 4;
-    for (int y = 0; y < height; y++) {
-        int inv_y = height - 1 - y;
-        int block_y = inv_y / 4;
-        int local_y = inv_y % 4;
-        for (int x = 0; x < width; x++) {
-            int byte_x = x / 2;
-            int local_x = x % 2;
-            uint32_t index = byte_x * h4 + block_y;
-            uint8_t bit = 7 - (local_y * 2 + local_x);
-            int lut_idx = x * height + y;
-            s_pixel_index_lut[lut_idx] = (uint16_t)index;
-            s_pixel_bit_lut[lut_idx]   = (uint8_t)(1 << bit);
-        }
-    }
-}
-#endif
-
 static void send_command(uint8_t cmd)
 {
     esp_lcd_panel_io_tx_param(s_io_handle, cmd, NULL, 0);
@@ -131,9 +110,11 @@ static void send_data(uint8_t data)
     esp_lcd_panel_io_tx_param(s_io_handle, -1, &data, 1);
 }
 
-static void send_buffer(const uint8_t *data, int len)
+static bool send_buffer(const uint8_t *data, int len)
 {
-    esp_lcd_panel_io_tx_color(s_io_handle, -1, data, len);
+    esp_err_t err = esp_lcd_panel_io_tx_color(s_io_handle, -1, data, len);
+    if (err != ESP_OK) ESP_LOGE(TAG, "RLCD transfer failed: %s", esp_err_to_name(err));
+    return err == ESP_OK;
 }
 
 #if defined(RLCD_T1)
@@ -211,16 +192,6 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     if (s_t1) {
         s_panel_buf = (uint8_t *)heap_caps_malloc(T1_LEN, MALLOC_CAP_SPIRAM);
         assert(s_panel_buf);
-    }
-#endif
-#if defined(RLCD_T2)
-    if (!s_t1) {
-        /* Allocate and initialise LUTs in PSRAM */
-        int total_pixels = width * height;
-        s_pixel_index_lut = (uint16_t *)heap_caps_malloc(total_pixels * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-        s_pixel_bit_lut   = (uint8_t  *)heap_caps_malloc(total_pixels * sizeof(uint8_t),  MALLOC_CAP_SPIRAM);
-        assert(s_pixel_index_lut && s_pixel_bit_lut);
-        init_landscape_lut(width, height);
     }
 #endif
 
@@ -382,6 +353,7 @@ static void init_seq_type2(void)
 extern "C" void display_clear(uint8_t color)
 {
     memset(s_disp_buf, color, s_disp_len);
+    s_dirty = true;
 }
 
 extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
@@ -393,8 +365,10 @@ extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
         if (bx < 0 || by < 0 || bx >= s_width || by >= s_height) return;
         int bit = by * s_width + bx;
         uint8_t m = (uint8_t)(0x80 >> (bit & 7));
+        uint8_t prev = s_disp_buf[bit >> 3];
         if (color) s_disp_buf[bit >> 3] |= m;
         else       s_disp_buf[bit >> 3] &= ~m;
+        s_dirty |= prev != s_disp_buf[bit >> 3];
         return;
     }
 #endif
@@ -406,13 +380,16 @@ extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
      * display_ws_epd397.cpp / display_xteink_epd.cpp). */
     int px = (int)x + display_margin_left();
     int py = (int)y + display_margin_top();
-    int lut_idx = px * s_height + py;
-    uint16_t idx  = s_pixel_index_lut[lut_idx];
-    uint8_t  mask = s_pixel_bit_lut[lut_idx];
+    if (px < 0 || py < 0 || px >= s_width || py >= s_height) return;
+    int inv_y = s_height - 1 - py;
+    int idx = (px / 2) * (s_height / 4) + inv_y / 4;
+    uint8_t mask = (uint8_t)(1u << (7 - 2 * (inv_y & 3) - (px & 1)));
+    uint8_t prev = s_disp_buf[idx];
     if (color)
         s_disp_buf[idx] |= mask;
     else
         s_disp_buf[idx] &= ~mask;
+    s_dirty |= prev != s_disp_buf[idx];
 #endif
 }
 
@@ -427,6 +404,7 @@ static inline bool t1_ink(int x, int y)
 
 extern "C" void display_flush(void)
 {
+    if (!s_dirty || s_asleep) return;
 #if defined(RLCD_T1)
     if (s_t1) {
         /* Panel row r: landscape columns 2r, 2r + 1. Byte c of it: panel
@@ -453,26 +431,29 @@ extern "C" void display_flush(void)
         send_command(0x2A); send_data(0x05); send_data(0x36);
         send_command(0x2B); send_data(0x00); send_data(0xC7);
         send_command(0x2C);
-        send_buffer(s_panel_buf, T1_LEN);
+        if (send_buffer(s_panel_buf, T1_LEN)) s_dirty = false;
         return;
     }
 #endif
     send_command(0x2A); send_data(0x12); send_data(0x2A);
     send_command(0x2B); send_data(0x00); send_data(0xC7);
     send_command(0x2C);
+    bool sent;
     if (s_invert) {
         for (int i = 0; i < s_disp_len; i++)
             s_invert_buf[i] = (uint8_t)~s_disp_buf[i];
-        send_buffer(s_invert_buf, s_disp_len);
+        sent = send_buffer(s_invert_buf, s_disp_len);
     } else {
-        send_buffer(s_disp_buf, s_disp_len);
+        sent = send_buffer(s_disp_buf, s_disp_len);
     }
+    if (sent) s_dirty = false;
 }
 
 extern "C" void display_set_invert(bool on)
 {
     if (s_invert == on) return;
     s_invert = on;
+    s_dirty = true;
     display_flush();
 }
 
@@ -480,23 +461,34 @@ extern "C" void display_full_refresh(void)
 {
     /* The RLCD has no ghosting and no separate partial mode, so a full
      * refresh is just a normal flush. */
+    s_dirty = true;
     display_flush();
 }
 
 extern "C" void display_request_full_refresh(void)
 {
-    /* No partial-refresh state machine on this backend; nothing to
-     * latch. The next display_flush() already pushes the full
-     * framebuffer. */
+    s_dirty = true;
 }
 
-extern "C" bool display_push_rgb565(int /*x*/, int /*y*/, int /*w*/, int /*h*/,
-                                    const void * /*color_map*/)
+extern "C" bool display_push_rgb565(int x, int y, int w, int h,
+                                    const void *color_map)
 {
-    /* No fast path on RLCD - lvgl_port.cpp falls back to the
-     * per-pixel display_set_pixel conversion. */
+#if defined(RLCD_T2)
+    /* The 2x4-pixel RAM layout: convert the tile straight into it. The
+     * type 1 module's row-major frame takes the per-pixel path
+     * (display_set_pixel()). */
+    if (s_t1 || !s_disp_buf || !color_map || w <= 0 || h <= 0) return false;
+    s_dirty |= rlcd_blit_rgb565(s_disp_buf, s_width, s_height,
+                                x + display_margin_left(),
+                                y + display_margin_top(), w, h,
+                                (const uint16_t *)color_map);
+    return true;
+#else
+    (void)x; (void)y; (void)w; (void)h; (void)color_map;
     return false;
+#endif
 }
+
 
 extern "C" void display_set_partial_clip(int /*x*/, int /*y*/,
                                          int /*w*/, int /*h*/)

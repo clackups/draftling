@@ -147,8 +147,8 @@ void display_set_pixel(uint16_t x, uint16_t y, uint8_t color);
  * diff against the last displayed frame and uses a partial refresh
  * when only a small region changed, falling back to a full refresh
  * once every N partials to clear residual ghosting (the threshold
- * is configurable via Kconfig). On the RLCD model it always pushes
- * the entire framebuffer.
+ * is configurable via Kconfig). On the packed RLCD path it pushes
+ * the full framebuffer when it changed, or a refresh was forced.
  */
 void display_flush(void);
 
@@ -188,10 +188,11 @@ void display_request_full_refresh(void);
  * panel refresh), or false to fall back to the legacy per-pixel
  * path.
  *
- * Implemented by the epdiy and colour LCD backends, which can
+ * Implemented by the packed RLCD, epdiy and colour LCD backends, which can
  * convert RGB565 -> grayscale (or push RGB565 directly) far more
  * efficiently than our RGB565 -> 1-bit -> 8-bit grayscale round-trip.
- * Other backends return false.
+ * The packed RLCD path converts invalidated RGB565 tiles directly to its
+ * 1-bit framebuffer. Other backends return false.
  */
 bool display_push_rgb565(int x, int y, int w, int h, const void *color_map);
 
