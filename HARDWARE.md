@@ -339,8 +339,15 @@ a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
 [Seeed Studio reTerminal E1001](https://wiki.seeedstudio.com/reTerminal_E1001/):
 a 7.5" e-paper terminal, 32 MB flash.
 
-- 7.5" 800x480 e-paper (GDEY075T7, UC8179): fast partial refresh about
+- 7.5" 800x480 e-paper (GDEY075T7, UC8179): partial refresh about
   450 ms, full refresh about 1.2 s.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): fast, the default, XType's quick update: only the changed
+  part of the screen is redrawn with a short waveform, and when typing
+  pauses one pass darkens the new text; large changes use the panel's
+  partial update, and every 250 updates the next one redraws the whole
+  screen. Ctrl+R redraws it at any time. Standard, the panel's partial
+  update (about 450 ms) for every change, is there if you prefer it.
 - No touch, no front-light.
 - Battery level.
 - KEY0 wakes the device and forgets the paired keyboards on a 2 s hold;
@@ -357,7 +364,8 @@ reTerminal E1001's 7.5" e-paper, 16 MB flash, no MicroSD slot. The
 documents are kept in the internal flash (see "Boards without a
 MicroSD slot" below): 8 MB of document storage.
 
-- 7.5" 800x480 e-paper (UC8179), as on the reTerminal E1001.
+- 7.5" 800x480 e-paper (UC8179), with the reTerminal E1001's two
+  refresh methods (fast by default).
 - No touch, no front-light.
 - Battery level.
 - Buttons D1 and D2 scroll a screen up / down (Page Up / Page Down);

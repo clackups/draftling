@@ -13,7 +13,8 @@ in the git log.
   OnePage Reader,
   the Waveshare ESP32-S3-ePaper-3.97, the M5Stack PaperMono and the
   Seeed reTerminal Sticky (SSD1677 units; it replaces the Sticky's
-  earlier fast method, which left more artifacts) now
+  earlier fast method, which left more artifacts), the Seeed reTerminal
+  E1001 and the Seeed TRMNL 7.5" (OG) DIY Kit now
   use a fast refresh by default, after the quick update of the XType
   firmware: only the
   changed part of the screen is redrawn with a short waveform, so typed

@@ -59,8 +59,7 @@
 #include "display_margins.h"
 #include "display_refresh_mode.h"
 #include "epd_ssd1677_quick.h"
-
-#include <lvgl.h>
+#include "epd_uc8179_quick.h"
 
 static const char *TAG = "DisplayXteink";
 
@@ -164,7 +163,8 @@ static bool      s_bl_inited = false;
 static bool      s_needs_initial_full = true;
 static bool      s_force_full = true;
 /* The fast refresh method (display_refresh_mode.h) runs this session
- * through epd_ssd1677_quick.h: SSD1677 units (UC8179: s_uc_quick). */
+ * through epd_ssd1677_quick.h: SSD1677 units (UC8179 units:
+ * s_uc_quick, epd_uc8179_quick.h). */
 static bool      s_quick = false;
 static int       s_partial_count = 0;
 static xteink_ctrl_t s_ctrl = XTEINK_CTRL_SSD1677;
@@ -767,292 +767,36 @@ static bool quick_reinit(void)
 }
 #endif
 
-/* ============================================================
- * UC8179 fast refresh ("Refresh: fast"), XType's quick update for the
- * X4 Pro's UC8179 (github.com/arussellturner/XType, MIT, src/Hw.cpp):
- * the changed window, found by comparing the frame with the one on
- * the glass (s_uc_shown), is sent to NEW (DTM2) inside a PTL window
- * and driven with a custom LUT (registers 0x20-0x24, PSR REG=1) at the
- * fastest frame rate (PLL 0x0F, put back to 0x06 afterwards): "Type"
- * drives only the changing pixels, every 16th update and every window
- * over 4096 bytes "TypeHold" also holds the unchanged ones, and a
- * "Settle" pass over the panel follows 600 ms after typing stops.
- * Windows over 8192 bytes use the panel's OTP partial waveform
- * (uc8179_display_fast()), and the first update, Ctrl+R, a repaint
- * after display_clear() and the next large change after 250 updates
- * are clean full refreshes. Rails off (POWER_OFF) after 1.5 s idle.
- * Unlike epd_ssd1677_quick.cpp the update waits for BUSY (about
- * 30 ms + 5 ms a frame). Rows go to the controller bottom row first,
- * as in uc8179_stream_plane().
- * ============================================================ */
-#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
-
-static constexpr int      UCQ_FRAMES          = 12;   /* XType's X4 Pro default */
-static constexpr int      UCQ_FRAME_SCALE     = 4;    /* PLL 0x0F frames per 50 Hz frame */
-static constexpr uint8_t  UCQ_PLL_FAST        = 0x0F;
-static constexpr uint8_t  UCQ_PLL_DEFAULT     = 0x06;
-static constexpr size_t   UCQ_HOLD_BYTES      = 4096;
-static constexpr size_t   UCQ_LARGE_BYTES     = 8192;
-static constexpr int      UCQ_HOLD_EVERY      = 16;
-static constexpr int      UCQ_BEFORE_CLEAN    = 250;
-static constexpr uint32_t UCQ_SETTLE_AFTER_MS = 600;
-static constexpr uint32_t UCQ_RAILS_OFF_MS    = 1500;
-static constexpr uint32_t UCQ_BUSY_TIMEOUT_MS = 3000;
-
-typedef enum { UCQ_LUT_NONE, UCQ_LUT_TYPE, UCQ_LUT_HOLD, UCQ_LUT_SETTLE } ucq_lut_t;
-
-static bool        s_uc_quick = false;
-static uint8_t    *s_uc_shown = NULL;
-static ucq_lut_t   s_uc_lut = UCQ_LUT_NONE;
-static bool        s_uc_clean_done = false;
-static bool        s_uc_settle_pending = false;
-static int         s_uc_since_hold = 0;
-static int         s_uc_count = 0;
-static uint32_t    s_uc_last_ms = 0;
-static lv_timer_t *s_uc_timer = NULL;
-
-static uint32_t ucq_now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+#if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
+/* The UC8179 fast refresh (epd_uc8179_quick.h) runs this session. */
+static bool s_uc_quick = false;
 
 static void ucq_param(uint8_t cmd, const uint8_t *d, size_t n)
 {
     esp_lcd_panel_io_tx_param(s_io, cmd, d, n);
 }
 
-static void ucq_param1(uint8_t cmd, uint8_t v) { ucq_param(cmd, &v, 1); }
-
-/* BUSY_N: waits for the update to start (up to 50 ms), then for its
- * end. False on a timeout. */
-static bool ucq_wait(bool for_start)
+static bool ucq_start(void)
 {
-    int64_t t0 = esp_timer_get_time();
-    if (for_start) {
-        while (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) == 1 &&
-               esp_timer_get_time() - t0 < 50 * 1000) {
-            vTaskDelay(pdMS_TO_TICKS(1));
-        }
-    } else {
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
-    t0 = esp_timer_get_time();
-    while (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) == 0) {
-        if (esp_timer_get_time() - t0 > (int64_t)UCQ_BUSY_TIMEOUT_MS * 1000) {
-            ESP_LOGW(TAG, "UC8179 BUSY after %u ms", (unsigned)UCQ_BUSY_TIMEOUT_MS);
-            return false;
-        }
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
-    return true;
+    epd_uc8179_quick_cfg_t qc = {};
+    qc.param = ucq_param;
+    qc.cmd = epd_cmd;
+    qc.data = epd_data;
+    qc.busy_gpio = EPD_BUSY_PIN;
+    qc.width = PANEL_WIDTH;
+    qc.height = PANEL_HEIGHT;
+    qc.rows_bottom_first = true; /* as uc8179_stream_plane() */
+    qc.psr_custom[0] = 0x3F; qc.psr_custom[1] = 0x0A;
+    qc.psr_otp[0] = 0x1F;    qc.psr_otp[1] = 0x0A;
+    qc.psr_len = 2;
+    qc.cdi_idle[0] = 0xA9;   qc.cdi_idle[1] = 0x07;
+    qc.frames = CONFIG_DRAFTLING_EPD_UC8179_QUICK_FRAMES;
+    qc.power_on = &s_uc81xx_screen_on;
+    qc.clean = uc8179_display_full;
+    qc.otp_partial = uc8179_display_fast;
+    return epd_uc8179_quick_init(&qc);
 }
-
-static void ucq_rails_off(void)
-{
-    if (!s_uc81xx_screen_on) return;
-    epd_cmd(0x02); /* POWER_OFF */
-    (void)ucq_wait(true);
-    s_uc81xx_screen_on = false;
-}
-
-static void ucq_load_lut(ucq_lut_t which)
-{
-    if (s_uc_lut == which) return;
-    uint8_t sel[5] = {}; /* VCOM, WW, KW (black -> white), WK, KK */
-    uint8_t p0 = UCQ_FRAMES, p1 = 0;
-    if (which == UCQ_LUT_TYPE) {
-        sel[2] = 0x80;
-        sel[3] = 0x40;
-    } else if (which == UCQ_LUT_HOLD) {
-        p0 = UCQ_FRAME_SCALE;
-        p1 = UCQ_FRAMES - UCQ_FRAME_SCALE;
-        sel[1] = 0x80; /* white holds white (phase 0) */
-        sel[2] = 0xA0; /* black -> white (phases 0, 1) */
-        sel[3] = 0x50; /* white -> black (phases 0, 1) */
-        sel[4] = 0x40; /* black holds black (phase 0) */
-    } else {
-        p0 = 4 * UCQ_FRAME_SCALE;
-        sel[1] = 0x80;
-        sel[4] = 0x40;
-    }
-    uint8_t lut[42] = {};
-    lut[5] = 1; /* repeat */
-    for (int i = 0; i < 5; ++i) {
-        lut[0] = sel[i];
-        lut[1] = p0;
-        lut[2] = p1;
-        ucq_param((uint8_t)(0x20 + i), lut, sizeof(lut));
-    }
-    s_uc_lut = which;
-}
-
-/* PTL in controller rows: frame row r is gate PANEL_HEIGHT - 1 - r. */
-static void ucq_window(int col0, int row0, int cols, int rows)
-{
-    const uint16_t x0 = (uint16_t)(col0 * 8);
-    const uint16_t x1 = (uint16_t)((col0 + cols) * 8 - 1);
-    const uint16_t y0 = (uint16_t)(PANEL_HEIGHT - (row0 + rows));
-    const uint16_t y1 = (uint16_t)(PANEL_HEIGHT - row0 - 1);
-    const uint8_t w[9] = {
-        (uint8_t)(x0 >> 8), (uint8_t)(x0 & 0xF8),
-        (uint8_t)(x1 >> 8), (uint8_t)(x1 | 0x07),
-        (uint8_t)(y0 >> 8), (uint8_t)(y0 & 0xFF),
-        (uint8_t)(y1 >> 8), (uint8_t)(y1 & 0xFF),
-        0x01,
-    };
-    ucq_param(0x90, w, sizeof(w));
-}
-
-/* Sends the window of fb to a RAM plane, bottom row first, from
- * s_scratch (one queued transfer; the next command waits for it). */
-static void ucq_send(uint8_t ram, const uint8_t *fb, int col0, int row0, int cols, int rows)
-{
-    uint8_t *dst = s_scratch;
-    for (int r = row0 + rows - 1; r >= row0; --r) {
-        memcpy(dst, fb + (size_t)r * PANEL_WIDTH_BYTES + col0, (size_t)cols);
-        dst += cols;
-    }
-    epd_cmd(ram);
-    epd_data(s_scratch, (size_t)cols * rows);
-}
-
-static void ucq_prepare(ucq_lut_t lut)
-{
-    ucq_param(0x00, (const uint8_t[]){ 0x3F, 0x0A }, 2); /* PSR: custom LUT */
-    ucq_param1(0x03, 0x20);                               /* PFS */
-    ucq_param1(0xE1, 0x02);                               /* GATE_SCAN */
-    ucq_param(0x50, (const uint8_t[]){ 0x29, 0x07 }, 2);  /* CDI, active */
-    ucq_param1(0xE0, 0x02);                               /* CCSET */
-    ucq_param1(0xE5, 0x5A);                               /* TSSET, fast */
-    ucq_param1(0x30, UCQ_PLL_FAST);
-    ucq_load_lut(lut);
-    if (!s_uc81xx_screen_on) {
-        epd_cmd(0x04); /* POWER_ON */
-        (void)ucq_wait(true);
-        s_uc81xx_screen_on = true;
-    }
-}
-
-/* One custom-LUT update of a window (whole panel for the settle pass,
- * cols == 0: nothing sent, both planes already hold the frame). */
-static bool ucq_update(ucq_lut_t lut, const uint8_t *fb, int col0, int row0, int cols, int rows)
-{
-    epd_cmd(0x91); /* PARTIAL_IN */
-    if (cols > 0) {
-        ucq_window(col0, row0, cols, rows);
-        ucq_send(0x13, fb, col0, row0, cols, rows);
-    } else {
-        ucq_window(0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT);
-    }
-    ucq_prepare(lut);
-    epd_cmd(0x12); /* DISPLAY_REFRESH */
-    const bool ok = ucq_wait(true);
-    ucq_param1(0x30, UCQ_PLL_DEFAULT);
-    if (cols > 0) {
-        ucq_window(col0, row0, cols, rows);
-        ucq_send(0x10, fb, col0, row0, cols, rows); /* OLD <- shown */
-        ucq_window(0, 0, PANEL_WIDTH_BYTES, PANEL_HEIGHT);
-    }
-    epd_cmd(0x92); /* PARTIAL_OUT */
-    ucq_param(0x50, (const uint8_t[]){ 0xA9, 0x07 }, 2); /* CDI, idle */
-    return ok;
-}
-
-static void ucq_clean(const uint8_t *fb)
-{
-    uc8179_display_full(fb);
-    memcpy(s_uc_shown, fb, FRAMEBUFFER_BYTES);
-    s_uc_lut = UCQ_LUT_NONE;
-    s_uc_clean_done = true;
-    s_uc_settle_pending = false;
-    s_uc_since_hold = 0;
-    s_uc_count = 0;
-    s_uc_last_ms = ucq_now_ms();
-}
-
-/* The byte-aligned window that differs from the glass. */
-static bool ucq_find_window(const uint8_t *fb, int *col0, int *row0, int *cols, int *rows)
-{
-    int r0 = -1, r1 = -1, c0 = PANEL_WIDTH_BYTES, c1 = -1;
-    for (int r = 0; r < PANEL_HEIGHT; ++r) {
-        const uint8_t *a = fb + (size_t)r * PANEL_WIDTH_BYTES;
-        const uint8_t *b = s_uc_shown + (size_t)r * PANEL_WIDTH_BYTES;
-        if (memcmp(a, b, PANEL_WIDTH_BYTES) == 0) continue;
-        if (r0 < 0) r0 = r;
-        r1 = r;
-        int l = 0;
-        while (a[l] == b[l]) ++l;
-        int h = PANEL_WIDTH_BYTES - 1;
-        while (a[h] == b[h]) --h;
-        c0 = std::min(c0, l);
-        c1 = std::max(c1, h);
-    }
-    if (r0 < 0) return false;
-    *col0 = c0; *row0 = r0; *cols = c1 - c0 + 1; *rows = r1 - r0 + 1;
-    return true;
-}
-
-static void ucq_timer_cb(lv_timer_t *t);
-
-static void ucq_show(const uint8_t *fb, bool full)
-{
-    /* Created here, not in display_init(): that runs before lv_init(). */
-    if (!s_uc_timer) s_uc_timer = lv_timer_create(ucq_timer_cb, 50, NULL);
-    int col0 = 0, row0 = 0, cols = 0, rows = 0;
-    const bool changed = ucq_find_window(fb, &col0, &row0, &cols, &rows);
-    const size_t bytes = changed ? (size_t)cols * rows : 0;
-    const bool large = bytes > UCQ_LARGE_BYTES;
-    if (full || !s_uc_clean_done || (large && s_uc_count >= UCQ_BEFORE_CLEAN)) {
-        ucq_clean(fb);
-        return;
-    }
-    if (!changed) return;
-    ++s_uc_count;
-    bool ok;
-    if (large) {
-        uc8179_display_fast(fb); /* OTP partial over the panel */
-        s_uc_lut = UCQ_LUT_NONE;
-        s_uc_settle_pending = false;
-        s_uc_since_hold = 0;
-        ok = true;
-    } else {
-        bool hold = bytes > UCQ_HOLD_BYTES || ++s_uc_since_hold >= UCQ_HOLD_EVERY;
-        if (hold) s_uc_since_hold = 0;
-        ok = ucq_update(hold ? UCQ_LUT_HOLD : UCQ_LUT_TYPE, fb, col0, row0, cols, rows);
-        s_uc_settle_pending = true;
-    }
-    memcpy(s_uc_shown, fb, FRAMEBUFFER_BYTES);
-    s_uc_last_ms = ucq_now_ms();
-    if (!ok) s_uc_clean_done = false; /* the next update is a clean one */
-}
-
-static void ucq_timer_cb(lv_timer_t *t)
-{
-    (void)t;
-    if (!s_initialized || !s_uc_quick) return;
-    const uint32_t since = ucq_now_ms() - s_uc_last_ms;
-    if (s_uc_settle_pending && since >= UCQ_SETTLE_AFTER_MS) {
-        s_uc_settle_pending = false;
-        s_uc_since_hold = 0;
-        if (!ucq_update(UCQ_LUT_SETTLE, NULL, 0, 0, 0, 0)) s_uc_clean_done = false;
-    } else if (s_uc81xx_screen_on && since >= UCQ_RAILS_OFF_MS) {
-        ucq_rails_off();
-    }
-}
-
-static bool ucq_init(void)
-{
-    if (!s_uc_shown) {
-        s_uc_shown = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
-    if (!s_uc_shown) return false;
-    memset(s_uc_shown, 0xFF, FRAMEBUFFER_BYTES);
-    s_uc_lut = UCQ_LUT_NONE;
-    s_uc_clean_done = s_uc_settle_pending = false;
-    s_uc_since_hold = s_uc_count = 0;
-    s_uc_last_ms = ucq_now_ms();
-    ESP_LOGI(TAG, "UC8179 quick refresh, %d frames", UCQ_FRAMES);
-    return true;
-}
-
-#endif /* CONFIG_DRAFTLING_EPD_SSD1677_QUICK */
+#endif
 
 /* ---- Front-light (dual-channel PWM) ---- */
 
@@ -1189,8 +933,11 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
         qc.type_frames = CONFIG_DRAFTLING_EPD_QUICK_FRAMES;
         qc.reinit = quick_reinit;
         s_quick = epd_quick_init(&qc);
-    } else if (s_ctrl == XTEINK_CTRL_UC8179 && display_refresh_fast()) {
-        s_uc_quick = ucq_init();
+    }
+#endif
+#if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
+    if (s_ctrl == XTEINK_CTRL_UC8179 && display_refresh_fast()) {
+        s_uc_quick = ucq_start();
     }
 #endif
 
@@ -1253,10 +1000,12 @@ extern "C" void display_flush(void)
         s_force_full = false;
         return;
     }
+#endif
+#if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
     if (s_uc_quick) {
         epd_fb_clear_dirty(&s_epdfb);
         s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
-        ucq_show(s_fb, s_force_full);
+        epd_uc8179_quick_show(s_fb, s_force_full);
         s_force_full = false;
         return;
     }
@@ -1347,11 +1096,17 @@ extern "C" void display_deep_sleep_prepare(void)
     s_initialized = false;
 }
 
-#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+#if defined(CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION)
 /* The UC8279 units have the standard method only. */
 extern "C" bool display_fast_refresh_supported(void)
 {
-    return s_ctrl == XTEINK_CTRL_SSD1677 || s_ctrl == XTEINK_CTRL_UC8179;
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+    if (s_ctrl == XTEINK_CTRL_SSD1677) return true;
+#endif
+#if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
+    if (s_ctrl == XTEINK_CTRL_UC8179) return true;
+#endif
+    return false;
 }
 #endif
 

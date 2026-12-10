@@ -1306,6 +1306,24 @@ config DRAFTLING_EPD_QUICK_FRAMES
     default 8 if DRAFTLING_DISPLAY_M5_PAPERMONO
     default 4
 
+# DRAFTLING_EPD_UC8179_QUICK compiles epd_uc8179_quick.cpp, XType's
+# quick update for UC8179 panels, as the fast refresh method of the
+# Xteink X4 boards' UC8179 units and the Seeed UC8179 7.5" backend
+# (reTerminal E1001, TRMNL 7.5" (OG) DIY Kit).
+# DRAFTLING_EPD_UC8179_QUICK_FRAMES is the typing waveform's length in
+# frames of the fastest rate (PLL 0x0F, about 5 ms).
+config DRAFTLING_EPD_UC8179_QUICK
+    bool
+    depends on !DRAFTLING_TARGET_ONLINE_DEMO
+    default y if DRAFTLING_DISPLAY_XTEINK_EPD
+    default y if DRAFTLING_DISPLAY_SEEED_E1001
+    default n
+
+config DRAFTLING_EPD_UC8179_QUICK_FRAMES
+    int
+    depends on DRAFTLING_EPD_UC8179_QUICK
+    default 12
+
 # DRAFTLING_DISPLAY_FAST_REFRESH_OPTION: the e-paper backend has a
 # second, quicker refresh method next to the standard one, and F1 ->
 # Settings -> Display offers "Refresh: standard / fast" (restart to
@@ -1316,6 +1334,7 @@ config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
     default y if DRAFTLING_EPD_SSD1677_QUICK
+    default y if DRAFTLING_EPD_UC8179_QUICK
     default n
 
 # DRAFTLING_EPD_FAST_REFRESH_DEFAULT: "Refresh: fast" is the default
@@ -1324,6 +1343,7 @@ config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
     bool
     depends on DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     default y if DRAFTLING_EPD_SSD1677_QUICK
+    default y if DRAFTLING_EPD_UC8179_QUICK
     default n
 
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper
