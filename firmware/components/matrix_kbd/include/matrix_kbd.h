@@ -43,6 +43,7 @@ extern "C" {
 #define MKBD_OSM(mods)      ((uint16_t)(0x0400 | ((mods) & 0xFF)))  /* one-shot modifier */
 #define MKBD_LAYER(n)       ((uint16_t)(0x0500 | ((n) & 0xFF)))  /* momentary layer */
 #define MKBD_NONE           ((uint16_t)0x0600)  /* key does nothing */
+#define MKBD_KC_SHIFT(h)    ((uint16_t)(0x0700 | ((h) & 0xFF)))  /* usage, Shift added */
 
 #define MATRIX_KBD_MAX_ROWS 8
 #define MATRIX_KBD_MAX_COLS 16
@@ -60,6 +61,27 @@ typedef struct {
 /* Configure the pins and start the scan task. The config and its tables
  * must stay valid (static). Returns 0 on success. */
 int  matrix_kbd_init(const matrix_kbd_config_t *cfg);
+
+/* A keymap that replaces the config's layers and shift table (the user's
+ * keyboard.json, see matrix_kbd_json.h): nlayers tables of
+ * nrows * ncols actions, and as many "shift" tables, consulted while a
+ * Shift modifier is held. A key resolves, for the active layer L and
+ * then for layer 0: L's shift table (Shift held), then L's table; the
+ * first entry that is not MKBD_TRANS is taken (none: MKBD_NONE). */
+typedef struct {
+    const uint16_t *layers;
+    const uint16_t *shift_layers;
+    uint8_t         nlayers;
+} matrix_kbd_keymap_t;
+
+/* Use km instead of the config's keymap (NULL: back to the config's).
+ * km and its tables must stay valid until replaced. Keys held now keep
+ * the action they were pressed with. */
+void matrix_kbd_set_keymap(const matrix_kbd_keymap_t *km);
+
+/* Number of keys (rows * columns) of the running matrix; 0 before
+ * matrix_kbd_init(). */
+int  matrix_kbd_key_count(void);
 
 /* True once matrix_kbd_init() has succeeded. */
 bool matrix_kbd_is_present(void);

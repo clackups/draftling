@@ -8,6 +8,16 @@ in the git log.
 
 ### Added
 
+- **Your own key map on the Micro Journal Rev.6 and Rev.8**: with F1 ->
+  Settings -> Editor -> "Use keyboard.json" on, the built-in keyboard
+  takes its keys from a `keyboard.json` file in the top folder of the
+  SD card (Rev.6) or the internal storage (Rev.8), in the format of the
+  Micro Journal firmware's key map, so an existing file works as it is.
+  Draftling adds names for Ctrl, Alt and one-shot modifiers, and
+  accepts any character. If the file is missing or has a mistake, you
+  are told what is wrong and the keyboard keeps its built-in keys with
+  the US-English layout. See docs/keyboard-json.md.
+
 - **Fast refresh on more e-paper boards**: the Xteink X4 Pro and X4
   Classic (units with an SSD1677 or a UC8179 panel controller), the
   OnePage Reader,

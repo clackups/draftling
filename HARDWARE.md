@@ -683,6 +683,10 @@ Differences from the Rev.6 firmware: Shift + Left / Right select text
 (Home and End are Lower + Left / Right), and Lower + Up / Down are
 Page Up / Down.
 
+F1 -> Settings -> Editor -> "Use keyboard.json" takes the keys from a
+`keyboard.json` file in the top folder of the SD card, in the Micro Journal
+firmware's format: [docs/keyboard-json.md](docs/keyboard-json.md).
+
 
 ## MicroJournal Rev.8
 
@@ -709,7 +713,11 @@ All Micro Journal revisions, for users:
   AltGr and the Windows key work as on a computer. Fn + the number row
   gives F1 - F12 (F1 opens the menu, F10 the help), Fn + Up / Down
   Page Up / Page Down, Fn + Left / Right Home / End. Caps Lock is Caps
-  Lock. The key left of Z types ` and ~ on the US layout.
+  Lock. The key left of Z types ` and ~ on the US layout. F1 ->
+  Settings -> Editor -> "Use keyboard.json" takes the keys from a
+  `keyboard.json` file in the top folder of the internal storage, in
+  the Micro Journal firmware's format:
+  [docs/keyboard-json.md](docs/keyboard-json.md).
 - No MicroSD slot: the documents are kept in the 16 MB flash, 8 MB of
   it (see "Boards without a MicroSD slot" above).
   F1 -> System & Storage -> "Format internal storage..." erases them.

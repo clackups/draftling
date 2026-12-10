@@ -205,6 +205,11 @@ Differences from the Rev.6 firmware: Shift + Left / Right select text
 (Home and End are Lower + Left / Right), and Lower + Up / Down are
 Page Up / Page Down.
 
+Your own key map: with a `keyboard.json` file (the Micro Journal
+firmware's format) in the top folder of the SD card and F1 -> Settings ->
+Editor -> "Use keyboard.json" on, the keys do what the file says
+instead. See [keyboard-json.md](keyboard-json.md).
+
 ## Rev.7
 
 [Micro Journal Rev.7](https://github.com/unkyulee/micro-journal/tree/main/rev.7/7.0)
@@ -337,6 +342,13 @@ reflective LCD and a built-in 69-key ISO mechanical keyboard.
 - No battery level.
 
 ### Rev.8 keys
+
+Your own key map: with a `keyboard.json` file (the Micro Journal
+firmware's format) in the top folder of the internal storage (copy it
+with the web file server or Sync via browser) and F1 -> Settings ->
+Editor -> "Use keyboard.json" on, the keys do what the file says
+instead of what is described below. See
+[keyboard-json.md](keyboard-json.md).
 
 The keyboard works like a computer keyboard: every key types what its
 keycap shows (with the US layout; other layouts follow the keyboard

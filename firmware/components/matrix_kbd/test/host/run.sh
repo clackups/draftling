@@ -1,6 +1,8 @@
 #!/bin/bash
 # Host test of the key matrix driver with the MicroJournal Rev.8 keymap
-# (see test_rev8.cpp). kb_layout is built against the Linux program's
+# (see test_rev8.cpp), and of keyboard.json on the Rev.6 and Rev.8
+# (test_json.cpp, with the upstream default keymaps and the example of
+# docs/keyboard-json.md). kb_layout is built against the Linux program's
 # sdkconfig.h, which has every layout: run `make` in linux/ first.
 #
 #   ./run.sh            build into ./out and run
@@ -21,3 +23,12 @@ g++ -Wall -Wextra -Werror -std=gnu++17 -fsanitize=address,undefined \
     -I"$C/../kb_layout/include" -I"$F/main/boards" -I"$SDK" \
     "$H/test_rev8.cpp" "$C/../kb_layout/kb_layout.cpp" -o "$OUT/test_rev8"
 "$OUT/test_rev8"
+for b in rev6 rev8; do
+    g++ -Wall -Wextra -Werror -std=gnu++17 -fsanitize=address,undefined \
+        -I"$H/stub" -I"$C/include" -I"$C/../ble_keyboard/include" \
+        -I"$C/../kb_layout/include" -I"$F/main/boards" -I"$SDK" \
+        -DBOARD_HEADER="\"microjournal_$b.h\"" -DJSON_DIR="\"$H\"" \
+        "$H/test_json.cpp" "$C/../kb_layout/kb_layout.cpp" -o "$OUT/test_json_$b"
+    echo "== keyboard.json, $b"
+    "$OUT/test_json_$b"
+done
