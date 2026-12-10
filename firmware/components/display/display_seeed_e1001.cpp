@@ -37,6 +37,8 @@
 #include "display.h"
 #include "epd_fb.h"
 #include "display_margins.h"
+#include "display_refresh_mode.h"
+#include "epd_uc8179_quick.h"
 
 static const char *TAG = "DisplayE1001";
 
@@ -330,6 +332,30 @@ static void uc8179_deep_sleep(void)
     epd_data1(0xA5);
 }
 
+/* ---- Fast refresh (epd_uc8179_quick.h) ---- */
+#if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
+static bool s_quick = false;
+
+static void quick_param(uint8_t cmd, const uint8_t *d, size_t n)
+{
+    esp_lcd_panel_io_tx_param(s_io, cmd, d, n);
+}
+
+static void quick_clean(const uint8_t *fb)
+{
+    uc8179_display_full(fb);
+    s_needs_initial_full = false;
+}
+
+/* The OTP fast waveform over the whole panel; re-runs its init, since
+ * the engine changed PLL, TSSET and the LUT registers. */
+static void quick_otp_partial(const uint8_t *fb)
+{
+    s_using_partial_mode = false;
+    uc8179_display_fast(fb, 0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+}
+#endif
+
 /* ---- Framebuffer dirty tracking ---- */
 
 /* ---- Public API ---- */
@@ -451,6 +477,30 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
 
+#if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
+    if (display_refresh_fast()) {
+        epd_uc8179_quick_cfg_t qc = {};
+        qc.param = quick_param;
+        qc.cmd = epd_cmd;
+        qc.data = epd_data;
+        qc.busy_gpio = EPD_BUSY_PIN;
+        qc.width = PANEL_WIDTH;
+        qc.height = PANEL_HEIGHT;
+        qc.rows_bottom_first = false;
+        qc.psr_custom[0] = 0x3F; /* KW, custom LUT */
+        qc.psr_otp[0] = 0x1F;
+        qc.psr_len = 1;
+        qc.cdi_idle[0] = 0x29; qc.cdi_idle[1] = 0x07; /* as uc8179_init_display() */
+        qc.pfs = -1;       /* neither is set by uc8179_init_display() */
+        qc.gate_scan = -1;
+        qc.frames = CONFIG_DRAFTLING_EPD_UC8179_QUICK_FRAMES;
+        qc.power_on = &s_power_on;
+        qc.clean = quick_clean;
+        qc.otp_partial = quick_otp_partial;
+        s_quick = epd_uc8179_quick_init(&qc);
+    }
+#endif
+
     ESP_LOGI(TAG, "UC8179 e-paper initialized (%dx%d, 2 MHz; CS=%d DC=%d "
                   "RST=%d BUSY=%d)", s_width, s_height, EPD_CS_PIN,
              EPD_DC_PIN, EPD_RST_PIN, EPD_BUSY_PIN);
@@ -500,6 +550,17 @@ extern "C" void display_flush(void)
 {
     if (!s_initialized || !s_fb) return;
     if (s_dirty_x0 < 0) return;
+
+#if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
+    if (s_quick) {
+        /* The engine compares the whole frame with the glass. */
+        epd_fb_clear_dirty(&s_epdfb);
+        s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
+        epd_uc8179_quick_show(s_fb, s_force_full);
+        s_force_full = false;
+        return;
+    }
+#endif
 
     int x0 = s_dirty_x0, y0 = s_dirty_y0, x1 = s_dirty_x1, y1 = s_dirty_y1;
     long dirty_area_sum = s_dirty_area_sum;
@@ -587,5 +648,12 @@ const char *display_controller_name(void)
 {
     return "UC8179";
 }
+
+#if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
+extern "C" bool display_fast_refresh_supported(void)
+{
+    return true;
+}
+#endif
 
 #endif /* CONFIG_DRAFTLING_DISPLAY_SEEED_E1001 */

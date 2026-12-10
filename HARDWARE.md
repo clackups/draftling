@@ -202,6 +202,15 @@ similar device.
 - Battery level (1150 mAh); the charging mark shows on USB power.
 - Button A: Page Up; wakes the device; hold 2 s to forget the paired
   keyboards. Button B: Page Down; hold 2 s to go to sleep.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): fast, the default, XType's quick update:
+  only the changed part of the screen is redrawn with a short
+  waveform, so typed text appears sooner without the screen blinking.
+  When typing pauses, one pass darkens the new text; large changes (a
+  new screen, scrolling) use the panel's own partial update, and every
+  250 updates the next one redraws the whole screen. Ctrl+R redraws it
+  at any time. Standard, the panel's own partial update, is there if
+  you prefer it.
 - SD card via USB and Sync via browser.
 - The full PaperMono's NFC reader and LoRa module are not used; one
   firmware serves both models.
@@ -225,6 +234,18 @@ Xteink X4 Pro e-reader.
 - Buttons: Left / Right = Page Up / Page Down. Power wakes the device,
   puts it to sleep on a short press (asking first about unsaved
   changes) and forgets the paired keyboards on a 2 s hold.
+- Units with an SSD1677 or a UC8179 panel controller (F1 -> System &
+  Storage -> Hardware information names it) offer two refresh
+  methods, F1 ->
+  Settings -> Display -> "Refresh" (restart to apply): fast, the
+  default, XType's quick update: only the changed part of the
+  screen is redrawn with a short waveform, so typed text appears sooner
+  without the screen blinking. When typing pauses, one pass darkens the
+  new text; large changes (a new screen, scrolling) use the panel's own
+  partial update, and every 250 updates the next one redraws the whole
+  screen. Ctrl+R redraws it at any time. Standard, the panel's own
+  partial update, is there if you prefer it. UC8279 units have the
+  standard method only.
 - SD card via USB and Sync via browser.
 - The enclosure's cover hides a band at the edge of the panel (about
   12 px on the left and 8 px on top on the unit it was tuned on). Set
@@ -246,6 +267,8 @@ the X4 Pro.
 - Eight buttons drive the editor without a keyboard: Power = F1 menu
   (wakes the device, forgets the paired keyboards on a 2 s hold), side
   keys = Up / Down, bottom keys = Left / Right / Enter / Esc.
+- The refresh methods of the X4 Pro (fast on SSD1677 and UC8179
+  units).
 - SD card via USB and Sync via browser.
 - Screen margins and the dual-OTA partition table as on the X4 Pro.
 - Source: the FreeInk SDK (`docs/xteink-x4c-support.md`).
@@ -261,6 +284,15 @@ the X4 Pro.
 - Buttons: Up / Down = arrow keys, Function = Enter (hold 2 s to go to
   sleep; it also wakes the device). BOOT wakes the device and forgets
   the paired keyboards on a 2 s hold.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): fast, the default, XType's quick update:
+  only the changed part of the screen is redrawn with a short
+  waveform, so typed text appears sooner without the screen blinking.
+  When typing pauses, one pass darkens the new text; large changes (a
+  new screen, scrolling) use the panel's own partial update, and every
+  250 updates the next one redraws the whole screen. Ctrl+R redraws it
+  at any time. Standard, the panel's own partial update, is there if
+  you prefer it.
 - SD card via USB and Sync via browser.
 - The RTC, temperature / humidity sensor, motion sensor and audio codec
   are not used.
@@ -285,12 +317,13 @@ a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
   sleep switches the device off completely; on USB power it sleeps.
 - Units with an SSD1677 panel controller (F1 -> System & Storage ->
   Hardware information names it) offer two refresh methods, F1 ->
-  Settings -> Display -> "Refresh" (restart to apply): standard, the
-  default, and fast, which updates only the changed part of the screen
-  with the Sticky's own waveform and cleans the whole screen after 120
-  updates once typing pauses. Fast reacts sooner but leaves more
-  visible artifacts; Ctrl+R then redraws the whole screen. Units with
-  an SSD2677 have one method and no such setting.
+  Settings -> Display -> "Refresh" (restart to apply): fast, the
+  default, XType's quick update as on the X4 boards: only the changed
+  part of the screen is redrawn with a short waveform, and when typing
+  pauses one pass darkens the new text; Ctrl+R redraws the whole
+  screen. Standard, the panel's own partial update, is there if you
+  prefer it. Units with an SSD2677 have one method and no such
+  setting.
 - No SD card via USB or Sync via browser: the USB-C port goes through a
   USB-to-UART bridge.
 - Dual-OTA partition table, so the Crosspoint firmware can be installed
@@ -306,8 +339,15 @@ a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
 [Seeed Studio reTerminal E1001](https://wiki.seeedstudio.com/reTerminal_E1001/):
 a 7.5" e-paper terminal, 32 MB flash.
 
-- 7.5" 800x480 e-paper (GDEY075T7, UC8179): fast partial refresh about
+- 7.5" 800x480 e-paper (GDEY075T7, UC8179): partial refresh about
   450 ms, full refresh about 1.2 s.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): fast, the default, XType's quick update: only the changed
+  part of the screen is redrawn with a short waveform, and when typing
+  pauses one pass darkens the new text; large changes use the panel's
+  partial update, and every 250 updates the next one redraws the whole
+  screen. Ctrl+R redraws it at any time. Standard, the panel's partial
+  update (about 450 ms) for every change, is there if you prefer it.
 - No touch, no front-light.
 - Battery level.
 - KEY0 wakes the device and forgets the paired keyboards on a 2 s hold;
@@ -324,7 +364,8 @@ reTerminal E1001's 7.5" e-paper, 16 MB flash, no MicroSD slot. The
 documents are kept in the internal flash (see "Boards without a
 MicroSD slot" below): 8 MB of document storage.
 
-- 7.5" 800x480 e-paper (UC8179), as on the reTerminal E1001.
+- 7.5" 800x480 e-paper (UC8179), with the reTerminal E1001's two
+  refresh methods (fast by default).
 - No touch, no front-light.
 - Battery level.
 - Buttons D1 and D2 scroll a screen up / down (Page Up / Page Down);
@@ -699,6 +740,15 @@ body.
   for 2 s forgets the paired keyboards. While a keyboard is connected,
   short presses also work: Power = F1 menu, side keys = Up / Down,
   front keys = Esc / Left / Right / Enter.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): fast, the default, XType's quick update:
+  only the changed part of the screen is redrawn with a short
+  waveform, so typed text appears sooner without the screen blinking.
+  When typing pauses, one pass darkens the new text; large changes (a
+  new screen, scrolling) use the panel's own partial update, and every
+  250 updates the next one redraws the whole screen. Ctrl+R redraws it
+  at any time. Standard, the panel's own partial update, is there if
+  you prefer it.
 - No SD card via USB or Sync via browser: the ESP32-C61 has no USB
   device support (the USB-C port is its serial / debug port).
 - No web file server: the ESP32-C61 has too little internal RAM for it.

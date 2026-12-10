@@ -12,9 +12,14 @@ static const char *NVS_KEY_FAST = "fast";
 /* Frozen for the session -- see display_refresh_mode.h. */
 static bool s_fast = false;
 
+/* Without a saved choice: the board's default. */
 static bool read_pending(void)
 {
+#if CONFIG_DRAFTLING_EPD_FAST_REFRESH_DEFAULT
+    bool v = true;
+#else
     bool v = false;
+#endif
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
         uint8_t u = 0;
