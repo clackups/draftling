@@ -34,6 +34,53 @@
 #include "src/misc/lv_text_private.h"
 #include "src/misc/lv_bidi_private.h"
 
+#if LV_USE_BIDI
+/* lv_bidi_detect_base_dir() == LV_BASE_DIR_RTL, without decoding: it
+ * reports right to left when any character of LVGL's right-to-left set
+ * (lv_bidi_letter_is_rtl(): U+0590..U+06FF, U+202E, U+FB1D..U+FDFF,
+ * U+FE70..U+FEFF) occurs up to the end of the string. That function
+ * decodes and classifies every character to the end, and this wrapper
+ * runs for every row of a label that ends in a space -- every
+ * soft-wrapped row -- so it walked the rest of the paragraph once per
+ * row: on a paragraph of 20+ rows the label measurement got several
+ * times slower, and typing in it lagged by tens of ms per key. This
+ * byte scan is the same test at a fraction of the cost. */
+static bool text_has_rtl(const char *txt)
+{
+    const unsigned char *s = (const unsigned char *)txt;
+    for (; *s; s++) {
+        unsigned char c = *s;
+        if (c < 0xD6) continue;
+        if (c <= 0xDB) {
+            /* U+0580..U+06FF; U+0580..U+058F (Armenian) is not RTL. */
+            if (c == 0xD6 && (s[1] < 0x90 || s[1] > 0xBF)) continue;
+            return true;
+        }
+        if (c == 0xE2) {
+            if (s[1] == 0x80 && s[2] == 0xAE) return true;  /* U+202E */
+            continue;
+        }
+        if (c == 0xEF && s[1] >= 0x80 && s[2] >= 0x80 &&
+            s[1] <= 0xBF && s[2] <= 0xBF) {
+            uint32_t cp = 0xF000u | ((uint32_t)(s[1] & 0x3F) << 6) | (s[2] & 0x3F);
+            if ((cp >= 0xFB1D && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFF))
+                return true;
+        }
+    }
+    return false;
+}
+
+static bool reads_rtl(const char *txt)
+{
+    if (text_has_rtl(txt)) return true;
+    /* Without a right-to-left character LVGL falls back to its default
+     * direction, which is left to right unless configured otherwise. */
+    if (LV_BIDI_BASE_DIR_DEF == LV_BASE_DIR_RTL)
+        return lv_bidi_detect_base_dir(txt) == LV_BASE_DIR_RTL;
+    return false;
+}
+#endif
+
 int32_t __real_lv_text_get_line_width(const char *txt, uint32_t length,
                                       const lv_font_t *font,
                                       const lv_text_attributes_t *attributes);
@@ -50,7 +97,7 @@ int32_t __wrap_lv_text_get_line_width(const char *txt, uint32_t length,
         uint32_t end = len;
         while (end > 0 && (txt[end - 1] == '\n' || txt[end - 1] == '\r')) end--;
         if (end > 0 && txt[end - 1] == ' ' &&
-            lv_bidi_detect_base_dir(txt) == LV_BASE_DIR_RTL) {
+            reads_rtl(txt)) {
             return lv_text_get_width(txt, end, font, attributes);
         }
     }

@@ -40,6 +40,28 @@ voltage, scan configuration and SPI clock are unchanged.
 Panel init sequences, the CPU clock and the SPI clock are not
 changed.
 
+## Long paragraphs
+
+The editor shows a paragraph as one label that wraps over several
+rows, and rebuilds the cursor line's label on every edit. Two costs
+grew with the paragraph's length:
+
+- The right-to-left row fix (`lv_rtl_line_width.c`) asked
+  `lv_bidi_detect_base_dir()` about every soft-wrapped row, and that
+  function decodes the text to its end: each measurement of the label
+  walked the rest of the paragraph once per row. Measuring a
+  620-character paragraph at the 26 px font took 68 ms on the device;
+  with the byte scan that replaces the call, 10 ms. Typing in a
+  13-row paragraph went from 70-100 ms to about 35 ms per key (all
+  boards gain from this, not only the RLCD).
+- LVGL invalidates the whole label, so every row of the paragraph was
+  drawn again. `RowClipGuard` (editor) cuts those areas down to the
+  rows from the first changed character on.
+
+LVGL still measures the whole label on each key (twice for its size,
+once for the cursor position), so a long paragraph stays somewhat
+slower to type in than a short one.
+
 ## Reproducible checks
 
 Run the pixel-conversion tests with AddressSanitizer and UBSan:
