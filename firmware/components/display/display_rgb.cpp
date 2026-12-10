@@ -425,12 +425,26 @@ static void backlight_pwm_init(int bl_pin)
 }
 #endif
 
+/* The board drives the backlight itself (display_rgb_config_t::
+ * bl_set, an IO expander); s_bl_pin is then only a marker. */
+#if defined(CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED)
+#define RGB_BL_EXTERNAL (s_rgbcfg.bl_set != NULL)
+#else
+#define RGB_BL_EXTERNAL 0
+#endif
+
 extern "C" void display_set_backlight(int percent)
 {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
     if (s_bl_pin < 0) return;
     s_bl_last_pct = percent;
+#if defined(CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED)
+    if (RGB_BL_EXTERNAL) {
+        s_rgbcfg.bl_set(percent);
+        return;
+    }
+#endif
 #if defined(CONFIG_DRAFTLING_HAS_CH422G)
     backlight_ch422g_set(percent);
 #else
@@ -583,8 +597,12 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     vTaskDelay(pdMS_TO_TICKS(100));
     s_bl_pin = RGB_CH422G_BL_EXIO;   /* marks "backlight available" below; not a real GPIO */
 #else
-    s_bl_pin = RGB_BL_GPIO;
-    backlight_pwm_init(s_bl_pin);
+    if (RGB_BL_EXTERNAL) {
+        s_bl_pin = 0;   /* marks "backlight available"; not a GPIO */
+    } else {
+        s_bl_pin = RGB_BL_GPIO;
+        backlight_pwm_init(s_bl_pin);
+    }
 #endif
 #if defined(CONFIG_DRAFTLING_RGB_PANEL_ST7701)
     st7701_send_init();
@@ -808,13 +826,18 @@ extern "C" void display_deep_sleep_prepare(void)
 #if defined(CONFIG_DRAFTLING_HAS_CH422G)
     backlight_ch422g_set(0);
 #elif RGB_STOP_PANEL_ON_SLEEP
-    /* Backlight off and latched low for deep sleep (LEDC is powered
-     * down there; backlight_pwm_init() releases the hold on the next
-     * boot). */
-    ledc_stop(BL_LEDC_MODE, BL_LEDC_CHANNEL, 0);
-    gpio_set_direction((gpio_num_t)s_bl_pin, GPIO_MODE_OUTPUT);
-    gpio_set_level((gpio_num_t)s_bl_pin, 0);
-    gpio_hold_en((gpio_num_t)s_bl_pin);
+    if (RGB_BL_EXTERNAL) {
+        /* The expander keeps its outputs through deep sleep. */
+        display_set_backlight(0);
+    } else {
+        /* Backlight off and latched low for deep sleep (LEDC is powered
+         * down there; backlight_pwm_init() releases the hold on the
+         * next boot). */
+        ledc_stop(BL_LEDC_MODE, BL_LEDC_CHANNEL, 0);
+        gpio_set_direction((gpio_num_t)s_bl_pin, GPIO_MODE_OUTPUT);
+        gpio_set_level((gpio_num_t)s_bl_pin, 0);
+        gpio_hold_en((gpio_num_t)s_bl_pin);
+    }
 #if !SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP
     gpio_deep_sleep_hold_en();
 #endif

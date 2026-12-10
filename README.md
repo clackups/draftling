@@ -61,6 +61,7 @@ load the firmware quickly without having to compile it.
   * [2.8", 3.5" and 4" Freenove boards](https://github.com/Freenove/Freenove_ESP32_S3_Display) (3D-printed enclosures available for [2.8"](3D_Prints/Freenove_fnk0104b) and [4"](3D_Prints/Freenove_fnk0104s) boards)
   * [Viewe UEDX24320028E-WB-A](https://github.com/VIEWESMART/UEDX24320028ESP32-2.8inch-Touch-Display) board with the [UEED035HV-RX40-L001](https://viewedisplay.com/product/3-5-inch-320x480-sunlight-readable-transflective-with-super-low-power-tft-lcd-module/) 3.5" transflective display
   * [Waveshare ESP32-S3-Touch-LCD-7](https://docs.waveshare.com/ESP32-S3-Touch-LCD-7)
+  * [Waveshare ESP32-S3-Touch-LCD-7B](https://docs.waveshare.com/ESP32-S3-Touch-LCD-7B) (7" 1024x600 color LCD, capacitive touch, battery input)
   * [Waveshare ESP32-S3-LCD-3.16](https://www.waveshare.com/wiki/ESP32-S3-LCD-3.16)
   * [LilyGO T5 4.7" E-Paper](https://lilygo.cc/products/t5-4-7-inch-e-paper-v2-3), ESP32-S3 version
   * [NiceMCU-C5E-DEV_2.8IPS](https://github.com/NiceMCU-01/NiceMCU-C5-2.8IPS) (ESP32-C5, 2.8" color LCD)
@@ -191,7 +192,7 @@ load the firmware quickly without having to compile it.
   native USB controller straight to the connector (Xteink X4 Pro /
   Classic, LilyGO T5 E-Paper S3 Pro / Pro Lite / H752, M5Stack
   PaperS3 and PaperMono, Waveshare ESP32-S3-ePaper-3.97, ESP32-S3-RLCD-4.2,
-  ESP32-S3-Touch-LCD-7, ESP32-S3-Touch-LCD-3.49 and ESP32-S3-LCD-3.16, all four
+  ESP32-S3-Touch-LCD-7 / -7B, ESP32-S3-Touch-LCD-3.49 and ESP32-S3-LCD-3.16, all four
   Freenove FNK0104 boards, and the Viewe UEDX24320028E-WB-A), F1 -> System & Storage -> "SD card via USB" opens a picker
   for Off / Read-only / Read-write; the choice applies as soon as you
   leave that picker (Enter to confirm, or Esc to back out unchanged),

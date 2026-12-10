@@ -92,6 +92,8 @@
 #include "boards/guition_jc4827w543c.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7)
 #include "boards/waveshare_touch_lcd_7.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B)
+#include "boards/waveshare_touch_lcd_7b.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_LCD_316)
 #include "boards/waveshare_lcd_316.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_FREENOVE_FNK0104A)

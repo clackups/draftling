@@ -85,6 +85,9 @@ typedef struct {
     int hsync, vsync, de, pclk;
     int disp;              /* DISP enable GPIO, -1 if none */
     int bl;                /* active-high PWM backlight, -1 if none */
+    /* Backlight driven by the board instead (an IO expander): called
+     * with 0..100 (0 = off) in place of the bl GPIO. NULL if none. */
+    void (*bl_set)(int percent);
     int pclk_hz;
     int hsync_pulse, hsync_back, hsync_front;
     int vsync_pulse, vsync_back, vsync_front;

@@ -146,6 +146,15 @@
             }
         },
         {
+            "name": "waveshare_touch_lcd_7b",
+            "displayName": "Waveshare ESP32-S3-Touch-LCD-7B",
+            "binaryDir": "build/waveshare_touch_lcd_7b",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.waveshare_touch_lcd_7b",
+                "SDKCONFIG": "build/waveshare_touch_lcd_7b/sdkconfig"
+            }
+        },
+        {
             "name": "waveshare_lcd_316",
             "displayName": "Waveshare ESP32-S3-LCD-3.16",
             "binaryDir": "build/waveshare_lcd_316",

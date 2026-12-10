@@ -110,6 +110,7 @@ card).
 | Waveshare ESP32-S3-LCD-3.16 | 3.16-inch ST7701 RGB color LCD, 320x820 portrait rendered landscape at 820x320, no touch |
 | Elecrow CrowPanel ESP32 HMI 5.0" | 5.0-inch RGB parallel color LCD, 800x480, GT911 touch (reset via PCA9557 on v3.0), 4 MB flash |
 | VIEWE UEDX80480043E-WB-A / -WB-B | 4.3-inch ST7262 RGB parallel color LCD, 800x480, GT911 touch (Sunton ESP32-8048S043C pin map) |
+| Waveshare ESP32-S3-Touch-LCD-7B | 7-inch RGB parallel color LCD, 1024x600, GT911 touch, dimmable backlight and battery voltage through Waveshare's IO EXTENSION expander |
 | Guition JC4827W543C | 4.3-inch NV3041A QSPI color LCD, 480x272, GT911 touch, 4 MB flash |
 | Freenove FNK0104A | 2.8-inch ILI9341 color LCD, 320x240, no touch |
 | Freenove FNK0104B | 2.8-inch ILI9341 color LCD, 320x240, FT6336U touch |
@@ -578,7 +579,8 @@ components/                 Reusable IDF components
   harfbuzz/                 HarfBuzz 15.0.0 text shaper (vendored, only
                             the files the HB_TINY build uses), for
                             Devanagari, Bengali and Telugu
-  io_expander/              CH422G (Waveshare Touch-LCD-7), M5IOE1
+  io_expander/              CH422G (Waveshare Touch-LCD-7), Waveshare
+                            IO EXTENSION (Touch-LCD-7B), M5IOE1
                             (M5Stack PaperMono) and PCA9557 (Elecrow
                             CrowPanel 5.0") I2C IO-expander drivers
   ime/                      Input methods: Vietnamese Telex, Korean
@@ -764,6 +766,12 @@ Two backends:
   legs (and the expander's PWM) off.
   `battery_m5pm1_prepare_sleep()` also clears the Grove 5 V boost
   (bit 3); LDO / DCDC / charging stay on.
+* **External reader** (`battery_init_external(read_mv)`): the board
+  supplies a function returning the cell voltage in mV (<= 0: no
+  reading); used on the Waveshare ESP32-S3-Touch-LCD-7B, whose cell
+  reaches the IO EXTENSION expander's 10-bit ADC through a 1:3
+  divider (`ws7b_battery_mv()` in main.cpp). Smoothed with the same
+  8-sample EMA, percentage from the LiPo LUT, charging state unknown.
 
 When no backend has been initialized, `battery_read_percent()`
 returns -1 and the editor UI hides the battery indicator.
@@ -779,7 +787,7 @@ Public API: `battery_init()`, `battery_init_bq27220()`,
 `battery_init_ina226()`, `battery_init_cw2017()`,
 `battery_init_axp2101()`, `battery_axp2101_enable_display_rail()`,
 `battery_init_m5pm1()`, `battery_m5pm1_set_frontlight()`,
-`battery_read_mv()`, `battery_read_percent()`, `battery_read_charging()`.
+`battery_init_external()`, `battery_read_mv()`, `battery_read_percent()`, `battery_read_charging()`.
 
 ### components/ble_keyboard/
 
@@ -2524,6 +2532,26 @@ held low, then releases INT, so the GT911 answers at 0x5D.
 Public API: `pca9557_init()`, `pca9557_is_present()`,
 `pca9557_set_pin()`, `pca9557_release_pin()`.
 
+A fourth driver, Waveshare's "IO EXTENSION" (`io_expander_ws_ioext.cpp`,
+a microcontroller Waveshare programs, at 0x24), is compiled in only
+with `CONFIG_DRAFTLING_HAS_WS_IOEXT` (the Waveshare
+ESP32-S3-Touch-LCD-7B) and stubbed otherwise. Each write is a
+register number and one data byte: 0x02 mode (1 = output), 0x03
+outputs, 0x05 PWM (backlight dimming, 0 = full brightness), and 0x06
+reads the ADC (16-bit little-endian, 10-bit value); from Waveshare's
+`io_extension.c`. The output byte is kept in RAM and sent whole, under
+a mutex. `ws_ioext_init(bus, levels)` writes the levels, then makes
+every EXIO an output. On the 7B: EXIO1 touch reset, EXIO2 backlight
+enable, EXIO3 LCD reset, EXIO4 MicroSD CS / D3 (held high: SDMMC
+1-bit), EXIO5 USB (low) / CAN select, EXIO6 LCD VDD. main.cpp brings
+it up before `display_init()`, resets the GT911 with INT held LOW
+(address 0x5D), and passes the backlight to the RGB backend as
+`display_rgb_config_t::bl_set` (`ws7b_set_backlight()`; Waveshare
+never dims past 97 %, nor does it).
+
+Public API: `ws_ioext_init()`, `ws_ioext_set_pin()`,
+`ws_ioext_set_pwm()`, `ws_ioext_read_adc()`.
+
 ### components/kb_layout/
 
 Translates HID keycodes and modifier flags into UTF-8 character strings
@@ -4084,6 +4112,27 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   releases the SD card, stops the panel and latches the backlight
   off (standby about 30 mA).
   *Requires ESP32-S3.*
+- **DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_7B** -- Waveshare
+  ESP32-S3-Touch-LCD-7B (`main/boards/waveshare_touch_lcd_7b.h`; not
+  the 800x480 Touch-LCD-7): ESP32-S3-WROOM-1-N16R8, 7" 1024x600 RGB
+  panel (`display_rgb.cpp` with `DRAFTLING_RGB_BOARD_CONFIGURED`,
+  `ws7b_display_init()`: data B3-B7 = 14, 38, 18, 17, 10, G2-G7 = 39,
+  0, 45, 48, 47, 21, R3-R7 = 1, 2, 42, 41, 40; PCLK=7, DE=5, HSYNC=46,
+  VSYNC=3; 30 MHz, hsync 162/152/48, vsync 45/13/3, PCLK active
+  negative, from Waveshare's `rgb_lcd_port.h`), Hack fonts (HIDPI).
+  GT911 touch on I2C SDA=8 / SCL=9, INT=4, RST on the IO EXTENSION
+  expander (see `components/io_expander/`), which also switches and
+  dims the backlight and reads the battery (`battery_init_external()`,
+  1:3 divider). MicroSD on SDMMC 1-bit (CLK=12, CMD=11, D0=13; D3 /
+  CS on EXIO4, held high). The USB-C port on the native USB (EXIO5
+  low selects USB over CAN): SD card via USB and Sync via browser; the
+  second USB-C port is a UART bridge (console). CS8501 charger, no
+  charging state. No GPIO wake (`DRAFTLING_WAKEUP_GPIO` -1): GPIO0
+  (BOOT) is the panel's G3 line; the device wakes by RESET.
+  `pre_sleep_ws7b_deinit()` puts the GT911 to sleep, releases the SD
+  card, stops the panel (backlight off, RGB lines held LOW) and
+  switches the LCD supply (EXIO6) off; `ws_ioext_init()` switches it
+  on again at boot. *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_GUITION_JC4827W543C** -- Guition JC4827W543C
   (`main/boards/guition_jc4827w543c.h`): ESP32-S3-WROOM-1-N4R8 (4 MB
   flash, `partitions_4mb.csv`), 4.3" 480x272 NV3041A QSPI panel
@@ -4509,7 +4558,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 792 (Elecrow CrowPanel 5.79"),
   480 (Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 1024
-  (Linux and web, initial window). On boards with display modules of
+  (Waveshare Touch-LCD-7B; Linux and web, initial window). On boards with display modules of
   different sizes main.cpp replaces it at boot with
   `display_panel_set_size()` (`display_panel.h`), which
   `app_config.h`'s `DISPLAY_WIDTH` / `DISPLAY_HEIGHT` read.
@@ -4518,8 +4567,8 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   (FNK0104A/B, MicroJournal Rev 5 / Rev.6, NiceMCU C5 2.8IPS), 320 (FNK0104S), 480 (Xteink X4 Pro / X4 Classic,
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 272 (Elecrow CrowPanel 5.79",
-  Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 640 (Linux and
-  web, initial window).
+  Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 600 (Waveshare
+  Touch-LCD-7B), 640 (Linux and web, initial window).
 
 ### Screen margins (user-adjustable, not a Kconfig setting)
 
@@ -4726,15 +4775,16 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_SPI_TFT_AUTODETECT | Compiles both the ILI9341 and the ST7789 init sequences into `display_ili9341.cpp` and picks one at boot from a bit-banged controller-ID read (needs the panel's SDO on MISO, or a bidirectional SDA); ILI9341 if nothing answers | MicroJournal Rev 5 / Rev.6 |
 | DRAFTLING_LCD_BUS_PARLIO          | `display_ili9341.cpp` sends its SPI traffic through PARLIO TX in 1-bit mode (`esp_lcd_new_panel_io_parl()`) instead of a GP-SPI host, leaving the C5's only GP-SPI controller to the SD card | NiceMCU-C5E-DEV_2.8IPS |
 | DRAFTLING_DISPLAY_MIPI_DSI        | Selects `display_mipi_dsi.cpp` (delegates to `espressif/m5stack_tab5` BSP) | M5Stack Tab5 |
-| DRAFTLING_DISPLAY_RGB             | Selects `display_rgb.cpp` (parallel RGB565 via `esp_lcd_new_rgb_panel`) | Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, WKS ESP32-S31 CB |
+| DRAFTLING_DISPLAY_RGB             | Selects `display_rgb.cpp` (parallel RGB565 via `esp_lcd_new_rgb_panel`) | Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
 | DRAFTLING_RGB_PANEL_ST7701        | Switches `display_rgb.cpp` to the ST7701 branch: own pins / timings, direct-GPIO reset, active-low PWM backlight, and the vendor init sequence over a bit-banged 3-wire SPI bus (CS=0/BOOT, SCK=2, SDA=1) that is released afterwards for the BOOT button and the SDMMC slot | Waveshare LCD-3.16 |
 | DRAFTLING_HAS_CH422G              | Enables the `io_expander` component (CH422G I2C IO-expander) and switches `display_rgb.cpp` to the CH422G-based backlight / LCD-reset path instead of a direct GPIO | Waveshare Touch-LCD-7 |
 | DRAFTLING_RGB_BOARD_CROWPANEL_50  | Switches `display_rgb.cpp` to the CrowPanel 5.0" pin map / timings (PCLK on GPIO0) and stops the panel and latches the backlight off before deep sleep | Elecrow CrowPanel 5.0" |
 | DRAFTLING_RGB_BOARD_UEDX80480043 | Switches `display_rgb.cpp` to the VIEWE UEDX80480043E-WB timings (Sunton 8048S043C pin map, 16 MHz) and stops the panel and latches the backlight off before deep sleep | VIEWE UEDX80480043E-WB |
-| DRAFTLING_RGB_BOARD_CONFIGURED    | `display_rgb.cpp` takes pins, timings and the controller name from a `display_rgb_config_t` that main.cpp passes to `display_rgb_config()` before `display_init()` (per display type), instead of a build-time pin block; stops the panel and latches the backlight off for deep sleep | WKS ESP32-S31 CB |
+| DRAFTLING_RGB_BOARD_CONFIGURED    | `display_rgb.cpp` takes pins, timings and the controller name from a `display_rgb_config_t` that main.cpp passes to `display_rgb_config()` before `display_init()` (per display type), instead of a build-time pin block; stops the panel and latches the backlight off for deep sleep | WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
 | DRAFTLING_HAS_PCA9557             | Compiles in the PCA9557 IO-expander driver in the `io_expander` component (stubs otherwise); main.cpp resets the GT911 through it | Elecrow CrowPanel 5.0" |
 | DRAFTLING_HAS_M5IOE1              | Compiles in the M5IOE1 IO-expander driver in the `io_expander` component (stubs otherwise) | M5Stack PaperMono |
-| DRAFTLING_DISPLAY_COLOR           | Enables the color-theme picker; PARTIAL render mode in `lvgl_port.cpp` | AXS15231B boards, Tab5, RGB boards (incl. Elecrow CrowPanel 5.0"), Freenove FNK0104 family, MicroJournal Rev 5 / Rev.6, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB |
+| DRAFTLING_HAS_WS_IOEXT            | Compiles in the Waveshare IO EXTENSION expander driver in the `io_expander` component (stubs otherwise): touch / LCD reset, backlight enable and dimming, SD CS / D3, USB / CAN select, battery ADC | Waveshare Touch-LCD-7B |
+| DRAFTLING_DISPLAY_COLOR           | Enables the color-theme picker; PARTIAL render mode in `lvgl_port.cpp` | AXS15231B boards, Tab5, RGB boards (incl. Elecrow CrowPanel 5.0"), Freenove FNK0104 family, MicroJournal Rev 5 / Rev.6, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
 | DRAFTLING_DISPLAY_RESIZABLE       | The screen is a window that can change size: `editor_ui.cpp` reads `SCR_W` / `SCR_H` from the LVGL display, splits panes along the long axis, hides the orientation / rotate-180 / margin settings and offers `editor_ui_can_relayout()` / `editor_ui_relayout()` (needs COLOR) | Linux, web client |
 | DRAFTLING_HAS_QUIT                | Adds F1 -> "Quit Draftling", which calls `standby_quit()` (after the unsaved-changes prompt); the web client saves and the page closes its window (`Module.webQuit`, `window.close()`, else a "Draftling has quit" message) | Linux, web client |
 | DRAFTLING_LINUX_FLATPAK           | Prompted (Linux only, set by `linux/sdkconfig.defaults.flatpak`): the Flatpak build; turns off HAS_BACKLIGHT and HAS_BATTERY, sets NETWORK_HOST_MANAGED, Wayland app id `art.draftling.Draftling` | Linux Flatpak |
@@ -4744,10 +4794,10 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_HOST_ROTATE     | Settings -> Display -> "Orientation" (as the screen / landscape / portrait, NVS `horient`) and "Rotate 180" (`hrot180`), applied at once: `editor_host_rotation_changed()` (weak) tells the host, which turns the screen and reports the new size. Needs RESIZABLE | web client |
 | DRAFTLING_WEB_PAGE                | The editor runs in a web page: the help page (F10) gets a "Web browser" section listing the page's own keys (F9 Files panel, F11 full screen), the system clipboard, Command as Ctrl and the shortcuts the browser keeps | web client |
 | DRAFTLING_DISPLAY_TRANSFLECTIVE   | Selects the separate transflective-panel copy of `COLOR_THEMES` in `editor_ui.cpp` (these panels render colors differently) | Viewe UEDX24320028E-WB-A + UEED035HV |
-| DRAFTLING_DISPLAY_HAS_BACKLIGHT   | Adds the "Backlight: NN%" entry to F1 -> Settings -> Display, enables the Ctrl+B cycle shortcut, and calls `display_set_backlight()` at boot from NVS (with no saved level: `display_get_backlight()` if it reports one, else `DRAFTLING_BACKLIGHT_DEFAULT_PCT`, 50 / Linux and web 100) -- unless DRAFTLING_DISPLAY_BACKLIGHT_BINARY is also set (see below). The web client calls it "Brightness" (`BACKLIGHT_LABEL`) | AXS15231B boards, Tab5, LilyGO T5 E-Paper S3 Pro / Pro Lite, RGB boards, Freenove FNK0104 family, Xteink X4 Pro, M5Stack PaperMono, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB |
+| DRAFTLING_DISPLAY_HAS_BACKLIGHT   | Adds the "Backlight: NN%" entry to F1 -> Settings -> Display, enables the Ctrl+B cycle shortcut, and calls `display_set_backlight()` at boot from NVS (with no saved level: `display_get_backlight()` if it reports one, else `DRAFTLING_BACKLIGHT_DEFAULT_PCT`, 50 / Linux and web 100) -- unless DRAFTLING_DISPLAY_BACKLIGHT_BINARY is also set (see below). The web client calls it "Brightness" (`BACKLIGHT_LABEL`) | AXS15231B boards, Tab5, LilyGO T5 E-Paper S3 Pro / Pro Lite, RGB boards, Freenove FNK0104 family, Xteink X4 Pro, M5Stack PaperMono, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
 | DRAFTLING_DISPLAY_BACKLIGHT_BINARY | Suppresses the entire backlight Settings entry / Ctrl+B feature (no PWM dimming is physically possible, so a brightness control would be misleading); the backlight is left at the display backend's own default (on) | Waveshare Touch-LCD-7 (any CH422G board) |
-| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client, WKS ESP32-S31 CB |
-| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux |
+| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
+| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, Waveshare Touch-LCD-7B |
 | DRAFTLING_BATTERY_BQ27220         | Selects the BQ27220 fuel-gauge backend (`battery_init_bq27220(bus)`) instead of the GPIO ADC backend. On the Seeed reTerminal Sticky the bus passed in is a second, dedicated one main.cpp creates just for the gauge, not `shared_i2c_bus` | T5 E-Paper S3 Pro / Pro Lite, Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_BQ27220_GAUGE_SOC | BQ27220 percentage comes from the gauge's StateOfCharge (0x2C) instead of the voltage LUT; only for gauges whose Data Memory is programmed for the pack | Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
@@ -4765,7 +4815,7 @@ in C / C++ code:
 | DRAFTLING_USB_HOST_BSP_MANAGED    | USB PHY, VBUS and the USB Host library task are owned by the board BSP (`bsp_usb_host_start()`); otherwise `usb_kbd_init()` installs the host library and its task itself (ESP32-S3 native USB-OTG) | M5Stack Tab5 |
 | DRAFTLING_USB_HOST_DEP            | `int` mirror (0/1) of DRAFTLING_HAS_USB_HOST, tested by the `espressif/usb_host_hid` rule in `components/usb_kbd/idf_component.yml` (the component manager reads `sdkconfig.json`, which omits hidden bool symbols that are n); `components/usb_kbd/` registers as an empty component when DRAFTLING_HAS_USB_HOST is unset, so neither it nor `usb_host_hid` is compiled on other boards | M5Stack Tab5, MicroJournal Rev 5 |
 | DRAFTLING_HAS_POWER_LATCH         | Enables the `power` component: TCA9554-latched battery rail + PWR-button long-press = power off; standby cuts the latch before falling back to deep sleep | Touch-LCD-3.49 |
-| DRAFTLING_SD_SDMMC                | Routes SD init through the on-chip SDMMC peripheral (1-bit) instead of generic SPI | RLCD-4.2, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, M5Stack PaperMono, WKS ESP32-S31 CB |
+| DRAFTLING_SD_SDMMC                | Routes SD init through the on-chip SDMMC peripheral (1-bit) instead of generic SPI | RLCD-4.2, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, M5Stack PaperMono, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
 | DRAFTLING_WAKEUP_GPIO             | RTC-capable EXT0 wake-up GPIO; consumed by `components/standby/standby.cpp` | per-model defaults |
 | DRAFTLING_TOUCH_ST77922           | Adds the ST77922 TDDI touch poll routine to `components/touchscreen/touchscreen.cpp` (16-bit register addresses, info at 0x0010, point 0 at 0x0014) | Freenove FNK0104N |
 | DRAFTLING_TOUCH_FT6336U           | Adds the FT6336U poll routine to `components/touchscreen/touchscreen.cpp` (8-bit register protocol) | Freenove FNK0104B / FNK0104S, M5Stack PaperMono (FT6336G), NiceMCU-C5E-DEV_2.8IPS (CST816D or FT6336G), WKS ESP32-S31 CB (FT5446, display type 4; next to the GT911 driver, `touchscreen_config_t::controller`) |
@@ -4969,7 +5019,7 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `lilygo_t5_epd_s3_pro_h752`, `lilygo_t5_47_s3`, `microjournal_rev7`,
 `waveshare_touch_lcd_349`, `m5stack_tab5`,
 `guition_jc3248w535`, `sunton_8048s070`, `sunton_8048s043`,
-`waveshare_touch_lcd_7`, `elecrow_crowpanel_50`, `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_lcd_316`, `freenove_fnk0104a`, `freenove_fnk0104b`,
+`waveshare_touch_lcd_7`, `waveshare_touch_lcd_7b`, `elecrow_crowpanel_50`, `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_lcd_316`, `freenove_fnk0104a`, `freenove_fnk0104b`,
 `freenove_fnk0104s`, `freenove_fnk0104n`, `microjournal_rev5`,
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8`,
 `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
