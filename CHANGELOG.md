@@ -10,7 +10,9 @@ in the git log.
 
 - **Fast refresh on more e-paper boards**: the Xteink X4 Pro and X4
   Classic (units with an SSD1677 panel controller), the OnePage Reader,
-  the Waveshare ESP32-S3-ePaper-3.97 and the M5Stack PaperMono now
+  the Waveshare ESP32-S3-ePaper-3.97, the M5Stack PaperMono and the
+  Seeed reTerminal Sticky (SSD1677 units; it replaces the Sticky's
+  earlier fast method, which left more artifacts) now
   use a fast refresh by default, after the quick update of the XType
   firmware: only the
   changed part of the screen is redrawn with a short waveform, so typed

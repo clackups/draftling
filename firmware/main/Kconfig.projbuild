@@ -1283,11 +1283,12 @@ config DRAFTLING_DISPLAY_RETERMINAL_STICKY
 # panel can run XType's quick refresh as its fast method
 # (components/display/epd_ssd1677_quick.cpp): short custom waveforms on
 # the changed window, a settle pass when typing pauses, rails off and
-# controller deep sleep when idle. Only the SSD1677 unit of the Xteink
-# boards: the backend checks the controller it detected.
+# controller deep sleep when idle. Only the SSD1677 units of the Xteink
+# boards and the Sticky: the backend checks the controller it detected.
 config DRAFTLING_EPD_SSD1677_QUICK
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
+    default y if DRAFTLING_DISPLAY_RETERMINAL_STICKY
     default y if DRAFTLING_DISPLAY_WS_EPD397
     default y if DRAFTLING_DISPLAY_M5_PAPERMONO
     default y if DRAFTLING_DISPLAY_XTEINK_EPD
@@ -1300,6 +1301,7 @@ config DRAFTLING_EPD_SSD1677_QUICK
 config DRAFTLING_EPD_QUICK_FRAMES
     int
     depends on DRAFTLING_EPD_SSD1677_QUICK
+    default 8 if DRAFTLING_DISPLAY_RETERMINAL_STICKY
     default 8 if DRAFTLING_DISPLAY_WS_EPD397
     default 8 if DRAFTLING_DISPLAY_M5_PAPERMONO
     default 4
@@ -1313,13 +1315,11 @@ config DRAFTLING_EPD_QUICK_FRAMES
 config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
-    default y if DRAFTLING_DISPLAY_RETERMINAL_STICKY
     default y if DRAFTLING_EPD_SSD1677_QUICK
     default n
 
 # DRAFTLING_EPD_FAST_REFRESH_DEFAULT: "Refresh: fast" is the default
-# until the user picks a method; the standard one stays available. Not
-# on the Sticky, whose own fast method leaves more artifacts.
+# until the user picks a method; the standard one stays available.
 config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
     bool
     depends on DRAFTLING_DISPLAY_FAST_REFRESH_OPTION

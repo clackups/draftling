@@ -315,12 +315,13 @@ a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
   sleep switches the device off completely; on USB power it sleeps.
 - Units with an SSD1677 panel controller (F1 -> System & Storage ->
   Hardware information names it) offer two refresh methods, F1 ->
-  Settings -> Display -> "Refresh" (restart to apply): standard, the
-  default, and fast, which updates only the changed part of the screen
-  with the Sticky's own waveform and cleans the whole screen after 120
-  updates once typing pauses. Fast reacts sooner but leaves more
-  visible artifacts; Ctrl+R then redraws the whole screen. Units with
-  an SSD2677 have one method and no such setting.
+  Settings -> Display -> "Refresh" (restart to apply): fast, the
+  default, XType's quick update as on the X4 boards: only the changed
+  part of the screen is redrawn with a short waveform, and when typing
+  pauses one pass darkens the new text; Ctrl+R redraws the whole
+  screen. Standard, the panel's own partial update, is there if you
+  prefer it. Units with an SSD2677 have one method and no such
+  setting.
 - No SD card via USB or Sync via browser: the USB-C port goes through a
   USB-to-UART bridge.
 - Dual-OTA partition table, so the Crosspoint firmware can be installed
