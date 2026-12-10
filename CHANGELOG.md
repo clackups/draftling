@@ -124,6 +124,15 @@ in the git log.
 
 ### Fixed
 
+- **RLCD typing no longer repaints the whole GUI for each update**:
+  the 4.2-inch reflective LCD renders changed regions and converts
+  their pixels directly to the display's packed format. It also
+  checks input timers without the former 50 ms minimum GUI sleep,
+  skips unchanged display transfers, and frees 780 KB of display
+  buffers and lookup tables at 400x300. The CPU stays at 80 MHz and
+  the screen's electrical settings are unchanged. See
+  [RLCD input latency](docs/rlcd-performance.md).
+
 - **Status bars in the book reader**: the status bars now hide while
   you turn the pages of a book, as they do while you type, and come
   back after the idle time set in F1 -> Settings -> Editor. Until now

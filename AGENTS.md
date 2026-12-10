@@ -105,7 +105,7 @@ card).
 
 | Board | Display |
 |-------|---------|
-| Waveshare ESP32-S3-RLCD-4.2 | 4.2-inch reflective LCD, 400x300 |
+| Waveshare ESP32-S3-RLCD-4.2 | 4.2-inch reflective LCD, 400x300, partial GUI redraw |
 | M5Stack PaperS3 | 4.7-inch e-paper (ED047TC1), 540x960 |
 | Waveshare ESP32-S3-LCD-3.16 | 3.16-inch ST7701 RGB color LCD, 320x820 portrait rendered landscape at 820x320, no touch |
 | Elecrow CrowPanel ESP32 HMI 5.0" | 5.0-inch RGB parallel color LCD, 800x480, GT911 touch (reset via PCA9557 on v3.0), 4 MB flash |
@@ -854,6 +854,17 @@ Per-board display backends behind a single C API:
   `display_flush()` packs it into `s_panel_buf`. A type-2 frame on
   a type-1 panel lands in the middle half of its column window,
   squeezed to half height (seen on hardware).
+  With `DRAFTLING_RLCD_PACKED_RENDER` (the 2x4-pixel path without
+  `DRAFTLING_RLCD_REV8_TYPE1`), LVGL uses PARTIAL tiles and a 5 ms
+  task sleep floor. `rlcd_rgb565.h` converts directly to packed RAM,
+  replacing the PSRAM lookup tables. Changed bytes trigger one full
+  15 KB transfer on the last tile; unchanged frames skip transmission.
+  Clear, invert and explicit refresh force a transfer; failed uploads
+  retain the dirty flag. Images including type 1 keep FULL rendering,
+  lookup/scalar conversion and the 50 ms sleep floor. Host checks and
+  the real-LVGL comparison are under `test/rlcd/`. The default-off
+  `DRAFTLING_RLCD_STARTUP_BENCH` profiles conversion and completed SPI
+  uploads before editor initialization; see `docs/rlcd-performance.md`.
 - **display_epdiy.cpp** -- E-paper backend for the M5Stack PaperS3
   ED047TC1 panel and the LilyGO T5 E-Paper S3 Pro / Pro Lite
   ED047TC2 panel, both driven by the `vroland/epdiy` managed
@@ -4613,6 +4624,8 @@ in C / C++ code:
 | Symbol | Purpose | Set by |
 |--------|---------|--------|
 | DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2, MicroJournal Rev.8 |
+| DRAFTLING_RLCD_PACKED_RENDER       | Enables PARTIAL tiles, packed RGB565 conversion and a 5 ms GUI sleep floor for RLCD images without the older type 1 panel | RLCD-4.2 |
+| DRAFTLING_RLCD_STARTUP_BENCH       | Default-off startup conversion and SPI profiler; depends on DRAFTLING_RLCD_PACKED_RENDER | RLCD packed path |
 | DRAFTLING_RLCD_PANEL_YDP420       | `display_rlcd.cpp` uses the Osptek YDP420H001-V3 init sequence instead of the Waveshare panel's | MicroJournal Rev.8 |
 | DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8 |
 | DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), WKS ESP32-S31 CB (4 types, default 1) |

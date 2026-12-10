@@ -3373,6 +3373,13 @@ extern "C" void app_main(void)
     draftling_lvgl_port_init(DISPLAY_LOGICAL_WIDTH, DISPLAY_LOGICAL_HEIGHT,
                              DISPLAY_ROTATE_EFFECTIVE, DISPLAY_SCALE);
 
+#ifdef CONFIG_DRAFTLING_RLCD_STARTUP_BENCH
+    if (draftling_lvgl_port_lock(-1)) {
+        display_rlcd_run_benchmark();
+        draftling_lvgl_port_unlock();
+    }
+#endif
+
     /* Initialize battery voltage monitor before the UI so the editor
      * status bar can show the battery level immediately. battery_init
      * is a no-op when BATT_ADC_PIN is < 0 (HAT case). */
