@@ -989,8 +989,12 @@ static bool ucq_find_window(const uint8_t *fb, int *col0, int *row0, int *cols, 
     return true;
 }
 
+static void ucq_timer_cb(lv_timer_t *t);
+
 static void ucq_show(const uint8_t *fb, bool full)
 {
+    /* Created here, not in display_init(): that runs before lv_init(). */
+    if (!s_uc_timer) s_uc_timer = lv_timer_create(ucq_timer_cb, 50, NULL);
     int col0 = 0, row0 = 0, cols = 0, rows = 0;
     const bool changed = ucq_find_window(fb, &col0, &row0, &cols, &rows);
     const size_t bytes = changed ? (size_t)cols * rows : 0;
@@ -1040,8 +1044,6 @@ static bool ucq_init(void)
     }
     if (!s_uc_shown) return false;
     memset(s_uc_shown, 0xFF, FRAMEBUFFER_BYTES);
-    if (!s_uc_timer) s_uc_timer = lv_timer_create(ucq_timer_cb, 50, NULL);
-    if (!s_uc_timer) return false;
     s_uc_lut = UCQ_LUT_NONE;
     s_uc_clean_done = s_uc_settle_pending = false;
     s_uc_since_hold = s_uc_count = 0;
