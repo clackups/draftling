@@ -1407,10 +1407,10 @@ static char s_fwu_notice[160];
 static int        s_fmt_sel      = 0;
 static int        s_fmt_sel_prev = -1;
 static bool       s_fmt_keep_wifi = false;
-/* Credentials read before formatting, written back to wifi.cfg after
+/* The networks read before formatting, written back to wifi.cfg after
  * it when s_fmt_keep_wifi is set. Wiped when the picker closes. */
-static char       s_fmt_ssid[33];
-static char       s_fmt_pass[65];
+static wifi_network_t s_fmt_nets[WIFI_CFG_MAX_NETWORKS];
+static int        s_fmt_net_count = 0;
 
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
 /* "SD card via USB" picker + deferred-apply state. Selecting the item
@@ -1715,6 +1715,46 @@ static int       s_wifi_pw_pos      = 0;      /* byte cursor into s_wifi_pw_buf 
  * refused: the next pick of it asks for the password. */
 static char      s_wifi_known_refused[33] = "";
 
+/* prefix + the networks' names + suffix into buf: "Home", "Home,
+ * Office", or "Home and 2 more" when the names do not fit in about
+ * 40 characters. */
+static void wifi_networks_label(const wifi_network_t *nets, int n, char *buf,
+                                size_t sz, const char *prefix, const char *suffix)
+{
+    char names[48] = "";
+    size_t len = 0;
+    int shown = 0;
+    for (int i = 0; i < n; i++) {
+        size_t add = strlen(nets[i].ssid) + (i ? 2 : 0);
+        if (i > 0 && len + add > 40) break;
+        len += (size_t)snprintf(names + len, sizeof(names) - len, "%s%s",
+                                i ? ", " : "", nets[i].ssid);
+        if (len >= sizeof(names)) len = sizeof(names) - 1;
+        shown++;
+    }
+    if (shown < n) {
+        /* Only the first one, and how many more. */
+        snprintf(buf, sz, "%s%s and %d more%s", prefix, nets[0].ssid, n - 1, suffix);
+    } else {
+        snprintf(buf, sz, "%s%s%s", prefix, names, suffix);
+    }
+}
+
+/* wifi_networks_label() of the networks Ctrl+W tries (wifi.cfg, else
+ * the network in NVS). Returns false, leaving buf alone, when there are
+ * none. Reads the SD card: for menus and prompts, not per frame. */
+static bool wifi_configured_label(char *buf, size_t sz, const char *prefix,
+                                  const char *suffix)
+{
+    wifi_network_t *nets = (wifi_network_t *)calloc(WIFI_CFG_MAX_NETWORKS, sizeof(*nets));
+    if (!nets) return false;
+    int n = wifi_manager_get_networks(nets, WIFI_CFG_MAX_NETWORKS);
+    if (n > 0) wifi_networks_label(nets, n, buf, sz, prefix, suffix);
+    memset(nets, 0, sizeof(*nets) * WIFI_CFG_MAX_NETWORKS);
+    free(nets);
+    return n > 0;
+}
+
 /* ---- "Connect a Draftbox repository" prompt ----
  * F1 menu row MENU_ITEM_DRAFTBOX. A two-step single-line prompt on the
  * menu screen, laid out like the WiFi password overlay. If WiFi is not
@@ -1799,6 +1839,10 @@ typedef enum {
     EXIT_PURPOSE_SYNC,      /* Ctrl+G / Synchronize: save the project's
                              * documents first, or do not sync (two rows:
                              * the "without saving" row is hidden) */
+    EXIT_PURPOSE_ACTION,    /* save_before(): save every document before
+                             * a restart or before the card is handed
+                             * to someone else, or do not go on (two
+                             * rows, like the sync prompt) */
 } exit_purpose_t;
 
 static lv_obj_t *s_exit_panel    = NULL;
@@ -1833,6 +1877,14 @@ static const char *const SYNC_OPT_LABELS[EXIT_OPT_COUNT] = {
 
 /* The project the sync prompt (EXIT_PURPOSE_SYNC) is about. */
 static project_name_t s_sync_prompt_project = "";
+
+/* save_before(): what the prompt's Save row says ("Save and restart"),
+ * the action it runs after saving and what Cancel undoes. */
+static char s_gate_go[48] = "";
+static void (*s_gate_fn)(void) = NULL;
+static void (*s_gate_cancel)(void) = NULL;
+static bool save_before(const char *go_label, void (*fn)(void),
+                        void (*cancel)(void));
 
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
 static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
@@ -2163,6 +2215,113 @@ static void save_hide_bars_to_nvs(void)
         nvs_commit(h);
         nvs_close(h);
     }
+}
+
+/* ---- Auto-save ----
+ * F1 -> Settings -> Editor -> "Auto-save when typing pauses" (NVS
+ * `autosave`, seconds, 0 = off, the default): once no key has been
+ * pressed for that long, every open document with unsaved changes that
+ * has a file name is saved, without a status message (issue #143: a
+ * device switched off with its power switch keeps what was typed).
+ * Untitled documents are left alone: they get a name from Ctrl+S (or a
+ * draft name before a deep sleep, see editor_ui_save_all_docs()). Every
+ * key (process_key_event()) restarts the countdown, s_autosave_timer,
+ * which pauses itself after saving. While the card belongs to someone
+ * else, a Git sync runs or the leave / sleep prompt is open (it offers
+ * to discard the changes), it tries again after another period. */
+#define NVS_KEY_AUTOSAVE "autosave"
+static uint16_t s_autosave_s = 0;
+static const uint16_t AUTOSAVE_OPTIONS[] = { 0, 2, 10, 30, 60 };
+#define AUTOSAVE_OPTION_COUNT 5
+static lv_timer_t *s_autosave_timer = NULL;
+static bool s_autosave_failed = false;   /* reported once per failure */
+
+static int find_autosave_option(uint16_t s)
+{
+    for (int i = 0; i < AUTOSAVE_OPTION_COUNT; i++)
+        if (AUTOSAVE_OPTIONS[i] == s) return i;
+    return 0;   /* off */
+}
+
+static const char *autosave_label(uint16_t s)
+{
+    switch (s) {
+    case 0:  return "off";
+    case 2:  return "after 2 s";
+    case 10: return "after 10 s";
+    case 30: return "after 30 s";
+    default: return "after 1 min";
+    }
+}
+
+static void load_autosave_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint16_t v = 0;
+        if (nvs_get_u16(h, NVS_KEY_AUTOSAVE, &v) == ESP_OK)
+            s_autosave_s = AUTOSAVE_OPTIONS[find_autosave_option(v)];
+        nvs_close(h);
+    }
+}
+
+static void save_autosave_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u16(h, NVS_KEY_AUTOSAVE, s_autosave_s);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+/* editor_doc_foreach() callback: save a titled, modified document. */
+static void autosave_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    int *failed = (int *)ctx;
+    if (!editor_doc_is_modified(doc) || editor_doc_is_read_only(doc) ||
+        !editor_doc_get_path(doc))
+        return;
+    if (editor_doc_save(doc) != ESP_OK) (*failed)++;
+}
+
+static void autosave_timer_cb(lv_timer_t *t)
+{
+    if (s_autosave_s == 0) {
+        lv_timer_pause(t);
+        return;
+    }
+    /* Not now: try again after another period. */
+    if (sd_handed_off_msg() || !sd_card_is_ready() || s_exit_open ||
+        git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
+        return;
+    lv_timer_pause(t);
+    int failed = 0;
+    editor_doc_foreach(autosave_doc_cb, &failed);
+    if (failed) {
+        ESP_LOGE(TAG, "Auto-save: %d document(s) not saved", failed);
+        if (!s_autosave_failed)
+            editor_ui_set_status("Auto-save failed: save with Ctrl+S");
+        s_autosave_failed = true;
+    } else {
+        s_autosave_failed = false;
+    }
+    update_title_bar();   /* the unsaved-changes mark */
+}
+
+/* A key was pressed: (re)start the countdown. */
+static void autosave_note_input(void)
+{
+    if (s_autosave_s == 0) return;
+    uint32_t ms = (uint32_t)s_autosave_s * 1000U;
+    if (!s_autosave_timer) {
+        s_autosave_timer = lv_timer_create(autosave_timer_cb, ms, NULL);
+        if (!s_autosave_timer) return;
+    } else {
+        lv_timer_set_period(s_autosave_timer, ms);
+    }
+    lv_timer_reset(s_autosave_timer);
+    lv_timer_resume(s_autosave_timer);
 }
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE)
@@ -6625,10 +6784,7 @@ static void refresh_menu_items(void)
         {
             /* The network the server joins is the one Ctrl+W uses
              * (wifi.cfg or the last network connected to). */
-            char ssid[33] = "";
-            if (wifi_manager_get_configured_ssid(ssid, sizeof(ssid)))
-                snprintf(buf, sizeof(buf), "Start on WiFi %s", ssid);
-            else
+            if (!wifi_configured_label(buf, sizeof(buf), "Start on WiFi ", ""))
                 snprintf(buf, sizeof(buf), "Start on WiFi (no network configured)");
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA, buf);
             /* An option of the row above, indented under it: the
@@ -6696,10 +6852,7 @@ static void refresh_menu_items(void)
         if (wifi_manager_is_connected()) {
             snprintf(buf, sizeof(buf), "Disconnect");
         } else {
-            char cfg_ssid[33];
-            if (wifi_manager_get_configured_ssid(cfg_ssid, sizeof(cfg_ssid)))
-                snprintf(buf, sizeof(buf), "Connect to %s", cfg_ssid);
-            else
+            if (!wifi_configured_label(buf, sizeof(buf), "Connect to ", ""))
                 snprintf(buf, sizeof(buf), "Connect (not configured)");
         }
         menu_add(MENU_ITEM_WIFI_TOGGLE, buf);
@@ -6868,6 +7021,12 @@ static void show_menu(void)
  *
  * Turning it off restarts the device (see usb_msc.h) -- this function
  * does not return in that case. */
+/* Cancel of the save prompt: SD card via USB stays as it is. */
+static void usbmsc_gate_cancel(void)
+{
+    s_usbmsc_pending_mode = usb_msc_get_mode();
+}
+
 static void commit_usb_msc_pending_mode(void)
 {
     usb_msc_mode_t cur = usb_msc_get_mode();
@@ -6894,6 +7053,11 @@ static void commit_usb_msc_pending_mode(void)
         return;
     }
 #endif
+
+    if (cur == USB_MSC_MODE_OFF &&
+        !save_before("Save and start SD card via USB",
+                     commit_usb_msc_pending_mode, usbmsc_gate_cancel))
+        return;
 
     if (cur == USB_MSC_MODE_OFF) {
         /* Taking the card away from local editing for the first time:
@@ -6971,6 +7135,7 @@ enum settings_item_t {
     SET_ITEM_NAME_SUGGEST,
     SET_ITEM_SCENE_CAPS,
     SET_ITEM_OPEN_POS,
+    SET_ITEM_AUTOSAVE,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
     /* Display */
@@ -7084,6 +7249,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Cursor on opening: %s",
                  OPEN_POS_LABELS[s_open_pos]);
         settings_add(SET_ITEM_OPEN_POS, buf);
+        /* Save open documents once typing pauses */
+        snprintf(buf, sizeof(buf), "Auto-save when typing pauses: %s",
+                 autosave_label(s_autosave_s));
+        settings_add(SET_ITEM_AUTOSAVE, buf);
         /* Hide the title / status bars while typing */
         if (s_hide_bars && status_ime_layout() != KB_LAYOUT_COUNT) {
             /* On, but kept off by a layout that types in the status bar. */
@@ -7635,6 +7804,14 @@ static bool settings_cycle_item(int row, int dir)
         editor_set_open_position(s_open_pos);
         refresh_settings_items();
         return true;
+    } else if (idx == SET_ITEM_AUTOSAVE) {
+        int oi = find_autosave_option(s_autosave_s);
+        oi = (oi + dir + AUTOSAVE_OPTION_COUNT) % AUTOSAVE_OPTION_COUNT;
+        s_autosave_s = AUTOSAVE_OPTIONS[oi];
+        save_autosave_to_nvs();
+        if (s_autosave_s == 0 && s_autosave_timer) lv_timer_pause(s_autosave_timer);
+        refresh_settings_items();
+        return true;
     } else if (idx == SET_ITEM_HIDE_BARS) {
         /* Only two states, so either direction toggles it. Switching
          * it off brings hidden bars back at once. */
@@ -7762,6 +7939,23 @@ static bool settings_cycle_item(int row, int dir)
     return false;
 }
 
+/* After save_before(): every document is saved (a restart skips the
+ * pre-sleep auto-save; this saves the sidecars too). */
+static void restart_to_apply(void)
+{
+    ESP_LOGI(TAG, "Restarting to apply new display settings");
+    editor_ui_save_all_docs();
+    esp_restart();
+}
+
+static void factory_reset_now(void)
+{
+    ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
+    editor_ui_save_all_docs();
+    nvs_flash_erase();
+    esp_restart();
+}
+
 static void settings_activate_item(int row)
 {
     const settings_item_t idx = settings_item_at(row);
@@ -7804,12 +7998,8 @@ static void settings_activate_item(int row)
     } else if (idx == SET_ITEM_RESET) {
         /* Factory reset -- requires double-press confirmation */
         if (s_factory_reset_confirm) {
-            ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
-            /* A restart skips the pre-sleep auto-save. */
-            editor_ui_save_all_docs();
-            nvs_flash_erase();
-            esp_restart();
-            /* does not return */
+            if (save_before("Save and reset", factory_reset_now, NULL))
+                factory_reset_now();
         } else {
             s_factory_reset_confirm = true;
             refresh_settings_items();
@@ -7830,11 +8020,11 @@ static void handle_settings_key(const kb_event_t *ev)
             break;
         case KB_KEY_ENTER:
             if (s_restart_confirm_sel == 0) {
-                ESP_LOGI(TAG, "Restarting to apply new display settings");
-                /* A restart skips the pre-sleep auto-save. */
-                editor_ui_save_all_docs();
-                esp_restart();
-                /* does not return */
+                /* The prompt stays open under the save prompt;
+                 * Cancel returns to it. */
+                if (save_before("Save and restart", restart_to_apply, NULL))
+                    restart_to_apply();
+                break;
             }
             /* Keep editing: the new values stay saved in NVS and apply
              * on the next restart; do not ask again for them. */
@@ -8375,11 +8565,9 @@ static void refresh_dbx_prompt(void)
     if (!s_dbx_panel) return;
 
     if (s_dbx_step == DBX_STEP_WIFI) {
-        char cfg_ssid[33];
-        char hdr[80];
-        if (wifi_manager_get_configured_ssid(cfg_ssid, sizeof(cfg_ssid)))
-            snprintf(hdr, sizeof(hdr), "Connecting WiFi to %s... (Esc: cancel)", cfg_ssid);
-        else
+        char hdr[96];
+        if (!wifi_configured_label(hdr, sizeof(hdr), "Connecting WiFi to ",
+                                   "... (Esc: cancel)"))
             snprintf(hdr, sizeof(hdr), "Connecting WiFi... (Esc: cancel)");
         lv_label_set_text(s_dbx_hdr_lbl, hdr);
         lv_label_set_text(s_dbx_val_lbl, "");
@@ -8833,6 +9021,8 @@ static void kermit_start(void)
         editor_ui_set_status("Sync via browser: select a project first");
         return;
     }
+    if (!save_before("Save and start Sync via browser", kermit_start, NULL))
+        return;
     bool untitled = false;
     editor_doc_foreach(kermit_untitled_cb, &untitled);
     if (untitled) {
@@ -9281,6 +9471,9 @@ static void wifi_file_server_show_screen(void)
     lv_label_set_text(s_wifi_file_server_status, "Please wait");
 }
 
+static wifi_file_server_mode_t s_websrv_gate_mode = WIFI_FILE_SERVER_MODE_STA;
+static void websrv_gate_go(void) { wifi_file_server_start_ui(s_websrv_gate_mode); }
+
 static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
 {
     if (const char *busy = sd_handed_off_msg()) {
@@ -9303,6 +9496,9 @@ static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
             return;
         }
     }
+    s_websrv_gate_mode = mode;
+    if (!save_before("Save and start the web file server", websrv_gate_go, NULL))
+        return;
     bool modified_untitled = false;
     editor_doc_foreach(wifi_file_server_untitled_cb, &modified_untitled);
     if (modified_untitled) {
@@ -9758,7 +9954,8 @@ static void refresh_fmt_picker_items(void)
     case FMT_STEP_WIFI:
         lv_label_set_text(s_lbl_menu_hdr,
                           "Format " STORAGE_NAME ": keep the WiFi settings?");
-        snprintf(buf, sizeof(buf), "Keep WiFi settings (%s)", s_fmt_ssid);
+        wifi_networks_label(s_fmt_nets, s_fmt_net_count, buf, sizeof(buf),
+                            "Keep WiFi settings (", ")");
         lv_list_add_btn(s_menu_list, NULL, buf);
         lv_list_add_btn(s_menu_list, NULL, "Erase WiFi settings");
         lv_list_add_btn(s_menu_list, NULL, "Cancel");
@@ -9813,7 +10010,8 @@ static void fmt_set_step(fmt_step_t step)
 static void close_fmt_picker(void)
 {
     s_fmt_step = FMT_STEP_NONE;
-    memset(s_fmt_pass, 0, sizeof(s_fmt_pass));
+    memset(s_fmt_nets, 0, sizeof(s_fmt_nets));
+    s_fmt_net_count = 0;
     lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
     refresh_menu_items();
 }
@@ -9831,8 +10029,8 @@ static const char *fmt_blocked_reason(void)
 
 typedef struct {
     bool keep_wifi;
-    char ssid[33];
-    char pass[65];
+    int net_count;
+    wifi_network_t nets[WIFI_CFG_MAX_NETWORKS];
 } fmt_args_t;
 
 /* Formats the card off the LVGL task (it can take several seconds on
@@ -9853,7 +10051,7 @@ static void fmt_task(void *arg)
         } else
 #endif
         if (a->keep_wifi) {
-            wifi_msg = (wifi_manager_save_to_file(a->ssid, a->pass) == ESP_OK)
+            wifi_msg = (wifi_manager_save_networks(a->nets, a->net_count) == ESP_OK)
                 ? "The WiFi settings were written to the new wifi.cfg."
                 : "Could not write wifi.cfg; the WiFi settings stay in "
                   "the device memory.";
@@ -9902,8 +10100,8 @@ static void fmt_start(void)
         return;
     }
     a->keep_wifi = s_fmt_keep_wifi;
-    snprintf(a->ssid, sizeof(a->ssid), "%s", s_fmt_ssid);
-    snprintf(a->pass, sizeof(a->pass), "%s", s_fmt_pass);
+    a->net_count = s_fmt_net_count;
+    memcpy(a->nets, s_fmt_nets, sizeof(a->nets));
     close_fmt_picker();
 
     /* The files are about to disappear: drop unsaved edits so no
@@ -9963,8 +10161,8 @@ static void open_fmt_picker(void)
 #if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
     bool have_wifi = false;
 #else
-    bool have_wifi = wifi_manager_get_configured(s_fmt_ssid, sizeof(s_fmt_ssid),
-                                                 s_fmt_pass, sizeof(s_fmt_pass));
+    s_fmt_net_count = wifi_manager_get_networks(s_fmt_nets, WIFI_CFG_MAX_NETWORKS);
+    bool have_wifi = s_fmt_net_count > 0;
 #endif
     fmt_set_step(have_wifi ? FMT_STEP_WIFI : FMT_STEP_CONFIRM1);
 }
@@ -10096,6 +10294,9 @@ static void fwu_task(void *arg)
 static void fwu_start(void)
 {
     const char *why = fwu_blocked_reason(!s_fwu_net);
+    /* The picker stays open under the prompt; Cancel returns to it. */
+    if (!why && !save_before("Save and update the firmware", fwu_start, NULL))
+        return;
     if (!why) {
         bool untitled = false;
         editor_doc_foreach(fwu_untitled_cb, &untitled);
@@ -10272,17 +10473,14 @@ static void open_fwu_net(void)
         s_fwu_checking = true;   /* the menu waits, Esc gives up */
         /* The network Ctrl+W would join; an attempt already running
          * names its own. */
-        char ssid[33] = "";
         bool connecting = (wifi_manager_get_state() == WIFI_STATE_CONNECTING);
         const char *cur = wifi_manager_get_ssid();
-        if (connecting && cur && cur[0])
-            snprintf(ssid, sizeof(ssid), "%s", cur);
-        else
-            wifi_manager_get_configured_ssid(ssid, sizeof(ssid));
         char hdr[128];
-        if (ssid[0])
-            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", ssid);
-        else
+        if (connecting && cur && cur[0])
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", cur);
+        else if (!wifi_configured_label(hdr, sizeof(hdr),
+                                        "Update firmware: connecting to WiFi ",
+                                        "... (Esc: cancel)"))
             snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi... (Esc: cancel)");
         lv_label_set_text(s_lbl_menu_hdr, hdr);
         if (!connecting) wifi_connect_async();
@@ -13545,16 +13743,24 @@ static void show_leave_prompt(exit_purpose_t purpose)
         hdr = "Unsaved changes -- quit anyway?";
     }
 #endif
-    bool sync = (purpose == EXIT_PURPOSE_SYNC);
-    if (sync) {
+    if (purpose == EXIT_PURPOSE_SYNC) {
         labels = SYNC_OPT_LABELS;
         hdr = "Unsaved changes -- save before Git sync?";
     }
+    static const char *action_labels[EXIT_OPT_COUNT];
+    if (purpose == EXIT_PURPOSE_ACTION) {
+        action_labels[EXIT_OPT_SAVE]    = s_gate_go;
+        action_labels[EXIT_OPT_DISCARD] = "";
+        action_labels[EXIT_OPT_CANCEL]  = "Cancel";
+        labels = action_labels;
+        hdr = "Unsaved changes -- save them first?";
+    }
+    bool sync = (purpose == EXIT_PURPOSE_SYNC || purpose == EXIT_PURPOSE_ACTION);
     for (int i = 0; i < EXIT_OPT_COUNT; i++) {
         if (s_exit_opt_lbl[i]) lv_label_set_text(s_exit_opt_lbl[i], labels[i]);
     }
     if (s_exit_hdr_lbl) lv_label_set_text(s_exit_hdr_lbl, hdr);
-    /* The sync prompt has no "without saving" row: hide it and move
+    /* The sync and action prompts have no "without saving" row: hide it and move
      * Cancel up into its place. */
     int rows = sync ? EXIT_OPT_COUNT - 1 : EXIT_OPT_COUNT;
     int row_y = overlay_row_y();
@@ -13593,6 +13799,60 @@ static void show_sync_save_prompt(const char *p, int n)
         lv_label_set_text(s_exit_opt_lbl[EXIT_OPT_SAVE], "Save both and sync");
 }
 
+/* A document a restart or a card hand-off would lose: modified, not a
+ * book, and for an untitled one not empty (the save gives that a draft
+ * name, see save_all_doc_cb()). */
+static void unsaved_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    if (!editor_doc_is_modified(doc) || editor_doc_is_read_only(doc)) return;
+    if (!editor_doc_get_path(doc)) {
+        const char *a, *b;
+        size_t al, bl;
+        if (editor_doc_text_parts(doc, &a, &al, &b, &bl) == 0) return;
+    }
+    (*(int *)ctx)++;
+}
+
+/* Before anything that restarts the device or hands the card to
+ * someone else (SD card via USB, Sync via browser, the web file
+ * server, a firmware update, restart to apply settings, factory reset,
+ * another display type): returns true when nothing is unsaved, or when
+ * auto-save is on and every document was just saved -- the caller goes
+ * on. Otherwise it asks to save (go_label on the Save row) and returns
+ * false; Save saves every document (untitled ones as drafts) and calls
+ * fn, which calls save_before() again and now goes through. cancel
+ * (may be NULL) runs when the user cancels or a save fails. */
+static bool save_before(const char *go_label, void (*fn)(void),
+                        void (*cancel)(void))
+{
+    /* The card is someone else's: nothing can be saved now, and the
+     * documents were saved and closed when it was handed over. */
+    if (sd_handed_off_msg()) return true;
+    int n = 0;
+    editor_doc_foreach(unsaved_doc_cb, &n);
+    if (n == 0) return true;
+    if (s_autosave_s > 0) {
+        if (editor_ui_save_all_docs() == 0) {
+            if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+            return true;
+        }
+        editor_ui_set_status("A document could not be saved: save it with Ctrl+S");
+        if (cancel) cancel();
+        return false;
+    }
+    if (s_exit_open || s_save_open || s_del_open || s_newfmt_open ||
+        s_msg_open || !s_exit_panel) {
+        editor_ui_set_status("Save the open documents first");
+        if (cancel) cancel();
+        return false;
+    }
+    snprintf(s_gate_go, sizeof(s_gate_go), "%s", go_label);
+    s_gate_fn = fn;
+    s_gate_cancel = cancel;
+    show_leave_prompt(EXIT_PURPOSE_ACTION);
+    return false;
+}
+
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
 static void show_sleep_prompt(void) { show_leave_prompt(EXIT_PURPOSE_SLEEP); }
 
@@ -13622,6 +13882,28 @@ static void leave_prompt_proceed(exit_purpose_t purpose)
 static void exit_prompt_activate(void)
 {
     exit_purpose_t purpose = s_exit_purpose;
+
+    if (purpose == EXIT_PURPOSE_ACTION) {
+        close_exit_prompt();
+        void (*fn)(void) = s_gate_fn;
+        void (*cancel)(void) = s_gate_cancel;
+        s_gate_fn = NULL;
+        s_gate_cancel = NULL;
+        if (s_exit_sel != EXIT_OPT_SAVE) {
+            editor_ui_set_status("Cancelled");
+            if (cancel) cancel();
+            return;
+        }
+        if (editor_ui_save_all_docs()) {
+            if (s_editor_screen_active) editor_ui_refresh();
+            editor_ui_set_status("A document could not be saved: save it with Ctrl+S");
+            if (cancel) cancel();
+            return;
+        }
+        if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+        if (fn) fn();
+        return;
+    }
 
     if (purpose == EXIT_PURPOSE_SYNC) {
         close_exit_prompt();
@@ -13696,13 +13978,15 @@ static void handle_exit_prompt_key(const kb_event_t *ev)
     switch (ev->keycode) {
     case KB_KEY_UP:
         s_exit_sel = (s_exit_sel + EXIT_OPT_COUNT - 1) % EXIT_OPT_COUNT;
-        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+        if ((s_exit_purpose == EXIT_PURPOSE_SYNC ||
+             s_exit_purpose == EXIT_PURPOSE_ACTION) && s_exit_sel == EXIT_OPT_DISCARD)
             s_exit_sel = EXIT_OPT_SAVE;
         refresh_exit_prompt();
         return;
     case KB_KEY_DOWN:
         s_exit_sel = (s_exit_sel + 1) % EXIT_OPT_COUNT;
-        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+        if ((s_exit_purpose == EXIT_PURPOSE_SYNC ||
+             s_exit_purpose == EXIT_PURPOSE_ACTION) && s_exit_sel == EXIT_OPT_DISCARD)
             s_exit_sel = EXIT_OPT_CANCEL;
         refresh_exit_prompt();
         return;
@@ -16268,6 +16552,7 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
  * the other restarts. */
 static void switch_display_type(void)
 {
+    if (!save_before("Save and restart", switch_display_type, NULL)) return;
     int next = display_type_select_next();
     if (next == 0) {
         /* A restart would only bring the same display back. */
@@ -16348,6 +16633,7 @@ static void process_key_event(const kb_event_t *ev)
         s_repeat_firing = false;
         return;
     }
+    autosave_note_input();
 
     /* Normalize Keypad Enter to regular Enter so all handlers
      * only need to check for KB_KEY_ENTER. */
@@ -17317,7 +17603,9 @@ static void wifi_state_apply(wifi_state_t state)
             char buf[80];
             const char *ssid = wifi_manager_get_ssid();
             bool auth = wifi_manager_last_failure_was_auth();
-            if (ssid && ssid[0]) {
+            if (wifi_manager_last_failure_none_in_range()) {
+                snprintf(buf, sizeof(buf), "WiFi: none of the saved networks is in range");
+            } else if (ssid && ssid[0]) {
                 snprintf(buf, sizeof(buf), auth ? "WiFi: wrong password for %s"
                                                 : "WiFi: failed to connect to %s", ssid);
             } else if (auth) {
@@ -17355,10 +17643,14 @@ static void wifi_state_apply(wifi_state_t state)
         char reason[96];
         const char *ssid = wifi_manager_get_ssid();
         bool auth = wifi_manager_last_failure_was_auth();
-        snprintf(reason, sizeof(reason), "%s%s%s.",
-                 auth ? "Wrong password" : "Connection failed",
-                 (ssid && ssid[0]) ? " for " : "",
-                 (ssid && ssid[0]) ? ssid : "");
+        if (wifi_manager_last_failure_none_in_range())
+            snprintf(reason, sizeof(reason),
+                     "None of the WiFi networks in wifi.cfg is in range.");
+        else
+            snprintf(reason, sizeof(reason), "%s%s%s.",
+                     auth ? "Wrong password" : "Connection failed",
+                     (ssid && ssid[0]) ? " for " : "",
+                     (ssid && ssid[0]) ? ssid : "");
         dbx_wifi_done(false, reason);
 #if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
         fwu_wifi_done(false, reason);
@@ -18783,6 +19075,7 @@ extern "C" void editor_ui_init(void)
     load_scene_caps_from_nvs();
     load_open_pos_from_nvs();
     load_hide_bars_from_nvs();
+    load_autosave_from_nvs();
     load_active_layouts_from_nvs();
     load_current_layout_from_nvs();
     load_margins_from_nvs();

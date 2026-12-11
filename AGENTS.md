@@ -1794,6 +1794,26 @@ documents back, shows the busy message pop-up and runs `fmt_task()`:
 pointing at the deleted files (open documents, Git repository,
 `git.cfg`).
 
+**Save before a restart or a card hand-off.** Everything that restarts
+the device or hands the card to someone else -- SD card via USB
+(`commit_usb_msc_pending_mode()`), Sync via browser
+(`kermit_start()`), the web file server
+(`wifi_file_server_start_ui()`), a firmware update (`fwu_start()`),
+"Restart now" after Settings changes (`restart_to_apply()`), factory
+reset (`factory_reset_now()`) and Ctrl+Alt+D
+(`switch_display_type()`) -- first calls `save_before(label, fn,
+cancel)`. It returns true when no document is unsaved
+(`unsaved_doc_cb()`: modified, not a book, an untitled one not empty)
+or the card is already handed off; with auto-save on
+(`s_autosave_s`) it saves every document (`editor_ui_save_all_docs()`,
+untitled ones as drafts) and returns true. Otherwise it shows the
+leave prompt with `EXIT_PURPOSE_ACTION` (two rows, `label` such as
+"Save and restart", and Cancel) and returns false: the caller stops.
+Save saves every document and calls `fn` again, which now goes
+through; Cancel or a failed save calls `cancel` (SD card via USB
+resets its pending mode). Format SD card is not gated: it discards the
+changes, the files are about to go.
+
 **Sync via browser.** The F1 -> Sync row `MENU_ITEM_KERMIT` (letter `B`,
 only on boards with `CONFIG_DRAFTLING_HAS_KERMIT`; its label names
 `context_project()`, "Sync via browser: <project>...", like the Git Sync
@@ -1802,8 +1822,8 @@ Start / Cancel picker rendered into `s_menu_list`, with the question in
 the menu header (`s_kermit_picker_open`, `refresh_kermit_picker_items()`,
 `kermit_picker_activate()`). `kermit_start()`
 refuses while the card is handed off (`sd_handed_off_msg()`), no card is
-mounted, a Git sync runs, or an untitled document has unsaved changes;
-otherwise it saves every modified document, collapses a split, closes
+mounted or a Git sync runs; then `save_before()` (see "Save before a
+restart or a card hand-off" below), collapses a split, closes
 every titled document (`editor_close_file()` on each, so stale buffers
 cannot be written back over files the client replaces), forces the file
 browser and calls `kermit_server_start()` (see `components/kermit/`)
@@ -1961,8 +1981,16 @@ Editor...     Base font size, Append-only editing, Suggest character
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
               save; a reload of the file a document shows keeps its
-              cursor), Hide status bars while typing, Show status bars
-              after idle (15 / 30 / 60 / 120 s, only while hiding)
+              cursor), Auto-save when typing pauses (off / 2 / 10 /
+              30 / 60 s, NVS `autosave`, off by default: every key,
+              `process_key_event()` -> `autosave_note_input()`,
+              restarts `s_autosave_timer`; when it fires,
+              `autosave_timer_cb()` saves every modified titled
+              document (`editor_doc_save()`, no status message) and
+              pauses; it waits another period while the card is
+              handed off, a Git sync runs or the leave / sleep prompt
+              is open), Hide status bars while typing, Show status
+              bars after idle (15 / 30 / 60 / 120 s, only while hiding)
 Display...    Backlight, Color theme, Anti-aliased text (color
               builds, NVS `fontaa`, on by default, applied at once:
               `glyph_aa_set_enabled()`), Orientation, Rotate 180
@@ -2880,10 +2908,10 @@ its source is left out without the flag.
   (internal-RAM stack, 6 KB, 12 KB over WiFi for TLS: flash writes
   switch the PSRAM off) behind the busy message pop-up, with the
   progress every 10 %, and restarts. `fwu_start()` refuses while the
-  card is handed off, a Git sync runs, an untitled document has unsaved
-  changes or the battery is below 20 % and not charging (the card is
-  required only for the SD card source), saves every open document and
-  holds `standby_set_inhibit()`.
+  card is handed off, a Git sync runs or the battery is below 20 % and
+  not charging (the card is required only for the SD card source),
+  goes through `save_before()` (the picker stays open under the save
+  prompt) and holds `standby_set_inhibit()`.
 - Over WiFi: `fw_update_net_find()` downloads
   `CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL` (prompted, default
   `https://flasher.draftling.art/manifest.json`) into PSRAM and walks it
@@ -3301,14 +3329,42 @@ functions with an event callback for connection state changes (idle,
 connecting, connected, disconnected, error). Required by `git_sync` for
 network access.
 
-`wifi_manager_connect()` reads `/sdcard/wifi.cfg` on *every* call, not
-only when NVS has nothing cached: if the file's SSID or password no
-longer matches what NVS remembers from a previous connection, the
-stale NVS entry is overwritten with the file's credentials before
-connecting. This is what makes editing `wifi.cfg` on the SD card take
-effect on the next `Ctrl+W` -- without it, once NVS was populated the
-file was never consulted again and the device kept reconnecting to
-whichever SSID it first learned.
+`wifi.cfg` (user docs: README.md, "WiFi (`wifi.cfg`)") lists up to
+`WIFI_CFG_MAX_NETWORKS` (8) networks as `ssid="..."` / `password="..."` lines,
+in the order they are tried; the original two-line file (SSID,
+password) is still read as one network. `wifi_cfg.c` /
+`include/wifi_cfg.h` parse and write it (`wifi_cfg_parse()`,
+`wifi_cfg_format()`, `wifi_cfg_put()`, `wifi_cfg_find()`): plain C
+without ESP-IDF calls, compiled by the device, the Linux program
+(`linux/draftling.mk`) and the online demo (`online_demo/variant.mk`),
+whose stand-ins use it too. Host test: `test/run.sh` (ASan / UBSan);
+run it after changing wifi_cfg.c. Every value must be in double quotes
+(`set_quoted()`: `\"` a quote, `\\` a backslash, another backslash
+kept; a network with an unquoted or badly quoted SSID or password is
+skipped); the writer quotes and escapes them (`put_quoted()`), so
+spaces at either end are kept and only a line break is refused.
+
+`wifi_manager_get_networks()` reads `/sdcard/wifi.cfg` on *every*
+call; only without networks in the file does it fall back to the one
+in NVS, the last network connected to (`wifi_manager_connect_to(...,
+save = true)`). NVS once came first, and a file edited after the first
+connection was never consulted again. `wifi_manager_connect()`
+(Ctrl+W) connects straight to a single network (no scan, so a hidden
+one works); with several it scans first (`scan_ex()`, hidden APs
+counted) and tries those in range in the file's order -- then, if a
+hidden AP answered, the others; if the scan failed, all of them; if it
+found none of them, it reports `WIFI_STATE_ERROR` with
+`wifi_manager_last_failure_none_in_range()`. While another network is
+still to be tried, `s_hold_error` keeps a failed attempt from
+reporting `WIFI_STATE_ERROR` (the editor would stop waiting for the
+connection); `wifi_manager_disconnect()` sets `s_connect_cancel`.
+`wifi_manager_save_to_file()` adds or updates one network
+(`wifi_cfg_put()`: in place, a new one last, an empty password keeps
+the saved one) and rewrites the file; `wifi_manager_save_networks()`
+replaces it (Format SD card). `wifi_manager_scan()` marks the
+networks the file has a password for `known` ("[saved]" in the
+picker), and `wifi_manager_connect_to()` given no password uses the
+one in the file.
 
 Connections are started explicitly: `wifi_manager_connect_to()` calls
 `esp_wifi_connect()` itself rather than relying on
@@ -3349,7 +3405,10 @@ Public API: `wifi_manager_init()`, `wifi_manager_connect()`,
 `wifi_manager_has_global_ipv6()`, `wifi_manager_network_up()` (the
 network can be reached: on a device the WiFi connection; the Linux
 program also counts a cable),
-`wifi_manager_get_configured()` (SSID + password Ctrl+W would use),
+`wifi_manager_get_networks()` (the networks Ctrl+W tries),
+`wifi_manager_get_configured()` (the first of them, SSID + password),
+`wifi_manager_save_to_file()` / `wifi_manager_save_networks()`,
+`wifi_manager_last_failure_none_in_range()`,
 `wifi_manager_forget()` (disconnect and erase the `wifi` NVS namespace
 plus the WiFi driver's own saved station config: `esp_wifi_restore()`
 once the driver is up, otherwise the `nvs.net80211` namespace),
@@ -3446,8 +3505,8 @@ languidlost.
   `innerHTML`. There are no network settings on the page; the mode and
   the password are chosen on the device.
 - In `editor_ui.cpp`, `wifi_file_server_start_ui()` refuses while the
-  card is handed off, no storage is mounted, a Git sync runs or an
-  untitled document has unsaved changes; it saves and closes every
+  card is handed off, no storage is mounted or a Git sync runs, goes
+  through `save_before()`, then closes every
   titled document, collapses a split, holds `standby_set_inhibit()` and
   shows `s_scr_wifi_file_server` (address, QR code, password; the QR
   code is `http://draftling.local/#pw=<password>` when mDNS starts,

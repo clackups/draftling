@@ -142,16 +142,30 @@ load the firmware quickly without having to compile it.
   your commits on top of it, performs a three-way merge (conflicts
   are committed as-is with `<<<<<<<` / `=======` / `>>>>>>>` markers),
   writes the result back to the SD card and pushes to the server. Each
-  project is synced with its own repository. The WiFi client is
+  project is synced with its own repository. The WiFi networks (one or
+  several, for example home and work) are
   configured in `wifi.cfg` on the SD card and the Git credentials in
   each project's `git.cfg` -- or, for WiFi, picked from an on-device
-  scan (F1 -> Connectivity -> WiFi -> Choose network), which writes `wifi.cfg` for you. Public
+  scan (F1 -> Connectivity -> WiFi -> Choose network), which adds them to `wifi.cfg` for you. Public
   and private repositories on GitHub and other standard Git HTTP hosts
   are supported. See [docs/git-sync.md](docs/git-sync.md).
 
 - **Firmware update from the SD card or over WiFi** on the
   MicroJournal Rev.7: copy the board's image to the card, or let the
   device download the newest release, from F1 -> System & Storage. See [docs/firmware-update.md](docs/firmware-update.md).
+
+- **Auto-save**: F1 -> Settings -> Editor -> "Auto-save when typing
+  pauses" (off by default) saves every open document that has a file
+  name once no key has been pressed for 2 s, 10 s, 30 s or 1 minute,
+  so a device switched off with its power switch keeps what was
+  typed. A new, untitled document is saved once you give it a name
+  (Ctrl+S). Before anything that restarts the device or hands the
+  card to a computer (SD card via USB, Sync via browser, the web file
+  server, a firmware update, restart to apply settings, factory reset,
+  Ctrl+Alt+D), Draftling asks to save unsaved documents ("Save and
+  ..." / "Cancel"); with auto-save on it saves them without asking.
+  Untitled documents are then saved as `draft_NNN` in the last
+  project.
 
 - **Per-file metadata saved**: when a `.md` file is closed (or
   before the device enters deep sleep), the editor records the current
@@ -653,8 +667,8 @@ F1 -> System & Storage -> "Format SD card..." erases everything on the card (all
 projects with their documents, `git.cfg` files and Git histories, and
 `wifi.cfg`) and creates a fresh
 FAT file system on it. If a WiFi network is configured, you are first
-asked whether to keep its settings: if you keep them, a new
-`wifi.cfg` with the same network and password is written to the
+asked whether to keep the WiFi settings: if you keep them, a new
+`wifi.cfg` with the same networks and passwords is written to the
 formatted card; if you erase them, the device also forgets the network
 it remembers in its own memory. You then confirm twice (Cancel is
 preselected both times). Unsaved changes are lost. The device restarts
@@ -667,7 +681,32 @@ folder (one per project).
 
 ### WiFi (`wifi.cfg`)
 
-The file consists of two text lines: the SSID and the password.
+The file lists one or more WiFi networks, up to 8: for each, an
+`ssid=` line with the network's name and a `password=` line with its
+password (`""` for an open network). Both are written in double
+quotes; a double quote inside them is written `\"` and a backslash
+`\\`. A network whose name or password is not in quotes is ignored.
+Lines starting with `#` are comments.
+
+```
+ssid="Home"
+password="MyPassword"
+
+ssid="Joe's \"Office\""
+password="Another\\Password"
+```
+
+(the second network is named `Joe's "Office"`, its password is
+`Another\Password`.)
+
+`Ctrl+W` (or F1 -> Connectivity -> WiFi -> "Connect to ...") joins one
+of them: with a single network it connects straight away, as before;
+with several it first scans for the networks in range and tries them
+in the order of the file, so put the one you use most first. If none
+is in range, the status bar says so.
+
+The earlier format -- two lines, the network name and the password,
+without `ssid=` / `password=` -- is still read as one network:
 
 ```
 MySSID
@@ -676,11 +715,17 @@ MyPassword
 
 You do not have to edit this file by hand: F1 -> Connectivity -> WiFi ->
 "Choose network..." scans for visible networks, lets you pick one and (if
-it is not open) type its password, then writes `wifi.cfg` for you on a
-successful connection. Editing the file directly still works too --
-F1 -> Connectivity -> WiFi -> "Connect to <SSID>" and `Ctrl+W` (quick reconnect, no
-scan) read it fresh on every call, so a hand-edited file always takes
-effect on the next connect.
+it is not open) type its password, then adds it to `wifi.cfg` on a
+successful connection (or updates its password there); the file is then
+rewritten in the format above. A network already in `wifi.cfg` is
+marked `[saved]` in that list and connects without asking for the
+password. Editing the file directly still works too -- `Ctrl+W` reads it
+fresh on every call, so a hand-edited file always takes effect on the
+next connect. Spaces inside the quotes are part of the name or
+password.
+
+Firmware before this format read only the first two lines: if you go
+back to an older version, put the file back into the two-line form.
 
 ### Git Sync (`git.cfg`)
 

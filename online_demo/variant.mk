@@ -66,6 +66,7 @@ FW_SRCS := \
 	$(wildcard $(COMPONENTS)/editor/*.c) \
 	$(COMPONENTS)/kb_layout/kb_layout.cpp \
 	$(COMPONENTS)/sd_card/sd_card.cpp \
+	$(COMPONENTS)/wifi_manager/wifi_cfg.c \
 	$(COMPONENTS)/display/display_margins.cpp \
 	$(COMPONENTS)/display/display_orientation.cpp \
 	$(COMPONENTS)/display/display_flip.cpp \

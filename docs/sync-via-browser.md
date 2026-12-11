@@ -22,7 +22,10 @@ that implements the protocol over the browser's Web Serial API.
    <project>..." (letter B; the
    row names the project that will be served) and choose
    **Start** (or **Cancel** to go back to the menu).
-2. Draftling saves every open document, closes the editor and shows
+2. With unsaved changes Draftling first asks to save them ("Save and
+   start Sync via browser" / "Cancel"; with auto-save on it saves
+   them without asking, and a new document is saved as a draft). It
+   then closes the editor and shows
    the "Sync via browser" dialog. If no computer is connected to the
    device's USB port, the dialog first asks you to connect one with a
    USB cable; as soon as the computer has detected the device, it
@@ -48,8 +51,7 @@ connection is lost), the normal standby timeout applies again. The
 dialog cannot be closed except with Finished.
 
 Start is refused while "SD card via USB" or a Git sync is running,
-when no SD card is mounted, and while a new (never saved) document
-has unsaved changes -- save or discard it first. While the server is
+and when no SD card is mounted. While the server is
 running, the editor, Git sync, Draftbox, "Format SD card" and
 "SD card via USB" are not available.
 

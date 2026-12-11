@@ -2017,17 +2017,22 @@ static void start_network(void)
             set_network_info(wifi_manager_get_ap_ip(), WIFI_FILE_SERVER_AP_SSID,
                              WIFI_FILE_SERVER_MODE_AP);
     } else {
-        char configured_ssid[33] = "";
-        if (!wifi_manager_get_configured_ssid(configured_ssid, sizeof(configured_ssid))) {
+        /* Already on one of the configured networks: stay there. */
+        wifi_network_t *nets = (wifi_network_t *)calloc(WIFI_CFG_MAX_NETWORKS,
+                                                        sizeof(*nets));
+        int n = nets ? wifi_manager_get_networks(nets, WIFI_CFG_MAX_NETWORKS) : 0;
+        bool on_configured = n > 0 && wifi_manager_is_connected() &&
+                             wifi_cfg_find(nets, n, wifi_manager_get_ssid()) >= 0;
+        if (nets) memset(nets, 0, sizeof(*nets) * WIFI_CFG_MAX_NETWORKS);
+        free(nets);
+        if (n == 0) {
             set_state(WIFI_FILE_SERVER_ERROR,
                       "No WiFi network configured; connect in F1 -> Connectivity -> WiFi");
             return;
         }
-        err = wifi_manager_is_connected() &&
-              strcmp(wifi_manager_get_ssid(), configured_ssid) == 0
-            ? ESP_OK : wifi_manager_connect();
+        err = on_configured ? ESP_OK : wifi_manager_connect();
         if (err == ESP_OK)
-            set_network_info(wifi_manager_get_ip(), configured_ssid,
+            set_network_info(wifi_manager_get_ip(), wifi_manager_get_ssid(),
                              WIFI_FILE_SERVER_MODE_STA);
     }
     if (err != ESP_OK) {
