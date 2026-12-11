@@ -10,6 +10,7 @@
 #include "editor_format.h"
 #include "neo_editor.h"
 #include "neo_typing.h"
+#include "neo_html.h"
 
 extern "C" {
 int linux_log_level = 0;
@@ -266,6 +267,98 @@ int main()
         CHECK(neo_typing_rule("", 0, "\"", "en", ch, strlen(ch), 0, &r) &&
               !strcmp(r.out, "\xC2\xBB"));
     }
+
+
+    /* 13. style keys */
+    auto sel = [](size_t a, size_t b) {
+        editor_clear_selection();
+        editor_set_cursor(a);
+        editor_set_selection_anchor();
+        editor_set_cursor(b);
+    };
+    auto seltext = []() {
+        size_t a, b;
+        editor_get_selection_range(&a, &b);
+        return text().substr(a, b - a);
+    };
+    set("one two three", 0);
+    sel(4, 7);
+    CHECK(!neo_toggle_style('b', false));
+    CHECK(text() == "one **two** three" && seltext() == "two");
+    CHECK(!neo_toggle_style('b', false));
+    CHECK(text() == "one two three" && seltext() == "two");
+    sel(0, 7);
+    neo_toggle_style('i', false);
+    CHECK(text() == "*one two* three");
+    sel(5, 15);   /* "two three": partly italic -> all italic */
+    neo_toggle_style('i', false);
+    CHECK(text() == "*one two three*");
+    sel(5, 8);    /* "two": remove italic from the middle */
+    neo_toggle_style('i', false);
+    CHECK(text() == "*one *two* three*");
+    {   /* and the HTML says so */
+        size_t hl;
+        std::string t = text();
+        char *h = neo_text_to_html(t.data(), t.size(), &hl);
+        CHECK(h && std::string(h) == "<p><i>one </i>two<i> three</i></p>");
+        free(h);
+    }
+    set("**bold** text", 0);
+    sel(2, 6);
+    neo_toggle_style('i', false);
+    CHECK(text() == "***bold*** text");
+    {
+        size_t hl;
+        std::string t = text();
+        char *h = neo_text_to_html(t.data(), t.size(), &hl);
+        CHECK(h && std::string(h) == "<p><b><i>bold</i></b> text</p>");
+        free(h);
+    }
+    /* no selection: the word at the cursor */
+    set("say hello now", 6);
+    neo_toggle_style('u', false);
+    CHECK(text() == "say _hello_ now");
+    /* no word: a pair to type into, then out of it */
+    set("x ", 2);
+    neo_toggle_style('b', false);
+    CHECK(text() == "x ****" && editor_get_cursor() == 4);
+    key("y");
+    neo_toggle_style('b', false);
+    CHECK(text() == "x **y**" && editor_get_cursor() == 7);
+    set("x ", 2);
+    neo_toggle_style('i', false);
+    CHECK(text() == "x **" && editor_get_cursor() == 3);
+    neo_toggle_style('i', false);   /* the empty pair goes */
+    CHECK(text() == "x " && editor_get_cursor() == 2);
+    set("x ****", 4);
+    neo_toggle_style('b', false);
+    CHECK(text() == "x " && editor_get_cursor() == 2);
+    set("x *y*", 4);                   /* out of an italic pair */
+    neo_toggle_style('i', false);
+    CHECK(text() == "x *y*" && editor_get_cursor() == 5);
+    /* several paragraphs; the prefix and a section break are left alone */
+    set("{class=\"flush\"}ab\n***\ncd", 0);
+    sel(15, 24);
+    neo_toggle_style('s', false);
+    CHECK(text() == "{class=\"flush\"}~~ab~~\n***\n~~cd~~");
+    /* a lone ~ next to a new marker is escaped */
+    set("a~b", 0);
+    sel(1, 3);
+    neo_toggle_style('s', false);
+    CHECK(text() == "a~~\\~b~~");
+    /* a paragraph going on after a break keeps its state */
+    set("*a\\\nb* c", 0);
+    sel(4, 5);
+    neo_toggle_style('i', false);
+    CHECK(text() == "*a\\\n*b c");
+    CHECK(neo_toggle_style('b', true) != NULL);
+    /* undo takes the whole change back */
+    set("one two", 0);
+    editor_undo_seal();
+    sel(0, 7);
+    neo_toggle_style('b', false);
+    CHECK(text() == "**one two**");
+    CHECK(editor_undo() && text() == "one two");
 
     if (fails) {
         printf("%d check(s) failed\n", fails);

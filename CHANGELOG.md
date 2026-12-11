@@ -24,7 +24,11 @@ in the git log.
   Shift+Enter a flush paragraph, Backspace removes a section break
   whole, `--`, `...` and quotes become dashes, ellipses and the
   quotation marks of the book's language, sentences start with a
-  capital, Ctrl+Shift+N adds a footnote and Ctrl+Alt+Up / Down (or
+  capital, Ctrl+B / Ctrl+I / Ctrl+U / Ctrl+Shift+S make the selection
+  (or the word at the cursor) bold, italic, underlined or struck
+  through (in a chapter Ctrl+B is not the backlight key; F1 -> Settings
+  -> Display still sets it), Ctrl+Shift+N adds a footnote and
+  Ctrl+Alt+Up / Down (or
   Ctrl+PgUp / PgDn) go to the previous / next chapter. A NEO project syncs every file of the library except `git.cfg`;
   when both sides changed a file, the server's version is kept and the
   device's saved next to it as `*.draftling-conflict.*`. See

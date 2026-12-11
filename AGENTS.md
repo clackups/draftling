@@ -1789,6 +1789,15 @@ Files:
   without the text), `neo_host_language()` (`library.json`
   `spellLanguage`, `neo_library_language()`, cached in `s_neo_langs`;
   both caches are dropped by `neo_show()`), `book_font_has_glyph()`.
+  `neo_toggle_style()` (Ctrl+B / I / U, Ctrl+Shift+S, checked in
+  `handle_editor_key()` before the Ctrl switch, so Ctrl+B is not the
+  backlight in a NEO chapter): a line is points (markers between two
+  content units) and units (code points, escapes, {...} tokens); the
+  range gets the style, or loses it when all of it has it, and only the
+  points whose toggles change are rewritten (asterisks last in a point,
+  a lone `~` or `\` next to one escaped). Without a selection: an empty
+  pair goes, at a closing marker the cursor steps over it, then the word
+  at the cursor, else a marker pair with the cursor inside.
   Also `neo_goto_chapter()` (Ctrl+Alt+Up / Down and Ctrl+PgUp / PgDn
   in a NEO chapter; saves first) and `neo_insert_footnote()`
   (Ctrl+Shift+N).

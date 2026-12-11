@@ -29,6 +29,14 @@ typedef struct {
 
 void neo_editor_set_host(const neo_editor_host_t *host);
 
+/* NEO's style keys in a chapter: key 'b' bold, 'i' italic, 'u'
+ * underline, 's' strikethrough. The selection, else the word at the
+ * cursor, else a pair of markers with the cursor between them (or, on
+ * an empty pair, the pair removed; before a closing marker, the cursor
+ * moved past it). The style is removed when all of the text has it.
+ * Returns a status message, or NULL. */
+const char *neo_toggle_style(char key, bool append_only);
+
 #ifdef __cplusplus
 }
 #endif

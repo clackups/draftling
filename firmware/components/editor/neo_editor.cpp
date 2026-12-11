@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 #include "editor.h"
 #include "editor_format.h"
 #include "neo_editor.h"
@@ -481,6 +482,340 @@ static bool neo_tab(bool append_only)
     return false;
 }
 
+/* ---- Ctrl+B / I / U, Ctrl+Shift+S: NEO's style keys ----
+ *
+ * Every marker toggles its style (neo_html.h), so a line is a run of
+ * "points" (the markers between two pieces of text) and content units
+ * (a code point of text, an escape, a {...} token). Styling a range
+ * sets the wanted state of each unit in it and rewrites only the points
+ * whose toggles no longer give that state. */
+
+typedef struct {
+    size_t off, len;    /* in the line */
+    bool text;          /* a code point of a text token */
+} neo_unit_t;
+
+typedef struct {
+    std::vector<neo_tok_t> marks;   /* the markers before unit i */
+} neo_point_t;
+
+typedef struct {
+    std::string s;
+    size_t body, end;                /* the content, before a trailing break */
+    std::vector<neo_unit_t> units;
+    std::vector<neo_point_t> points; /* units.size() + 1 */
+} neo_lineview_t;
+
+static bool tok_is_mark(neo_tok_kind_t k)
+{
+    return k == NEO_TOK_BOLD || k == NEO_TOK_ITALIC || k == NEO_TOK_UNDER || k == NEO_TOK_STRIKE;
+}
+
+static size_t u8_len(unsigned char c)
+{
+    return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+}
+
+static void line_view(int line, neo_lineview_t *v)
+{
+    v->s = line_str(line);
+    v->units.clear();
+    v->points.assign(1, neo_point_t());
+    const char *s = v->s.data();
+    size_t n = v->s.size();
+    v->body = is_continuation(line) ? 0 : neo_line_body(s, n);
+    v->end = neo_line_continues(s, n) ? n - 1 : n;
+    size_t pos = v->body;
+    neo_tok_t t;
+    while (pos < v->end && neo_next_tok(s, v->end, &pos, &t)) {
+        if (tok_is_mark(t.k)) {
+            v->points.back().marks.push_back(t);
+        } else if (t.k == NEO_TOK_TEXT) {
+            for (size_t i = t.off; i < t.off + t.len;) {
+                size_t l = u8_len((unsigned char)s[i]);
+                if (i + l > t.off + t.len) l = t.off + t.len - i;
+                v->units.push_back({ i, l, true });
+                v->points.push_back(neo_point_t());
+                i += l;
+            }
+        } else {
+            v->units.push_back({ t.off, t.len, false });
+            v->points.push_back(neo_point_t());
+        }
+    }
+}
+
+/* How many times the point toggles style k. */
+static int point_toggles(const neo_point_t &p, neo_tok_kind_t k)
+{
+    int c = 0;
+    for (const neo_tok_t &t : p.marks) c += t.k == k;
+    return c;
+}
+
+/* The state of style k at the start of line `line` (its paragraph's
+ * lines above toggle it). */
+static bool style_at_line_start(int line, neo_tok_kind_t k)
+{
+    bool on = false;
+    for (int l = para_first(line); l < line; l++) {
+        neo_lineview_t v;
+        line_view(l, &v);
+        for (const neo_point_t &p : v.points) on ^= point_toggles(p, k) & 1;
+    }
+    return on;
+}
+
+/* The style of each unit of a line, from its start state. */
+static std::vector<bool> unit_styles(const neo_lineview_t &v, neo_tok_kind_t k, bool on)
+{
+    std::vector<bool> r(v.units.size());
+    for (size_t i = 0; i < v.units.size(); i++) {
+        on ^= point_toggles(v.points[i], k) & 1;
+        r[i] = on;
+    }
+    return r;
+}
+
+static const char *mark_text(neo_tok_kind_t k)
+{
+    return k == NEO_TOK_BOLD ? "**" : k == NEO_TOK_ITALIC ? "*" : k == NEO_TOK_UNDER ? "_" : "~~";
+}
+
+/* Line `line` with units [ua, ub) given style k (on), the others as they
+ * are. *sel_a / *sel_b get the new offsets (in the line) of unit ua's
+ * start and unit ub - 1's end. Returns the new line. */
+static std::string restyle_line(const neo_lineview_t &v, neo_tok_kind_t k, bool start, size_t ua,
+                                size_t ub, bool on, size_t *sel_a, size_t *sel_b)
+{
+    const std::string &s = v.s;
+    size_t nu = v.units.size();
+    std::vector<bool> old = unit_styles(v, k, start);
+    bool end_old = start;
+    for (const neo_point_t &p : v.points) end_old ^= point_toggles(p, k) & 1;
+    std::vector<bool> rebuilt(nu + 1, false);
+    std::vector<int> want_toggle(nu + 1, 0);
+    bool prev = start;
+    for (size_t i = 0; i <= nu; i++) {
+        bool want = i < nu ? (i >= ua && i < ub ? on : (bool)old[i]) : end_old;
+        int need = want != prev;
+        int have = point_toggles(v.points[i], k) & 1;
+        if (need != have) rebuilt[i] = true;
+        want_toggle[i] = need;
+        prev = want;
+    }
+    std::string o = s.substr(0, v.body);
+    size_t from = v.body;   /* bytes not yet copied */
+    for (size_t i = 0; i <= nu; i++) {
+        const neo_point_t &p = v.points[i];
+        size_t pe = i < nu ? v.units[i].off : v.end;   /* the point's bytes end */
+        if (!rebuilt[i]) {
+            o.append(s, from, pe - from);
+        } else {
+            /* Escape what a new or removed marker could join with: a
+             * lone ~ next to ~~, a \ before a marker. */
+            if (i > 0 && v.units[i - 1].text && v.units[i - 1].len == 1) {
+                char c = s[v.units[i - 1].off];
+                if (c == '~' || c == '\\') {
+                    o.pop_back();
+                    o += c == '~' ? "\\~" : "\\\\";
+                }
+            }
+            int bold = 0, ital = 0;
+            for (const neo_tok_t &t : p.marks) {
+                if (t.k == k) continue;
+                if (t.k == NEO_TOK_BOLD) bold++;
+                else if (t.k == NEO_TOK_ITALIC) ital++;
+                else o += mark_text(t.k);
+            }
+            if (want_toggle[i]) {
+                if (k == NEO_TOK_BOLD) bold++;
+                else if (k == NEO_TOK_ITALIC) ital++;
+                else o += mark_text(k);
+            }
+            /* asterisks last: a run of them reads as bolds, then one
+             * italic for an odd count */
+            for (int j = 0; j < bold; j++) o += "**";
+            for (int j = 0; j < ital; j++) o += "*";
+        }
+        from = pe;
+        if (i < nu) {
+            const neo_unit_t &u = v.units[i];
+            if (i == ua && sel_a) *sel_a = o.size();
+            bool esc = u.text && u.len == 1 && s[u.off] == '~' && rebuilt[i];
+            if (esc) o += "\\~";
+            else o.append(s, u.off, u.len);
+            if (i + 1 == ub && sel_b) *sel_b = o.size();
+            from = u.off + u.len;
+        }
+    }
+    o.append(s, v.end, std::string::npos);
+    return o;
+}
+
+static bool is_word_unit(const neo_lineview_t &v, size_t i)
+{
+    if (!v.units[i].text) return false;
+    unsigned char c = (unsigned char)v.s[v.units[i].off];
+    if (c >= 0x80) {
+        /* letters, and the curly apostrophe U+2019 */
+        return v.units[i].len > 1;   /* any non-ASCII code point, U+2019 included */
+    }
+    return isalnum(c) || c == '\'';
+}
+
+/* The marker run around the cursor: true when it is an empty pair of
+ * style k ("**|**", "*|*", "_|_", "~~|~~"). */
+static bool empty_pair_at(const std::string &s, size_t col, neo_tok_kind_t k, size_t *pa, size_t *pb)
+{
+    char c = k == NEO_TOK_UNDER ? '_' : k == NEO_TOK_STRIKE ? '~' : '*';
+    size_t ml = strlen(mark_text(k));
+    size_t a = col, b = col;
+    while (a > 0 && s[a - 1] == c) a--;
+    while (b < s.size() && s[b] == c) b++;
+    if (c == '_') {
+        if (col - a != 1 || b - col != 1) return false;
+    } else if (col - a != ml || b - col != ml) {
+        return false;
+    }
+    if (a > 0 && s[a - 1] == '\\') return false;
+    *pa = a;
+    *pb = b;
+    return true;
+}
+
+/* The line holding document offset off. */
+static int line_of_offset(size_t off)
+{
+    int lo = 0, hi = editor_get_line_count() - 1;
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        if (line_off(mid) <= off) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
+}
+
+extern "C" const char *neo_toggle_style(char key, bool append_only)
+{
+    neo_tok_kind_t k = key == 'b' ? NEO_TOK_BOLD : key == 'i' ? NEO_TOK_ITALIC
+                     : key == 'u' ? NEO_TOK_UNDER : NEO_TOK_STRIKE;
+    if (append_only) return "Append-only editing is on";
+    size_t sa, sb;
+    if (editor_selection_active()) {
+        editor_get_selection_range(&sa, &sb);
+    } else {
+        /* no selection: the word at the cursor, else a pair of markers
+         * to type into (or, at a pair's end, out of it) */
+        sa = sb = editor_get_cursor();
+        int line = 0, ccol = 0;
+        editor_get_cursor_pos(&line, &ccol);
+        size_t lo = line_off(line), col = sa - lo;
+        neo_lineview_t v;
+        line_view(line, &v);
+        if (neo_line_is_raw(v.s.data(), v.s.size()) || line_is_break(line) || col < v.body)
+            return "Nothing to style here";
+        const char *mk = mark_text(k);
+        size_t ml = strlen(mk);
+        /* an empty pair: take it away */
+        size_t pa, pb;
+        if (empty_pair_at(v.s, col, k, &pa, &pb)) {
+            replace_at(lo + pa, lo + pb, "", lo + pa);
+            return NULL;
+        }
+        {
+            /* at a closing marker of k (typing in a pair): step over it */
+            bool on = style_at_line_start(line, k);
+            size_t pos = v.body;
+            neo_tok_t t;
+            while (pos < v.end && neo_next_tok(v.s.data(), v.end, &pos, &t)) {
+                if (t.off >= col) {
+                    if (t.off == col && t.k == k && on) {
+                        editor_set_cursor(lo + col + ml);
+                        return NULL;
+                    }
+                    break;
+                }
+                if (t.k == k) on = !on;
+            }
+        }
+        size_t first = SIZE_MAX, last = 0;
+        for (size_t i = 0; i < v.units.size(); i++) {
+            if (v.units[i].off + v.units[i].len == col && is_word_unit(v, i)) { first = i; break; }
+            if (v.units[i].off == col && is_word_unit(v, i)) { first = i; break; }
+        }
+        if (first != SIZE_MAX) {
+            last = first;
+            while (first > 0 && is_word_unit(v, first - 1)) first--;
+            while (last + 1 < v.units.size() && is_word_unit(v, last + 1)) last++;
+            sa = lo + v.units[first].off;
+            sb = lo + v.units[last].off + v.units[last].len;
+        } else {
+            char c = ml && mk[0] == '~' ? '~' : '*';
+            bool clash = (col > 0 && (v.s[col - 1] == '\\' || (k != NEO_TOK_UNDER && v.s[col - 1] == c))) ||
+                         (k != NEO_TOK_UNDER && col < v.s.size() && v.s[col] == c);
+            if (clash) return "Select the text to style";
+            std::string pair = std::string(mk) + mk;
+            replace_at(sa, sa, pair, sa + ml);
+            return NULL;
+        }
+    }
+    if (sa >= sb) return NULL;
+    int l0 = line_of_offset(sa), l1 = line_of_offset(sb);
+    if (sb > sa && l1 > l0 && sb == line_off(l1)) l1--;   /* up to a line's end */
+    /* is every unit of the range styled already? */
+    bool all = true, any = false;
+    for (int l = l0; l <= l1; l++) {
+        neo_lineview_t v;
+        line_view(l, &v);
+        if (neo_line_is_raw(v.s.data(), v.s.size()) || line_is_break(l)) continue;
+        size_t lo = line_off(l);
+        std::vector<bool> st = unit_styles(v, k, style_at_line_start(l, k));
+        for (size_t i = 0; i < v.units.size(); i++) {
+            size_t o = lo + v.units[i].off;
+            if (o < sa || o >= sb) continue;
+            any = true;
+            if (!st[i]) all = false;
+        }
+    }
+    if (!any) return "Nothing to style here";
+    bool on = !all;
+    editor_undo_group_begin();
+    size_t new_a = sa, new_b = sb;
+    bool ok = true;
+    for (int l = l0; l <= l1 && ok; l++) {
+        neo_lineview_t v;
+        line_view(l, &v);
+        if (neo_line_is_raw(v.s.data(), v.s.size()) || line_is_break(l)) continue;
+        size_t lo = line_off(l);
+        size_t ua = SIZE_MAX, ub = 0;
+        for (size_t i = 0; i < v.units.size(); i++) {
+            size_t o = lo + v.units[i].off;
+            if (o < sa || o >= sb) continue;
+            if (ua == SIZE_MAX) ua = i;
+            ub = i + 1;
+        }
+        if (ua == SIZE_MAX) continue;
+        size_t pa = SIZE_MAX, pb = SIZE_MAX;
+        std::string nl = restyle_line(v, k, style_at_line_start(l, k), ua, ub, on, &pa, &pb);
+        if (nl != v.s) {
+            editor_clear_selection();
+            ok = editor_replace_range(lo, lo + v.s.size(), nl.c_str()) == ESP_OK;
+            /* later lines moved by the change; sb with them */
+            sb = sb + nl.size() - v.s.size();
+        }
+        if (l == l0 && pa != SIZE_MAX) new_a = lo + pa;
+        if (pb != SIZE_MAX) new_b = lo + pb;
+    }
+    editor_undo_group_end();
+    if (!ok) return "Buffer full";
+    editor_clear_selection();
+    editor_set_cursor(new_a);
+    editor_set_selection_anchor();
+    editor_set_cursor(new_b);
+    return NULL;
+}
+
 static const fmt_help_row_t neo_help[] = {
     { "*italic*",      "Italic" },
     { "**bold**",      "Bold" },
@@ -497,6 +832,8 @@ static const fmt_help_row_t neo_help[] = {
     { "{!s-...}",      "Placeholder flag" },
     { "{class=...}",   "Paragraph style from NEO (shown on the cursor line)" },
     { "{=html}",       "Markup NEO wrote that is kept as it is" },
+    { "Ctrl+B / I / U", "Bold / italic / underline: the selection, or the word at the cursor; elsewhere a pair of markers to type into" },
+    { "Ctrl+Shift+S",  "Strikethrough, the same way" },
     { "Ctrl+Shift+D",  "Move the selection to the book's Darlings" },
     { "Ctrl+Shift+N",  "Footnote at the cursor" },
     { "Ctrl+Alt+Down", "Next chapter (also Ctrl+PgDn; Up / PgUp: previous)" },

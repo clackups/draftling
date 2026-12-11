@@ -108,6 +108,13 @@ The keys work as in NEO:
   of a sentence becomes a capital, and in English a lone "i" an "I"
   (not in poetry paragraphs). Where the device's fonts lack the
   character, the key is typed as it is.
+- **Ctrl+B**, **Ctrl+I**, **Ctrl+U** and **Ctrl+Shift+S** make the
+  selection bold, italic, underlined or struck through, or take the
+  style away when all of it has it already. Without a selection they
+  style the word at the cursor; elsewhere they put in a pair of markers
+  to type into, and pressed again at its end they step out of it. In a
+  NEO chapter Ctrl+B is bold, so change the backlight in F1 -> Settings
+  -> Display there.
 - **Ctrl+Shift+N** puts a footnote at the cursor (`{^}`, the cursor
   inside it).
 - **Ctrl+Alt+Down** / **Ctrl+Alt+Up**, or **Ctrl+PgDn** / **Ctrl+PgUp**,
@@ -164,8 +171,7 @@ opened, unless `book.json` names it as removed.
 - Not done on the device: Tab as em spaces, Ctrl+Z giving back the
   characters a typing aid changed (here it undoes the typing), joining
   or deleting chapters with Backspace, poetry paragraphs made with
-  Ctrl+Shift+Enter, and NEO's keys for bold and italic (type `**` and
-  `*`).
+  Ctrl+Shift+Enter.
 - Notes, the outline, sticky notes, cards, covers and book settings are
   kept and synced, but not shown or edited on the device.
 - The device does not write NEO's `.bak` backups.

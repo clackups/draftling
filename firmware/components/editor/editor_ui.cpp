@@ -11508,9 +11508,9 @@ static void help_common_rows(std::string &out, int cols, int kc)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
 #if defined(CONFIG_DRAFTLING_WEB_PAGE)
-    help_row(out, cols, kc, "Ctrl+B", "Brightness");
+    help_row(out, cols, kc, "Ctrl+B", "Brightness (bold in a NEO chapter)");
 #else
-    help_row(out, cols, kc, "Ctrl+B", "Backlight brightness");
+    help_row(out, cols, kc, "Ctrl+B", "Backlight brightness (bold in a NEO chapter)");
 #endif
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
@@ -15930,6 +15930,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
          * Hebrew, ...), which have no national Latin letter to remap
          * to -- see kb_layout.h. */
         char ch = kb_layout_shortcut_char(ev->keycode);
+
+        /* NEO's style keys in a NEO chapter (Ctrl+B is the backlight
+         * elsewhere; F1 -> Settings -> Display still has it). */
+        if (editor_get_format() == EDITOR_DOC_NEO && !(ev->modifier & (KB_MOD_LALT | KB_MOD_RALT)) &&
+            (((ch == 'b' || ch == 'i' || ch == 'u') && !shift) || (ch == 's' && shift))) {
+            const char *msg = neo_toggle_style(ch, s_append_only);
+            if (msg) editor_ui_set_status(msg);
+            ensure_cursor_visible();
+            editor_ui_refresh();
+            return;
+        }
 
         /* Ctrl+1 / Ctrl+2 / Ctrl+3 control the split layout. HID
          * keycodes: 1 = 0x1E, 2 = 0x1F, 3 = 0x20. Handled by keycode
