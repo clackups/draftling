@@ -683,16 +683,21 @@ folder (one per project).
 
 The file lists one or more WiFi networks, up to 8: for each, an
 `ssid=` line with the network's name and a `password=` line with its
-password (left empty for an open network). Lines starting with `#` are
-comments.
+password (`""` for an open network). Both are written in double
+quotes; a double quote inside them is written `\"` and a backslash
+`\\`. A network whose name or password is not in quotes is ignored.
+Lines starting with `#` are comments.
 
 ```
-ssid=Home
-password=MyPassword
+ssid="Home"
+password="MyPassword"
 
-ssid=Office
-password=AnotherPassword
+ssid="Joe's \"Office\""
+password="Another\\Password"
 ```
+
+(the second network is named `Joe's "Office"`, its password is
+`Another\Password`.)
 
 `Ctrl+W` (or F1 -> Connectivity -> WiFi -> "Connect to ...") joins one
 of them: with a single network it connects straight away, as before;
@@ -716,10 +721,8 @@ rewritten in the format above. A network already in `wifi.cfg` is
 marked `[saved]` in that list and connects without asking for the
 password. Editing the file directly still works too -- `Ctrl+W` reads it
 fresh on every call, so a hand-edited file always takes effect on the
-next connect. Spaces around a name or password are ignored, so a
-password that starts or ends with a space must be typed in "Choose
-network..." instead (the device remembers it, but cannot write it to
-the file).
+next connect. Spaces inside the quotes are part of the name or
+password.
 
 Firmware before this format read only the first two lines: if you go
 back to an older version, put the file back into the two-line form.

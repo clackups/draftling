@@ -10,12 +10,14 @@
  * - the original one: two lines, the SSID and the password (empty or
  *   missing for an open network);
  *
- * - the current one: key=value lines, one "ssid=" line per network
- *   followed by its "password=" line, networks in the order they are
- *   tried. Blank lines and lines starting with '#' are ignored. Spaces
- *   and tabs around keys and values are ignored, as in git.cfg, so a
- *   name or password that starts or ends with one cannot be stored
- *   (the original format keeps the lines as they are).
+ * - the current one: key=value lines, one ssid="..." line per network
+ *   followed by its password="..." line, networks in the order they
+ *   are tried. Blank lines and lines starting with '#' are ignored.
+ *   Every value is in double quotes; inside them \" is a quote and \\
+ *   a backslash (another backslash stays as it is). Spaces and tabs
+ *   around keys and quoted values are ignored. A network whose SSID or
+ *   password is not quoted, or holds a quote that is not escaped, is
+ *   skipped. A network without a password line is open.
  *
  * A file is in the current format when its first line that is neither
  * blank nor a comment starts with "ssid=". wifi_cfg_format() always
@@ -43,11 +45,11 @@ int wifi_cfg_parse(const char *text, size_t len, wifi_network_t *nets, int max);
 
 /* Write the networks in the current format into `out` (NUL-terminated).
  * Returns the length, or -1 when it does not fit or a name or password
- * holds a line break or starts or ends with a space or tab. */
+ * holds a line break. */
 int wifi_cfg_format(const wifi_network_t *nets, int n, char *out, size_t out_sz);
 
 /* Bytes wifi_cfg_format() needs for any WIFI_CFG_MAX_NETWORKS networks. */
-#define WIFI_CFG_TEXT_MAX (200 + WIFI_CFG_MAX_NETWORKS * (6 + 32 + 10 + 64 + 3))
+#define WIFI_CFG_TEXT_MAX (300 + WIFI_CFG_MAX_NETWORKS * (8 + 2 * 32 + 12 + 2 * 64 + 3))
 
 /* Add a network or update the one with this SSID, in place: an existing
  * network keeps its place in the order, a new one goes last (replacing

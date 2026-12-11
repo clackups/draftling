@@ -15,7 +15,9 @@ in the git log.
   power switch (as the Micro Journal Rev.8) keeps what was typed.
   Untitled documents are not saved until you name them (Ctrl+S).
 - **Several WiFi networks**: `wifi.cfg` can list up to 8 networks
-  (for example home and work), as `ssid=` / `password=` lines. Ctrl+W
+  (for example home and work), as `ssid="..."` / `password="..."`
+  lines (in double quotes, `\"` for a quote and `\\` for a backslash
+  inside them). Ctrl+W
   connects to whichever of them is in range, trying them in the order
   of the file. A network chosen in F1 -> Connectivity -> WiFi ->
   "Choose network..." is added to the list instead of replacing it,

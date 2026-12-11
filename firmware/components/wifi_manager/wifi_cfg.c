@@ -48,14 +48,11 @@ static bool split_kv(const char *s, size_t n, char *key, size_t key_sz,
     return true;
 }
 
-/* A value the current format can hold: no line break, no space or tab
- * at either end (the reader trims them). */
+/* A value the current format can hold: no line break (quotes and
+ * backslashes are escaped, spaces are kept inside the quotes). */
 static bool kv_value_ok(const char *s)
 {
-    size_t n = strlen(s);
-    if (strpbrk(s, "\r\n")) return false;
-    return n == 0 || (s[0] != ' ' && s[0] != '\t' &&
-                      s[n - 1] != ' ' && s[n - 1] != '\t');
+    return strpbrk(s, "\r\n") == NULL;
 }
 
 static bool set_str(char *dst, size_t dst_sz, const char *src, size_t n)
@@ -63,6 +60,58 @@ static bool set_str(char *dst, size_t dst_sz, const char *src, size_t n)
     if (n >= dst_sz) return false;
     memcpy(dst, src, n);
     dst[n] = '\0';
+    return true;
+}
+
+/* A value of the current format: "..." (the spaces around it already
+ * trimmed), \" a quote and \\ a backslash inside; any other backslash
+ * is kept as it is. False without the quotes, with a quote that is not
+ * escaped, or when it does not fit dst. */
+static bool set_quoted(char *dst, size_t dst_sz, const char *v, size_t n)
+{
+    if (n < 2 || v[0] != '"' || v[n - 1] != '"') return false;
+    size_t o = 0;
+    for (size_t i = 1; i < n - 1; i++) {
+        char c = v[i];
+        if (c == '"') return false;
+        if (c == '\\' && i + 1 < n - 1 && (v[i + 1] == '"' || v[i + 1] == '\\'))
+            c = v[++i];
+        else if (c == '\\' && i + 1 == n - 1)
+            return false;   /* \" at the end: the closing quote is escaped */
+        if (o + 1 >= dst_sz) return false;
+        dst[o++] = c;
+    }
+    dst[o] = '\0';
+    return true;
+}
+
+/* Append s to out as a quoted value. */
+static bool put_quoted(char *out, size_t out_sz, size_t *pos, const char *s)
+{
+    size_t p = *pos;
+    if (p + 1 >= out_sz) return false;
+    out[p++] = '"';
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\') {
+            if (p + 1 >= out_sz) return false;
+            out[p++] = '\\';
+        }
+        if (p + 1 >= out_sz) return false;
+        out[p++] = *s;
+    }
+    if (p + 1 >= out_sz) return false;
+    out[p++] = '"';
+    out[p] = '\0';
+    *pos = p;
+    return true;
+}
+
+static bool put_str(char *out, size_t out_sz, size_t *pos, const char *s)
+{
+    size_t n = strlen(s);
+    if (*pos + n >= out_sz) return false;
+    memcpy(out + *pos, s, n + 1);
+    *pos += n;
     return true;
 }
 
@@ -135,10 +184,10 @@ int wifi_cfg_parse(const char *text, size_t len, wifi_network_t *nets, int max)
             if (have) count = add_parsed(nets, count, max, &w, valid);
             memset(&w, 0, sizeof(w));
             have = true;
-            valid = set_str(w.ssid, sizeof(w.ssid), val, vn);
+            valid = set_quoted(w.ssid, sizeof(w.ssid), val, vn);
         } else if (have && (strcasecmp(key, "password") == 0 ||
                             strcasecmp(key, "pass") == 0)) {
-            if (!set_str(w.pass, sizeof(w.pass), val, vn)) valid = false;
+            if (!set_quoted(w.pass, sizeof(w.pass), val, vn)) valid = false;
         }
     }
     if (have) count = add_parsed(nets, count, max, &w, valid);
@@ -151,16 +200,19 @@ int wifi_cfg_format(const wifi_network_t *nets, int n, char *out, size_t out_sz)
     size_t pos = 0;
     int r = snprintf(out, out_sz,
         "# WiFi networks, tried in this order. For each network an\n"
-        "# ssid= line and a password= line (empty for an open network).\n");
+        "# ssid=\"...\" line and a password=\"...\" line (\"\" for an open\n"
+        "# network); inside the quotes write \\\" for \" and \\\\ for \\.\n");
     if (r < 0 || (size_t)r >= out_sz) return -1;
     pos = (size_t)r;
     for (int i = 0; i < n; i++) {
         if (!kv_value_ok(nets[i].ssid) || !kv_value_ok(nets[i].pass))
             return -1;
-        r = snprintf(out + pos, out_sz - pos, "%sssid=%s\npassword=%s\n",
-                     i ? "\n" : "", nets[i].ssid, nets[i].pass);
-        if (r < 0 || (size_t)r >= out_sz - pos) return -1;
-        pos += (size_t)r;
+        if (!put_str(out, out_sz, &pos, i ? "\nssid=" : "ssid=") ||
+            !put_quoted(out, out_sz, &pos, nets[i].ssid) ||
+            !put_str(out, out_sz, &pos, "\npassword=") ||
+            !put_quoted(out, out_sz, &pos, nets[i].pass) ||
+            !put_str(out, out_sz, &pos, "\n"))
+            return -1;
     }
     return (int)pos;
 }

@@ -3330,7 +3330,7 @@ connecting, connected, disconnected, error). Required by `git_sync` for
 network access.
 
 `wifi.cfg` (user docs: README.md, "WiFi (`wifi.cfg`)") lists up to
-`WIFI_CFG_MAX_NETWORKS` (8) networks as `ssid=` / `password=` lines,
+`WIFI_CFG_MAX_NETWORKS` (8) networks as `ssid="..."` / `password="..."` lines,
 in the order they are tried; the original two-line file (SSID,
 password) is still read as one network. `wifi_cfg.c` /
 `include/wifi_cfg.h` parse and write it (`wifi_cfg_parse()`,
@@ -3338,8 +3338,11 @@ password) is still read as one network. `wifi_cfg.c` /
 without ESP-IDF calls, compiled by the device, the Linux program
 (`linux/draftling.mk`) and the online demo (`online_demo/variant.mk`),
 whose stand-ins use it too. Host test: `test/run.sh` (ASan / UBSan);
-run it after changing wifi_cfg.c. Keys and values are trimmed, so the
-writer refuses a value with a space at either end.
+run it after changing wifi_cfg.c. Every value must be in double quotes
+(`set_quoted()`: `\"` a quote, `\\` a backslash, another backslash
+kept; a network with an unquoted or badly quoted SSID or password is
+skipped); the writer quotes and escapes them (`put_quoted()`), so
+spaces at either end are kept and only a line break is refused.
 
 `wifi_manager_get_networks()` reads `/sdcard/wifi.cfg` on *every*
 call; only without networks in the file does it fall back to the one
