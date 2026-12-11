@@ -8,6 +8,12 @@ in the git log.
 
 ### Added
 
+- **Auto-save**: F1 -> Settings -> Editor -> "Auto-save when typing
+  pauses" saves every open document that has a file name after 2 s,
+  10 s, 30 s or 1 minute without a key press, quietly, without a status
+  message. Off by default. With it on, a device switched off with its
+  power switch (as the Micro Journal Rev.8) keeps what was typed.
+  Untitled documents are not saved until you name them (Ctrl+S).
 - **Fast refresh on more e-paper boards**: the Xteink X4 Pro and X4
   Classic (units with an SSD1677 or a UC8179 panel controller), the
   OnePage Reader,

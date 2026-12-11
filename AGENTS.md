@@ -1961,8 +1961,16 @@ Editor...     Base font size, Append-only editing, Suggest character
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
               save; a reload of the file a document shows keeps its
-              cursor), Hide status bars while typing, Show status bars
-              after idle (15 / 30 / 60 / 120 s, only while hiding)
+              cursor), Auto-save when typing pauses (off / 2 / 10 /
+              30 / 60 s, NVS `autosave`, off by default: every key,
+              `process_key_event()` -> `autosave_note_input()`,
+              restarts `s_autosave_timer`; when it fires,
+              `autosave_timer_cb()` saves every modified titled
+              document (`editor_doc_save()`, no status message) and
+              pauses; it waits another period while the card is
+              handed off, a Git sync runs or the leave / sleep prompt
+              is open), Hide status bars while typing, Show status
+              bars after idle (15 / 30 / 60 / 120 s, only while hiding)
 Display...    Backlight, Color theme, Anti-aliased text (color
               builds, NVS `fontaa`, on by default, applied at once:
               `glyph_aa_set_enabled()`), Orientation, Rotate 180

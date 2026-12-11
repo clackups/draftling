@@ -2165,6 +2165,113 @@ static void save_hide_bars_to_nvs(void)
     }
 }
 
+/* ---- Auto-save ----
+ * F1 -> Settings -> Editor -> "Auto-save when typing pauses" (NVS
+ * `autosave`, seconds, 0 = off, the default): once no key has been
+ * pressed for that long, every open document with unsaved changes that
+ * has a file name is saved, without a status message (issue #143: a
+ * device switched off with its power switch keeps what was typed).
+ * Untitled documents are left alone: they get a name from Ctrl+S (or a
+ * draft name before a deep sleep, see editor_ui_save_all_docs()). Every
+ * key (process_key_event()) restarts the countdown, s_autosave_timer,
+ * which pauses itself after saving. While the card belongs to someone
+ * else, a Git sync runs or the leave / sleep prompt is open (it offers
+ * to discard the changes), it tries again after another period. */
+#define NVS_KEY_AUTOSAVE "autosave"
+static uint16_t s_autosave_s = 0;
+static const uint16_t AUTOSAVE_OPTIONS[] = { 0, 2, 10, 30, 60 };
+#define AUTOSAVE_OPTION_COUNT 5
+static lv_timer_t *s_autosave_timer = NULL;
+static bool s_autosave_failed = false;   /* reported once per failure */
+
+static int find_autosave_option(uint16_t s)
+{
+    for (int i = 0; i < AUTOSAVE_OPTION_COUNT; i++)
+        if (AUTOSAVE_OPTIONS[i] == s) return i;
+    return 0;   /* off */
+}
+
+static const char *autosave_label(uint16_t s)
+{
+    switch (s) {
+    case 0:  return "off";
+    case 2:  return "after 2 s";
+    case 10: return "after 10 s";
+    case 30: return "after 30 s";
+    default: return "after 1 min";
+    }
+}
+
+static void load_autosave_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint16_t v = 0;
+        if (nvs_get_u16(h, NVS_KEY_AUTOSAVE, &v) == ESP_OK)
+            s_autosave_s = AUTOSAVE_OPTIONS[find_autosave_option(v)];
+        nvs_close(h);
+    }
+}
+
+static void save_autosave_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u16(h, NVS_KEY_AUTOSAVE, s_autosave_s);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+/* editor_doc_foreach() callback: save a titled, modified document. */
+static void autosave_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    int *failed = (int *)ctx;
+    if (!editor_doc_is_modified(doc) || editor_doc_is_read_only(doc) ||
+        !editor_doc_get_path(doc))
+        return;
+    if (editor_doc_save(doc) != ESP_OK) (*failed)++;
+}
+
+static void autosave_timer_cb(lv_timer_t *t)
+{
+    if (s_autosave_s == 0) {
+        lv_timer_pause(t);
+        return;
+    }
+    /* Not now: try again after another period. */
+    if (sd_handed_off_msg() || !sd_card_is_ready() || s_exit_open ||
+        git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
+        return;
+    lv_timer_pause(t);
+    int failed = 0;
+    editor_doc_foreach(autosave_doc_cb, &failed);
+    if (failed) {
+        ESP_LOGE(TAG, "Auto-save: %d document(s) not saved", failed);
+        if (!s_autosave_failed)
+            editor_ui_set_status("Auto-save failed: save with Ctrl+S");
+        s_autosave_failed = true;
+    } else {
+        s_autosave_failed = false;
+    }
+    update_title_bar();   /* the unsaved-changes mark */
+}
+
+/* A key was pressed: (re)start the countdown. */
+static void autosave_note_input(void)
+{
+    if (s_autosave_s == 0) return;
+    uint32_t ms = (uint32_t)s_autosave_s * 1000U;
+    if (!s_autosave_timer) {
+        s_autosave_timer = lv_timer_create(autosave_timer_cb, ms, NULL);
+        if (!s_autosave_timer) return;
+    } else {
+        lv_timer_set_period(s_autosave_timer, ms);
+    }
+    lv_timer_reset(s_autosave_timer);
+    lv_timer_resume(s_autosave_timer);
+}
+
 #if defined(CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE)
 #if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
 #error "DRAFTLING_DISPLAY_HOST_ROTATE needs DRAFTLING_DISPLAY_RESIZABLE"
@@ -6971,6 +7078,7 @@ enum settings_item_t {
     SET_ITEM_NAME_SUGGEST,
     SET_ITEM_SCENE_CAPS,
     SET_ITEM_OPEN_POS,
+    SET_ITEM_AUTOSAVE,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
     /* Display */
@@ -7084,6 +7192,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Cursor on opening: %s",
                  OPEN_POS_LABELS[s_open_pos]);
         settings_add(SET_ITEM_OPEN_POS, buf);
+        /* Save open documents once typing pauses */
+        snprintf(buf, sizeof(buf), "Auto-save when typing pauses: %s",
+                 autosave_label(s_autosave_s));
+        settings_add(SET_ITEM_AUTOSAVE, buf);
         /* Hide the title / status bars while typing */
         if (s_hide_bars && status_ime_layout() != KB_LAYOUT_COUNT) {
             /* On, but kept off by a layout that types in the status bar. */
@@ -7633,6 +7745,14 @@ static bool settings_cycle_item(int row, int dir)
         s_open_pos = (editor_open_pos_t)oi;
         save_open_pos_to_nvs();
         editor_set_open_position(s_open_pos);
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_AUTOSAVE) {
+        int oi = find_autosave_option(s_autosave_s);
+        oi = (oi + dir + AUTOSAVE_OPTION_COUNT) % AUTOSAVE_OPTION_COUNT;
+        s_autosave_s = AUTOSAVE_OPTIONS[oi];
+        save_autosave_to_nvs();
+        if (s_autosave_s == 0 && s_autosave_timer) lv_timer_pause(s_autosave_timer);
         refresh_settings_items();
         return true;
     } else if (idx == SET_ITEM_HIDE_BARS) {
@@ -16348,6 +16468,7 @@ static void process_key_event(const kb_event_t *ev)
         s_repeat_firing = false;
         return;
     }
+    autosave_note_input();
 
     /* Normalize Keypad Enter to regular Enter so all handlers
      * only need to check for KB_KEY_ENTER. */
@@ -18783,6 +18904,7 @@ extern "C" void editor_ui_init(void)
     load_scene_caps_from_nvs();
     load_open_pos_from_nvs();
     load_hide_bars_from_nvs();
+    load_autosave_from_nvs();
     load_active_layouts_from_nvs();
     load_current_layout_from_nvs();
     load_margins_from_nvs();

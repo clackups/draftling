@@ -153,6 +153,13 @@ load the firmware quickly without having to compile it.
   MicroJournal Rev.7: copy the board's image to the card, or let the
   device download the newest release, from F1 -> System & Storage. See [docs/firmware-update.md](docs/firmware-update.md).
 
+- **Auto-save**: F1 -> Settings -> Editor -> "Auto-save when typing
+  pauses" (off by default) saves every open document that has a file
+  name once no key has been pressed for 2 s, 10 s, 30 s or 1 minute,
+  so a device switched off with its power switch keeps what was
+  typed. A new, untitled document is saved once you give it a name
+  (Ctrl+S).
+
 - **Per-file metadata saved**: when a `.md` file is closed (or
   before the device enters deep sleep), the editor records the current
   cursor position and scroll line in a hidden sidecar file named
