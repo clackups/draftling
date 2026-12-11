@@ -226,6 +226,27 @@ int main(void)
     }
     assert(counts(&total, &unignored) == 0 && unignored == 2);   /* other, third */
 
+    /* Project type and metadata keys share .project.meta. */
+    assert(project_type("Work") == PROJECT_TYPE_DRAFTLING);
+    project_set_last_file("Work", "notes.md");
+    assert(project_set_type("Work", PROJECT_TYPE_NEO) == ESP_OK);
+    assert(project_type("Work") == PROJECT_TYPE_NEO);
+    assert(project_dir_is_neo(at("Work").c_str()));
+    project_set_meta("Work", "book", "book-x-1");
+    char v[64];
+    project_get_last_file("Work", v, sizeof(v));
+    assert(!strcmp(v, "notes.md"));
+    project_get_meta("Work", "book", v, sizeof(v));
+    assert(!strcmp(v, "book-x-1"));
+    project_set_last_file("Work", "other.md");
+    assert(project_type("Work") == PROJECT_TYPE_NEO);
+    project_get_meta("Work", "book", v, sizeof(v));
+    assert(!strcmp(v, "book-x-1"));
+    assert(project_set_type("Nope", PROJECT_TYPE_NEO) == ESP_ERR_NOT_FOUND);
+    assert(!project_dir_is_neo(at("Nope").c_str()));
+    assert(project_set_type("Work", PROJECT_TYPE_DRAFTLING) == ESP_OK);
+    assert(project_type("Work") == PROJECT_TYPE_DRAFTLING);
+
     std::string cmd = "rm -rf '" + s_root + "'";
     if (system(cmd.c_str()) != 0) return 1;
     printf("projects host test: OK\n");

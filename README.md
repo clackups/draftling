@@ -95,6 +95,12 @@ load the firmware quickly without having to compile it.
   its own documents and its own Git repository. See
   [Projects](#projects) below.
 
+- **NEO libraries**: a project can be a library of Hugh Howey's
+  [NEO](https://github.com/hughhowey/neo) writing app, synced with
+  Git: its shelves, books, chapters and Darlings are shown as NEO shows
+  them, and chapters are written in NEO's own format. See
+  [docs/neo-projects.md](docs/neo-projects.md).
+
 - **Web file server**: browse and manage the documents from a browser
   on a phone or computer on the same WiFi network (or on Draftling's
   own access point), including uploads and ZIP downloads, behind a
@@ -338,6 +344,11 @@ name as N); Alt+C can also copy the
 file into the same project under another name. When the name is
 already taken in the target project, you are asked for another one.
 You stay in the original project afterwards.
+
+A new project (N in the list of projects) is a **Draftling project**
+or a **NEO library**: after its name, the device asks which. A NEO
+project holds a library of Hugh Howey's NEO app brought in with Git
+sync; see [docs/neo-projects.md](docs/neo-projects.md).
 
 Git sync (Ctrl+G or F1 -> Sync -> Synchronize), "Connect a Draftbox repository"
 and "Sync via browser" work on the current project: the project of

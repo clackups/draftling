@@ -11,8 +11,8 @@
  * the per-element label layout, whether the e-paper typing fast path
  * may be used, and format-specific Enter / Tab behaviour.
  *
- * md_editor.cpp implements Markdown, fountain_editor.cpp Fountain and
- * text_editor.cpp plain text. */
+ * md_editor.cpp implements Markdown, fountain_editor.cpp Fountain,
+ * text_editor.cpp plain text and neo_editor.cpp NEO chapters. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -39,6 +39,7 @@ typedef struct {
     size_t      cursor;     /* cursor byte offset in the document */
     bool        in_code;    /* Markdown: inside a fenced code block */
     ftn_state_t ftn;        /* Fountain: element state */
+    bool        neo_cont;   /* NEO: the line above ends in a line break */
 } fmt_scan_t;
 
 /* Line-wide marks a format sets for one classified line. hide and
@@ -120,6 +121,7 @@ typedef struct {
 extern const editor_format_t md_editor_format;
 extern const editor_format_t fountain_editor_format;
 extern const editor_format_t text_editor_format;
+extern const editor_format_t neo_editor_format;
 
 /* The format of the active document. */
 static inline const editor_format_t *editor_format_active(void)
@@ -127,6 +129,7 @@ static inline const editor_format_t *editor_format_active(void)
     switch (editor_get_format()) {
     case EDITOR_DOC_FOUNTAIN: return &fountain_editor_format;
     case EDITOR_DOC_TEXT:     return &text_editor_format;
+    case EDITOR_DOC_NEO:      return &neo_editor_format;
     default:                  return &md_editor_format;
     }
 }

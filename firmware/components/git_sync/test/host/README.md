@@ -26,7 +26,12 @@ files on the "card" and in the repository afterwards:
     skipped and kept as they are on the server,
 12. an edited document keeps its file mode,
 13. a mode change on the server survives a local edit of the file,
-14. a rebase range whose base is off the first-parent path is refused.
+14. a rebase range whose base is off the first-parent path is refused,
+15. a full-tree project (a NEO library): files in sub-folders, hidden
+    names and a committed git.cfg left alone, deletions of files and
+    folders on the server, a file changed on both sides kept as a
+    `.draftling-conflict` copy, and the file / project status of
+    files in sub-folders.
 
 Run it after changing anything under `components/git_sync/`:
 
