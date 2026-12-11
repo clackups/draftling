@@ -49,8 +49,9 @@ esp_err_t project_create(const char *name);
 /* Delete a project folder with everything in it. */
 esp_err_t project_delete(const char *name);
 
-/* If path is a file directly inside a project folder, store the
- * project name in out and return true. */
+/* If path is a file directly inside a project folder (or, in a NEO
+ * project, anywhere below it), store the project name in out and
+ * return true. */
 bool project_of_path(const char *path, char *out, size_t out_sz);
 
 /* Documents (*.md, *.fountain, *.txt) in the root folder, outside any
@@ -95,6 +96,25 @@ void project_stats(const char *name, int *files, uint64_t *bytes);
 /* The project's last selected document ("" if none). */
 void project_get_last_file(const char *name, char *out, size_t out_sz);
 void project_set_last_file(const char *name, const char *file);
+
+/* A project's type, chosen when it is created and kept in its
+ * .project.meta ("type=neo"): an ordinary Draftling project (a flat
+ * folder of documents), or a library of Hugh Howey's NEO editor
+ * (library.json and a folder per book; see neo_lib.h), whose whole folder
+ * tree is synced with Git. */
+typedef enum {
+    PROJECT_TYPE_DRAFTLING,
+    PROJECT_TYPE_NEO,
+} project_type_t;
+
+project_type_t project_type(const char *name);
+esp_err_t project_set_type(const char *name, project_type_t type);
+/* The same test on a project folder's full path (the Git sync asks). */
+bool project_dir_is_neo(const char *dir);
+
+/* Other "key=value" lines of .project.meta ("" if none). */
+void project_get_meta(const char *name, const char *key, char *out, size_t out_sz);
+void project_set_meta(const char *name, const char *key, const char *value);
 
 /* The last opened project ("" if none). */
 void projects_get_last(char *out, size_t out_sz);

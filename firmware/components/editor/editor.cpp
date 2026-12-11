@@ -8,6 +8,7 @@
 #include <esp_heap_caps.h>
 
 #include "editor.h"
+#include "neo_html.h"
 #include "sd_card.h"
 #include "epub.h"
 
@@ -1077,6 +1078,35 @@ static esp_err_t book_load_chapter(int chapter, bool at_end)
     return ESP_OK;
 }
 
+/* A NEO chapter (neo_html.h): its HTML read whole, converted, and the
+ * text put in the buffer. The document is untouched on failure. */
+static esp_err_t open_neo(const char *path)
+{
+    char *html = NULL;
+    size_t hl = 0;
+    esp_err_t ret = sd_card_read_file(path, &html, &hl);
+    if (ret != ESP_OK) return ret;
+    size_t tl = 0;
+    char *text = neo_html_to_text(html, hl, false, &tl);
+    free(html);
+    if (!text) {
+        ESP_LOGE(TAG, "Open %s: no memory to convert it", path);
+        return ESP_ERR_NO_MEM;
+    }
+    if (tl > doc_capacity()) {
+        ESP_LOGW(TAG, "Refusing to open %s: %u bytes of text > document limit (%u KB)",
+                 path, (unsigned)tl, (unsigned)(doc_capacity() / 1024));
+        free(text);
+        return ESP_ERR_NO_MEM;
+    }
+    memcpy(s_buf, text, tl);
+    free(text);
+    s_gap_start = tl;
+    s_gap_end = s_buf_size;
+    doc_drop_book(s_active);
+    return ESP_OK;
+}
+
 extern "C" esp_err_t editor_open_file(const char *path)
 {
     /* The document keeps the path: one that does not fit would be
@@ -1094,6 +1124,26 @@ extern "C" esp_err_t editor_open_file(const char *path)
     int keep_scroll = s_scroll_line;
     long keep_sc = s_active->saved_cursor, keep_ss = s_active->saved_scroll;
     book_keep_position();   /* before the buffer is overwritten */
+    if (editor_path_is_neo(path)) {
+        esp_err_t nr = open_neo(path);
+        if (nr != ESP_OK) return nr;
+        strncpy(s_path, path, sizeof(s_path) - 1);
+        s_path[sizeof(s_path) - 1] = '\0';
+        s_modified = false;
+        s_format = EDITOR_DOC_NEO;
+        s_scroll_line = 0;
+        s_sel_anchor = -1;
+        invalidate_caches();
+        if (reload) {
+            s_active->saved_cursor = keep_sc;
+            s_active->saved_scroll = keep_ss;
+            apply_position((long)keep_cursor, keep_scroll);
+        } else {
+            editor_load_meta();
+        }
+        ESP_LOGI(TAG, "Opened NEO chapter: %s (%zu bytes of text)", path, s_gap_start);
+        return ESP_OK;
+    }
     FILE *f = fopen(path, "rb");
     if (!f) { ESP_LOGE(TAG, "Open failed: %s", path); return ESP_ERR_NOT_FOUND; }
     fseek(f, 0, SEEK_END);
@@ -1190,8 +1240,23 @@ extern "C" esp_err_t editor_save_file(void)
 {
     if (READ_ONLY()) return ESP_ERR_NOT_SUPPORTED;
     if (s_path[0] == '\0') return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = sd_card_write_file_parts(s_path, s_buf, s_gap_start,
-                                             s_buf + s_gap_end, s_buf_size - s_gap_end);
+    esp_err_t ret;
+    if (s_format == EDITOR_DOC_NEO) {
+        /* written back as NEO's HTML (neo_html.h) */
+        size_t tl = 0, hl = 0;
+        const char *t = editor_text_begin(&tl);
+        char *html = neo_text_to_html(t, tl, &hl);
+        editor_text_end();
+        if (!html) {
+            ESP_LOGE(TAG, "Save %s: no memory to convert it", s_path);
+            return ESP_ERR_NO_MEM;
+        }
+        ret = sd_card_write_file(s_path, html, hl);
+        free(html);
+    } else {
+        ret = sd_card_write_file_parts(s_path, s_buf, s_gap_start,
+                                       s_buf + s_gap_end, s_buf_size - s_gap_end);
+    }
     if (ret == ESP_OK) {
         s_modified = false;
         /* This state is the file's; later typing starts a new action. */
@@ -1218,7 +1283,8 @@ extern "C" esp_err_t editor_save_file_as(const char *path)
     s_path[sizeof(s_path) - 1] = '\0';
     /* The extension picks the format; any other name keeps the mode
      * the document was written in. */
-    editor_path_format(path, &s_format);
+    if (editor_path_is_neo(path)) s_format = EDITOR_DOC_NEO;
+    else editor_path_format(path, &s_format);
     return editor_save_file();
 }
 
@@ -1240,9 +1306,16 @@ extern "C" bool editor_path_format(const char *path, editor_doc_format_t *out)
     return true;
 }
 
+extern "C" bool editor_path_is_neo(const char *path)
+{
+    size_t n = path ? strlen(path) : 0;
+    return has_ext(path, n, ".html");
+}
+
 extern "C" const char *editor_format_ext(editor_doc_format_t f)
 {
     switch (f) {
+    case EDITOR_DOC_NEO:      return "html";
     case EDITOR_DOC_FOUNTAIN: return "fountain";
     case EDITOR_DOC_TEXT:     return "txt";
     default:                  return "md";
@@ -1313,6 +1386,7 @@ extern "C" esp_err_t editor_rename_file(const char *old_path, const char *new_pa
         strncpy(d->path, new_path, sizeof(d->path) - 1);
         d->path[sizeof(d->path) - 1] = '\0';
         if (d->book) epub_set_path(d->book, new_path);
+        else if (editor_path_is_neo(new_path)) d->format = EDITOR_DOC_NEO;
         else editor_path_format(new_path, &d->format);
     }
     ESP_LOGI(TAG, "Renamed: %s -> %s", old_path, new_path);

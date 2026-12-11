@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <string>
 #include <strings.h>
+#include <unistd.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
