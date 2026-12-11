@@ -22,7 +22,9 @@ in the git log.
   cut. A NEO project syncs every file of the library except `git.cfg`;
   when both sides changed a file, the server's version is kept and the
   device's saved next to it as `*.draftling-conflict.*`. See
-  `docs/neo-projects.md`.
+  `docs/neo-projects.md`. Follows NEO's file formats as of commit
+  `bd76b79f59f52078150bd72580930df3aa75b3be` (2026-12-08) of
+  github.com/hughhowey/neo.
 - **Auto-save**: F1 -> Settings -> Editor -> "Auto-save when typing
   pauses" saves every open document that has a file name after 2 s,
   10 s, 30 s or 1 minute without a key press, quietly, without a status

@@ -1747,7 +1747,9 @@ new project (`ask_project_type()`, a choice on the menu screen:
 `choice_begin()` / `choice_add()` / `choice_show()`, `choice_done()` /
 `choice_cancel()`, `s_choice_*`, reused for the NEO pickers). A NEO
 project holds a library of Hugh Howey's NEO app
-(github.com/hughhowey/neo): `library.json` (shelves), `book-*/book.json`
+(github.com/hughhowey/neo; the formats as of NEO commit `bd76b79f59f5`,
+2026-12-08, also named in `CHANGELOG.md`: compare NEO's later changes
+to its file formats against that commit): `library.json` (shelves), `book-*/book.json`
 (`chapterOrder`, `chapterTitles`, `chapterKinds`, `restartNumbering`,
 `removedChapters`), `book-*/chapters/<id>.html`, `darlings.json`.
 `editor_ui_init()` registers `project_dir_is_neo()` as git_sync's
