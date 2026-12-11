@@ -1769,7 +1769,34 @@ Files:
 - `neo_editor.cpp`: `neo_editor_format` (`EDITOR_DOC_NEO`, `.html`,
   `editor_path_is_neo()`; `.html` stays out of `editor_path_format()`
   so Draftling projects do not list it). `editor_open_file()` converts
-  on open, `editor_save_file()` on save.
+  on open, `editor_save_file()` on save. NEO's editing gestures (its
+  `app/typing.js` `handleEnter()`, `paragraphs.js` `handleFlush()`,
+  `typing-rules.js` `sceneBreakDelete()`): `neo_enter()` counts a run of
+  Enters by the document's generation and cursor (`run_note()`): an
+  empty paragraph under text, or the second Enter at a paragraph's
+  start, becomes `***`; under a `***` it calls the host's `split()`;
+  only where the host's `is_story()` says so. Shift+Enter makes
+  `{class="flush"}` paragraphs (`set_class()` edits the prefix);
+  `neo_delete()` (the `handle_delete` hook) removes a `***` whole and
+  makes a flush / poetry paragraph prose; `neo_typed()` (the `typed`
+  hook, before a key goes in) applies `neo_typing_rule()` to the
+  paragraph's plain text and replaces only a tail that is the same in
+  the raw text, never with a character the host's `has_glyph()` lacks.
+  The host (`neo_editor.h`, `neo_editor_set_host()`) is `editor_ui.cpp`:
+  `neo_host_is_story()` (the chapter's kind, cached in `s_neo_kinds`),
+  `neo_split_chapter()` (the new chapter's file and `book.json` first,
+  via `neo_chapter_create()` with its HTML, then this chapter saved
+  without the text), `neo_host_language()` (`library.json`
+  `spellLanguage`, `neo_library_language()`, cached in `s_neo_langs`;
+  both caches are dropped by `neo_show()`), `book_font_has_glyph()`.
+  Also `neo_goto_chapter()` (Ctrl+Alt+Up / Down and Ctrl+PgUp / PgDn
+  in a NEO chapter; saves first) and `neo_insert_footnote()`
+  (Ctrl+Shift+N).
+- `neo_typing.cpp` (`neo_typing.h`): NEO's typing aids, ported from
+  `typing-rules.js` on code points: dialogue dashes, sentence capitals
+  and English "i", `--` / `...`, French narrow spaces, quotation marks
+  by language (`QUOTE_STYLES`, the chapter's own guillemets winning as
+  in `bookQuotes()`, but only this chapter's text). No editor calls.
 - `neo_lib.cpp` (`neo_lib.h`): the library model, NEO's rules: chapter
   names (`chapter_name()`: kinds, numbering, Roman part numbers),
   new books (ids, files, shelf) and chapters (`<p><br></p>`, file
@@ -1789,8 +1816,9 @@ Alt+C and the migration leave it out). Ctrl+S saves a chapter in
 place; Ctrl+Shift+D (`neo_cut_to_darlings()`) writes the darling, then
 cuts and saves; `project_of_path()` accepts deeper paths only in NEO
 projects. Host test: `test/neo/run.sh` (conversion, JSON, and the
-library on a temporary folder, ASan / UBSan); run it after changing
-any `neo_*.cpp`.
+library on a temporary folder, ASan / UBSan) and `test/neo_edit/run.sh`
+(the gestures on the real editor engine and the typing rules); run
+both after changing any `neo_*.cpp`.
 
 **New file.** `N` / `Ctrl+N` in either file browser (not in the
 editor, where replacing the document would drop unsaved changes) raise

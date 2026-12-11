@@ -170,8 +170,9 @@ static void type_cb(int idx, const md_line_info_t *mi, void *ctx)
 /* Enter at the end of a Scene Heading or Transition also inserts the
  * blank line that has to follow it, the way Slugline adds "the correct
  * number of carriage returns". Shift+Enter inserts a single newline. */
-static bool ftn_enter(bool shift)
+static bool ftn_enter(bool shift, bool append_only)
 {
+    (void)append_only;
     if (shift || editor_selection_active()) return false;
     int line;
     const char *lt;
@@ -530,4 +531,6 @@ extern const editor_format_t fountain_editor_format = {
     ftn_suggest,
     ftn_caps_at_cursor,
     ftn_caps_fix_tag,
+    NULL,
+    NULL,
 };

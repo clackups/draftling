@@ -70,11 +70,55 @@ the markers show:
 | `**bold**` | bold |
 | `_underline_` | underline |
 | `~~struck~~` | strikethrough |
-| `\` at the end of a line (Shift+Enter) | a line break inside the paragraph |
+| `\` at the end of a line | a line break inside the paragraph |
 | `\*` `\_` `\~` `\{` `\\` | the character itself |
 | `{^text}` | a footnote |
 | `{!s-...}` | a placeholder flag (a sticky note's place) |
 | `{<tag>}`, `{&name;}`, `{class="..."}` at the start, `{=html}` lines | other markup NEO wrote, kept as it is |
+
+### NEO's gestures
+
+The keys work as in NEO:
+
+- **Enter** starts a new paragraph. **Enter twice** makes a section
+  break: Enter on an empty paragraph under the text turns it into
+  `***`, and so does the second of two Enters in the middle of the text
+  (the break goes above the words the first Enter moved down).
+  **Enter a third time**, right under a section break, starts a new
+  chapter there: the text from the cursor on moves to a new chapter
+  after this one, the break goes, both chapters are saved and the new
+  one opens. Section breaks and new chapters are made only in story
+  chapters (chapter, unnumbered, prologue, epilogue); on the other pages
+  (a dedication, a part, the copyright) Enter is only a new paragraph.
+  Enter on a `***` line does nothing.
+- **Shift+Enter** starts a flush paragraph (set without an indent,
+  NEO's `class="flush"`); at the start of a paragraph, or in an empty
+  one, it makes that paragraph flush. In a flush or poetry paragraph it
+  starts another one like it, and Enter steps back into prose (in an
+  empty one: it becomes an ordinary paragraph).
+- **Backspace** or **Delete** on a section break, or next to one,
+  removes the whole break. Backspace at the start of a flush or poetry
+  paragraph makes it prose.
+- As you type: `--` becomes a dash (an em dash; in German `--` an en
+  dash and `---` an em dash), `...` an ellipsis, `"` and `'` the
+  quotation marks of the book's language (NEO's "spellcheck language"
+  in `library.json`, English when none is set; a book already written
+  in guillemets keeps them), a hyphen standing alone a dialogue dash,
+  and in French a narrow space goes before `; : ! ?`. The first letter
+  of a sentence becomes a capital, and in English a lone "i" an "I"
+  (not in poetry paragraphs). Where the device's fonts lack the
+  character, the key is typed as it is.
+- **Ctrl+Shift+N** puts a footnote at the cursor (`{^}`, the cursor
+  inside it).
+- **Ctrl+Alt+Down** / **Ctrl+Alt+Up**, or **Ctrl+PgDn** / **Ctrl+PgUp**,
+  go to the next / previous chapter of the book, saving this one first.
+  (In other documents Ctrl+PgUp / PgDn go to the start / end of the
+  text.)
+
+Undo (Ctrl+Z) takes back a section break, a removed break or a typing
+aid like any other edit. A new chapter made with the third Enter stays:
+Backspace does not join two chapters as it does in NEO, and a chapter is
+not deleted on the device; join or delete chapters in NEO.
 
 **Ctrl+S** saves the chapter under its own file name (NEO's
 `book.json` names the file). **Ctrl+Shift+D** moves the selection to
@@ -112,9 +156,16 @@ opened, unless `book.json` names it as removed.
 
 ## Limits
 
-- Typing curly quotes, dashes and other characters needs a font and a
-  keyboard layout that has them; NEO's text is shown with the fonts the
-  device's language pack has.
+- NEO's text is shown with the fonts the device's language pack has;
+  the typing aids leave out characters those fonts lack.
+- NEO's language for the typing aids comes from `library.json`; NEO
+  itself falls back to the language of its own menus, which the device
+  does not know (it uses English).
+- Not done on the device: Tab as em spaces, Ctrl+Z giving back the
+  characters a typing aid changed (here it undoes the typing), joining
+  or deleting chapters with Backspace, poetry paragraphs made with
+  Ctrl+Shift+Enter, and NEO's keys for bold and italic (type `**` and
+  `*`).
 - Notes, the outline, sticky notes, cards, covers and book settings are
   kept and synced, but not shown or edited on the device.
 - The device does not write NEO's `.bak` backups.

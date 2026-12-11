@@ -43,8 +43,9 @@ static bool txt_line_is_plain(const char *lt, size_t ll)
     return memchr(lt, '\t', ll) == NULL;
 }
 
-static bool txt_enter(bool shift)
+static bool txt_enter(bool shift, bool append_only)
 {
+    (void)append_only;
     (void)shift;
     return false;
 }
@@ -70,6 +71,8 @@ extern const editor_format_t text_editor_format = {
     txt_tab,
     "Plain text",
     txt_help,
+    NULL,
+    NULL,
     NULL,
     NULL,
     NULL,

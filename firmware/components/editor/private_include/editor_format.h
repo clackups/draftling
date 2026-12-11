@@ -96,7 +96,7 @@ typedef struct {
     bool (*line_is_plain)(const char *lt, size_t ll);
     /* Key hooks for the focused document: return true when the key was
      * handled (the text may have changed). */
-    bool (*handle_enter)(bool shift);
+    bool (*handle_enter)(bool shift, bool append_only);
     bool (*handle_tab)(bool append_only);
     /* Help screen: section title and formatting cheat sheet, the rows
      * terminated by { NULL, NULL }. */
@@ -116,6 +116,15 @@ typedef struct {
      * heading's tag before the cursor in capitals. Returns true when
      * it changed the text. NULL when the format has none. */
     bool (*caps_fix_tag)(void);
+    /* Called with the text of a typed key before it goes in (no
+     * selection, not in append-only editing): return true when the
+     * format has put it in itself, changed (NEO: dashes, quotation
+     * marks, capitals). NULL when the format has none. */
+    bool (*typed)(const char *text);
+    /* Backspace (forward false) or Delete with no selection: return true
+     * when the format handled it (NEO: a section break goes whole).
+     * NULL when the format has none. */
+    bool (*handle_delete)(bool forward, bool append_only);
 } editor_format_t;
 
 extern const editor_format_t md_editor_format;

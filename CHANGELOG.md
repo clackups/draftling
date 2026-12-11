@@ -19,7 +19,13 @@ in the git log.
   book, chapter or part, K changes a chapter's kind, F2 sets its title,
   S starts a new section; Ctrl+Shift+D in a chapter moves the selection
   to the Darlings, and Enter on a darling puts it back where it was
-  cut. A NEO project syncs every file of the library except `git.cfg`;
+  cut. In a chapter the keys work as in NEO: Enter twice makes a
+  section break, a third Enter starts a new chapter from there,
+  Shift+Enter a flush paragraph, Backspace removes a section break
+  whole, `--`, `...` and quotes become dashes, ellipses and the
+  quotation marks of the book's language, sentences start with a
+  capital, Ctrl+Shift+N adds a footnote and Ctrl+Alt+Up / Down (or
+  Ctrl+PgUp / PgDn) go to the previous / next chapter. A NEO project syncs every file of the library except `git.cfg`;
   when both sides changed a file, the server's version is kept and the
   device's saved next to it as `*.draftling-conflict.*`. See
   `docs/neo-projects.md`. Follows NEO's file formats as of commit

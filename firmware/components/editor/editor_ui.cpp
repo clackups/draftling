@@ -37,6 +37,7 @@
 #include "projects.h"
 #include "neo_lib.h"
 #include "neo_html.h"
+#include "neo_editor.h"
 #include "epub.h"
 #include "book_image.h"
 #include "ble_keyboard.h"
@@ -1572,6 +1573,10 @@ static project_name_t s_last_project = "";
 /* The title bar's name of each chapter opened from a book: "Book:
  * Chapter 3 - Title" by the chapter file's path. */
 static std::map<std::string, std::string> s_neo_titles;
+/* NEO chapter path -> its kind, and NEO project -> its writing language,
+ * read once (neo_show() forgets them) */
+static std::map<std::string, std::string> s_neo_kinds;
+static std::map<std::string, std::string> s_neo_langs;
 /* The first editor_ui_show_file_browser() opens the last project. */
 static bool s_browser_started = false;
 /* The boot-time "create a project" / "move the root files" prompt was
@@ -15512,6 +15517,8 @@ static bool suggest_handle_key(const kb_event_t *ev)
 
 static void handle_editor_key_main(const kb_event_t *ev);
 static void neo_cut_to_darlings(void);
+static void neo_goto_chapter(int step);
+static void neo_insert_footnote(void);
 
 /* Show another chapter of the book in the focused pane. */
 /* ---- The book view ----
@@ -15969,6 +15976,15 @@ static void handle_editor_key_main(const kb_event_t *ev)
             editor_ui_refresh();
             return;
         }
+        /* In a NEO chapter, NEO's keys for the next / previous chapter:
+         * Ctrl+Alt+Down / Up and Ctrl+PgDn / PgUp. */
+        if (editor_get_format() == EDITOR_DOC_NEO && !shift &&
+            (((ev->modifier & (KB_MOD_LALT | KB_MOD_RALT)) &&
+              (ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_UP)) ||
+             ev->keycode == KB_KEY_PAGEDOWN || ev->keycode == KB_KEY_PAGEUP)) {
+            neo_goto_chapter(ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_PAGEDOWN ? 1 : -1);
+            return;
+        }
         if (ev->keycode == KB_KEY_DOWN) {     /* Ctrl+Down: same as PgDn */
             /* Keycode matches plain Down, which the goal_x reset above
              * skips -- clear it here so a following bare Up/Down starts
@@ -16012,6 +16028,13 @@ static void handle_editor_key_main(const kb_event_t *ev)
             /* Ctrl+Shift+D in a NEO chapter: move to the Darlings. */
             if (shift && editor_get_format() == EDITOR_DOC_NEO) {
                 neo_cut_to_darlings();
+                return;
+            }
+            break;
+        case 'n':
+            /* Ctrl+Shift+N in a NEO chapter: a footnote, as in NEO */
+            if (shift && editor_get_format() == EDITOR_DOC_NEO) {
+                neo_insert_footnote();
                 return;
             }
             break;
@@ -16302,6 +16325,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
             break;
         }
         content_changed = true;
+        if (!editor_selection_active() && editor_format_active()->handle_delete &&
+            editor_format_active()->handle_delete(false, s_append_only))
+            break;
         if (!editor_delete_selection()) {
             editor_delete_back();
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
@@ -16318,6 +16344,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
             break;
         }
         content_changed = true;
+        if (!editor_selection_active() && editor_format_active()->handle_delete &&
+            editor_format_active()->handle_delete(true, s_append_only))
+            break;
         if (!editor_delete_selection()) {
             editor_delete_forward();
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
@@ -16330,7 +16359,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
         break;
     case KB_KEY_ENTER:
         content_changed = true;
-        if (editor_format_active()->handle_enter(shift)) break;
+        if (editor_format_active()->handle_enter(shift, s_append_only)) break;
         /* Newlines are the one insertion allowed anywhere while
          * append-only editing is active, so no end-of-document jump
          * is needed here -- but deletion is still disallowed, so a
@@ -16388,7 +16417,11 @@ static void handle_editor_key_main(const kb_event_t *ev)
                 editor_delete_selection();
             }
             bool tag_fixed = false;
-            if (!editor_insert_text(text, strlen(text))) {
+            const editor_format_t *tf = editor_format_active();
+            if (!s_append_only && tf->typed && tf->typed(text)) {
+                /* the format put it in, changed (NEO's typing aids) */
+                tag_fixed = true;
+            } else if (!editor_insert_text(text, strlen(text))) {
                 editor_ui_set_status("Buffer full -- increase editor size in menuconfig");
             } else if (s_scene_caps) {
                 /* The separator after "int" / "ext" / ... has made the
@@ -16805,8 +16838,11 @@ static void create_project_of_type(project_type_t type)
 
 static void neo_project_dir(char *out, size_t n) { project_dir(s_cur_project, out, n); }
 
+static void neo_forget_cached(void);
+
 static void neo_show(neo_view_t view, const char *select)
 {
+    neo_forget_cached();   /* book.json or library.json may have changed */
     s_neo_view = view;
     s_browser_sel = 0;
     refresh_file_list(select ? select : "");
@@ -16840,6 +16876,7 @@ static void neo_open_chapter(int idx, bool new_section)
         return;
     }
     s_neo_titles[path] = std::string(s_neo_bk.title ? s_neo_bk.title : "") + ": " + c.name;
+    s_neo_kinds[path] = c.kind;
     project_set_last_file(s_cur_project, s_neo_book_id);
     snprintf(s_last_project, sizeof(s_last_project), "%s", s_cur_project);
     std::string name = c.name;   /* the list is gone once the editor shows */
@@ -16959,7 +16996,7 @@ static void neo_new_entry(int kind)
     char dir[64], id[NEO_ID_MAX];
     neo_project_dir(dir, sizeof(dir));
     const char *why = NULL;
-    esp_err_t err = neo_chapter_create(dir, s_neo_book_id, s_neo_new_after, neo_chapter_kinds[kind],
+    esp_err_t err = neo_chapter_create(dir, s_neo_book_id, s_neo_new_after, neo_chapter_kinds[kind], NULL,
                                        id, sizeof(id), &why);
     if (err != ESP_OK) {
         set_status_with_timeout(why ? why : "Cannot make the chapter", 6000);
@@ -17247,6 +17284,250 @@ static void neo_cut_to_darlings(void)
     set_status_with_timeout(err == ESP_OK ? "Moved to the book's Darlings"
                                           : "Moved to the Darlings -- but the chapter was not saved!",
                             6000);
+}
+
+/* ---- NEO's gestures in a chapter (neo_editor.h) ---- */
+
+
+static void neo_forget_cached(void)
+{
+    s_neo_kinds.clear();
+    s_neo_langs.clear();
+}
+
+static bool neo_host_is_story(void)
+{
+    const char *path = editor_get_file_path();
+    project_name_t proj;
+    char book[NEO_ID_MAX], ch[NEO_ID_MAX];
+    if (!neo_parse_chapter_path(path, proj, book, ch)) return true;
+    auto it = s_neo_kinds.find(path);
+    if (it == s_neo_kinds.end()) {
+        char dir[64];
+        project_dir(proj, dir, sizeof(dir));
+        neo_book_t bk;
+        const char *why = NULL;
+        std::string kind = "chapter";
+        if (neo_book_load(dir, book, &bk, &why) == ESP_OK) {
+            for (int i = 0; i < bk.nchapters; i++)
+                if (!strcmp(bk.chapters[i].id, ch)) kind = bk.chapters[i].kind;
+            neo_book_free(&bk);
+            it = s_neo_kinds.emplace(path, kind).first;
+        } else {
+            /* not kept: the next Enter reads book.json again */
+            return true;
+        }
+    }
+    const std::string &k = it->second;
+    return k == "chapter" || k == "unnumbered" || k == "prologue" || k == "epilogue";
+}
+
+static const char *neo_host_language(void)
+{
+    project_name_t proj;
+    if (!neo_parse_chapter_path(editor_get_file_path(), proj, NULL, NULL)) return "";
+    auto it = s_neo_langs.find(proj);
+    if (it == s_neo_langs.end()) {
+        char dir[64], lang[24];
+        project_dir(proj, dir, sizeof(dir));
+        neo_library_language(dir, lang, sizeof(lang));
+        it = s_neo_langs.emplace(proj, lang).first;
+    }
+    return it->second.c_str();
+}
+
+/* Open chapter ch_id of a book in the editor, the cursor at its start
+ * when at_start. The chapter shown before must be saved by the caller. */
+static bool neo_open_chapter_id(const char *proj, const char *book_id, const char *ch_id,
+                                bool at_start)
+{
+    char dir[64], path[320];
+    project_dir(proj, dir, sizeof(dir));
+    neo_book_t bk;
+    const char *why = NULL;
+    if (neo_book_load(dir, book_id, &bk, &why) != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot read book.json", 6000);
+        return false;
+    }
+    int idx = -1;
+    for (int i = 0; i < bk.nchapters; i++)
+        if (!strcmp(bk.chapters[i].id, ch_id)) idx = i;
+    bool ok = idx >= 0 && neo_chapter_path(dir, book_id, ch_id, path, sizeof(path));
+    if (ok) {
+        s_neo_titles[path] = std::string(bk.title ? bk.title : "") + ": " + bk.chapters[idx].name;
+        s_neo_kinds[path] = bk.chapters[idx].kind;
+    }
+    neo_book_free(&bk);
+    if (!ok) {
+        editor_ui_set_status("The chapter is not in the book's list");
+        return false;
+    }
+    if (!open_path_in_editor(path)) return false;
+    if (at_start) {
+        pane_bind_focus();
+        editor_clear_selection();
+        editor_set_cursor(0);
+        ensure_cursor_visible();
+        editor_ui_refresh();
+    }
+    return true;
+}
+
+/* A line of a chapter's text that is an empty paragraph. */
+static bool neo_text_line_blank(const std::string &l)
+{
+    if (neo_line_is_raw(l.data(), l.size()) || neo_line_continues(l.data(), l.size())) return false;
+    for (size_t i = neo_line_body(l.data(), l.size()); i < l.size(); i++)
+        if (!isspace((unsigned char)l[i])) return false;
+    return true;
+}
+
+/* The third Enter: the text from `line` on becomes a new chapter after
+ * this one; the section break above it goes, and so do empty
+ * paragraphs at the seam (NEO's splitChapterAt()). The new chapter's
+ * file and book.json are written first, then this chapter is saved
+ * without the text: a failure leaves the text twice, never lost. */
+static void neo_split_chapter(int line)
+{
+    project_name_t proj;
+    char book[NEO_ID_MAX], ch[NEO_ID_MAX], dir[64], nid[NEO_ID_MAX];
+    if (!neo_parse_chapter_path(editor_get_file_path(), proj, book, ch)) return;
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
+        editor_ui_set_status("Wait for Git sync to finish");
+        return;
+    }
+    int nlines = editor_get_line_count();
+    if (line <= 0 || line >= nlines) return;
+    project_dir(proj, dir, sizeof(dir));
+    int idx = -1;
+    {
+        neo_book_t bk;
+        const char *why = NULL;
+        if (neo_book_load(dir, book, &bk, &why) != ESP_OK) {
+            set_status_with_timeout(why ? why : "Cannot read book.json", 6000);
+            return;
+        }
+        for (int i = 0; i < bk.nchapters; i++)
+            if (!strcmp(bk.chapters[i].id, ch)) idx = i;
+        neo_book_free(&bk);
+    }
+    if (idx < 0) {
+        editor_ui_set_status("This chapter is not in the book's list");
+        return;
+    }
+    size_t ll = 0, brk_off = 0, first_off = 0, len = 0;
+    editor_get_line_off(line - 1, &ll, &brk_off);
+    editor_get_line_off(line, &ll, &first_off);
+    const char *t = editor_text_begin(&len);
+    std::string all = t ? std::string(t, len) : std::string();
+    editor_text_end();
+    if (!t || first_off > all.size()) {
+        editor_ui_set_status("Cannot read the chapter");
+        return;
+    }
+    std::string moved = all.substr(first_off);
+    std::string keep = all.substr(0, brk_off ? brk_off - 1 : 0);
+    for (;;) {   /* the new chapter opens on its first words */
+        size_t nl = moved.find('\n');
+        if (nl == std::string::npos || !neo_text_line_blank(moved.substr(0, nl))) break;
+        moved.erase(0, nl + 1);
+    }
+    for (;;) {   /* and this one does not end on empty lines */
+        size_t nl = keep.rfind('\n');
+        if (nl == std::string::npos || !neo_text_line_blank(keep.substr(nl + 1))) break;
+        size_t ps = nl ? keep.rfind('\n', nl - 1) : std::string::npos;
+        size_t start = ps == std::string::npos ? 0 : ps + 1;
+        std::string prev = keep.substr(start, nl - start);
+        if (neo_line_continues(prev.data(), prev.size())) break;   /* that line goes on */
+        keep.erase(nl);
+    }
+    size_t hl = 0;
+    char *html = neo_text_to_html(moved.data(), moved.size(), &hl);
+    if (!html) {
+        editor_ui_set_status("Out of memory");
+        return;
+    }
+    const char *why = NULL;
+    esp_err_t err = neo_chapter_create(dir, book, idx, NULL, html, nid, sizeof(nid), &why);
+    free(html);
+    if (err != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot make the new chapter", 6000);
+        return;
+    }
+    editor_clear_selection();
+    if (editor_replace_range(keep.size(), all.size(), "") != ESP_OK) {
+        set_status_with_timeout("New chapter made -- its text is still here too", 6000);
+        return;
+    }
+    editor_set_cursor(keep.size());
+    editor_undo_seal();
+    if (editor_save_file() != ESP_OK) {
+        ensure_cursor_visible();
+        editor_ui_refresh();
+        set_status_with_timeout("New chapter made -- but this chapter was not saved!", 6000);
+        return;
+    }
+    if (neo_open_chapter_id(proj, book, nid, true))
+        set_status_with_timeout("New chapter -- Backspace does not join them back: do that in NEO",
+                                6000);
+}
+
+/* Ctrl+Alt+Down / Up, Ctrl+PgDn / PgUp: the next / previous chapter,
+ * the one shown saved first (NEO saves as one types). */
+static void neo_goto_chapter(int step)
+{
+    project_name_t proj;
+    char book[NEO_ID_MAX], ch[NEO_ID_MAX], dir[64];
+    if (!neo_parse_chapter_path(editor_get_file_path(), proj, book, ch)) {
+        editor_ui_set_status("Not a chapter of a NEO book");
+        return;
+    }
+    project_dir(proj, dir, sizeof(dir));
+    neo_book_t bk;
+    const char *why = NULL;
+    if (neo_book_load(dir, book, &bk, &why) != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot read book.json", 6000);
+        return;
+    }
+    int idx = -1;
+    for (int i = 0; i < bk.nchapters; i++)
+        if (!strcmp(bk.chapters[i].id, ch)) idx = i;
+    int to = idx < 0 ? -1 : idx + step;
+    while (to >= 0 && to < bk.nchapters && bk.chapters[to].missing) to += step;
+    std::string target = (idx >= 0 && to >= 0 && to < bk.nchapters) ? bk.chapters[to].id : "";
+    neo_book_free(&bk);
+    if (target.empty()) {
+        editor_ui_set_status(idx < 0 ? "This chapter is not in the book's list"
+                                     : step > 0 ? "The last chapter" : "The first chapter");
+        return;
+    }
+    if (editor_is_modified() && editor_save_file() != ESP_OK) {
+        set_status_with_timeout("Cannot save this chapter", 6000);
+        return;
+    }
+    neo_open_chapter_id(proj, book, target.c_str(), true);
+}
+
+/* Ctrl+Shift+N: a footnote at the cursor, the cursor in its text. */
+static void neo_insert_footnote(void)
+{
+    if (s_append_only) {
+        editor_clear_selection();
+        if (!cursor_at_doc_end()) editor_move_doc_end();
+    } else if (editor_selection_active()) {
+        size_t s, e;
+        editor_get_selection_range(&s, &e);
+        editor_clear_selection();
+        editor_set_cursor(e);
+    }
+    if (!editor_insert_text("{^}", 3)) {
+        editor_ui_set_status("Buffer full -- increase editor size in menuconfig");
+        return;
+    }
+    editor_set_cursor(editor_get_cursor() - 1);
+    ensure_cursor_visible();
+    editor_ui_refresh();
+    editor_ui_set_status("Footnote: type its text inside {^...}");
 }
 
 static void handle_browser_key(const kb_event_t *ev)
@@ -20033,6 +20314,12 @@ extern "C" void editor_ui_init(void)
 #endif
     /* Books: characters the fonts cannot draw become ASCII look-alikes. */
     epub_set_glyph_check(book_font_has_glyph);
+    {
+        static const neo_editor_host_t neo_host = {
+            neo_host_is_story, neo_split_chapter, neo_host_language, book_font_has_glyph,
+        };
+        neo_editor_set_host(&neo_host);
+    }
 #ifdef DRAFTLING_HAS_IME
     ime_init(&s_ime_host, ime_builtin_ja_dict(), ime_builtin_zh_dict());
     ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));

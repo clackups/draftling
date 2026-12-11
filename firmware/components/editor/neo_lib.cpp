@@ -220,6 +220,21 @@ static bool is_book_dir(const char *dir, const sd_card_file_entry_t *e)
            (join(p, sizeof(p), dir, e->name, "chapters") && sd_card_is_dir(p));
 }
 
+extern "C" void neo_library_language(const char *dir, char *out, size_t out_sz)
+{
+    if (out_sz) out[0] = 0;
+    char path[PATH_MAX_LEN];
+    nj_t *root = NULL;
+    if (!join(path, sizeof(path), dir, "library.json") || read_json(path, &root) != ESP_OK) return;
+    const char *l = nj_str(nj_get(root, "spellLanguage"));
+    /* a language tag: letters, digits, '-' (it picks quote styles only) */
+    bool ok = l && l[0] && strlen(l) < out_sz;
+    for (const char *p = l; ok && *p; p++)
+        if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_') ok = false;
+    if (ok) snprintf(out, out_sz, "%s", l);
+    nj_free(root);
+}
+
 extern "C" esp_err_t neo_library_load(const char *dir, neo_library_t *lib, const char **why)
 {
     memset(lib, 0, sizeof(*lib));
@@ -717,8 +732,8 @@ extern "C" esp_err_t neo_book_create(const char *dir, const char *title, int she
 }
 
 extern "C" esp_err_t neo_chapter_create(const char *dir, const char *book_id, int after,
-                                        const char *kind, char *out, size_t out_sz,
-                                        const char **why)
+                                        const char *kind, const char *html, char *out,
+                                        size_t out_sz, const char **why)
 {
     if (kind && !valid_kind(kind)) { *why = "Unknown kind of chapter"; return ESP_ERR_INVALID_ARG; }
     *why = NULL;
@@ -744,7 +759,7 @@ extern "C" esp_err_t neo_chapter_create(const char *dir, const char *book_id, in
     char cdir[PATH_MAX_LEN];
     if (join(cdir, sizeof(cdir), dir, book_id, "chapters") && !sd_card_is_dir(cdir)) sd_card_mkdir(cdir);
     /* the chapter file first, then book.json lists it (NEO's order) */
-    ret = write_text(cp, "<p><br></p>");
+    ret = write_text(cp, html && html[0] ? html : "<p><br></p>");
     bool written = ret == ESP_OK;
     if (ret == ESP_OK) {
         int at = after + 1;
@@ -1135,7 +1150,7 @@ extern "C" esp_err_t neo_darling_restore(const char *dir, const char *book_id, c
             char nid[NEO_ID_MAX];
             nj_free(meta);
             meta = NULL;
-            ret = neo_chapter_create(dir, book_id, 1 << 30, NULL, nid, sizeof(nid), why);
+            ret = neo_chapter_create(dir, book_id, 1 << 30, NULL, NULL, nid, sizeof(nid), why);
             if (ret != ESP_OK) goto out;
             ch = nid;
         }

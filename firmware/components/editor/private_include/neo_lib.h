@@ -48,6 +48,10 @@ typedef struct {
 esp_err_t neo_library_load(const char *dir, neo_library_t *lib, const char **why);
 void neo_library_free(neo_library_t *lib);
 
+/* The library's writing language (library.json spellLanguage, a tag
+ * such as "en" or "pt-PT"); "" when it names none. */
+void neo_library_language(const char *dir, char *out, size_t out_sz);
+
 typedef struct {
     char  id[NEO_ID_MAX];      /* the chapter file's name without .html */
     char *name;                /* as NEO names it: "Chapter 3 - Title", "Prologue", ... */
@@ -89,11 +93,11 @@ extern const char *const neo_chapter_kinds[];
 extern const char *const neo_chapter_kind_names[];
 #define NEO_CHAPTER_KINDS 11
 
-/* A new, empty entry of the given kind (NULL: "chapter") inserted after
- * index `after` (-1: at the start; past the end: at the end). Its id
- * goes to out. */
+/* A new entry of the given kind (NULL: "chapter") inserted after index
+ * `after` (-1: at the start; past the end: at the end), its file holding
+ * html (NULL or "": an empty paragraph). Its id goes to out. */
 esp_err_t neo_chapter_create(const char *dir, const char *book_id, int after, const char *kind,
-                             char *out, size_t out_sz, const char **why);
+                             const char *html, char *out, size_t out_sz, const char **why);
 
 /* Change an entry's kind (book.json chapterKinds). */
 esp_err_t neo_chapter_set_kind(const char *dir, const char *book_id, const char *chapter_id,

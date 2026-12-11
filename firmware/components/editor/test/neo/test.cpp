@@ -291,9 +291,9 @@ int main()
         CHECK(get(std::string(id) + "/notes.html") == "");
         CHECK(get("library.json").find(std::string("\"") + id + "\"\n      ]") != std::string::npos);
         char c1[NEO_ID_MAX], c2[NEO_ID_MAX], c0[NEO_ID_MAX];
-        CHECK(neo_chapter_create(L.c_str(), id, 99, NULL, c1, sizeof(c1), &why) == ESP_OK);
-        CHECK(neo_chapter_create(L.c_str(), id, 99, NULL, c2, sizeof(c2), &why) == ESP_OK);
-        CHECK(neo_chapter_create(L.c_str(), id, -1, "part", c0, sizeof(c0), &why) == ESP_OK);
+        CHECK(neo_chapter_create(L.c_str(), id, 99, NULL, NULL, c1, sizeof(c1), &why) == ESP_OK);
+        CHECK(neo_chapter_create(L.c_str(), id, 99, NULL, NULL, c2, sizeof(c2), &why) == ESP_OK);
+        CHECK(neo_chapter_create(L.c_str(), id, -1, "part", NULL, c0, sizeof(c0), &why) == ESP_OK);
         CHECK(get(std::string(id) + "/chapters/" + c1 + ".html") == "<p><br></p>");
         CHECK(neo_book_load(L.c_str(), id, &b, &why) == ESP_OK);
         CHECK(b.nchapters == 3 && !strcmp(b.chapters[0].id, c0) && !strcmp(b.chapters[2].id, c2));
