@@ -226,6 +226,43 @@ esp_err_t git_tree_subtree_oid(const git_oid *root, const char *prefix,
 esp_err_t git_tree_splice_subtree(const git_oid *root, const char *prefix,
                                   const git_oid *subtree_oid, git_oid *out_root);
 
+/* ---- trees as path lists ------------------------------------------ */
+
+/* A tree walked into its sub-folders: every entry that is not a folder
+ * (files, symlinks, submodules), named by its full "/"-separated path.
+ * Used by the projects whose whole folder tree is synced. */
+typedef struct {
+    char    *path;              /* malloc'd */
+    uint32_t mode;
+    git_oid  oid;
+} git_path_entry;
+
+typedef struct {
+    git_path_entry *v;
+    int n, cap;
+} git_path_list;
+
+void git_path_list_free(git_path_list *l);
+/* Append a copy of path (the list is unsorted until git_path_list_sort()). */
+bool git_path_list_add(git_path_list *l, const char *path, uint32_t mode,
+                       const git_oid *oid);
+/* Sort by path (strcmp) and drop duplicates, keeping the last one added. */
+void git_path_list_sort(git_path_list *l);
+/* Binary search in a sorted list; NULL when absent. */
+git_path_entry *git_path_list_find(const git_path_list *l, const char *path);
+/* Remove one entry of a sorted list (keeps it sorted). */
+void git_path_list_remove(git_path_list *l, git_path_entry *e);
+
+/* Every non-folder entry under the tree `oid` (zero oid: an empty tree),
+ * sorted. ESP_ERR_INVALID_SIZE when a path is longer than
+ * GIT_PATH_MAX - 1. */
+#define GIT_PATH_MAX 256
+esp_err_t git_tree_flatten(const git_oid *oid, git_path_list *out);
+/* Store the nested trees of a sorted list and return the root (zero
+ * when the list is empty). ESP_ERR_INVALID_STATE when a path is both a
+ * file and a folder ("a" and "a/b"), or has an empty component. */
+esp_err_t git_tree_from_paths(const git_path_list *l, git_oid *out);
+
 /* ---- commit ------------------------------------------------------- */
 
 #define GIT_MAX_PARENTS 4
@@ -322,15 +359,15 @@ esp_err_t git_http_push(const git_remote *r, const char *refname,
 typedef struct {
     /* per-path result */
     char     name[256];
-    git_oid  oid;               /* resulting entry (0 => deleted) */
+    git_oid  oid;               /* resulting entry */
     uint32_t mode;              /* its tree mode (0100644, 040000, ...) */
-    bool     conflict;
 } git_merge_path_result;
 
 /* Merge two flat "name -> blob oid" trees against a common `base` tree.
  * Text files get a diff3 line merge; conflicts are written into the
- * resulting blob with <<<<<<< / ======= / >>>>>>> markers and
- * `conflict` is set.  Returns a malloc'd array via *out / *out_count. */
+ * resulting blob with <<<<<<< / ======= / >>>>>>> markers and counted
+ * in *out_nconflicts. Returns a malloc'd array via *out / *out_count
+ * (deleted names left out; NULL / 0 when nothing is left). */
 esp_err_t git_merge_trees_flat(const git_oid *base,
                                const git_oid *ours,
                                const git_oid *theirs,
@@ -338,6 +375,23 @@ esp_err_t git_merge_trees_flat(const git_oid *base,
                                const char *theirs_label,
                                git_merge_path_result **out, int *out_count,
                                int *out_nconflicts);
+
+/* Three-way merge of sorted path lists (git_tree_flatten()), the same
+ * rules per path as git_merge_trees_flat(). Without copy_tag a text
+ * conflict gets markers. With copy_tag (e.g. "draftling-conflict") it
+ * is not line-merged: the path keeps ours, and theirs is added as a
+ * copy next to it, "<stem>.<copy_tag>.<ext>" ("<name>.<copy_tag>"
+ * without an extension; "-2" .. "-99" appended to the tag while that
+ * path holds something else); only when no such path is free does it
+ * get markers after all. Every conflicting path counts once in
+ * *out_nconflicts. *out is sorted; deleted paths are left out. */
+esp_err_t git_merge_path_lists(const git_path_list *base,
+                               const git_path_list *ours,
+                               const git_path_list *theirs,
+                               const char *ours_label,
+                               const char *theirs_label,
+                               const char *copy_tag,
+                               git_path_list *out, int *out_nconflicts);
 
 /* Count the lines added to and deleted from `a` to get `b` (an LCS
  * line diff, as `git diff --numstat` reports). Above the merge size

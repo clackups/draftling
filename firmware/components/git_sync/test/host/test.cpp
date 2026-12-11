@@ -227,6 +227,76 @@ int main(int argc, char **argv)
         git_repo_close();
     }
 
+    /* 15. A full-tree project (a NEO library): every file in every
+     *     folder is synced, except git.cfg at the top and hidden names;
+     *     a file changed on both sides keeps the server's version and
+     *     the local one as a .draftling-conflict copy. */
+    {
+        fresh("full tree");
+        git_sync_set_full_tree_cb([](const char *dir) { return strstr(dir, "/N") != NULL; });
+        seed_remote("echo '{\"shelves\":[]}' > library.json && mkdir -p book-a/chapters && "
+                    "echo '{\"chapterOrder\":[\"ch-1\"]}' > book-a/book.json && "
+                    "echo '<p>One</p>' > book-a/chapters/ch-1.html && printf 'IMG' > book-a/cover-1.png && "
+                    "echo '*.bak' > .gitignore && mkdir -p .hidden && echo h > .hidden/x && "
+                    "echo 'repo_url=http://evil/x' > git.cfg");
+        project("N");
+        CHECK(sync_now("N"));
+        CHECK(get("sd/N/library.json") == "{\"shelves\":[]}\n");
+        CHECK(get("sd/N/book-a/chapters/ch-1.html") == "<p>One</p>\n");
+        CHECK(get("sd/N/book-a/cover-1.png") == "IMG");
+        CHECK(!exists("sd/N/.gitignore") && !exists("sd/N/.hidden/x"));
+        CHECK(get("sd/N/git.cfg").find("fake") != std::string::npos);
+
+        /* local: a new book and chapter, an edit, a hidden sidecar */
+        sh("mkdir -p sd/N/book-b/chapters");
+        put("sd/N/book-b/book.json", "{\"chapterOrder\":[\"ch-9\"]}\n");
+        put("sd/N/book-b/chapters/ch-9.html", "<p>Nine</p>");
+        put("sd/N/book-a/chapters/ch-1.html", "<p>One, edited</p>");
+        put("sd/N/book-a/chapters/.ch-1.html.meta", "cursor=3\n");
+        CHECK(sync_now("N"));
+        std::string ls = remote_ls();
+        CHECK(remote_file("book-b/chapters/ch-9.html") == "<p>Nine</p>");
+        CHECK(remote_file("book-a/chapters/ch-1.html") == "<p>One, edited</p>");
+        CHECK(ls.find(".ch-1.html.meta") == std::string::npos);
+        CHECK(ls.find(".gitignore") != std::string::npos && ls.find(".hidden/x") != std::string::npos);
+        CHECK(remote_file("git.cfg") == "repo_url=http://evil/x\n");
+
+        /* server: a chapter deleted, a book removed, a chapter edited */
+        sh("cd work && git pull -q origin main && echo '<p>Two</p>' > book-a/chapters/ch-2.html && "
+           "git rm -q book-a/chapters/ch-1.html && git rm -q -r book-b && git add -A && "
+           "git commit -qm s && git push -q origin HEAD:main");
+        CHECK(sync_now("N"));
+        CHECK(!exists("sd/N/book-a/chapters/ch-1.html"));
+        CHECK(!exists("sd/N/book-b"));            /* emptied folders go too */
+        CHECK(get("sd/N/book-a/chapters/ch-2.html") == "<p>Two</p>\n");
+        CHECK(exists("sd/N/book-a/chapters/.ch-1.html.meta"));   /* never touched */
+
+        /* both sides change one chapter (one line of HTML) */
+        sh("cd work && git pull -q origin main && echo '<p>Two, server</p>' > book-a/chapters/ch-2.html && "
+           "git commit -qam s2 && git push -q origin HEAD:main");
+        put("sd/N/book-a/chapters/ch-2.html", "<p>Two, device</p>\n");
+        put("sd/N/library.json", "{\"shelves\":[1]}\n");
+        CHECK(sync_now("N"));
+        CHECK(get("sd/N/book-a/chapters/ch-2.html") == "<p>Two, server</p>\n");
+        CHECK(get("sd/N/book-a/chapters/ch-2.draftling-conflict.html") == "<p>Two, device</p>\n");
+        CHECK(remote_file("book-a/chapters/ch-2.draftling-conflict.html") == "<p>Two, device</p>\n");
+        CHECK(remote_file("library.json") == "{\"shelves\":[1]}\n");
+        CHECK(get("sd/N/book-a/chapters/ch-2.html").find("<<<<<<<") == std::string::npos);
+
+        /* status of a file in a sub-folder */
+        CHECK(git_sync_file_status((T + "/sd/N").c_str(), "book-a/chapters/ch-2.html") == GIT_SYNC_FILE_PUSHED);
+        put("sd/N/book-a/chapters/ch-2.html", "<p>Two, again</p>\n");
+        CHECK(git_sync_file_status((T + "/sd/N").c_str(), "book-a/chapters/ch-2.html") == GIT_SYNC_FILE_MODIFIED);
+        sh("mkdir -p sd/N/book-c");
+        put("sd/N/book-c/new.html", "<p>new</p>");
+        CHECK(git_sync_file_status((T + "/sd/N").c_str(), "book-c/new.html") == GIT_SYNC_FILE_NOT_PUSHED);
+        git_sync_project_status_t ps;
+        git_sync_project_status((T + "/sd/N").c_str(), &ps);
+        CHECK(ps.configured && !ps.error && ps.modified == 1 && ps.not_pushed == 1 &&
+              ps.files == ps.pushed + 2 && ps.deleted_locally == 0);
+        git_sync_set_full_tree_cb(NULL);
+    }
+
     fprintf(stderr, fails ? "\n%d check(s) FAILED\n" : "\nall checks passed\n", fails);
     return fails ? 1 : 0;
 }

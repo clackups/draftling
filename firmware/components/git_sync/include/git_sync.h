@@ -37,6 +37,17 @@ typedef void (*git_sync_callback_t)(git_sync_state_t state, const char *message)
  * *.fountain / *.txt files directly inside it. */
 
 esp_err_t git_sync_init(void);
+
+/* Tells whether a project folder is synced as a whole tree: every file
+ * in it and in the folders below it, except git.cfg at the top and
+ * hidden names (".git", the editor's sidecars), instead of the flat
+ * set of documents (*.md, *.fountain, *.txt). Conflicting changes to a
+ * file are then not merged with markers: the server's version keeps
+ * the name and the local one is kept as "<stem>.draftling-conflict.<ext>"
+ * (see docs/neo-projects.md). Asked by every call that loads a
+ * project's git.cfg, on the calling task; NULL (the default) = never. */
+typedef bool (*git_sync_full_tree_cb_t)(const char *project_dir);
+void git_sync_set_full_tree_cb(git_sync_full_tree_cb_t cb);
 /* Sync one project. Only one sync runs at a time. */
 esp_err_t git_sync_start(const char *project_dir, git_sync_direction_t direction);
 git_sync_state_t git_sync_get_state(void);
@@ -69,7 +80,8 @@ typedef enum {
     GIT_SYNC_FILE_ERROR,         /* unreadable file or repository */
 } git_sync_file_status_t;
 
-/* name is a bare file name in the project folder. */
+/* name is a bare file name in the project folder (in a full-tree
+ * project: a path relative to it, "book-x/chapters/ch-1.html"). */
 git_sync_file_status_t git_sync_file_status(const char *project_dir, const char *name);
 
 /* Like git_sync_file_status(), but checks the given content (e.g. an
