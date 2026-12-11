@@ -14,6 +14,18 @@ in the git log.
   message. Off by default. With it on, a device switched off with its
   power switch (as the Micro Journal Rev.8) keeps what was typed.
   Untitled documents are not saved until you name them (Ctrl+S).
+- **Several WiFi networks**: `wifi.cfg` can list up to 8 networks
+  (for example home and work), as `ssid=` / `password=` lines. Ctrl+W
+  connects to whichever of them is in range, trying them in the order
+  of the file. A network chosen in F1 -> Connectivity -> WiFi ->
+  "Choose network..." is added to the list instead of replacing it,
+  and networks already in the file are marked `[saved]` there and
+  connect without asking for the password again. "Format SD card"
+  keeps all of them when you keep the WiFi settings. The two-line
+  `wifi.cfg` of earlier versions is still read; the device rewrites it
+  in the new format the next time it saves a network. An older
+  firmware does not read the new format.
+
 - **Fast refresh on more e-paper boards**: the Xteink X4 Pro and X4
   Classic (units with an SSD1677 or a UC8179 panel controller), the
   OnePage Reader,

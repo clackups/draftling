@@ -1407,10 +1407,10 @@ static char s_fwu_notice[160];
 static int        s_fmt_sel      = 0;
 static int        s_fmt_sel_prev = -1;
 static bool       s_fmt_keep_wifi = false;
-/* Credentials read before formatting, written back to wifi.cfg after
+/* The networks read before formatting, written back to wifi.cfg after
  * it when s_fmt_keep_wifi is set. Wiped when the picker closes. */
-static char       s_fmt_ssid[33];
-static char       s_fmt_pass[65];
+static wifi_network_t s_fmt_nets[WIFI_CFG_MAX_NETWORKS];
+static int        s_fmt_net_count = 0;
 
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
 /* "SD card via USB" picker + deferred-apply state. Selecting the item
@@ -1714,6 +1714,46 @@ static int       s_wifi_pw_pos      = 0;      /* byte cursor into s_wifi_pw_buf 
 /* A network whose saved password (wifi_scan_result_t::known) was
  * refused: the next pick of it asks for the password. */
 static char      s_wifi_known_refused[33] = "";
+
+/* prefix + the networks' names + suffix into buf: "Home", "Home,
+ * Office", or "Home and 2 more" when the names do not fit in about
+ * 40 characters. */
+static void wifi_networks_label(const wifi_network_t *nets, int n, char *buf,
+                                size_t sz, const char *prefix, const char *suffix)
+{
+    char names[48] = "";
+    size_t len = 0;
+    int shown = 0;
+    for (int i = 0; i < n; i++) {
+        size_t add = strlen(nets[i].ssid) + (i ? 2 : 0);
+        if (i > 0 && len + add > 40) break;
+        len += (size_t)snprintf(names + len, sizeof(names) - len, "%s%s",
+                                i ? ", " : "", nets[i].ssid);
+        if (len >= sizeof(names)) len = sizeof(names) - 1;
+        shown++;
+    }
+    if (shown < n) {
+        /* Only the first one, and how many more. */
+        snprintf(buf, sz, "%s%s and %d more%s", prefix, nets[0].ssid, n - 1, suffix);
+    } else {
+        snprintf(buf, sz, "%s%s%s", prefix, names, suffix);
+    }
+}
+
+/* wifi_networks_label() of the networks Ctrl+W tries (wifi.cfg, else
+ * the network in NVS). Returns false, leaving buf alone, when there are
+ * none. Reads the SD card: for menus and prompts, not per frame. */
+static bool wifi_configured_label(char *buf, size_t sz, const char *prefix,
+                                  const char *suffix)
+{
+    wifi_network_t *nets = (wifi_network_t *)calloc(WIFI_CFG_MAX_NETWORKS, sizeof(*nets));
+    if (!nets) return false;
+    int n = wifi_manager_get_networks(nets, WIFI_CFG_MAX_NETWORKS);
+    if (n > 0) wifi_networks_label(nets, n, buf, sz, prefix, suffix);
+    memset(nets, 0, sizeof(*nets) * WIFI_CFG_MAX_NETWORKS);
+    free(nets);
+    return n > 0;
+}
 
 /* ---- "Connect a Draftbox repository" prompt ----
  * F1 menu row MENU_ITEM_DRAFTBOX. A two-step single-line prompt on the
@@ -6732,10 +6772,7 @@ static void refresh_menu_items(void)
         {
             /* The network the server joins is the one Ctrl+W uses
              * (wifi.cfg or the last network connected to). */
-            char ssid[33] = "";
-            if (wifi_manager_get_configured_ssid(ssid, sizeof(ssid)))
-                snprintf(buf, sizeof(buf), "Start on WiFi %s", ssid);
-            else
+            if (!wifi_configured_label(buf, sizeof(buf), "Start on WiFi ", ""))
                 snprintf(buf, sizeof(buf), "Start on WiFi (no network configured)");
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA, buf);
             /* An option of the row above, indented under it: the
@@ -6803,10 +6840,7 @@ static void refresh_menu_items(void)
         if (wifi_manager_is_connected()) {
             snprintf(buf, sizeof(buf), "Disconnect");
         } else {
-            char cfg_ssid[33];
-            if (wifi_manager_get_configured_ssid(cfg_ssid, sizeof(cfg_ssid)))
-                snprintf(buf, sizeof(buf), "Connect to %s", cfg_ssid);
-            else
+            if (!wifi_configured_label(buf, sizeof(buf), "Connect to ", ""))
                 snprintf(buf, sizeof(buf), "Connect (not configured)");
         }
         menu_add(MENU_ITEM_WIFI_TOGGLE, buf);
@@ -8495,11 +8529,9 @@ static void refresh_dbx_prompt(void)
     if (!s_dbx_panel) return;
 
     if (s_dbx_step == DBX_STEP_WIFI) {
-        char cfg_ssid[33];
-        char hdr[80];
-        if (wifi_manager_get_configured_ssid(cfg_ssid, sizeof(cfg_ssid)))
-            snprintf(hdr, sizeof(hdr), "Connecting WiFi to %s... (Esc: cancel)", cfg_ssid);
-        else
+        char hdr[96];
+        if (!wifi_configured_label(hdr, sizeof(hdr), "Connecting WiFi to ",
+                                   "... (Esc: cancel)"))
             snprintf(hdr, sizeof(hdr), "Connecting WiFi... (Esc: cancel)");
         lv_label_set_text(s_dbx_hdr_lbl, hdr);
         lv_label_set_text(s_dbx_val_lbl, "");
@@ -9878,7 +9910,8 @@ static void refresh_fmt_picker_items(void)
     case FMT_STEP_WIFI:
         lv_label_set_text(s_lbl_menu_hdr,
                           "Format " STORAGE_NAME ": keep the WiFi settings?");
-        snprintf(buf, sizeof(buf), "Keep WiFi settings (%s)", s_fmt_ssid);
+        wifi_networks_label(s_fmt_nets, s_fmt_net_count, buf, sizeof(buf),
+                            "Keep WiFi settings (", ")");
         lv_list_add_btn(s_menu_list, NULL, buf);
         lv_list_add_btn(s_menu_list, NULL, "Erase WiFi settings");
         lv_list_add_btn(s_menu_list, NULL, "Cancel");
@@ -9933,7 +9966,8 @@ static void fmt_set_step(fmt_step_t step)
 static void close_fmt_picker(void)
 {
     s_fmt_step = FMT_STEP_NONE;
-    memset(s_fmt_pass, 0, sizeof(s_fmt_pass));
+    memset(s_fmt_nets, 0, sizeof(s_fmt_nets));
+    s_fmt_net_count = 0;
     lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
     refresh_menu_items();
 }
@@ -9951,8 +9985,8 @@ static const char *fmt_blocked_reason(void)
 
 typedef struct {
     bool keep_wifi;
-    char ssid[33];
-    char pass[65];
+    int net_count;
+    wifi_network_t nets[WIFI_CFG_MAX_NETWORKS];
 } fmt_args_t;
 
 /* Formats the card off the LVGL task (it can take several seconds on
@@ -9973,7 +10007,7 @@ static void fmt_task(void *arg)
         } else
 #endif
         if (a->keep_wifi) {
-            wifi_msg = (wifi_manager_save_to_file(a->ssid, a->pass) == ESP_OK)
+            wifi_msg = (wifi_manager_save_networks(a->nets, a->net_count) == ESP_OK)
                 ? "The WiFi settings were written to the new wifi.cfg."
                 : "Could not write wifi.cfg; the WiFi settings stay in "
                   "the device memory.";
@@ -10022,8 +10056,8 @@ static void fmt_start(void)
         return;
     }
     a->keep_wifi = s_fmt_keep_wifi;
-    snprintf(a->ssid, sizeof(a->ssid), "%s", s_fmt_ssid);
-    snprintf(a->pass, sizeof(a->pass), "%s", s_fmt_pass);
+    a->net_count = s_fmt_net_count;
+    memcpy(a->nets, s_fmt_nets, sizeof(a->nets));
     close_fmt_picker();
 
     /* The files are about to disappear: drop unsaved edits so no
@@ -10083,8 +10117,8 @@ static void open_fmt_picker(void)
 #if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
     bool have_wifi = false;
 #else
-    bool have_wifi = wifi_manager_get_configured(s_fmt_ssid, sizeof(s_fmt_ssid),
-                                                 s_fmt_pass, sizeof(s_fmt_pass));
+    s_fmt_net_count = wifi_manager_get_networks(s_fmt_nets, WIFI_CFG_MAX_NETWORKS);
+    bool have_wifi = s_fmt_net_count > 0;
 #endif
     fmt_set_step(have_wifi ? FMT_STEP_WIFI : FMT_STEP_CONFIRM1);
 }
@@ -10392,17 +10426,14 @@ static void open_fwu_net(void)
         s_fwu_checking = true;   /* the menu waits, Esc gives up */
         /* The network Ctrl+W would join; an attempt already running
          * names its own. */
-        char ssid[33] = "";
         bool connecting = (wifi_manager_get_state() == WIFI_STATE_CONNECTING);
         const char *cur = wifi_manager_get_ssid();
-        if (connecting && cur && cur[0])
-            snprintf(ssid, sizeof(ssid), "%s", cur);
-        else
-            wifi_manager_get_configured_ssid(ssid, sizeof(ssid));
         char hdr[128];
-        if (ssid[0])
-            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", ssid);
-        else
+        if (connecting && cur && cur[0])
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", cur);
+        else if (!wifi_configured_label(hdr, sizeof(hdr),
+                                        "Update firmware: connecting to WiFi ",
+                                        "... (Esc: cancel)"))
             snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi... (Esc: cancel)");
         lv_label_set_text(s_lbl_menu_hdr, hdr);
         if (!connecting) wifi_connect_async();
@@ -17438,7 +17469,9 @@ static void wifi_state_apply(wifi_state_t state)
             char buf[80];
             const char *ssid = wifi_manager_get_ssid();
             bool auth = wifi_manager_last_failure_was_auth();
-            if (ssid && ssid[0]) {
+            if (wifi_manager_last_failure_none_in_range()) {
+                snprintf(buf, sizeof(buf), "WiFi: none of the saved networks is in range");
+            } else if (ssid && ssid[0]) {
                 snprintf(buf, sizeof(buf), auth ? "WiFi: wrong password for %s"
                                                 : "WiFi: failed to connect to %s", ssid);
             } else if (auth) {
@@ -17476,10 +17509,14 @@ static void wifi_state_apply(wifi_state_t state)
         char reason[96];
         const char *ssid = wifi_manager_get_ssid();
         bool auth = wifi_manager_last_failure_was_auth();
-        snprintf(reason, sizeof(reason), "%s%s%s.",
-                 auth ? "Wrong password" : "Connection failed",
-                 (ssid && ssid[0]) ? " for " : "",
-                 (ssid && ssid[0]) ? ssid : "");
+        if (wifi_manager_last_failure_none_in_range())
+            snprintf(reason, sizeof(reason),
+                     "None of the WiFi networks in wifi.cfg is in range.");
+        else
+            snprintf(reason, sizeof(reason), "%s%s%s.",
+                     auth ? "Wrong password" : "Connection failed",
+                     (ssid && ssid[0]) ? " for " : "",
+                     (ssid && ssid[0]) ? ssid : "");
         dbx_wifi_done(false, reason);
 #if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
         fwu_wifi_done(false, reason);

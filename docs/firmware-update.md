@@ -23,7 +23,7 @@ the SD card or over WiFi.
 1. Charge the battery or connect the device to power (as below, the
    update refuses to start below 20 % unless the device is charging).
 2. F1 -> System & Storage -> "Update firmware over WiFi...". WiFi is
-   connected first if it is off (the network from `wifi.cfg` or the
+   connected first if it is off (a network from `wifi.cfg` or the
    one chosen in F1 -> Connectivity -> WiFi).
 3. The device asks https://flasher.draftling.art/ for the newest
    release of your board in your language pack and shows its version

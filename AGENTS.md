@@ -3309,14 +3309,39 @@ functions with an event callback for connection state changes (idle,
 connecting, connected, disconnected, error). Required by `git_sync` for
 network access.
 
-`wifi_manager_connect()` reads `/sdcard/wifi.cfg` on *every* call, not
-only when NVS has nothing cached: if the file's SSID or password no
-longer matches what NVS remembers from a previous connection, the
-stale NVS entry is overwritten with the file's credentials before
-connecting. This is what makes editing `wifi.cfg` on the SD card take
-effect on the next `Ctrl+W` -- without it, once NVS was populated the
-file was never consulted again and the device kept reconnecting to
-whichever SSID it first learned.
+`wifi.cfg` (user docs: README.md, "WiFi (`wifi.cfg`)") lists up to
+`WIFI_CFG_MAX_NETWORKS` (8) networks as `ssid=` / `password=` lines,
+in the order they are tried; the original two-line file (SSID,
+password) is still read as one network. `wifi_cfg.c` /
+`include/wifi_cfg.h` parse and write it (`wifi_cfg_parse()`,
+`wifi_cfg_format()`, `wifi_cfg_put()`, `wifi_cfg_find()`): plain C
+without ESP-IDF calls, compiled by the device, the Linux program
+(`linux/draftling.mk`) and the online demo (`online_demo/variant.mk`),
+whose stand-ins use it too. Host test: `test/run.sh` (ASan / UBSan);
+run it after changing wifi_cfg.c. Keys and values are trimmed, so the
+writer refuses a value with a space at either end.
+
+`wifi_manager_get_networks()` reads `/sdcard/wifi.cfg` on *every*
+call; only without networks in the file does it fall back to the one
+in NVS, the last network connected to (`wifi_manager_connect_to(...,
+save = true)`). NVS once came first, and a file edited after the first
+connection was never consulted again. `wifi_manager_connect()`
+(Ctrl+W) connects straight to a single network (no scan, so a hidden
+one works); with several it scans first (`scan_ex()`, hidden APs
+counted) and tries those in range in the file's order -- then, if a
+hidden AP answered, the others; if the scan failed, all of them; if it
+found none of them, it reports `WIFI_STATE_ERROR` with
+`wifi_manager_last_failure_none_in_range()`. While another network is
+still to be tried, `s_hold_error` keeps a failed attempt from
+reporting `WIFI_STATE_ERROR` (the editor would stop waiting for the
+connection); `wifi_manager_disconnect()` sets `s_connect_cancel`.
+`wifi_manager_save_to_file()` adds or updates one network
+(`wifi_cfg_put()`: in place, a new one last, an empty password keeps
+the saved one) and rewrites the file; `wifi_manager_save_networks()`
+replaces it (Format SD card). `wifi_manager_scan()` marks the
+networks the file has a password for `known` ("[saved]" in the
+picker), and `wifi_manager_connect_to()` given no password uses the
+one in the file.
 
 Connections are started explicitly: `wifi_manager_connect_to()` calls
 `esp_wifi_connect()` itself rather than relying on
@@ -3357,7 +3382,10 @@ Public API: `wifi_manager_init()`, `wifi_manager_connect()`,
 `wifi_manager_has_global_ipv6()`, `wifi_manager_network_up()` (the
 network can be reached: on a device the WiFi connection; the Linux
 program also counts a cable),
-`wifi_manager_get_configured()` (SSID + password Ctrl+W would use),
+`wifi_manager_get_networks()` (the networks Ctrl+W tries),
+`wifi_manager_get_configured()` (the first of them, SSID + password),
+`wifi_manager_save_to_file()` / `wifi_manager_save_networks()`,
+`wifi_manager_last_failure_none_in_range()`,
 `wifi_manager_forget()` (disconnect and erase the `wifi` NVS namespace
 plus the WiFi driver's own saved station config: `esp_wifi_restore()`
 once the driver is up, otherwise the `nvs.net80211` namespace),

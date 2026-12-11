@@ -83,7 +83,8 @@ user documentation in `docs/`), with these differences:
   a network connection; the status names the WiFi network or the
   active connection. With NetworkManager running, F1 -> Connectivity ->
   WiFi scans and connects through `nmcli`, and Ctrl+W
-  connects to the network in `wifi.cfg` or the one saved before. A
+  connects to a network in `wifi.cfg` (tried in the file's order until
+  one connects) or the one saved before. A
   network NetworkManager already has a profile for is connected with
   that profile (`nmcli connection up`); "Choose network..." marks it
   `[saved]` and does not ask for its password, unless NetworkManager

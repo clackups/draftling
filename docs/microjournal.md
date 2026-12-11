@@ -282,7 +282,7 @@ once it has been checked. There are three ways:
    "Install and restart" installs it. The file is renamed to
    `draftling-microjournal_rev7.bin.done` afterwards.
 3. **Over WiFi.** F1 -> System & Storage -> "Update firmware over
-   WiFi..." connects to the WiFi network (the one in `wifi.cfg` or
+   WiFi..." connects to the WiFi network (one in `wifi.cfg` or
    chosen in F1 -> Connectivity -> WiFi; the menu shows its name), asks
    https://flasher.draftling.art/ for the newest Rev.7 release in your
    language pack, and shows its version. "Install and restart"
