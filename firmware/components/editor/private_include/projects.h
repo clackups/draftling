@@ -13,9 +13,10 @@ extern "C" {
 #endif
 
 #define PROJECT_NAME_MAX      32
+#define PROJECT_REF_MAX      160
 #define PROJECT_DEFAULT_NAME  "MyDrafts"
 
-typedef char project_name_t[PROJECT_NAME_MAX + 1];
+typedef char project_name_t[PROJECT_REF_MAX + 1];
 
 /* A project name may contain ASCII letters, digits, '-', '_' and
  * spaces, must not start (or end, FAT drops trailing spaces) with a
@@ -28,6 +29,17 @@ bool project_name_char_ok(char c);
 
 /* "/sdcard/<name>" */
 void project_dir(const char *name, char *out, size_t out_sz);
+/* NEO books live one level below NEO Library. These helpers accept the
+ * project reference "NEO Library/<book-folder>" without changing the
+ * name rules for ordinary Draftling projects. */
+bool project_is_neo_library(const char *name);
+bool project_is_neo_book(const char *name);
+bool project_is_neo_file(const char *path);
+bool project_neo_read_title(const char *book, char *out, size_t out_sz);
+esp_err_t project_neo_create_book(const char *title, char *out,
+                                  size_t out_sz);
+esp_err_t project_neo_create_chapter(const char *book, const char *after_id,
+                                     char *out_path, size_t out_sz);
 
 /* Every project folder on the card, sorted by name, in an allocated
  * array (free() it; NULL when there are none). *count is the number

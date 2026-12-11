@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <string>
 #include <map>
 #include <vector>
@@ -33,7 +34,34 @@ extern "C" esp_err_t sd_card_write_file(const char *path, const char *d, size_t 
     return ok ? ESP_OK : ESP_FAIL;
 }
 extern "C" bool sd_card_file_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
+extern "C" bool sd_card_is_dir(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISDIR(st.st_mode); }
 extern "C" esp_err_t sd_card_delete_file(const char *p) { return remove(p) == 0 ? ESP_OK : ESP_FAIL; }
+extern "C" esp_err_t sd_card_mkdir(const char *p)
+{
+    if (mkdir(p, 0755) == 0) return ESP_OK;
+    struct stat st;
+    return errno == EEXIST && stat(p, &st) == 0 && S_ISDIR(st.st_mode)
+               ? ESP_OK : ESP_FAIL;
+}
+extern "C" esp_err_t sd_card_remove_tree(const char *p)
+{
+    DIR *d = opendir(p);
+    if (!d) return remove(p) == 0 ? ESP_OK : ESP_FAIL;
+    esp_err_t ret = ESP_OK;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        std::string child = std::string(p) + "/" + e->d_name;
+        struct stat st;
+        if (stat(child.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+            if (sd_card_remove_tree(child.c_str()) != ESP_OK) ret = ESP_FAIL;
+        } else if (remove(child.c_str()) != 0) {
+            ret = ESP_FAIL;
+        }
+    }
+    closedir(d);
+    return rmdir(p) == 0 && ret == ESP_OK ? ESP_OK : ESP_FAIL;
+}
 extern "C" esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **out, int *count)
 {
     *out = NULL; *count = 0;

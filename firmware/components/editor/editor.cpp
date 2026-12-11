@@ -4,14 +4,19 @@
 #include <cstdlib>
 #include <cassert>
 #include <strings.h>
+#include <unistd.h>
 #include <esp_log.h>
 #include <esp_heap_caps.h>
 
 #include "editor.h"
 #include "sd_card.h"
 #include "epub.h"
+#include "projects.h"
 
 static const char *TAG = "Editor";
+static size_t neo_html_to_text(char *buf, size_t len);
+static esp_err_t neo_write_html_file(const char *path, const char *a, size_t alen,
+                                     const char *b, size_t blen);
 
 /* ---- Per-document state ----
  *
@@ -177,8 +182,8 @@ static bool   s_clip_in_file = false;
 #define CLIPBOARD_FILE "/sdcard/.clipboard"
 #endif
 
-/* The active document is a book: edits are refused. */
-#define READ_ONLY()  (s_active && s_active->book)
+/* EPUB books and NEO Darlings are read-only. */
+#define READ_ONLY()  (s_active && (s_active->book || s_active->format == EDITOR_DOC_NEO_DARLINGS))
 static void move_gap_to(size_t pos);
 
 /* Content length (excluding gap) */
@@ -1157,6 +1162,9 @@ extern "C" esp_err_t editor_open_file(const char *path)
         if (!in_gap) doc_reset_empty(s_active);
         return err;
     }
+    editor_doc_format_t opened_format = EDITOR_DOC_MARKDOWN;
+    editor_path_format(path, &opened_format);
+    if (opened_format == EDITOR_DOC_NEO_HTML) written = neo_html_to_text(dst, written);
     if (in_gap) memmove(s_buf, dst, written);
     s_gap_start = written;
     s_gap_end   = s_buf_size;
@@ -1190,8 +1198,14 @@ extern "C" esp_err_t editor_save_file(void)
 {
     if (READ_ONLY()) return ESP_ERR_NOT_SUPPORTED;
     if (s_path[0] == '\0') return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = sd_card_write_file_parts(s_path, s_buf, s_gap_start,
-                                             s_buf + s_gap_end, s_buf_size - s_gap_end);
+    esp_err_t ret;
+    if (s_format == EDITOR_DOC_NEO_HTML) {
+        ret = neo_write_html_file(s_path, s_buf, s_gap_start,
+                                  s_buf + s_gap_end, s_buf_size - s_gap_end);
+    } else {
+        ret = sd_card_write_file_parts(s_path, s_buf, s_gap_start,
+                                       s_buf + s_gap_end, s_buf_size - s_gap_end);
+    }
     if (ret == ESP_OK) {
         s_modified = false;
         /* This state is the file's; later typing starts a new action. */
@@ -1228,11 +1242,322 @@ static bool has_ext(const char *path, size_t n, const char *ext)
     return n > el && strcasecmp(path + n - el, ext) == 0;
 }
 
+static void neo_utf8_put(char *out, size_t *len, uint32_t cp)
+{
+    if (cp <= 0x7F) out[(*len)++] = (char)cp;
+    else if (cp <= 0x7FF) {
+        out[(*len)++] = (char)(0xC0 | (cp >> 6));
+        out[(*len)++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp <= 0xFFFF && (cp < 0xD800 || cp > 0xDFFF)) {
+        out[(*len)++] = (char)(0xE0 | (cp >> 12));
+        out[(*len)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*len)++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp <= 0x10FFFF) {
+        out[(*len)++] = (char)(0xF0 | (cp >> 18));
+        out[(*len)++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[(*len)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*len)++] = (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+static bool neo_entity(const char *src, size_t len, size_t at, size_t *used,
+                       char *out, size_t *out_len)
+{
+    if (src[at] != '&') return false;
+    size_t end = at + 1;
+    while (end < len && end - at <= 12 && src[end] != ';') end++;
+    if (end >= len || src[end] != ';') return false;
+    size_t n = end - at - 1;
+    const char *name = src + at + 1;
+    uint32_t cp = 0;
+    if (n == 3 && memcmp(name, "amp", 3) == 0) cp = '&';
+    else if (n == 2 && memcmp(name, "lt", 2) == 0) cp = '<';
+    else if (n == 2 && memcmp(name, "gt", 2) == 0) cp = '>';
+    else if (n == 4 && memcmp(name, "quot", 4) == 0) cp = '"';
+    else if (n == 4 && memcmp(name, "nbsp", 4) == 0) cp = ' ';
+    else if (n > 1 && name[0] == '#') {
+        size_t i = 1;
+        unsigned base = 10;
+        if (i < n && (name[i] == 'x' || name[i] == 'X')) { base = 16; i++; }
+        if (i == n) return false;
+        for (; i < n; i++) {
+            unsigned char c = (unsigned char)name[i];
+            unsigned digit;
+            if (c >= '0' && c <= '9') digit = c - '0';
+            else if (base == 16 && c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+            else if (base == 16 && c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+            else return false;
+            if (digit >= base || cp > (0x10FFFF - digit) / base) return false;
+            cp = cp * base + digit;
+        }
+    } else return false;
+    if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+        return false;
+    neo_utf8_put(out, out_len, cp);
+    *used = end - at + 1;
+    return true;
+}
+
+/* NEO stores paragraphs as HTML; Draftling edits the same plain prose as
+ * Markdown lines. Tags and entities only shrink when decoded in place. */
+static size_t neo_html_to_text(char *buf, size_t len)
+{
+    size_t read = 0, write = 0;
+    while (read < len) {
+        if (buf[read] == '<') {
+            size_t end = read + 1;
+            while (end < len && buf[end] != '>') end++;
+            if (end < len) {
+                size_t p = read + 1;
+                bool closing = p < end && buf[p] == '/';
+                if (closing) p++;
+                while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+                size_t name = p;
+                while (p < end && ((buf[p] >= 'a' && buf[p] <= 'z') ||
+                                   (buf[p] >= 'A' && buf[p] <= 'Z'))) p++;
+                size_t n = p - name;
+                if (n == 1 && strncasecmp(buf + name, "p", n) == 0) {
+                    if (write && buf[write - 1] != '\n') buf[write++] = '\n';
+                } else if (n == 2 && strncasecmp(buf + name, "br", n) == 0) {
+                    if (!write || buf[write - 1] != '\n') buf[write++] = '\n';
+                } else if ((n == 6 && strncasecmp(buf + name, "strong", n) == 0) ||
+                           (n == 1 && strncasecmp(buf + name, "b", n) == 0)) {
+                    buf[write++] = '*'; buf[write++] = '*';
+                } else if ((n == 2 && strncasecmp(buf + name, "em", n) == 0) ||
+                           (n == 1 && strncasecmp(buf + name, "i", n) == 0)) {
+                    buf[write++] = '*';
+                } else if (n == 1 && strncasecmp(buf + name, "u", n) == 0) {
+                    buf[write++] = '_'; buf[write++] = '_';
+                }
+                read = end + 1;
+                continue;
+            }
+        }
+        if (buf[read] == '&') {
+            size_t used = 0, out_len = write;
+            if (neo_entity(buf, len, read, &used, buf, &out_len)) {
+                write = out_len;
+                read += used;
+                continue;
+            }
+        }
+        buf[write++] = buf[read++];
+    }
+    while (write && buf[write - 1] == '\n') write--;
+    return write;
+}
+
+typedef struct {
+    FILE *file;
+    char buf[512];
+    size_t used;
+    bool failed;
+} neo_html_out_t;
+
+static void neo_html_flush(neo_html_out_t *out)
+{
+    if (!out->failed && out->used &&
+        fwrite(out->buf, 1, out->used, out->file) != out->used)
+        out->failed = true;
+    out->used = 0;
+}
+
+static void neo_html_put(neo_html_out_t *out, const char *text, size_t len)
+{
+    while (len && !out->failed) {
+        size_t room = sizeof(out->buf) - out->used;
+        if (!room) { neo_html_flush(out); room = sizeof(out->buf); }
+        size_t n = len < room ? len : room;
+        memcpy(out->buf + out->used, text, n);
+        out->used += n;
+        text += n;
+        len -= n;
+    }
+}
+
+static void neo_html_char(neo_html_out_t *out, char c)
+{
+    if (c == '&') neo_html_put(out, "&amp;", 5);
+    else if (c == '<') neo_html_put(out, "&lt;", 4);
+    else if (c == '>') neo_html_put(out, "&gt;", 4);
+    else if (c == '"') neo_html_put(out, "&quot;", 6);
+    else neo_html_put(out, &c, 1);
+}
+
+static char neo_text_at(const char *a, size_t alen, const char *b, size_t blen,
+                        size_t pos)
+{
+    return pos < alen ? a[pos] : (pos - alen < blen ? b[pos - alen] : '\0');
+}
+
+static bool neo_marker_at(const char *a, size_t alen, const char *b, size_t blen,
+                          size_t pos, size_t end, const char *marker, size_t mlen)
+{
+    if (pos + mlen > end) return false;
+    for (size_t i = 0; i < mlen; i++)
+        if (neo_text_at(a, alen, b, blen, pos + i) != marker[i]) return false;
+    return true;
+}
+
+static size_t neo_find_marker(const char *a, size_t alen, const char *b, size_t blen,
+                              size_t start, size_t end, const char *marker, size_t mlen)
+{
+    for (size_t i = start; i + mlen <= end; i++) {
+        if (neo_marker_at(a, alen, b, blen, i, end, marker, mlen) &&
+            (i == 0 || neo_text_at(a, alen, b, blen, i - 1) != '\\'))
+            return i;
+    }
+    return end;
+}
+
+static void neo_html_line(neo_html_out_t *out, const char *a, size_t alen,
+                          const char *b, size_t blen, size_t start, size_t end)
+{
+    if (end - start == 3 &&
+        neo_marker_at(a, alen, b, blen, start, end, "***", 3)) {
+        neo_html_put(out, "<p class=\"scene-break\">***</p>", 30);
+        return;
+    }
+    if (start == end) {
+        neo_html_put(out, "<p><br></p>", 11);
+        return;
+    }
+    neo_html_put(out, "<p>", 3);
+    size_t pos = start;
+    while (pos < end) {
+        const char *markers[] = { "**", "~~", "*", "_", "`" };
+        const char *open[] = { "<strong>", "<del>", "<em>", "<em>", "<code>" };
+        const char *close[] = { "</strong>", "</del>", "</em>", "</em>", "</code>" };
+        size_t lengths[] = { 2, 2, 1, 1, 1 };
+        bool wrapped = false;
+        for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+            size_t ml = lengths[i];
+            if (!neo_marker_at(a, alen, b, blen, pos, end, markers[i], ml) ||
+                (pos && neo_text_at(a, alen, b, blen, pos - 1) == '\\')) continue;
+            size_t match = neo_find_marker(a, alen, b, blen, pos + ml, end,
+                                           markers[i], ml);
+            if (match == end || match == pos + ml) continue;
+            neo_html_put(out, open[i], strlen(open[i]));
+            for (size_t j = pos + ml; j < match; j++)
+                neo_html_char(out, neo_text_at(a, alen, b, blen, j));
+            neo_html_put(out, close[i], strlen(close[i]));
+            pos = match + ml;
+            wrapped = true;
+            break;
+        }
+        if (!wrapped) neo_html_char(out, neo_text_at(a, alen, b, blen, pos++));
+    }
+    neo_html_put(out, "</p>", 4);
+}
+
+static esp_err_t neo_write_html_file(const char *path, const char *a, size_t alen,
+                                     const char *b, size_t blen)
+{
+    const char *name = strrchr(path, '/');
+    char tmp[384];
+    int n = name
+        ? snprintf(tmp, sizeof(tmp), "%.*s/.%s.dtmp", (int)(name - path), path, name + 1)
+        : snprintf(tmp, sizeof(tmp), ".%s.dtmp", path);
+    if (n < 0 || (size_t)n >= sizeof(tmp)) return ESP_ERR_INVALID_SIZE;
+    FILE *file = fopen(tmp, "wb");
+    if (!file) return ESP_FAIL;
+    neo_html_out_t out = {};
+    out.file = file;
+    size_t total = alen + blen;
+    if (!total) neo_html_put(&out, "<p><br></p>", 11);
+    for (size_t pos = 0; pos < total && !out.failed;) {
+        size_t end = pos;
+        while (end < total && neo_text_at(a, alen, b, blen, end) != '\n') end++;
+        neo_html_line(&out, a, alen, b, blen, pos, end);
+        if (end == total) break;
+        pos = end + 1;
+    }
+    neo_html_flush(&out);
+    if (!out.failed && (fflush(file) != 0 || fsync(fileno(file)) != 0))
+        out.failed = true;
+    if (fclose(file) != 0) out.failed = true;
+    if (out.failed) {
+        unlink(tmp);
+        return ESP_FAIL;
+    }
+    esp_err_t err = sd_card_replace_with(tmp, path);
+    if (err != ESP_OK) unlink(tmp);
+    return err;
+}
+
+extern "C" esp_err_t editor_neo_split_chapter(char *out_path, size_t out_sz)
+{
+    if (!s_active || !out_path || out_sz == 0 ||
+        s_format != EDITOR_DOC_NEO_HTML || !project_is_neo_file(s_path))
+        return ESP_ERR_INVALID_STATE;
+    const char *chapters = strstr(s_path, "/chapters/");
+    const char *name = strrchr(s_path, '/');
+    if (!chapters || !name || name != chapters + 9) return ESP_ERR_INVALID_ARG;
+    if (out_sz <= (size_t)(name - s_path) + 17) return ESP_ERR_INVALID_SIZE;
+    size_t name_len = strlen(name + 1);
+    if (name_len <= 5 || strcasecmp(name + 1 + name_len - 5, ".html") != 0)
+        return ESP_ERR_INVALID_ARG;
+    size_t id_len = name_len - 5;
+    char after_id[40];
+    if (id_len >= sizeof(after_id)) return ESP_ERR_INVALID_SIZE;
+    memcpy(after_id, name + 1, id_len);
+    after_id[id_len] = '\0';
+
+    size_t cursor = editor_get_cursor();
+    size_t marker_content_end = cursor;
+    while (marker_content_end > 0 &&
+           editor_char_at(marker_content_end - 1) == '\n')
+        marker_content_end--;
+    if (marker_content_end < 3 || marker_content_end >= cursor ||
+        editor_char_at(marker_content_end - 3) != '*' ||
+        editor_char_at(marker_content_end - 2) != '*' ||
+        editor_char_at(marker_content_end - 1) != '*' ||
+        editor_char_at(marker_content_end) != '\n')
+        return ESP_ERR_INVALID_STATE;
+    size_t marker_start = marker_content_end - 3;
+    if (marker_start > 0 && editor_char_at(marker_start - 1) != '\n')
+        return ESP_ERR_INVALID_STATE;
+
+    size_t text_len = 0;
+    const char *text = editor_text_begin(&text_len);
+    if (cursor > text_len) {
+        editor_text_end();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    char book[PROJECT_REF_MAX + 1], new_path[384] = "";
+    if (!project_of_path(s_path, book, sizeof(book))) {
+        editor_text_end();
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = project_neo_create_chapter(book, after_id,
+                                                new_path, sizeof(new_path));
+    if (err == ESP_OK)
+        err = neo_write_html_file(new_path, text + cursor, text_len - cursor,
+                                  NULL, 0);
+    editor_text_end();
+    if (err != ESP_OK) return err;
+    if (strlen(new_path) >= out_sz) return ESP_ERR_INVALID_SIZE;
+    strcpy(out_path, new_path);
+
+    editor_clear_selection();
+    editor_set_cursor(marker_start);
+    editor_set_selection_anchor();
+    editor_move_doc_end();
+    if (!editor_delete_selection()) return ESP_FAIL;
+    return editor_doc_save(s_active);
+}
+
 extern "C" bool editor_path_format(const char *path, editor_doc_format_t *out)
 {
     size_t n = path ? strlen(path) : 0;
     editor_doc_format_t f;
-    if      (has_ext(path, n, ".md"))       f = EDITOR_DOC_MARKDOWN;
+    if (project_is_neo_file(path)) {
+        if (has_ext(path, n, ".html")) f = EDITOR_DOC_NEO_HTML;
+        else if (has_ext(path, n, ".json")) f = EDITOR_DOC_NEO_DARLINGS;
+        else return false;
+    }
+    else if (has_ext(path, n, ".md"))       f = EDITOR_DOC_MARKDOWN;
     else if (has_ext(path, n, ".fountain")) f = EDITOR_DOC_FOUNTAIN;
     else if (has_ext(path, n, ".txt"))      f = EDITOR_DOC_TEXT;
     else return false;
@@ -1245,6 +1570,8 @@ extern "C" const char *editor_format_ext(editor_doc_format_t f)
     switch (f) {
     case EDITOR_DOC_FOUNTAIN: return "fountain";
     case EDITOR_DOC_TEXT:     return "txt";
+    case EDITOR_DOC_NEO_HTML: return "html";
+    case EDITOR_DOC_NEO_DARLINGS: return "json";
     default:                  return "md";
     }
 }
@@ -1421,34 +1748,36 @@ extern "C" bool editor_doc_is_modified(const editor_doc_t *doc)
 
 extern "C" bool editor_is_read_only(void) { return READ_ONLY(); }
 
+extern "C" bool editor_is_book(void) { return s_active && s_active->book; }
+
 extern "C" bool editor_doc_is_read_only(const editor_doc_t *doc)
 {
-    return doc && doc->book;
+    return doc && (doc->book || doc->format == EDITOR_DOC_NEO_DARLINGS);
 }
 
 extern "C" int editor_book_chapter(void)
 {
-    return READ_ONLY() ? s_active->chapter : -1;
+    return editor_is_book() ? s_active->chapter : -1;
 }
 
 extern "C" int editor_book_chapter_count(void)
 {
-    return READ_ONLY() ? epub_chapter_count(s_active->book) : 0;
+    return editor_is_book() ? epub_chapter_count(s_active->book) : 0;
 }
 
 extern "C" const char *editor_book_title(void)
 {
-    return READ_ONLY() ? epub_title(s_active->book) : NULL;
+    return editor_is_book() ? epub_title(s_active->book) : NULL;
 }
 
 extern "C" const char *editor_book_chapter_title(int chapter)
 {
-    return READ_ONLY() ? epub_chapter_title(s_active->book, chapter) : NULL;
+    return editor_is_book() ? epub_chapter_title(s_active->book, chapter) : NULL;
 }
 
 extern "C" void *editor_book_read_file(const char *name, size_t *len)
 {
-    if (!READ_ONLY()) return NULL;
+    if (!editor_is_book()) return NULL;
     return epub_read_file(s_active->book, name, len, NULL);
 }
 
@@ -1459,7 +1788,7 @@ extern "C" const char *editor_book_error(void)
 
 extern "C" esp_err_t editor_book_goto(int chapter, bool at_end)
 {
-    if (!READ_ONLY()) return ESP_ERR_INVALID_STATE;
+    if (!editor_is_book()) return ESP_ERR_INVALID_STATE;
     int old = s_active->chapter;
     esp_err_t err = book_load_chapter(chapter, at_end);
     if (err != ESP_OK && book_load_chapter(old, false) != ESP_OK) {

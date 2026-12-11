@@ -1,12 +1,12 @@
 /* git_sync.cpp -- Draftling's Git synchronisation front-end.
  *
  * This file wires the native Git client (git_core.h / git_*.c) to the
- * editor. Every project folder on the SD card (/sdcard/<project>) is
- * synced on its own: it keeps a real commit history under
+ * editor. Every selected project folder is synced in its own real
+ * commit history under
  * <project>/.git, and on every sync it
  *
- *   1. commits the current working tree ("*.md", "*.fountain" and
- *      "*.txt" files) locally,
+ *   1. commits the current working tree locally (ordinary projects sync
+ *      top-level writing documents; NEO Library syncs its recursive tree),
  *   2. fetches the remote branch over the smart Git HTTP protocol,
  *   3. fast-forwards or rebases the local commits onto the remote tip,
  *      running a diff3 line merge and committing any conflicts as-is
@@ -215,7 +215,7 @@ static void iso_now(char *out, size_t outsz)
     strftime(out, outsz, "%Y-%m-%dT%H:%M:%SZ", &tm);
 }
 
-/* ---- working tree <-> flat tree -------------------------------- */
+/* ---- working tree <-> Git tree --------------------------------- */
 
 /* A working-tree document: Markdown ("*.md"), a Fountain screenplay
  * ("*.fountain") or plain text ("*.txt"). Hidden files (the editor's ".<name>.meta" sidecars)
@@ -232,6 +232,18 @@ static bool is_doc(const char *name)
     return name[0] != '.' &&
            (has_suffix(name, l, ".md") || has_suffix(name, l, ".fountain") ||
             has_suffix(name, l, ".txt"));
+}
+
+static bool is_neo_library_sync(void)
+{
+    const char *name = strrchr(s_cfg.local_path, '/');
+    name = name ? name + 1 : s_cfg.local_path;
+    return strcmp(name, "NEO Library") == 0;
+}
+
+static bool library_local_only(const char *name)
+{
+    return strcmp(name, "git.cfg") == 0;
 }
 
 /* A name the SD card's FAT file system can store: none of
@@ -279,6 +291,200 @@ static esp_err_t worktree_has_docs(bool *out)
         if (!entries[i].is_dir && is_doc(entries[i].name)) *out = true;
     sd_card_free_list(entries);
     return ESP_OK;
+}
+
+static esp_err_t build_worktree_subtree(const git_oid *base, git_oid *out,
+                                       int *out_nfiles);
+static esp_err_t checkout_subtree(const git_oid *tree_oid, int *out_written,
+                                  int *out_skipped);
+
+static esp_err_t library_has_files(const char *dir, bool *out)
+{
+    sd_card_file_entry_t *entries = NULL;
+    int count = 0;
+    esp_err_t ret = sd_card_list_dir(dir, &entries, &count);
+    if (ret != ESP_OK) return ret;
+    for (int i = 0; i < count && !*out; i++) {
+        if (library_local_only(entries[i].name)) continue;
+        if (!entries[i].is_dir) {
+            *out = true;
+            break;
+        }
+        char child[512];
+        joinp(child, sizeof(child), dir, entries[i].name);
+        if (!child[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
+        ret = library_has_files(child, out);
+        if (ret != ESP_OK) break;
+    }
+    sd_card_free_list(entries);
+    return ret;
+}
+
+static esp_err_t build_library_tree(const char *dir, const git_oid *base_oid,
+                                    git_oid *out, int *out_nfiles)
+{
+    git_tree base = {};
+    esp_err_t ret = git_tree_load(base_oid, &base);
+    if (ret != ESP_OK) return ret;
+    git_tree tree = {};
+    sd_card_file_entry_t *entries = NULL;
+    int count = 0;
+    ret = sd_card_list_dir(dir, &entries, &count);
+    if (ret != ESP_OK) goto done;
+
+    for (int i = 0; i < count; i++) {
+        const sd_card_file_entry_t *entry = &entries[i];
+        if (library_local_only(entry->name) || !fat_name_ok(entry->name)) continue;
+        if (entry->is_dir) {
+            const git_tree_entry *old = git_tree_get(&base, entry->name);
+            git_oid zero = {0}, child;
+            ret = build_library_tree(
+                (std::string(dir) + "/" + entry->name).c_str(),
+                old && (old->mode & 0170000) == 0040000 ? &old->oid : &zero,
+                &child, out_nfiles);
+            if (ret != ESP_OK) break;
+            if (!git_oid_is_zero(&child) &&
+                !git_tree_set(&tree, 040000, entry->name, &child)) {
+                ret = ESP_ERR_NO_MEM;
+                break;
+            }
+            continue;
+        }
+
+        char path[512];
+        joinp(path, sizeof(path), dir, entry->name);
+        if (!path[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
+        git_oid blob;
+        ret = git_odb_write_file(GIT_OBJ_BLOB, path, &blob);
+        if (ret == ESP_ERR_NOT_FOUND) { ret = ESP_OK; continue; }
+        if (ret != ESP_OK) break;
+        const git_tree_entry *old = git_tree_get(&base, entry->name);
+        uint32_t mode = old && (old->mode & 0170000) == 0100000
+                            ? old->mode : 0100644;
+        if (!git_tree_set(&tree, mode, entry->name, &blob)) {
+            ret = ESP_ERR_NO_MEM;
+            break;
+        }
+        (*out_nfiles)++;
+    }
+    if (ret == ESP_OK && tree.count) ret = git_tree_write(&tree, out);
+    else if (ret == ESP_OK) git_oid_clear(out);
+
+done:
+    sd_card_free_list(entries);
+    git_tree_free(&base);
+    git_tree_free(&tree);
+    return ret;
+}
+
+static esp_err_t checkout_library_tree(const git_oid *tree_oid,
+                                       const char *dir, int *out_written,
+                                       int *out_skipped)
+{
+    git_tree tree = {};
+    esp_err_t ret = git_tree_load(tree_oid, &tree);
+    if (ret != ESP_OK) return ret;
+
+    for (int i = 0; i < tree.count; i++) {
+        const git_tree_entry *entry = &tree.entries[i];
+        if (library_local_only(entry->name) || !fat_name_ok(entry->name)) {
+            if (out_skipped) (*out_skipped)++;
+            continue;
+        }
+        uint32_t type = entry->mode & 0170000;
+        char path[512];
+        joinp(path, sizeof(path), dir, entry->name);
+        if (!path[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
+        if (type == 0040000) {
+            if (sd_card_file_exists(path) && !sd_card_is_dir(path)) {
+                ESP_LOGE(TAG, "checkout: file conflicts with directory %s", path);
+                ret = ESP_ERR_INVALID_STATE;
+                break;
+            }
+            ret = sd_card_mkdir(path);
+            if (ret == ESP_OK)
+                ret = checkout_library_tree(&entry->oid, path, out_written,
+                                            out_skipped);
+            if (ret != ESP_OK) break;
+        } else if (type == 0100000) {
+            git_oid cur;
+            if (git_odb_hash_file(GIT_OBJ_BLOB, path, &cur) == ESP_OK &&
+                git_oid_eq(&cur, &entry->oid))
+                continue;
+            git_obj_type object_type;
+            if (sd_card_is_dir(path) ||
+                git_odb_read_type(&entry->oid, &object_type, NULL) != ESP_OK ||
+                object_type != GIT_OBJ_BLOB ||
+                git_odb_read_to_file(&entry->oid, NULL, path) != ESP_OK) {
+                ESP_LOGE(TAG, "checkout: cannot write %s", path);
+                ret = ESP_FAIL;
+                break;
+            }
+            if (out_written) (*out_written)++;
+        } else if (out_skipped) {
+            (*out_skipped)++;
+        }
+    }
+    if (ret != ESP_OK) {
+        git_tree_free(&tree);
+        return ret;
+    }
+
+    sd_card_file_entry_t *entries = NULL;
+    int count = 0;
+    ret = sd_card_list_dir(dir, &entries, &count);
+    if (ret != ESP_OK) {
+        git_tree_free(&tree);
+        return ret;
+    }
+    for (int i = 0; i < count; i++) {
+        const sd_card_file_entry_t *entry = &entries[i];
+        if (library_local_only(entry->name)) continue;
+        const git_tree_entry *remote = git_tree_get(&tree, entry->name);
+        char path[512];
+        joinp(path, sizeof(path), dir, entry->name);
+        if (!path[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
+
+        if (entry->is_dir) {
+            if (remote && (remote->mode & 0170000) == 0040000) continue;
+            if (remote) continue;
+            ret = sd_card_remove_tree(path);
+        } else {
+            if (remote && (remote->mode & 0170000) == 0100000) continue;
+            if (remote) continue;
+            ret = sd_card_delete_file(path);
+        }
+        if (ret != ESP_OK) {
+            ESP_LOGE(TAG, "checkout: cannot remove %s", path);
+            break;
+        }
+    }
+    sd_card_free_list(entries);
+    git_tree_free(&tree);
+    return ret;
+}
+
+static esp_err_t worktree_has_synced_files(bool *out)
+{
+    if (is_neo_library_sync()) return library_has_files(s_cfg.local_path, out);
+    return worktree_has_docs(out);
+}
+
+static esp_err_t build_sync_subtree(const git_oid *base, git_oid *out,
+                                    int *out_nfiles)
+{
+    if (is_neo_library_sync())
+        return build_library_tree(s_cfg.local_path, base, out, out_nfiles);
+    return build_worktree_subtree(base, out, out_nfiles);
+}
+
+static esp_err_t checkout_sync_subtree(const git_oid *tree_oid, int *out_written,
+                                       int *out_skipped)
+{
+    if (is_neo_library_sync())
+        return checkout_library_tree(tree_oid, s_cfg.local_path, out_written,
+                                     out_skipped);
+    return checkout_subtree(tree_oid, out_written, out_skipped);
 }
 
 /* Build the synced sub-tree from the document files in the working
@@ -597,7 +803,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
          * commit (files on one side are kept, a file on both sides is
          * merged with conflict markers). */
         bool have_local_docs = false;
-        if (worktree_has_docs(&have_local_docs) != ESP_OK) {
+        if (worktree_has_synced_files(&have_local_docs) != ESP_OK) {
             set_error("Cannot read working tree");
             return ESP_FAIL;
         }
@@ -607,7 +813,8 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
              * sync starts over as a first sync. */
             git_oid sub;
             ret = subtree_for_commit(&remote_sha, &sub);
-            if (ret == ESP_OK) ret = checkout_subtree(&sub, NULL, &st->files_skipped);
+            if (ret == ESP_OK)
+                ret = checkout_sync_subtree(&sub, NULL, &st->files_skipped);
             if (ret != ESP_OK) {
                 set_error("Cannot write files to the SD card");
                 return ret;
@@ -628,7 +835,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
 
     git_oid ours_sub;
     int nfiles = 0;
-    ret = build_worktree_subtree(&cur_sub, &ours_sub, &nfiles);
+    ret = build_sync_subtree(&cur_sub, &ours_sub, &nfiles);
     if (ret != ESP_OK) { set_error("Cannot read working tree"); return ret; }
 
     if (!git_oid_eq(&ours_sub, &cur_sub)) {
@@ -741,16 +948,23 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
                 if (ret == ESP_OK) ret = subtree_for_commit(&commits[i], &theirs_sub);
                 if (ret != ESP_OK) { git_commit_free(&cc); break; }
 
-                git_merge_path_result *res = NULL;
-                int nres = 0, nconf = 0;
-                ret = git_merge_trees_flat(&base_sub, &ours_sub2, &theirs_sub,
-                                           "ours (remote)", "theirs (local)",
-                                           &res, &nres, &nconf);
-                if (ret != ESP_OK) { git_commit_free(&cc); break; }
-
                 git_oid merged_sub;
-                ret = results_to_tree(res, nres, &merged_sub);
-                free(res);
+                int nconf = 0;
+                if (is_neo_library_sync()) {
+                    ret = git_merge_trees_recursive(&base_sub, &ours_sub2,
+                                                    &theirs_sub, "ours (remote)",
+                                                    "theirs (local)", &merged_sub,
+                                                    &nconf);
+                } else {
+                    git_merge_path_result *res = NULL;
+                    int nres = 0;
+                    ret = git_merge_trees_flat(&base_sub, &ours_sub2, &theirs_sub,
+                                               "ours (remote)", "theirs (local)",
+                                               &res, &nres, &nconf);
+                    if (ret == ESP_OK)
+                        ret = results_to_tree(res, nres, &merged_sub);
+                    free(res);
+                }
                 if (ret != ESP_OK) { git_commit_free(&cc); break; }
 
                 git_oid nb_root;
@@ -792,7 +1006,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
         ret = subtree_for_commit(&local_head, &sub);
         if (ret == ESP_OK) {
             notify(GIT_SYNC_IN_PROGRESS, "Updating working files...");
-            ret = checkout_subtree(&sub, &st->files_out, &st->files_skipped);
+            ret = checkout_sync_subtree(&sub, &st->files_out, &st->files_skipped);
         }
         if (ret != ESP_OK) {
             set_error("Cannot write files to the SD card");
@@ -1364,6 +1578,79 @@ static git_sync_file_status_t file_diff_cfg(git_cfg_t *c, const char *project_di
     return result;
 }
 
+static esp_err_t library_count_tree_files(const git_oid *tree_oid, int *out)
+{
+    git_tree tree = {};
+    esp_err_t ret = git_tree_load(tree_oid, &tree);
+    if (ret != ESP_OK) return ret;
+    for (int i = 0; i < tree.count; i++) {
+        const git_tree_entry *entry = &tree.entries[i];
+        if ((entry->mode & 0170000) == 0040000) {
+            ret = library_count_tree_files(&entry->oid, out);
+            if (ret != ESP_OK) break;
+        } else if ((entry->mode & 0170000) == 0100000 &&
+                   !library_local_only(entry->name) &&
+                   fat_name_ok(entry->name)) {
+            (*out)++;
+        }
+    }
+    git_tree_free(&tree);
+    return ret;
+}
+
+static esp_err_t library_project_status_tree(const git_oid *tree_oid,
+                                            const char *dir,
+                                            git_sync_project_status_t *st,
+                                            int *out_seen_on_server)
+{
+    git_tree tree = {};
+    esp_err_t ret = git_tree_load(tree_oid, &tree);
+    if (ret != ESP_OK) return ret;
+    sd_card_file_entry_t *entries = NULL;
+    int count = 0;
+    ret = sd_card_list_dir(dir, &entries, &count);
+    if (ret != ESP_OK) {
+        git_tree_free(&tree);
+        return ret;
+    }
+    for (int i = 0; i < count; i++) {
+        const sd_card_file_entry_t *entry = &entries[i];
+        if (library_local_only(entry->name) || !fat_name_ok(entry->name)) continue;
+        const git_tree_entry *remote = git_tree_get(&tree, entry->name);
+        char path[512];
+        joinp(path, sizeof(path), dir, entry->name);
+        if (!path[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
+
+        if (entry->is_dir) {
+            git_oid zero = {0};
+            const git_oid *child = remote &&
+                                   (remote->mode & 0170000) == 0040000
+                                       ? &remote->oid : &zero;
+            ret = library_project_status_tree(child, path, st,
+                                              out_seen_on_server);
+            if (ret != ESP_OK) break;
+            continue;
+        }
+
+        st->files++;
+        if (!remote || (remote->mode & 0170000) != 0100000) {
+            st->not_pushed++;
+            continue;
+        }
+        (*out_seen_on_server)++;
+        git_oid blob;
+        if (git_odb_hash_file(GIT_OBJ_BLOB, path, &blob) != ESP_OK) {
+            st->error = true;
+            continue;
+        }
+        if (git_oid_eq(&remote->oid, &blob)) st->pushed++;
+        else st->modified++;
+    }
+    sd_card_free_list(entries);
+    git_tree_free(&tree);
+    return ret;
+}
+
 static void project_status_cfg(git_cfg_t *c, const char *project_dir,
                                git_sync_project_status_t *st)
 {
@@ -1381,10 +1668,12 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
 
     git_tree t = {};
     bool have_tree = false;
+    git_oid status_tree = {0};
     if (sd_card_file_exists(refpath) && git_repo_open(project_dir) == ESP_OK) {
         git_oid pushed, sub;
         if (git_ref_read(remoteref, &pushed) == ESP_OK &&
             subtree_for_commit_at(c->remote_path, &pushed, &sub) == ESP_OK) {
+            status_tree = sub;
             if (git_oid_is_zero(&sub) || git_tree_load(&sub, &t) == ESP_OK)
                 have_tree = true;
             else
@@ -1394,6 +1683,30 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
         }
     }
     st->never_pushed = !have_tree && !st->error;
+
+    if (strcmp(strrchr(c->local_path, '/') ? strrchr(c->local_path, '/') + 1
+                                          : c->local_path,
+               "NEO Library") == 0) {
+        int seen_on_server = 0;
+        git_oid zero = {0};
+        const git_oid *tree_oid = have_tree ? &status_tree : &zero;
+        if (library_project_status_tree(tree_oid, c->local_path, st,
+                                        &seen_on_server) != ESP_OK)
+            st->error = true;
+        if (have_tree) {
+            int server_files = 0;
+            if (library_count_tree_files(tree_oid, &server_files) != ESP_OK)
+                st->error = true;
+            else {
+                st->deleted_locally = server_files - seen_on_server;
+                if (st->deleted_locally < 0) st->deleted_locally = 0;
+            }
+        }
+        git_tree_free(&t);
+        git_repo_close();
+        sd_card_free_list(entries);
+        return;
+    }
 
     int seen_on_server = 0;
     for (int i = 0; i < count; i++) {

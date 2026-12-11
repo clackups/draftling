@@ -6,6 +6,41 @@ in the git log.
 
 ## [Unreleased]
 
+### NEO Writing Mode
+
+- **NEO Library creation**: creating a project named exactly `NEO Library`
+  now opens the library and immediately prompts for a book title. Creating
+  books from inside the library uses NEO-compatible `book-...` folder IDs
+  and writes `book.json`, `chapters/`, `notes.html`, `outline.html`,
+  `darlings.json`, and `stickies.json`; it creates and opens the first
+  chapter so writing can start immediately. Titles support UTF-8 and are
+  JSON escaped. NEO's own `library.json` is recovered by NEO when it first
+  opens the library.
+- **Visible NEO titles and chapter order**: book rows use the current
+  `book.json` title, and chapter rows follow `chapterOrder` rather than
+  exposing generated filenames. Refreshing the browser picks up title and
+  ordering changes made in NEO.
+- **Writing workflow**: one Enter starts a paragraph; three consecutive
+  Enters add an NEO-compatible section break, and five consecutive Enters
+  split a chapter at the cursor, update `chapterOrder`, and open the new
+  chapter in the right pane. **N** creates a chapter after the
+  selected one. **Alt+N** and **Alt+D** open Notes and read-only Darlings
+  in the right pane.
+- **Filename safety**: renaming, deleting, moving, copying, or saving NEO
+  files under a different name is blocked with a warning that it can break
+  NEO sync. The NEO Library container and book folder names are protected
+  too; Draftling creates and orders chapter files using NEO metadata.
+- **NEO Library Git sync**: the `NEO Library` folder is the single Git
+  repository for every book in it. Sync recursively includes nested book
+  folders and NEO HTML/JSON files, while keeping local `git.cfg` and `.git`
+  data out of the remote tree. Chapter files merge by nested path.
+- **Scoped setting**: F1 -> Settings -> Editor includes persistent,
+  default-off **NEO Writing Mode**. NEO Library always keeps NEO file
+  creation and three-/five-Enter chapter writing behavior. Outside the
+  library, the setting enables only the gestures: five Enters opens the
+  regular Draftling new-file format dialog in the right pane; no NEO file
+  structure is created.
+
 ### Added
 
 - **Fast refresh on more e-paper boards**: the Xteink X4 Pro and X4

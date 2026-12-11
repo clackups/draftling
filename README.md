@@ -277,6 +277,47 @@ In the file browser, inside a project:
 | F1 / Ctrl+M | Menu |
 | F10 | Help (file browser shortcuts) |
 
+## NEO Library
+
+Draftling can work directly with NEO books stored in a `NEO Library`
+folder at the root of its mounted storage. To start one, create a new
+project named exactly `NEO Library`; Draftling opens the library and
+prompts for the first book title. To add books later, open `NEO Library`
+and press **N**. A book remains an independently opened writing project,
+but Git sync is configured once on the `NEO Library` folder and syncs all
+books together as nested paths in a single repository.
+
+Draftling creates NEO's `book-...` book folder and the matching
+`book.json`, `chapters/`, `notes.html`, `outline.html`, `darlings.json`,
+and `stickies.json` files, then creates and opens the first chapter. It
+edits these in place, so NEO can open the same files without exporting or
+copying. NEO's book title and chapter order are read from `book.json`,
+including changes made in NEO.
+Chapters and Notes are editable; Darlings are shown read-only.
+
+Inside a NEO book, **N** creates a chapter after the selected chapter.
+In a chapter, press **Enter** for a paragraph, **Enter three times** for
+a section break, or **Enter five times** to split at the cursor and open
+the new chapter in the right pane. **Alt+N** opens
+the book's Notes in the right pane; **Alt+D** opens its Darlings file
+there read-only. NEO books always use this writing sequence. Outside the
+library, F1 -> Settings -> Editor -> **NEO Writing Mode** (off by default)
+enables the same three-/five-Enter gestures; five Enters opens the regular Draftling
+new-file format dialog in the right pane, without creating NEO folders
+or files. With the setting off, ordinary projects retain normal
+Draftling behavior.
+
+To sync, select `NEO Library` from the storage-root project list and
+configure/sync that folder. Draftling recursively syncs book folders and
+their NEO files as one Git repository; its local `git.cfg` and `.git`
+history are not uploaded.
+
+NEO book folder names and chapter/sidecar filenames are protected:
+renaming, deleting, moving, copying, or saving them under a different
+name in Draftling is blocked with a warning that it can break NEO sync.
+Use NEO to change file names or the book title; Draftling follows the
+updated title and chapter order when the browser is refreshed.
+
 ## Projects
 
 Every document belongs to a project. A project is a folder in the

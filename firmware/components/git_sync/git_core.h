@@ -15,9 +15,10 @@
  *
  * Scope limits (documented in AGENTS.md / README.md):
  *   - a single branch, no tags, no submodules, no signed objects
- *   - the working tree is the flat set of "*.md", "*.fountain" and
- *     "*.txt" files in <workdir>; an optional remote sub-directory prefix
- *     ("path=") maps that flat set onto a sub-tree of the repository
+ *   - regular projects sync a flat set of "*.md", "*.fountain" and
+ *     "*.txt" files; the NEO Library syncs a recursive file tree
+ *   - an optional remote sub-directory prefix ("path=") maps the
+ *     selected working tree onto a sub-tree of the repository
  *   - full history is fetched on the first sync (no shallow clone)
  */
 #pragma once
@@ -126,7 +127,7 @@ const char *git_obj_type_name(git_obj_type t);
 git_obj_type git_obj_type_from_name(const char *s);
 
 /* Open (creating .git if needed). `workdir` is the SD directory that
- * holds the "*.md" / "*.fountain" / "*.txt" working tree (e.g. "/sdcard"). */
+ * holds the selected working tree (e.g. "/sdcard/MyDrafts"). */
 esp_err_t git_repo_open(const char *workdir);
 void      git_repo_close(void);
 /* Delete leftover scratch files (an interrupted sync). */
@@ -338,6 +339,14 @@ esp_err_t git_merge_trees_flat(const git_oid *base,
                                const char *theirs_label,
                                git_merge_path_result **out, int *out_count,
                                int *out_nconflicts);
+/* Merge arbitrary nested trees recursively, using the same leaf-file
+ * diff3 behavior as git_merge_trees_flat(). */
+esp_err_t git_merge_trees_recursive(const git_oid *base,
+                                    const git_oid *ours,
+                                    const git_oid *theirs,
+                                    const char *ours_label,
+                                    const char *theirs_label,
+                                    git_oid *out_tree, int *out_nconflicts);
 
 /* Count the lines added to and deleted from `a` to get `b` (an LCS
  * line diff, as `git diff --numstat` reports). Above the merge size
