@@ -173,7 +173,10 @@ This is deliberately a minimal client:
 
 - **One branch**, no tags, no submodules, no signed commits.
 - The working tree is the **flat set of `*.md`, `*.fountain` and `*.txt` files** in the project
-  folder (non-recursive). Sub-directories in the repository under
+  folder (non-recursive). A NEO project is the exception: it syncs
+  every file in every folder but `git.cfg` and dot files, and keeps
+  both versions of a file changed on both sides (see
+  [NEO projects](neo-projects.md)). Sub-directories in the repository under
   `path` are not checked out. Dotfiles (`.git`, `*.meta`, `wifi.cfg`,
   `git.cfg`) are never committed.
 - Deleting every local `*.md` / `*.fountain` / `*.txt` file will commit the deletion of the whole

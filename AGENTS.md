@@ -568,8 +568,9 @@ components/                 Reusable IDF components
   display/                  Display backends (RLCD, e-paper, SPI / QSPI /
                             RGB / MIPI-DSI color LCDs) and the LVGL port
   editor/                   Gap-buffer text editor, Markdown / Fountain
-                            parsers, Markdown / Fountain / plain-text
-                            format hooks, LVGL UI, EPUB reader (epub.cpp)
+                            parsers, Markdown / Fountain / plain-text /
+                            NEO format hooks, LVGL UI, EPUB reader
+                            (epub.cpp), NEO libraries (neo_*.cpp)
   fonts/                    Custom LVGL bitmap fonts (Greybeard, Hack,
                             Vietnamese subsets, CJK pixel-font driver,
                             Tamil cluster-glyph driver, Devanagari /
@@ -1739,6 +1740,56 @@ in the original project. The project name leads the default status of
 both screens (`browser_status_hint()`, `editor_default_status()`, fitted
 by `fit_status_text()`).
 
+**NEO projects** (user docs: `docs/neo-projects.md`). A project has a
+type (`project_type_t`, `project_set_type()`, `type=neo` in its hidden
+`.project.meta`, so local to the device): asked after the name of a
+new project (`ask_project_type()`, a choice on the menu screen:
+`choice_begin()` / `choice_add()` / `choice_show()`, `choice_done()` /
+`choice_cancel()`, `s_choice_*`, reused for the NEO pickers). A NEO
+project holds a library of Hugh Howey's NEO app
+(github.com/hughhowey/neo): `library.json` (shelves), `book-*/book.json`
+(`chapterOrder`, `chapterTitles`, `chapterKinds`, `restartNumbering`,
+`removedChapters`), `book-*/chapters/<id>.html`, `darlings.json`.
+`editor_ui_init()` registers `project_dir_is_neo()` as git_sync's
+full-tree test, so it syncs every file (see components/git_sync/).
+Files:
+- `neo_json.cpp` (`neo_json.h`): a small JSON DOM (`nj_*`) that keeps
+  key order and number lexemes and writes what NEO's
+  `JSON.stringify(v, null, 2)` writes, so unchanged parts diff clean.
+- `neo_html.cpp` (`neo_html.h`): a chapter's HTML <-> editor text, one
+  line per `<p>` (the syntax is in the header: `*i*`, `**b**`, `_u_`,
+  `~~s~~`, `***` section break, trailing `\` = `<br>`, `{^note}`
+  footnote, `{!sid}` placeholder, `{<tag>}` / `{&ent;}` / `{attrs}` /
+  `{=html}` keep any other markup); saves write NEO's own tags; also the
+  darling helpers (`neo_text_fragment_html()`, `neo_text_cut_glue()`,
+  `neo_text_to_plain()` with NEO's plain-text offsets) and the line
+  tokenizer the format hooks use.
+- `neo_editor.cpp`: `neo_editor_format` (`EDITOR_DOC_NEO`, `.html`,
+  `editor_path_is_neo()`; `.html` stays out of `editor_path_format()`
+  so Draftling projects do not list it). `editor_open_file()` converts
+  on open, `editor_save_file()` on save.
+- `neo_lib.cpp` (`neo_lib.h`): the library model, NEO's rules: chapter
+  names (`chapter_name()`: kinds, numbering, Roman part numbers),
+  new books (ids, files, shelf) and chapters (`<p><br></p>`, file
+  first, then `book.json`), kinds, titles, darlings (add with 60
+  UTF-16 units of anchor text each side; restore by NEO's
+  `findDarlingPosition()` or at the end of the chapter). Opening a book
+  adds chapter files with text that `book.json` neither lists nor
+  names as removed, a `*.draftling-conflict.html` copy after its
+  chapter as an unnumbered entry. No `.bak` files. Every id read from
+  JSON is checked (`id_ok()`) before it becomes a path.
+The browser (`editor_ui.cpp`, `neo_build_rows()`, `neo_browser_key()`,
+`neo_activate()`; `s_neo_view` library / book / Darlings, rows in
+`s_neo_rows[]` with `s_browser_count` 0) replaces the project's file
+list; nothing can be created before `library.json` arrives. A NEO
+project takes no other documents (`new_doc_dir()` refuses it, Alt+M /
+Alt+C and the migration leave it out). Ctrl+S saves a chapter in
+place; Ctrl+Shift+D (`neo_cut_to_darlings()`) writes the darling, then
+cuts and saves; `project_of_path()` accepts deeper paths only in NEO
+projects. Host test: `test/neo/run.sh` (conversion, JSON, and the
+library on a temporary folder, ASan / UBSan); run it after changing
+any `neo_*.cpp`.
+
 **New file.** `N` / `Ctrl+N` in either file browser (not in the
 editor, where replacing the document would drop unsaved changes) raise
 the format picker overlay (`s_newfmt_panel`,
@@ -2434,8 +2485,22 @@ Behaviour:
   skipping the sync in that case means SNTP would never actually
   correct it after the device's very first boot.
 
+**Full-tree projects** (`git_sync_set_full_tree_cb()`, `s_cfg.full_tree`;
+the editor's NEO projects): the working tree is every file in every
+folder of the project (`full_list_worktree()`, depth
+`FULL_TREE_DEPTH`), except `git.cfg` at the top and names starting with
+a dot at any depth (`full_path_ignored()`). Trees are flattened to path
+lists (`git_tree_flatten()` / `git_tree_from_paths()` in `git_odb.c`)
+and merged per path (`git_merge_path_lists()` in `git_merge.c`): a file
+changed on both sides is not line-merged; the server's version keeps the
+path and the local one is added as `<stem>.draftling-conflict.<ext>`
+(`FULL_TREE_COPY_TAG`); a file deleted on one side and changed on the
+other keeps the changed version. Checkout (`full_checkout()`) creates and prunes folders.
+Host test case 15 covers it.
+
 Scope limits: one branch, no tags/submodules/signing, no shallow clone,
-flat `*.md` / `*.fountain` / `*.txt` working tree only, HTTP Basic auth only (no SSH).
+flat `*.md` / `*.fountain` / `*.txt` working tree only (but for
+full-tree projects), HTTP Basic auth only (no SSH).
 
 Public API: `git_sync_init()`, `git_sync_start()`,
 `git_sync_get_state()`, `git_sync_is_configured()`,

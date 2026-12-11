@@ -8,6 +8,21 @@ in the git log.
 
 ### Added
 
+- **NEO projects**: a new project can be a library of Hugh Howey's NEO
+  writing app instead of a Draftling project (the type is asked after
+  the name). Add the library's `git.cfg` and sync with Ctrl+G; the
+  browser then shows NEO's shelves and books, a book's chapters and
+  parts by NEO's names ("Chapter 3 - The Storm", "Part II",
+  "Prologue"), and its Darlings. Chapters open in the editor with
+  NEO's styling (italic, bold, underline, strikethrough, section
+  breaks, footnotes) and are saved back as NEO's HTML. N makes a new
+  book, chapter or part, K changes a chapter's kind, F2 sets its title,
+  S starts a new section; Ctrl+Shift+D in a chapter moves the selection
+  to the Darlings, and Enter on a darling puts it back where it was
+  cut. A NEO project syncs every file of the library except `git.cfg`;
+  when both sides changed a file, the server's version is kept and the
+  device's saved next to it as `*.draftling-conflict.*`. See
+  `docs/neo-projects.md`.
 - **Auto-save**: F1 -> Settings -> Editor -> "Auto-save when typing
   pauses" saves every open document that has a file name after 2 s,
   10 s, 30 s or 1 minute without a key press, quietly, without a status
