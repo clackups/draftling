@@ -1839,6 +1839,10 @@ typedef enum {
     EXIT_PURPOSE_SYNC,      /* Ctrl+G / Synchronize: save the project's
                              * documents first, or do not sync (two rows:
                              * the "without saving" row is hidden) */
+    EXIT_PURPOSE_ACTION,    /* save_before(): save every document before
+                             * a restart or before the card is handed
+                             * to someone else, or do not go on (two
+                             * rows, like the sync prompt) */
 } exit_purpose_t;
 
 static lv_obj_t *s_exit_panel    = NULL;
@@ -1873,6 +1877,14 @@ static const char *const SYNC_OPT_LABELS[EXIT_OPT_COUNT] = {
 
 /* The project the sync prompt (EXIT_PURPOSE_SYNC) is about. */
 static project_name_t s_sync_prompt_project = "";
+
+/* save_before(): what the prompt's Save row says ("Save and restart"),
+ * the action it runs after saving and what Cancel undoes. */
+static char s_gate_go[48] = "";
+static void (*s_gate_fn)(void) = NULL;
+static void (*s_gate_cancel)(void) = NULL;
+static bool save_before(const char *go_label, void (*fn)(void),
+                        void (*cancel)(void));
 
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
 static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
@@ -7009,6 +7021,12 @@ static void show_menu(void)
  *
  * Turning it off restarts the device (see usb_msc.h) -- this function
  * does not return in that case. */
+/* Cancel of the save prompt: SD card via USB stays as it is. */
+static void usbmsc_gate_cancel(void)
+{
+    s_usbmsc_pending_mode = usb_msc_get_mode();
+}
+
 static void commit_usb_msc_pending_mode(void)
 {
     usb_msc_mode_t cur = usb_msc_get_mode();
@@ -7035,6 +7053,11 @@ static void commit_usb_msc_pending_mode(void)
         return;
     }
 #endif
+
+    if (cur == USB_MSC_MODE_OFF &&
+        !save_before("Save and start SD card via USB",
+                     commit_usb_msc_pending_mode, usbmsc_gate_cancel))
+        return;
 
     if (cur == USB_MSC_MODE_OFF) {
         /* Taking the card away from local editing for the first time:
@@ -7916,6 +7939,23 @@ static bool settings_cycle_item(int row, int dir)
     return false;
 }
 
+/* After save_before(): every document is saved (a restart skips the
+ * pre-sleep auto-save; this saves the sidecars too). */
+static void restart_to_apply(void)
+{
+    ESP_LOGI(TAG, "Restarting to apply new display settings");
+    editor_ui_save_all_docs();
+    esp_restart();
+}
+
+static void factory_reset_now(void)
+{
+    ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
+    editor_ui_save_all_docs();
+    nvs_flash_erase();
+    esp_restart();
+}
+
 static void settings_activate_item(int row)
 {
     const settings_item_t idx = settings_item_at(row);
@@ -7958,12 +7998,8 @@ static void settings_activate_item(int row)
     } else if (idx == SET_ITEM_RESET) {
         /* Factory reset -- requires double-press confirmation */
         if (s_factory_reset_confirm) {
-            ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
-            /* A restart skips the pre-sleep auto-save. */
-            editor_ui_save_all_docs();
-            nvs_flash_erase();
-            esp_restart();
-            /* does not return */
+            if (save_before("Save and reset", factory_reset_now, NULL))
+                factory_reset_now();
         } else {
             s_factory_reset_confirm = true;
             refresh_settings_items();
@@ -7984,11 +8020,11 @@ static void handle_settings_key(const kb_event_t *ev)
             break;
         case KB_KEY_ENTER:
             if (s_restart_confirm_sel == 0) {
-                ESP_LOGI(TAG, "Restarting to apply new display settings");
-                /* A restart skips the pre-sleep auto-save. */
-                editor_ui_save_all_docs();
-                esp_restart();
-                /* does not return */
+                /* The prompt stays open under the save prompt;
+                 * Cancel returns to it. */
+                if (save_before("Save and restart", restart_to_apply, NULL))
+                    restart_to_apply();
+                break;
             }
             /* Keep editing: the new values stay saved in NVS and apply
              * on the next restart; do not ask again for them. */
@@ -8985,6 +9021,8 @@ static void kermit_start(void)
         editor_ui_set_status("Sync via browser: select a project first");
         return;
     }
+    if (!save_before("Save and start Sync via browser", kermit_start, NULL))
+        return;
     bool untitled = false;
     editor_doc_foreach(kermit_untitled_cb, &untitled);
     if (untitled) {
@@ -9433,6 +9471,9 @@ static void wifi_file_server_show_screen(void)
     lv_label_set_text(s_wifi_file_server_status, "Please wait");
 }
 
+static wifi_file_server_mode_t s_websrv_gate_mode = WIFI_FILE_SERVER_MODE_STA;
+static void websrv_gate_go(void) { wifi_file_server_start_ui(s_websrv_gate_mode); }
+
 static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
 {
     if (const char *busy = sd_handed_off_msg()) {
@@ -9455,6 +9496,9 @@ static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
             return;
         }
     }
+    s_websrv_gate_mode = mode;
+    if (!save_before("Save and start the web file server", websrv_gate_go, NULL))
+        return;
     bool modified_untitled = false;
     editor_doc_foreach(wifi_file_server_untitled_cb, &modified_untitled);
     if (modified_untitled) {
@@ -10250,6 +10294,9 @@ static void fwu_task(void *arg)
 static void fwu_start(void)
 {
     const char *why = fwu_blocked_reason(!s_fwu_net);
+    /* The picker stays open under the prompt; Cancel returns to it. */
+    if (!why && !save_before("Save and update the firmware", fwu_start, NULL))
+        return;
     if (!why) {
         bool untitled = false;
         editor_doc_foreach(fwu_untitled_cb, &untitled);
@@ -13696,16 +13743,24 @@ static void show_leave_prompt(exit_purpose_t purpose)
         hdr = "Unsaved changes -- quit anyway?";
     }
 #endif
-    bool sync = (purpose == EXIT_PURPOSE_SYNC);
-    if (sync) {
+    if (purpose == EXIT_PURPOSE_SYNC) {
         labels = SYNC_OPT_LABELS;
         hdr = "Unsaved changes -- save before Git sync?";
     }
+    static const char *action_labels[EXIT_OPT_COUNT];
+    if (purpose == EXIT_PURPOSE_ACTION) {
+        action_labels[EXIT_OPT_SAVE]    = s_gate_go;
+        action_labels[EXIT_OPT_DISCARD] = "";
+        action_labels[EXIT_OPT_CANCEL]  = "Cancel";
+        labels = action_labels;
+        hdr = "Unsaved changes -- save them first?";
+    }
+    bool sync = (purpose == EXIT_PURPOSE_SYNC || purpose == EXIT_PURPOSE_ACTION);
     for (int i = 0; i < EXIT_OPT_COUNT; i++) {
         if (s_exit_opt_lbl[i]) lv_label_set_text(s_exit_opt_lbl[i], labels[i]);
     }
     if (s_exit_hdr_lbl) lv_label_set_text(s_exit_hdr_lbl, hdr);
-    /* The sync prompt has no "without saving" row: hide it and move
+    /* The sync and action prompts have no "without saving" row: hide it and move
      * Cancel up into its place. */
     int rows = sync ? EXIT_OPT_COUNT - 1 : EXIT_OPT_COUNT;
     int row_y = overlay_row_y();
@@ -13744,6 +13799,60 @@ static void show_sync_save_prompt(const char *p, int n)
         lv_label_set_text(s_exit_opt_lbl[EXIT_OPT_SAVE], "Save both and sync");
 }
 
+/* A document a restart or a card hand-off would lose: modified, not a
+ * book, and for an untitled one not empty (the save gives that a draft
+ * name, see save_all_doc_cb()). */
+static void unsaved_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    if (!editor_doc_is_modified(doc) || editor_doc_is_read_only(doc)) return;
+    if (!editor_doc_get_path(doc)) {
+        const char *a, *b;
+        size_t al, bl;
+        if (editor_doc_text_parts(doc, &a, &al, &b, &bl) == 0) return;
+    }
+    (*(int *)ctx)++;
+}
+
+/* Before anything that restarts the device or hands the card to
+ * someone else (SD card via USB, Sync via browser, the web file
+ * server, a firmware update, restart to apply settings, factory reset,
+ * another display type): returns true when nothing is unsaved, or when
+ * auto-save is on and every document was just saved -- the caller goes
+ * on. Otherwise it asks to save (go_label on the Save row) and returns
+ * false; Save saves every document (untitled ones as drafts) and calls
+ * fn, which calls save_before() again and now goes through. cancel
+ * (may be NULL) runs when the user cancels or a save fails. */
+static bool save_before(const char *go_label, void (*fn)(void),
+                        void (*cancel)(void))
+{
+    /* The card is someone else's: nothing can be saved now, and the
+     * documents were saved and closed when it was handed over. */
+    if (sd_handed_off_msg()) return true;
+    int n = 0;
+    editor_doc_foreach(unsaved_doc_cb, &n);
+    if (n == 0) return true;
+    if (s_autosave_s > 0) {
+        if (editor_ui_save_all_docs() == 0) {
+            if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+            return true;
+        }
+        editor_ui_set_status("A document could not be saved: save it with Ctrl+S");
+        if (cancel) cancel();
+        return false;
+    }
+    if (s_exit_open || s_save_open || s_del_open || s_newfmt_open ||
+        s_msg_open || !s_exit_panel) {
+        editor_ui_set_status("Save the open documents first");
+        if (cancel) cancel();
+        return false;
+    }
+    snprintf(s_gate_go, sizeof(s_gate_go), "%s", go_label);
+    s_gate_fn = fn;
+    s_gate_cancel = cancel;
+    show_leave_prompt(EXIT_PURPOSE_ACTION);
+    return false;
+}
+
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
 static void show_sleep_prompt(void) { show_leave_prompt(EXIT_PURPOSE_SLEEP); }
 
@@ -13773,6 +13882,28 @@ static void leave_prompt_proceed(exit_purpose_t purpose)
 static void exit_prompt_activate(void)
 {
     exit_purpose_t purpose = s_exit_purpose;
+
+    if (purpose == EXIT_PURPOSE_ACTION) {
+        close_exit_prompt();
+        void (*fn)(void) = s_gate_fn;
+        void (*cancel)(void) = s_gate_cancel;
+        s_gate_fn = NULL;
+        s_gate_cancel = NULL;
+        if (s_exit_sel != EXIT_OPT_SAVE) {
+            editor_ui_set_status("Cancelled");
+            if (cancel) cancel();
+            return;
+        }
+        if (editor_ui_save_all_docs()) {
+            if (s_editor_screen_active) editor_ui_refresh();
+            editor_ui_set_status("A document could not be saved: save it with Ctrl+S");
+            if (cancel) cancel();
+            return;
+        }
+        if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+        if (fn) fn();
+        return;
+    }
 
     if (purpose == EXIT_PURPOSE_SYNC) {
         close_exit_prompt();
@@ -13847,13 +13978,15 @@ static void handle_exit_prompt_key(const kb_event_t *ev)
     switch (ev->keycode) {
     case KB_KEY_UP:
         s_exit_sel = (s_exit_sel + EXIT_OPT_COUNT - 1) % EXIT_OPT_COUNT;
-        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+        if ((s_exit_purpose == EXIT_PURPOSE_SYNC ||
+             s_exit_purpose == EXIT_PURPOSE_ACTION) && s_exit_sel == EXIT_OPT_DISCARD)
             s_exit_sel = EXIT_OPT_SAVE;
         refresh_exit_prompt();
         return;
     case KB_KEY_DOWN:
         s_exit_sel = (s_exit_sel + 1) % EXIT_OPT_COUNT;
-        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+        if ((s_exit_purpose == EXIT_PURPOSE_SYNC ||
+             s_exit_purpose == EXIT_PURPOSE_ACTION) && s_exit_sel == EXIT_OPT_DISCARD)
             s_exit_sel = EXIT_OPT_CANCEL;
         refresh_exit_prompt();
         return;
@@ -16419,6 +16552,7 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
  * the other restarts. */
 static void switch_display_type(void)
 {
+    if (!save_before("Save and restart", switch_display_type, NULL)) return;
     int next = display_type_select_next();
     if (next == 0) {
         /* A restart would only bring the same display back. */

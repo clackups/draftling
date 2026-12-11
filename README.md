@@ -159,7 +159,13 @@ load the firmware quickly without having to compile it.
   name once no key has been pressed for 2 s, 10 s, 30 s or 1 minute,
   so a device switched off with its power switch keeps what was
   typed. A new, untitled document is saved once you give it a name
-  (Ctrl+S).
+  (Ctrl+S). Before anything that restarts the device or hands the
+  card to a computer (SD card via USB, Sync via browser, the web file
+  server, a firmware update, restart to apply settings, factory reset,
+  Ctrl+Alt+D), Draftling asks to save unsaved documents ("Save and
+  ..." / "Cancel"); with auto-save on it saves them without asking.
+  Untitled documents are then saved as `draft_NNN` in the last
+  project.
 
 - **Per-file metadata saved**: when a `.md` file is closed (or
   before the device enters deep sleep), the editor records the current

@@ -66,6 +66,14 @@ in the git log.
 
 ### Changed
 
+- **Save prompt before a restart or a card hand-off**: SD card via
+  USB, Sync via browser, the web file server, a firmware update,
+  restart to apply settings, factory reset and switching the display
+  type now ask to save unsaved documents first (Save / Cancel) instead
+  of saving them without a word or refusing because of a new, unnamed
+  document; an unnamed one is saved as a draft. With auto-save on
+  they are saved without asking.
+
 - **WiFi switched off after a sync that turned it on**: when Ctrl+G
   (or F1 -> Sync -> Synchronize) has to connect WiFi first, the
   connection is closed again once the sync has finished, which saves

@@ -29,7 +29,8 @@ the SD card or over WiFi.
    release of your board in your language pack and shows its version
    next to the one running now (or that it is installed already). Esc
    gives up while it asks.
-4. Choose "Install and restart". Every open document is saved, the
+4. Choose "Install and restart". Every open document is saved (with
+   unsaved changes it asks first, unless auto-save is on), the
    image is downloaded straight into the spare app slot while a
    progress message is shown, and the device restarts.
 
@@ -52,7 +53,8 @@ firmware in place.
 4. F1 -> System & Storage -> "Update firmware from SD card...". The
    header shows the version on the card, its language pack and the
    version running now. Choose "Install and restart".
-5. Every open document is saved, and the image is written while a
+5. Every open document is saved (with unsaved changes it asks first,
+   unless auto-save is on), and the image is written while a
    progress message is shown (about a minute). Do not remove the card
    or switch the device off. The device then restarts with the new
    firmware.

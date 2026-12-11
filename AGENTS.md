@@ -1794,6 +1794,26 @@ documents back, shows the busy message pop-up and runs `fmt_task()`:
 pointing at the deleted files (open documents, Git repository,
 `git.cfg`).
 
+**Save before a restart or a card hand-off.** Everything that restarts
+the device or hands the card to someone else -- SD card via USB
+(`commit_usb_msc_pending_mode()`), Sync via browser
+(`kermit_start()`), the web file server
+(`wifi_file_server_start_ui()`), a firmware update (`fwu_start()`),
+"Restart now" after Settings changes (`restart_to_apply()`), factory
+reset (`factory_reset_now()`) and Ctrl+Alt+D
+(`switch_display_type()`) -- first calls `save_before(label, fn,
+cancel)`. It returns true when no document is unsaved
+(`unsaved_doc_cb()`: modified, not a book, an untitled one not empty)
+or the card is already handed off; with auto-save on
+(`s_autosave_s`) it saves every document (`editor_ui_save_all_docs()`,
+untitled ones as drafts) and returns true. Otherwise it shows the
+leave prompt with `EXIT_PURPOSE_ACTION` (two rows, `label` such as
+"Save and restart", and Cancel) and returns false: the caller stops.
+Save saves every document and calls `fn` again, which now goes
+through; Cancel or a failed save calls `cancel` (SD card via USB
+resets its pending mode). Format SD card is not gated: it discards the
+changes, the files are about to go.
+
 **Sync via browser.** The F1 -> Sync row `MENU_ITEM_KERMIT` (letter `B`,
 only on boards with `CONFIG_DRAFTLING_HAS_KERMIT`; its label names
 `context_project()`, "Sync via browser: <project>...", like the Git Sync
@@ -1802,8 +1822,8 @@ Start / Cancel picker rendered into `s_menu_list`, with the question in
 the menu header (`s_kermit_picker_open`, `refresh_kermit_picker_items()`,
 `kermit_picker_activate()`). `kermit_start()`
 refuses while the card is handed off (`sd_handed_off_msg()`), no card is
-mounted, a Git sync runs, or an untitled document has unsaved changes;
-otherwise it saves every modified document, collapses a split, closes
+mounted or a Git sync runs; then `save_before()` (see "Save before a
+restart or a card hand-off" below), collapses a split, closes
 every titled document (`editor_close_file()` on each, so stale buffers
 cannot be written back over files the client replaces), forces the file
 browser and calls `kermit_server_start()` (see `components/kermit/`)
@@ -2888,10 +2908,10 @@ its source is left out without the flag.
   (internal-RAM stack, 6 KB, 12 KB over WiFi for TLS: flash writes
   switch the PSRAM off) behind the busy message pop-up, with the
   progress every 10 %, and restarts. `fwu_start()` refuses while the
-  card is handed off, a Git sync runs, an untitled document has unsaved
-  changes or the battery is below 20 % and not charging (the card is
-  required only for the SD card source), saves every open document and
-  holds `standby_set_inhibit()`.
+  card is handed off, a Git sync runs or the battery is below 20 % and
+  not charging (the card is required only for the SD card source),
+  goes through `save_before()` (the picker stays open under the save
+  prompt) and holds `standby_set_inhibit()`.
 - Over WiFi: `fw_update_net_find()` downloads
   `CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL` (prompted, default
   `https://flasher.draftling.art/manifest.json`) into PSRAM and walks it
@@ -3482,8 +3502,8 @@ languidlost.
   `innerHTML`. There are no network settings on the page; the mode and
   the password are chosen on the device.
 - In `editor_ui.cpp`, `wifi_file_server_start_ui()` refuses while the
-  card is handed off, no storage is mounted, a Git sync runs or an
-  untitled document has unsaved changes; it saves and closes every
+  card is handed off, no storage is mounted or a Git sync runs, goes
+  through `save_before()`, then closes every
   titled document, collapses a split, holds `standby_set_inhibit()` and
   shows `s_scr_wifi_file_server` (address, QR code, password; the QR
   code is `http://draftling.local/#pw=<password>` when mDNS starts,
