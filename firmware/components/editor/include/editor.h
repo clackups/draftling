@@ -136,6 +136,8 @@ typedef enum {
     EDITOR_DOC_MARKDOWN,
     EDITOR_DOC_FOUNTAIN,
     EDITOR_DOC_TEXT,
+    EDITOR_DOC_NEO_HTML,
+    EDITOR_DOC_NEO_DARLINGS,
 } editor_doc_format_t;
 
 editor_doc_format_t editor_get_format(void);
@@ -143,6 +145,9 @@ void editor_set_format(editor_doc_format_t f);
 /* True if path ends in a document extension; stores its format in
  * *out (when non-NULL). */
 bool editor_path_format(const char *path, editor_doc_format_t *out);
+/* Split the active NEO chapter at its cursor, moving the remaining text
+ * into a new chapter ordered immediately after it. */
+esp_err_t editor_neo_split_chapter(char *out_path, size_t out_sz);
 
 /* ---- Books (EPUB) ----
  *
@@ -152,7 +157,8 @@ bool editor_path_format(const char *path, editor_doc_format_t *out);
  * never saved. Only the reading position is kept, in the usual
  * metadata sidecar (chapter, cursor, scroll line). */
 bool editor_path_is_book(const char *path);   /* a .epub name */
-bool editor_is_read_only(void);               /* the active document is a book */
+bool editor_is_read_only(void);               /* the active document is read-only */
+bool editor_is_book(void);                    /* the active document is an EPUB */
 bool editor_doc_is_read_only(const editor_doc_t *doc);
 int  editor_book_chapter(void);               /* 0-based, -1 if not a book */
 int  editor_book_chapter_count(void);

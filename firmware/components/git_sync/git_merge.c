@@ -745,3 +745,154 @@ done:
     git_tree_free(&theirs);
     return ret;
 }
+
+static esp_err_t merge_tree_recursive_inner(const git_oid *base_oid,
+                                           const git_oid *ours_oid,
+                                           const git_oid *theirs_oid,
+                                           const char *ours_label,
+                                           const char *theirs_label,
+                                           git_oid *out_tree,
+                                           int *out_nconflicts)
+{
+    git_tree base = {0}, ours = {0}, theirs = {0}, merged = {0};
+    esp_err_t ret = git_tree_load(base_oid, &base);
+    if (ret == ESP_OK) ret = git_tree_load(ours_oid, &ours);
+    if (ret == ESP_OK) ret = git_tree_load(theirs_oid, &theirs);
+    if (ret != ESP_OK) goto done;
+
+    {
+        int cap = base.count + ours.count + theirs.count + 1;
+        char (*names)[256] = calloc((size_t)cap, sizeof(*names));
+        if (!names) { ret = ESP_ERR_NO_MEM; goto done; }
+        int nn = 0;
+        git_tree *all[3] = { &ours, &theirs, &base };
+        for (int s = 0; s < 3; s++) {
+            for (int i = 0; i < all[s]->count; i++) {
+                const char *name = all[s]->entries[i].name;
+                if (name_seen(names, nn, name)) continue;
+                snprintf(names[nn++], sizeof(*names), "%s", name);
+            }
+        }
+
+        for (int i = 0; i < nn; i++) {
+            const char *name = names[i];
+            const git_tree_entry *be = git_tree_get(&base, name);
+            const git_tree_entry *oe = git_tree_get(&ours, name);
+            const git_tree_entry *te = git_tree_get(&theirs, name);
+            bool bd = be && (be->mode & 0170000) == 0040000;
+            bool od = oe && (oe->mode & 0170000) == 0040000;
+            bool td = te && (te->mode & 0170000) == 0040000;
+            bool any_dir = bd || od || td;
+            bool any_file = (be && !bd) || (oe && !od) || (te && !td);
+            git_oid result = {0};
+            uint32_t result_mode = 0;
+
+            if (any_dir && !any_file) {
+                git_oid bz = {0}, oz = {0}, tz = {0};
+                git_oid child;
+                ret = merge_tree_recursive_inner(bd ? &be->oid : &bz,
+                                                 od ? &oe->oid : &oz,
+                                                 td ? &te->oid : &tz,
+                                                 ours_label, theirs_label,
+                                                 &child, out_nconflicts);
+                if (ret != ESP_OK) break;
+                if (!git_oid_is_zero(&child)) {
+                    if (!git_tree_set(&merged, 040000, name, &child)) {
+                        ret = ESP_ERR_NO_MEM;
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            git_oid bo = be ? be->oid : (git_oid){0};
+            git_oid oo = oe ? oe->oid : (git_oid){0};
+            git_oid to = te ? te->oid : (git_oid){0};
+            bool plain = (!oe || (oe->mode & 0170000) == 0100000) &&
+                         (!te || (te->mode & 0170000) == 0100000) &&
+                         (!be || (be->mode & 0170000) == 0100000);
+            bool conflict = false;
+
+            if (git_oid_eq(&oo, &to)) {
+                result = oo;
+                result_mode = oe ? oe->mode : 0;
+            } else if (git_oid_eq(&oo, &bo)) {
+                result = to;
+                result_mode = te ? te->mode : 0;
+            } else if (git_oid_eq(&to, &bo)) {
+                result = oo;
+                result_mode = oe ? oe->mode : 0;
+            } else if (git_oid_is_zero(&oo) || git_oid_is_zero(&to) || !plain) {
+                bool take_ours = !git_oid_is_zero(&oo);
+                result = take_ours ? oo : to;
+                result_mode = take_ours ? oe->mode : te->mode;
+                conflict = true;
+            } else {
+                char pb[320], po[320], pt[320], pm[320];
+                git_odb_tmp_path(pb, sizeof(pb), "merge-base");
+                git_odb_tmp_path(po, sizeof(po), "merge-ours");
+                git_odb_tmp_path(pt, sizeof(pt), "merge-theirs");
+                git_odb_tmp_path(pm, sizeof(pm), "merge-out");
+                bool text_conflict = false;
+                ret = blob_to_file(&bo, pb);
+                if (ret == ESP_OK) ret = blob_to_file(&oo, po);
+                if (ret == ESP_OK) ret = blob_to_file(&to, pt);
+                if (ret == ESP_OK) {
+                    out_t output = { .f = fopen(pm, "wb"), .buf = malloc(IO_CHUNK), .last = -1 };
+                    if (!output.f || !output.buf) ret = ESP_ERR_NO_MEM;
+                    else ret = diff3_merge(pb, po, pt, ours_label, theirs_label,
+                                           &output, &text_conflict);
+                    if (output.f && fclose(output.f) != 0 && ret == ESP_OK)
+                        ret = ESP_FAIL;
+                    free(output.buf);
+                }
+                if (ret == ESP_OK)
+                    ret = git_odb_write_file(GIT_OBJ_BLOB, pm, &result);
+                remove(pb); remove(po); remove(pt); remove(pm);
+                if (ret != ESP_OK) break;
+                result_mode = oe->mode;
+                conflict = text_conflict;
+            }
+
+            if (conflict) (*out_nconflicts)++;
+            if (!git_oid_is_zero(&result)) {
+                uint32_t bm = be ? be->mode : 0;
+                uint32_t om = oe ? oe->mode : 0;
+                uint32_t tm = te ? te->mode : 0;
+                uint32_t mode = (om == tm) ? om : (om == bm) ? tm : om;
+                if (mode && (mode & 0170000) == (result_mode & 0170000))
+                    result_mode = mode;
+                if (!git_tree_set(&merged, result_mode, name, &result)) {
+                    ret = ESP_ERR_NO_MEM;
+                    break;
+                }
+            }
+        }
+        free(names);
+    }
+
+    if (ret == ESP_OK) {
+        if (merged.count) ret = git_tree_write(&merged, out_tree);
+        else git_oid_clear(out_tree);
+    }
+done:
+    git_tree_free(&base);
+    git_tree_free(&ours);
+    git_tree_free(&theirs);
+    git_tree_free(&merged);
+    return ret;
+}
+
+esp_err_t git_merge_trees_recursive(const git_oid *base,
+                                    const git_oid *ours,
+                                    const git_oid *theirs,
+                                    const char *ours_label,
+                                    const char *theirs_label,
+                                    git_oid *out_tree, int *out_nconflicts)
+{
+    if (!base || !ours || !theirs || !out_tree || !out_nconflicts)
+        return ESP_ERR_INVALID_ARG;
+    *out_nconflicts = 0;
+    return merge_tree_recursive_inner(base, ours, theirs, ours_label,
+                                      theirs_label, out_tree, out_nconflicts);
+}

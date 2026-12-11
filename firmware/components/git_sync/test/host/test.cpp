@@ -204,7 +204,34 @@ int main(int argc, char **argv)
     CHECK(remote_file("m.md") == "m2\n");
     CHECK(out("git --git-dir=remote.git ls-tree main m.md").find("100755") == 0);
 
-    /* 14. git_commit_list_linear(): a base off the first-parent path
+    /* 14. A NEO Library is one repository: nested book files and all
+     *     NEO formats sync, while the local Git credentials stay local. */
+    fresh("nested NEO Library");
+    sh("mkdir -p 'sd/NEO Library/book-story/chapters'");
+    put("sd/NEO Library/git.cfg", "repo_url=http://fake/remote.git\nbranch=main\n");
+    put("sd/NEO Library/library.json", "{\"shelves\":[]}\n");
+    put("sd/NEO Library/book-story/book.json", "{\"id\":\"book-story\"}\n");
+    put("sd/NEO Library/book-story/chapters/ch-one.html", "<p>before</p>\n");
+    put("sd/NEO Library/book-story/notes.html", "<p>note</p>\n");
+    put("sd/NEO Library/book-story/darlings.json", "[]\n");
+    CHECK(sync_now("NEO Library"));
+    ls = remote_ls();
+    CHECK(ls.find("book-story/book.json") != std::string::npos);
+    CHECK(ls.find("book-story/chapters/ch-one.html") != std::string::npos);
+    CHECK(ls.find("book-story/notes.html") != std::string::npos);
+    CHECK(ls.find("book-story/darlings.json") != std::string::npos);
+    CHECK(ls.find("library.json") != std::string::npos);
+    CHECK(ls.find("git.cfg") == std::string::npos);
+    put("sd/NEO Library/book-story/notes.html", "<p>local note</p>\n");
+    sh("git clone -q remote.git work && cd work && git config user.email t@t && git config user.name t && "
+       "mkdir -p book-story/chapters && echo '<p>remote edit</p>' > book-story/chapters/ch-one.html && "
+       "git add -A && git commit -qm remote && git push -q origin HEAD:main");
+    CHECK(sync_now("NEO Library"));
+    CHECK(get("sd/NEO Library/book-story/notes.html") == "<p>local note</p>\n");
+    CHECK(get("sd/NEO Library/book-story/chapters/ch-one.html") == "<p>remote edit</p>\n");
+    CHECK(remote_file("book-story/notes.html") == "<p>local note</p>\n");
+
+    /* 15. git_commit_list_linear(): a base off the first-parent path
      *     is refused instead of listing everything back to the root. */
     {
         fprintf(stderr, "== linear range\n");

@@ -85,6 +85,11 @@ extern "C" esp_err_t sd_card_write_file(const char *path, const char *data, size
     return ESP_OK;
 }
 
+extern "C" esp_err_t sd_card_replace_with(const char *tmp, const char *path)
+{
+    return rename(tmp, path) == 0 ? ESP_OK : ESP_FAIL;
+}
+
 extern "C" esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **out, int *count)
 {
     *out = NULL;
@@ -128,6 +133,14 @@ static std::string at(const std::string &rel) { return s_root + "/" + rel; }
 static void touch(const std::string &rel)
 {
     assert(sd_card_write_file(at(rel).c_str(), "x", 1) == ESP_OK);
+}
+
+static void chapter_id(const char *path, char *out, size_t out_sz)
+{
+    const char *name = strrchr(path, '/') + 1;
+    size_t len = strlen(name);
+    assert(len > 5 && len - 5 < out_sz);
+    snprintf(out, out_sz, "%.*s", (int)(len - 5), name);
 }
 
 static std::string read_all(const std::string &rel)
@@ -225,6 +238,81 @@ int main(void)
         assert(project_root_doc_set_ignored(name, true) == ESP_OK);
     }
     assert(counts(&total, &unignored) == 0 && unignored == 2);   /* other, third */
+
+    /* A NEO library contains book folders, each a project reference,
+     * while its chapter and sidecar paths resolve back to that book. */
+    assert(sd_card_mkdir(at("NEO Library").c_str()) == ESP_OK);
+    assert(project_delete("NEO Library") == ESP_ERR_NOT_SUPPORTED);
+    assert(sd_card_is_dir(at("NEO Library").c_str()));
+    char neo_book[PROJECT_REF_MAX + 1];
+    assert(project_neo_create_book("The Test", neo_book, sizeof(neo_book)) == ESP_OK);
+    assert(!strncmp(neo_book, "NEO Library/book-the-test-", 26));
+    assert(project_is_neo_library("NEO Library"));
+    assert(project_is_neo_book(neo_book));
+    assert(project_exists(neo_book));
+    char neo_title[128];
+    assert(project_neo_read_title(neo_book, neo_title, sizeof(neo_title)));
+    assert(!strcmp(neo_title, "The Test"));
+    std::string neo_rel = neo_book;
+    std::string neo_dir = at(neo_rel);
+    std::string neo_meta_rel = neo_rel + "/book.json";
+    std::string neo_meta_path = at(neo_meta_rel);
+    assert(sd_card_is_dir(at(neo_rel + "/chapters").c_str()));
+    assert(read_all(neo_rel + "/notes.html").empty());
+    assert(read_all(neo_rel + "/outline.html").empty());
+    assert(read_all(neo_rel + "/darlings.json") == "[]");
+    assert(read_all(neo_rel + "/stickies.json") == "[]");
+    std::string large_meta = read_all(neo_meta_rel);
+    size_t order_key = large_meta.find("\"chapterOrder\"");
+    assert(order_key != std::string::npos);
+    large_meta.insert(order_key, "\"extra\":\"" + std::string(40000, 'x') + "\",");
+    assert(sd_card_write_file(neo_meta_path.c_str(),
+                              large_meta.data(), large_meta.size()) == ESP_OK);
+    assert(project_neo_read_title(neo_book, neo_title, sizeof(neo_title)));
+    assert(!strcmp(neo_title, "The Test"));
+    char special_book[PROJECT_REF_MAX + 1];
+    const char *special_title = "A \"Quoted\" Café";
+    assert(project_neo_create_book(special_title, special_book,
+                                   sizeof(special_book)) == ESP_OK);
+    assert(project_neo_read_title(special_book, neo_title, sizeof(neo_title)));
+    assert(!strcmp(neo_title, special_title));
+    char chapter1[256], chapter2[256], chapter3[256], chapter4[256];
+    char book_ref[PROJECT_REF_MAX + 1];
+    char failed_chapter[256] = "";
+    assert(project_neo_create_chapter(neo_book, "missing-id", failed_chapter,
+                                      sizeof(failed_chapter)) == ESP_FAIL);
+    assert(failed_chapter[0] == '\0');
+    assert(project_neo_create_chapter(neo_book, NULL, chapter1, sizeof(chapter1)) == ESP_OK);
+    char id1_copy[40], id2_copy[40], id3_copy[40], id4_copy[40];
+    chapter_id(chapter1, id1_copy, sizeof(id1_copy));
+    assert(project_neo_create_chapter(neo_book, id1_copy, chapter2, sizeof(chapter2)) == ESP_OK);
+    chapter_id(chapter2, id2_copy, sizeof(id2_copy));
+    assert(project_neo_create_chapter(neo_book, id1_copy, chapter3, sizeof(chapter3)) == ESP_OK);
+    chapter_id(chapter3, id3_copy, sizeof(id3_copy));
+    assert(project_neo_create_chapter(neo_book, id2_copy, chapter4, sizeof(chapter4)) == ESP_OK);
+    chapter_id(chapter4, id4_copy, sizeof(id4_copy));
+    assert(project_is_neo_file(chapter1));
+    assert(project_is_neo_file((neo_dir + "/notes.html").c_str()));
+    assert(project_of_path(chapter1, book_ref, sizeof(book_ref)));
+    assert(!strcmp(book_ref, neo_book));
+    const char *chapter1_name = strrchr(chapter1, '/') + 1;
+    project_set_last_file(neo_book, chapter1_name);
+    char remembered[256];
+    project_get_last_file(neo_book, remembered, sizeof(remembered));
+    assert(!strcmp(remembered, chapter1_name));
+
+    char *neo_meta = NULL;
+    size_t neo_meta_len = 0;
+    assert(sd_card_read_file(neo_meta_path.c_str(),
+                             &neo_meta, &neo_meta_len) == ESP_OK);
+    char expected_order[256];
+    snprintf(expected_order, sizeof(expected_order),
+             "\"chapterOrder\":[\"%s\", \"%s\", \"%s\", \"%s\"]",
+             id1_copy, id3_copy, id2_copy, id4_copy);
+    assert(strstr(neo_meta, expected_order));
+    free(neo_meta);
+    assert(sd_card_file_exists(chapter1) && sd_card_file_exists(chapter2) &&
+           sd_card_file_exists(chapter3) && sd_card_file_exists(chapter4));
 
     std::string cmd = "rm -rf '" + s_root + "'";
     if (system(cmd.c_str()) != 0) return 1;
