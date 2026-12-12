@@ -186,7 +186,7 @@ int main()
         if (got != "<14+C>") { s_fail++; printf("FAIL: Ctrl q: %s\n", got.c_str()); }
     }
 
-    /* The example of docs/keyboard-json.md. */
+    /* The Rev.6 example of docs/microjournal.md (keyboard.json section). */
     if (!apply_json(read_file(JSON_DIR "/rev6_example.json"))) {
         printf("FAIL: rev6_example.json\n");
         return 1;

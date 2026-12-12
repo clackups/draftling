@@ -2,7 +2,7 @@
 # Host test of the key matrix driver with the MicroJournal Rev.8 keymap
 # (see test_rev8.cpp), and of keyboard.json on the Rev.6 and Rev.8
 # (test_json.cpp, with the upstream default keymaps and the example of
-# docs/keyboard-json.md). kb_layout is built against the Linux program's
+# docs/microjournal.md). kb_layout is built against the Linux program's
 # sdkconfig.h, which has every layout: run `make` in linux/ first.
 #
 #   ./run.sh            build into ./out and run

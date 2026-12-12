@@ -16,7 +16,7 @@ in the git log.
   Draftling adds names for Ctrl, Alt and one-shot modifiers, and
   accepts any character. If the file is missing or has a mistake, you
   are told what is wrong and the keyboard keeps its built-in keys with
-  the US-English layout. See docs/keyboard-json.md.
+  the US-English layout. See docs/microjournal.md.
 
 - **Fast refresh on more e-paper boards**: the Xteink X4 Pro and X4
   Classic (units with an SSD1677 or a UC8179 panel controller), the

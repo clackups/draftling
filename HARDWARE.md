@@ -658,6 +658,9 @@ The keys are where the Rev.6 keycaps show them. Draftling needs a few
 keys the Rev.6 does not have (Esc, F1, Ctrl, Alt, Tab); they are on
 the top-left key and on the Lower layer:
 
+F1 (the menu) is Lower -- the 6th key from the left in the bottom
+row -- held while pressing the first key from the left in the top row.
+
 | Key | Alone | With Shift | With Lower held |
 | --- | --- | --- | --- |
 | Top-left (Rev.6 menu key) | Esc | Esc | F1 (menu) |
@@ -685,7 +688,7 @@ Page Up / Down.
 
 F1 -> Settings -> Editor -> "Use keyboard.json" takes the keys from a
 `keyboard.json` file in the top folder of the SD card, in the Micro Journal
-firmware's format: [docs/keyboard-json.md](docs/keyboard-json.md).
+firmware's format: [docs/microjournal.md](docs/microjournal.md#your-own-key-map-keyboardjson).
 
 
 ## MicroJournal Rev.8
@@ -703,7 +706,9 @@ All Micro Journal revisions, for users:
   calls "type 2", and the older "type 1" module. One image
   (`microjournal_rev8`) drives both and starts with type 2. If the
   picture fills only a band in the middle of the screen, or nothing
-  readable shows, press Ctrl+Alt+D: the device saves the open
+  readable shows, press Ctrl+Alt+D (by position: hold the 1st and
+  the 3rd key from the left in the bottom row, then press the 4th key
+  from the left in the third row from the top): the device saves the open
   documents, switches to the other display type and restarts. The
   choice is kept for later starts, and F1 -> System & Storage ->
   Hardware information shows it. Both show every pixel (on type 1 the
@@ -717,7 +722,7 @@ All Micro Journal revisions, for users:
   Settings -> Editor -> "Use keyboard.json" takes the keys from a
   `keyboard.json` file in the top folder of the internal storage, in
   the Micro Journal firmware's format:
-  [docs/keyboard-json.md](docs/keyboard-json.md).
+  [docs/microjournal.md](docs/microjournal.md#your-own-key-map-keyboardjson).
 - No MicroSD slot: the documents are kept in the 16 MB flash, 8 MB of
   it (see "Boards without a MicroSD slot" above).
   F1 -> System & Storage -> "Format internal storage..." erases them.

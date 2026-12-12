@@ -3240,14 +3240,14 @@ either Shift and the modifiers in every order); run it after changing
 the driver or a matrix keymap. The same script builds `test_json.cpp`
 for the Rev.6 and the Rev.8 header: keyboard.json with the upstream
 default keymaps (`rev6_default.json`, `rev8_default.json`, from the
-Micro Journal user guides), the example of `docs/keyboard-json.md`
+Micro Journal user guides), the Rev.6 example of `docs/microjournal.md`
 (`rev6_example.json`, keep the two in step) and the parser's errors.
 The scan task's stack is in internal RAM (`xTaskCreate()`), so it
 keeps running while flash writes have the cache, and PSRAM, off
 (the Rev.8 keeps its documents in flash).
 
 **keyboard.json** (`matrix_kbd_json.cpp`, `include/matrix_kbd_json.h`;
-user docs `docs/keyboard-json.md`, issue #146): the user's keymap in
+user docs: the keyboard.json section of `docs/microjournal.md`, issue #146): the user's keymap in
 the format of the upstream Micro Journal firmware's editor keymap
 (layers `main`, `lower`, `raise`, `alt`, `fn`, each with an optional
 `-shift` layer; entries are characters, upstream key names, decimal
