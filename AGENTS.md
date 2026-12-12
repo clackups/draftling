@@ -5144,7 +5144,8 @@ every board of the "Ready-made consumer grade hardware" list in
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev7`,
 `microjournal_rev8` -- plus the DIY
 boards it already offered: `waveshare_rlcd42`, `waveshare_epaper_397`,
-`seeed_trmnl_75_og_diy`, `freenove_fnk0104a`, `freenove_fnk0104s`
+`seeed_trmnl_75_og_diy`, `freenove_fnk0104a`, `freenove_fnk0104s`,
+`elecrow_crowpanel_579`
 (`DEP_GROUPS` in `firmware/build_release.sh`; when a board joins the
 "Ready-made" list, add it there and to the flasher). Every board gets
 every supported language pack (`default`, `jkv`, `chinese`, `indic`):
