@@ -68,6 +68,15 @@ in the git log.
 
 ### Changed
 
+- **Faster screen updates on the Elecrow CrowPanel 5.79"**: the panel
+  now uses a fast refresh by default, the pulse mode of SolarOS with
+  the Fastwave waveform: only the pixels that change are driven, in a
+  few short pulses, so typed text appears quickly and the screen no
+  longer blinks on every key. After many updates the next large change
+  redraws the whole screen; Ctrl+R does it at any time. If you prefer
+  the previous behaviour, F1 -> Settings -> Display -> "Refresh:
+  standard" (restart to apply) brings it back.
+
 - **Save prompt before a restart or a card hand-off**: SD card via
   USB, Sync via browser, the web file server, a firmware update,
   restart to apply settings, factory reset and switching the display

@@ -1355,17 +1355,26 @@ config DRAFTLING_EPD_UC8179_QUICK_FRAMES
     depends on DRAFTLING_EPD_UC8179_QUICK
     default 12
 
+# DRAFTLING_EPD_SSD1683_PULSE: the fast refresh method of the Elecrow
+# CrowPanel 5.79" (display_ssd1683.cpp): SolarOS's pulse mode with the
+# Fastwave SSD1683 waveform, driven from a task of its own.
+config DRAFTLING_EPD_SSD1683_PULSE
+    bool
+    depends on !DRAFTLING_TARGET_ONLINE_DEMO
+    default y if DRAFTLING_DISPLAY_SSD1683
+    default n
+
 # DRAFTLING_DISPLAY_FAST_REFRESH_OPTION: the e-paper backend has a
 # second, quicker refresh method next to the standard one, and F1 ->
 # Settings -> Display offers "Refresh: standard / fast" (restart to
 # apply; display_refresh_mode.h). The backend implements
-# display_fast_refresh_supported() (the Sticky and the Xteink boards:
-# SSD1677 only).
+# display_fast_refresh_supported() (the Sticky: SSD1677 units only).
 config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
     default y if DRAFTLING_EPD_SSD1677_QUICK
     default y if DRAFTLING_EPD_UC8179_QUICK
+    default y if DRAFTLING_EPD_SSD1683_PULSE
     default n
 
 # DRAFTLING_EPD_FAST_REFRESH_DEFAULT: "Refresh: fast" is the default
@@ -1375,6 +1384,7 @@ config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
     depends on DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     default y if DRAFTLING_EPD_SSD1677_QUICK
     default y if DRAFTLING_EPD_UC8179_QUICK
+    default y if DRAFTLING_EPD_SSD1683_PULSE
     default n
 
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper
