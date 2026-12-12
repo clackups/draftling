@@ -1087,7 +1087,28 @@ Per-board display backends behind a single C API:
   0x21), Old RAM not resynced after a partial refresh, settle time
   (100-2500 ms) and the waveform (factory fast LUT and two custom
   LUTs showed the same symptom). See PR #47 for the full
-  investigation.
+  investigation. That is the standard method; the fast one, the
+  default (`DRAFTLING_EPD_SSD1683_PULSE`, F1 -> Settings -> Display ->
+  "Refresh"), is SolarOS's pulse mode (github.com/nilseuropa/solar_os,
+  Apache-2.0) with the Fastwave SSD1683 waveform (Apache-2.0, built by
+  `pulse_build_waveform()`): both chips get a custom LUT (a pixel with
+  old / new RAM bits 1 / 0 is driven black, 0 / 1 white, 0 / 0 not at
+  all; 8 frames at frame-rate code 4 plus one VSS frame), every pixel
+  whose target changes gets 6 such drives, one per activation, and
+  the RAM planes hold only that drive mask (rows of the current and
+  previous mask, both chips' full width, rewritten when it changes).
+  The activations run on `pulse_task()`; `display_flush()` only hands
+  it a copy of the frame (`pulse_submit()`), so keys typed meanwhile
+  join the next activation. Rails stay on through a burst (0xCC, then
+  0x0C) and go off (0x03) when no pixel is left;
+  `display_deep_sleep_prepare()` waits for that (`pulse_drain()`).
+  Clean refreshes (`pulse_clean()`: controller reset to the OTP
+  waveforms, then the standard full refresh twice): the first frame,
+  Ctrl+R, a repaint after `display_clear()` /
+  `display_request_full_refresh()`, and the next large change once 256
+  changed frames or 384 drives of one pixel have passed (any change
+  past twice that). The SolarOS frame is turned 180 degrees from this
+  backend's, so the addressing is this backend's own.
 - **display_ws_epd397.cpp** -- from-scratch SPI e-paper backend for
   the Waveshare ESP32-S3-ePaper-3.97, gated on
   `CONFIG_DRAFTLING_DISPLAY_WS_EPD397`. Unlike the Xteink X4 Pro, this
@@ -4818,7 +4839,8 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_SSD1683         | Selects `display_ssd1683.cpp` (dual-controller plain-SPI e-paper backend) | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
-| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK` boards, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK or DRAFTLING_EPD_UC8179_QUICK board (Sticky: SSD1677 units only; Xteink: SSD1677 and UC8179 units) |
+| DRAFTLING_EPD_SSD1683_PULSE       | Compiles the fast method into `display_ssd1683.cpp`: SolarOS's pulse mode with the Fastwave SSD1683 waveform, on a task of its own | Elecrow CrowPanel 5.79" |
+| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_UC8179_QUICK` and `_SSD1683_PULSE` boards, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_UC8179_QUICK or DRAFTLING_EPD_SSD1683_PULSE board (Sticky: SSD1677 units only; Xteink: SSD1677 and UC8179 units) |
 | DRAFTLING_EPD_UC8179_QUICK        | Compiles `epd_uc8179_quick.cpp`, XType's UC8179 quick refresh, as the fast method of a UC8179 backend; `DRAFTLING_EPD_UC8179_QUICK_FRAMES` (12) is the typing waveform's length (frames of about 5 ms) | Xteink X4 Pro / X4 Classic (UC8179 units), Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit |
 | DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | Xteink X4 Pro / X4 Classic (4), OnePage Reader (4), Seeed reTerminal Sticky (8), Waveshare ESP32-S3-ePaper-3.97 (8), M5Stack PaperMono (8) |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
