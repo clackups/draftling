@@ -96,7 +96,8 @@ load the firmware quickly without having to compile it.
   [Projects](#projects) below.
 
 - **NEO libraries** (a feature pack: build the firmware yourself with
-  `--feature-pack neo`, not in the web flasher's images): a project
+  `--feature-pack neo`, not in the web flasher's images, since setting
+  up its synchronisation needs a good knowledge of Git): a project
   can be a library of Hugh Howey's
   [NEO](https://github.com/hughhowey/neo) writing app, synced with
   Git: its shelves, books, chapters and Darlings are shown as NEO shows

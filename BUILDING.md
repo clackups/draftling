@@ -142,7 +142,7 @@ list of feature packs:
 
 | Feature pack | What it adds |
 |--------------|--------------|
-| `neo` | NEO projects: libraries of Hugh Howey's NEO writing app, synced with Git ([docs/neo-projects.md](docs/neo-projects.md)) |
+| `neo` | NEO projects: libraries of Hugh Howey's NEO writing app, synced with Git ([docs/neo-projects.md](docs/neo-projects.md)). Not in the web flasher's images because setting up the synchronisation needs a good knowledge of Git |
 
 ```bash
 cd firmware

@@ -7,7 +7,11 @@ shows them, and what you write on the device goes back to NEO through
 the same repository.
 
 NEO projects are a **feature pack**: the firmware images of the
-[web flasher](https://flasher.draftling.art/) do not have them. Build
+[web flasher](https://flasher.draftling.art/) do not have them, because
+setting up the synchronisation takes a good knowledge of Git -- a
+repository both NEO and the device sync with, its access token in
+`git.cfg`, and how to sort out the conflict copies when both sides
+changed a file. Build
 the firmware yourself with the `neo` feature pack (see
 [BUILDING.md](../BUILDING.md), "Feature packs"):
 

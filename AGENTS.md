@@ -4264,7 +4264,10 @@ A feature pack is an optional feature that the released images (the
 web flasher, the Linux packages, the deployed web client) leave out;
 users who want it build the firmware themselves (user docs:
 `BUILDING.md`, "Feature packs"). The only one so far is `neo` (NEO
-projects, `CONFIG_DRAFTLING_FEATURE_NEO`).
+projects, `CONFIG_DRAFTLING_FEATURE_NEO`), kept out of the flasher
+because setting up its synchronisation needs a good knowledge of Git
+(a repository shared with NEO, its token in `git.cfg`, the conflict
+copies).
 
 - Kconfig: one `DRAFTLING_FEATURE_<NAME>` bool per pack, default n, in
   the "DRAFTLING Feature Packs" menu of

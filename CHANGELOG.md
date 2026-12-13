@@ -8,7 +8,8 @@ in the git log.
 
 ### Added
 
-- **NEO projects** (a feature pack, not in the web flasher's images:
+- **NEO projects** (a feature pack, not in the web flasher's images,
+  since setting up its synchronisation needs a good knowledge of Git:
   build the firmware with `idf.py --feature-pack neo`, or the Linux
   program and the web client with `make FEATURES=neo`; see
   `BUILDING.md`, "Feature packs"): a new project can be a library of
