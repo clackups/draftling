@@ -23,9 +23,15 @@
 #include "sdkconfig.h"
 #include "lvgl.h"
 #include "widgets/label/lv_label_private.h"  /* offset / text_size of scrolling menu labels */
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+/* RowClipGuard (typing in a long paragraph redraws only the rows that
+ * change) on every display LVGL renders in PARTIAL mode. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD) || \
+    defined(CONFIG_DRAFTLING_DISPLAY_EPD) || \
+    defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+#define DRAFTLING_ROW_CLIP 1
 #include "display/lv_display_private.h"  /* inv_areas: RowClipGuard */
 #include "core/lv_obj_draw_private.h"     /* lv_obj_get_ext_draw_size() */
+#include "misc/lv_text_private.h"         /* lv_text_get_next_line() */
 #endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -14785,24 +14791,74 @@ struct ClipGuard {
 };
 #endif /* CONFIG_DRAFTLING_DISPLAY_EPD */
 
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
-/* Typing redraw narrowing for the reflective LCD.
+#if defined(DRAFTLING_ROW_CLIP)
+/* Typing redraw narrowing (every display LVGL renders in PARTIAL mode:
+ * reflective LCD, e-paper, color LCDs).
  *
  * Every edit rebuilds the cursor line's label (styles, then the text),
  * and LVGL invalidates the whole label: every wrapped row of the
- * paragraph is rendered and converted again on each key, which at
- * 80 MHz made typing in a long paragraph slow. Only the rows from the
+ * paragraph is rendered, converted and sent to the panel again on each
+ * key, which made typing in a long paragraph slow (and on e-paper made
+ * the refreshed area the whole paragraph). Only the rows from the
  * first changed character on can change, though, plus the row before
  * it: with greedy word wrap the text before the change wraps the same
  * way, except that a row may take back the first word of the next one.
+ * Below the change, the first row that starts at the same character
+ * as before (the same text after it, at the same row number) and every
+ * row after it are unchanged too: the wrap is decided row by row from
+ * the row's start, as for Home / End.
  *
  * RowClipGuard records the label's display text and styling before a
  * key and the display's invalidation list position; afterwards it
- * finds the first display character that differs and cuts every area
- * invalidated during this key that lies inside the label's box down
- * to the rows from there on. Areas outside the label (the title bar,
- * other lines that moved, the other pane) are left as they are, and so
- * are areas from earlier keys. */
+ * finds the first and the last display character that differ, the row
+ * below them where the wrap lines up again (row_clip_resync_row()),
+ * and cuts every area invalidated during this key that lies inside the
+ * label's box down to the rows in between. Areas outside the label
+ * (the title bar, other lines that moved, the other pane) are left as
+ * they are, and so are areas from earlier keys. */
+
+/* The text flags LVGL's label code uses for its row breaking
+ * (get_label_flags() in lv_label.c). */
+static lv_text_flag_t row_clip_label_flags(lv_obj_t *obj)
+{
+    lv_label_t *l = (lv_label_t *)obj;
+    lv_text_flag_t flag = LV_TEXT_FLAG_NONE;
+    if (l->recolor) flag = (lv_text_flag_t)(flag | LV_TEXT_FLAG_RECOLOR);
+    if (l->expand)  flag = (lv_text_flag_t)(flag | LV_TEXT_FLAG_EXPAND);
+    if (lv_obj_get_style_width(obj, LV_PART_MAIN) == LV_SIZE_CONTENT &&
+        lv_obj_get_style_max_width(obj, LV_PART_MAIN) == LV_COORD_MAX &&
+        !obj->w_layout)
+        flag = (lv_text_flag_t)(flag | LV_TEXT_FLAG_FIT);
+    return flag;
+}
+
+/* Breaks the old (pre) and the new (post) display text of a label into
+ * rows the way the label does (lv_label_get_letter_pos()), side by
+ * side, and returns the number of the first row that starts at or
+ * after post_end (the end of the changed bytes in post) at the same
+ * character as the row of the same number in pre: from there on both
+ * texts are the same and wrap the same way. -1 when there is none
+ * (the paragraph ends first, or gained or lost rows). */
+static int row_clip_resync_row(const char *pre, const char *post,
+                               size_t post_end, long delta,
+                               const lv_font_t *font,
+                               lv_text_attributes_t *attr)
+{
+    uint32_t pi = 0, qi = 0;
+    for (int row = 0; row < 4096; row++) {
+        if (qi >= post_end && (long)pi == (long)qi - delta) return row;
+        if (pre[pi] == '\0' || post[qi] == '\0') return -1;
+        uint32_t pn = lv_text_get_next_line(&pre[pi], LV_TEXT_LEN_MAX,
+                                            font, NULL, attr);
+        uint32_t qn = lv_text_get_next_line(&post[qi], LV_TEXT_LEN_MAX,
+                                            font, NULL, attr);
+        if (pn == 0 || qn == 0) return -1;
+        pi += pn;
+        qi += qn;
+    }
+    return -1;
+}
+
 struct RowClipGuard {
     bool          eligible = false;
     bool          valid    = false;
@@ -14816,6 +14872,8 @@ struct RowClipGuard {
     int           pane_h   = 0;
     int           dir      = 0;
     int32_t       cur_y    = 0;
+    int32_t       cur_y2   = 0;
+    lv_area_t     content  = {};     /* the label's content box before */
     uint32_t      inv_start = 0;
     bool          bars_hidden = false;
     bool          hr       = false;
@@ -14850,6 +14908,8 @@ struct RowClipGuard {
         lv_area_t ca;
         lv_obj_get_coords(s_cursor, &ca);
         cur_y        = ca.y1;
+        cur_y2       = ca.y2;
+        lv_obj_get_content_coords(label, &content);
         inv_start    = disp->inv_p;
         valid        = true;
     }
@@ -14895,6 +14955,29 @@ struct RowClipGuard {
         }
         if (flags.size() != v.flags.size() && fn < d) d = (uint32_t)fn;
 
+        /* Last differing display character: the common suffix of the
+         * text and the styling, whole characters, not overlapping the
+         * prefix. post_end is the byte after the change in post. */
+        size_t pre_chars = flags.size(), post_chars = v.flags.size();
+        size_t ps = text.size(), qs = post.size();   /* suffix starts */
+        size_t sfx = 0;                               /* suffix chars */
+        while (ps > b && qs > b) {
+            size_t pk = ps - 1, qk = qs - 1;
+            while (pk > b && ((unsigned char)text[pk] & 0xC0) == 0x80) pk--;
+            while (qk > b && ((unsigned char)post[qk] & 0xC0) == 0x80) qk--;
+            if (ps - pk != qs - qk ||
+                memcmp(text.data() + pk, post.data() + qk, ps - pk) != 0)
+                break;
+            if (sfx >= pre_chars || sfx >= post_chars ||
+                flags[pre_chars - 1 - sfx] != v.flags[post_chars - 1 - sfx])
+                break;
+            ps = pk;
+            qs = qk;
+            sfx++;
+        }
+        size_t post_end = qs;
+        long delta = (long)post.size() - (long)text.size();
+
         lv_obj_t *label = pane->line_labels[slot];
         lv_area_t lr;
         lv_obj_get_coords(label, &lr);
@@ -14912,7 +14995,33 @@ struct RowClipGuard {
         /* One row more for a word moving back up, and the decorations'
          * extra draw size (line_deco_ext_size_cb()). */
         top -= row + 4;
-        if (top <= lr.y1 - 4) return;
+
+        /* The rows from the one where the wrap lines up again keep
+         * their pixels. Only with the label where it was: its content
+         * box decides the rows. */
+        int32_t bottom = LV_COORD_MAX;
+        lv_area_t cc;
+        lv_obj_get_content_coords(label, &cc);
+        if (cc.x1 == content.x1 && cc.x2 == content.x2 &&
+            cc.y1 == content.y1 && font) {
+            lv_text_attributes_t attr = {};
+            attr.text_flags   = row_clip_label_flags(label);
+            attr.line_space   = lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
+            attr.letter_space = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
+            attr.max_width    = lv_area_get_width(&cc);
+            int rs = row_clip_resync_row(text.c_str(), post.c_str(),
+                                         post_end, delta, font, &attr);
+            if (rs > 0) {
+                bottom = cc.y1 + rs * row - 1;
+                /* The cursor bar, before and after, and the
+                 * decorations' extra draw size. */
+                if (ca.y2 > bottom) bottom = ca.y2;
+                if (cur_y2 > bottom) bottom = cur_y2;
+                bottom += 4;
+            }
+        }
+        if (top <= lr.y1 - 4 && bottom == LV_COORD_MAX) return;
+        if (bottom != LV_COORD_MAX && top > bottom) return;
 
         /* The label's box with its extra draw size (LVGL's own for
          * italics, line_deco_ext_size_cb()'s): areas inside it come
@@ -14928,8 +15037,9 @@ struct RowClipGuard {
             lv_area_t a = disp->inv_areas[r];
             bool inside = a.x1 >= bx1 && a.y1 >= by1 &&
                           a.x2 <= bx2 && a.y2 <= by2;
-            if (inside && a.y1 < top) {
-                a.y1 = top;
+            if (inside) {
+                if (a.y1 < top)    a.y1 = top;
+                if (a.y2 > bottom) a.y2 = bottom;
                 if (a.y1 > a.y2) continue;  /* nothing left: drop it */
             }
             disp->inv_areas[w++] = a;
@@ -14937,7 +15047,7 @@ struct RowClipGuard {
         disp->inv_p = w;
     }
 };
-#endif /* CONFIG_DRAFTLING_DISPLAY_RLCD */
+#endif /* DRAFTLING_ROW_CLIP */
 
 /* Return true when the line containing the cursor is rendered
  * right-to-left.  We mirror LVGL's auto base-direction detection
@@ -15846,7 +15956,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
     ClipGuard clip_guard;
     bool &fast_path_eligible = clip_guard.eligible;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
     RowClipGuard row_clip;
 #endif
 
@@ -16344,7 +16454,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
             fast_path_eligible = true;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
             row_clip.eligible = true;
 #endif
         }
@@ -16363,7 +16473,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
             fast_path_eligible = true;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
             row_clip.eligible = true;
 #endif
         }
@@ -16450,7 +16560,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
             (void)tag_fixed;
             (void)had_sel;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
             /* A replaced selection is refused by the guard itself; a
              * fixed tag is a change like any other. */
             row_clip.eligible = true;
@@ -16477,7 +16587,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
         fast_path_eligible = false;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
         row_clip.eligible = false;
 #endif
     }

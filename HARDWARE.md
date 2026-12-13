@@ -411,6 +411,15 @@ Display](https://www.elecrow.com/crowpanel-esp32-5-79-e-paper-hmi-display-with-2
 - Buttons drive the menus without a keyboard: Menu = F1 (wakes the
   device, forgets the paired keyboards on a 2 s hold), Back = Esc,
   dial switch = Up / Down / Enter.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): fast, the default, the pulse mode of
+  [SolarOS](https://github.com/nilseuropa/solar_os) with the
+  [Fastwave](https://github.com/bootdsc/Fastwave-Eink-Driver) waveform:
+  only the pixels that change are driven, in a few short pulses, so
+  typed text appears quickly and the screen does not blink. After many
+  updates the next large change (a new screen) redraws the whole
+  screen. Ctrl+R redraws it at any time. Standard, the panel's own
+  update, is there if you prefer it.
 - No SD card via USB or Sync via browser.
 - Sources: the vendor's
   [Arduino examples](https://github.com/Elecrow-RD/CrowPanel-ESP32-5.79-E-paper-HMI-Display-with-272-792)
