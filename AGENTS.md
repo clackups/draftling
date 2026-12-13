@@ -1199,15 +1199,32 @@ Per-board display backends behind a single C API:
   release since the board was added, found by comparing v1.0.20 /
   v1.0.21 with and without a Ctrl+R before typing -- while fast
   refreshes alone keep it clean. The SSD2677 path follows suit.
-  That is the SSD1677's "standard" method. The "fast" one, the default
-  (F1 -> Settings -> Display -> "Refresh", restart to apply,
-  `display_refresh_fast()` read once in `display_init()`), is the
-  shared `epd_ssd1677_quick.cpp` engine with `DRAFTLING_EPD_QUICK_FRAMES`
-  8; `quick_reinit()` resets the controller out of the engine's idle
-  deep sleep (the MicroSD card shares only the SPI lines). It replaced
-  PR #138's Sticky-specific fast method (a 110-byte LUT, 0xCC
-  activations, a vendor 0xF7 clean refresh every 120 updates), which
-  left more artifacts. The standard method's `sticky_wait_idle()` /
+  That is the "standard" method of both controllers. The "fast" one,
+  the default on both (F1 -> Settings -> Display -> "Refresh", restart
+  to apply, `display_refresh_fast()` read once in `display_init()`;
+  `DRAFTLING_EPD_STICKY_PULSE`), is SolarOS's pulse mode
+  (github.com/nilseuropa/solar_os, Apache-2.0), the method of the
+  CrowPanel 5.79" port in `display_ssd1683.cpp`, through the shared
+  engine `epd_pulse.cpp` (the SSD1677 through `epd_ssd1677_pulse.cpp`,
+  the SSD2677 through this file's `pulse2677_*` callbacks), with
+  SolarOS's Sticky parameters: the RAM holds a drive mask (01 white, 10 black, 00 not
+  driven; SSD1677 RED = black drives, BW = white drives; SSD2677
+  (black << 1 | white) pairs through its partial window PTLW 0x83),
+  every pixel whose target changes gets 5 (SSD1677) / 8 (SSD2677)
+  short drives, one per activation, run by the engine's task, and the
+  rails go off when none is left. Waveforms: SSD1677 Fastwave's Mode 2
+  table (8 frames at 5 ms, nominal voltages), SSD2677 SolarOS's 535-byte
+  RAM LUT (from the FreeInk SDK, MIT; 4 frames at PLL 0x05). Clean
+  refreshes (first frame, Ctrl+R, after `display_clear()`, the next
+  large change after 256 changed frames or 64 x drives of one pixel)
+  reset the controller and use its OTP waveform: on the SSD1677
+  SolarOS's Mode 1 full refresh for the Sticky (CTRL2 0xF7, border
+  0x01, both planes holding the frame -- the exception to "SSD1677
+  refresh method" below, as in SolarOS), on the SSD2677 the standard
+  method's full refresh. It replaced the shared `epd_ssd1677_quick.cpp`
+  engine (SSD1677 units only), which had replaced PR #138's
+  Sticky-specific fast method (a 110-byte LUT, 0xCC activations, a
+  vendor 0xF7 clean refresh every 120 updates). The standard method's `sticky_wait_idle()` /
   `sticky_complete_refresh()` re-sync the RAM planes of the last
   refreshed window from `s_shown` with queued transfers: a RAM-window
   command (which waits for them) must come before `s_shown` is
@@ -1231,9 +1248,8 @@ Per-board display backends behind a single C API:
   refresh method, the default on these boards (F1 -> Settings ->
   Display -> "Refresh", see
   `DRAFTLING_DISPLAY_FAST_REFRESH_OPTION`) of the SSD1677 backends of
-  800x480 panels: `display_xteink_epd.cpp` and
-  `display_reterminal_sticky.cpp` (SSD1677 units),
-  `display_ssd1677_spi.cpp`, `display_ws_epd397.cpp` and
+  800x480 panels without the pulse refresh below:
+  `display_ssd1677_spi.cpp` (OnePage Reader) and
   `display_m5_papermono.cpp`, gated on `DRAFTLING_EPD_SSD1677_QUICK`.
   The method is XType's (github.com/arussellturner/XType, MIT,
   `src/Hw.cpp`): the engine keeps the frame on the glass (`s_shown`),
@@ -1260,6 +1276,43 @@ Per-board display backends behind a single C API:
   only has its rails switched off when idle. It replaced the Sticky's
   own fast method (an older XType LUT with a vendor 0xF7 clean refresh,
   which left more artifacts).
+- **epd_pulse.cpp** (`epd_pulse.h`) -- the pulse refresh engine,
+  SolarOS's pulse mode (github.com/nilseuropa/solar_os, commit e2e415f,
+  Apache-2.0), gated on `DRAFTLING_EPD_PULSE`: the controller RAM holds
+  a drive mask (a pixel is driven white, black or not at all), every
+  pixel whose target changes gets `drives` short drives, one per
+  activation, kept in a per-pixel `uint16_t` (drives left + drives
+  since the last clean refresh; 768 KB of PSRAM at 800x480). The mask
+  is rewritten only when it changes, over the box of the pixels still
+  driven and the previous box. The activations run on the `epd_pulse`
+  task (internal stack, priority 4); `epd_pulse_submit()` (from
+  `display_flush()`) only copies the frame, so keys typed meanwhile
+  join the next activation; the rails go off when no pixel is left.
+  Clean refreshes with the OTP waveform: the first frame, a submit with
+  `clean` (Ctrl+R, after `display_clear()`), the next large change (>
+  1/6 of the frame) after 256 changed frames or 64 x drives of one
+  pixel, any change after twice that, and after an activation the panel
+  did not answer. `epd_pulse_drain()` before deep sleep waits for the
+  task (up to 15 s) and suspends it. The controller is reached through
+  `epd_pulse_ops_t` callbacks (load the waveform, write the mask,
+  activate, rails off, clean), only from that task. Users:
+  `epd_ssd1677_pulse.cpp` and the Sticky's SSD2677. (The CrowPanel
+  5.79" keeps its own copy of the method in `display_ssd1683.cpp`,
+  whose two chips need their own RAM addressing.)
+- **epd_ssd1677_pulse.cpp** (`epd_ssd1677_pulse.h`) -- the SSD1677
+  controller for `epd_pulse.cpp`, gated on `DRAFTLING_EPD_SSD1677_PULSE`:
+  the fast method of `display_reterminal_sticky.cpp` (SSD1677 units),
+  `display_ws_epd397.cpp` and `display_xteink_epd.cpp` (SSD1677 units).
+  SolarOS's SSD1677 pulse mode with Fastwave's Mode 2 table (8 frames
+  at 5 ms, the panel's nominal voltages; RED = black drives, BW = white
+  drives; activations 0xCC then 0x0C, rails off 0x03), the drive count
+  from `DRAFTLING_EPD_SSD1677_PULSE_DRIVES` (5 on the 3.97" panels, as
+  SolarOS on the Sticky; SolarOS's generic 3 on the X4). The clean
+  refresh resets the controller through the backend's `reinit` and
+  runs the standard method's full refresh, or with `mode1_clean` (the
+  Sticky) SolarOS's Mode 1 one (0xF7, border 0x01). The backend passes
+  its SPI calls as for `epd_ssd1677_quick.cpp` (`param` synchronous,
+  `data` may be queued).
 - **epd_uc8179_quick.cpp** (`epd_uc8179_quick.h`) -- the same fast
   refresh (the default) for UC8179 panels, XType's UC8179 variant,
   gated on `DRAFTLING_EPD_UC8179_QUICK`: the X4 boards' UC8179 units
@@ -1343,9 +1396,11 @@ Waveshare ePaper-3.97 and the Seeed reTerminal Sticky):
 Board-specific needs (SPI clock, pins, power rails, a non-blocking
 refresh as on the Sticky) may differ; the register sequence should not.
 This is the standard method ("Refresh: standard"). The fast method,
-the default on the `DRAFTLING_EPD_SSD1677_QUICK` boards, is
-`epd_ssd1677_quick.cpp`, which uses custom waveforms and
-these sequences for its clean and large-change refreshes.
+the default, is `epd_ssd1677_pulse.cpp` on the
+`DRAFTLING_EPD_SSD1677_PULSE` boards and `epd_ssd1677_quick.cpp` on the
+`DRAFTLING_EPD_SSD1677_QUICK` ones; both use custom waveforms, and
+these sequences for their clean (and the quick engine's large-change)
+refreshes.
 
 **Spaces at a wrap point.** `lv_text_get_next_line()` lets the
 spaces after a row's last word hang past the right edge and, at an
@@ -5061,9 +5116,12 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1683_PULSE       | Compiles the fast method into `display_ssd1683.cpp`: SolarOS's pulse mode with the Fastwave SSD1683 waveform, on a task of its own | Elecrow CrowPanel 5.79" |
-| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_UC8179_QUICK` and `_SSD1683_PULSE` boards, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_UC8179_QUICK or DRAFTLING_EPD_SSD1683_PULSE board (Sticky: SSD1677 units only; Xteink: SSD1677 and UC8179 units) |
+| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_SSD1677_PULSE`, `_UC8179_QUICK`, `_SSD1683_PULSE` and `_STICKY_PULSE` boards, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_SSD1677_PULSE, DRAFTLING_EPD_UC8179_QUICK, DRAFTLING_EPD_SSD1683_PULSE or DRAFTLING_EPD_STICKY_PULSE board (Xteink: SSD1677 and UC8179 units) |
 | DRAFTLING_EPD_UC8179_QUICK        | Compiles `epd_uc8179_quick.cpp`, XType's UC8179 quick refresh, as the fast method of a UC8179 backend; `DRAFTLING_EPD_UC8179_QUICK_FRAMES` (12) is the typing waveform's length (frames of about 5 ms) | Xteink X4 Pro / X4 Classic (UC8179 units), Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit |
-| DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | Xteink X4 Pro / X4 Classic (4), OnePage Reader (4), Seeed reTerminal Sticky (8), Waveshare ESP32-S3-ePaper-3.97 (8), M5Stack PaperMono (8) |
+| DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | OnePage Reader (4), M5Stack PaperMono (8) |
+| DRAFTLING_EPD_STICKY_PULSE        | Compiles the fast method of `display_reterminal_sticky.cpp`: SolarOS's pulse mode on the SSD1677 (`DRAFTLING_EPD_SSD1677_PULSE`) and the SSD2677 | Seeed reTerminal Sticky |
+| DRAFTLING_EPD_SSD1677_PULSE       | Compiles `epd_ssd1677_pulse.cpp`, SolarOS's SSD1677 pulse mode, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_SSD1677_PULSE_DRIVES` is the number of drives a changed pixel gets | Seeed reTerminal Sticky (5), Waveshare ESP32-S3-ePaper-3.97 (5), Xteink X4 Pro / X4 Classic (SSD1677 units, 3) |
+| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the two flags above | Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |
 | DRAFTLING_DISPLAY_ILI9341         | Selects `display_ili9341.cpp` (shared ILI9341/ST7796 SPI backend) with the ILI9341 init sequence | Freenove FNK0104A / FNK0104B, MicroJournal Rev 5 / Rev.6 |

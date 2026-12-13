@@ -237,16 +237,15 @@ Xteink X4 Pro e-reader.
   changes) and forgets the paired keyboards on a 2 s hold.
 - Units with an SSD1677 or a UC8179 panel controller (F1 -> System &
   Storage -> Hardware information names it) offer two refresh
-  methods, F1 ->
-  Settings -> Display -> "Refresh" (restart to apply): fast, the
-  default, XType's quick update: only the changed part of the
-  screen is redrawn with a short waveform, so typed text appears sooner
-  without the screen blinking. When typing pauses, one pass darkens the
-  new text; large changes (a new screen, scrolling) use the panel's own
-  partial update, and every 250 updates the next one redraws the whole
-  screen. Ctrl+R redraws it at any time. Standard, the panel's own
-  partial update, is there if you prefer it. UC8279 units have the
-  standard method only.
+  methods, F1 -> Settings -> Display -> "Refresh" (restart to apply):
+  fast, the default, and standard, the panel's own partial update, if
+  you prefer it. On SSD1677 units fast is the pulse refresh of SolarOS,
+  as on the reTerminal Sticky: only the pixels that change are driven,
+  in a few short pulses, and keys typed meanwhile join the next pulse.
+  On UC8179 units it is XType's quick update: only the changed part of
+  the screen is redrawn with a short waveform, and when typing pauses
+  one pass darkens the new text. Ctrl+R redraws the whole screen.
+  UC8279 units have the standard method only.
 - SD card via USB and Sync via browser.
 - The enclosure's cover hides a band at the edge of the panel (about
   12 px on the left and 8 px on top on the unit it was tuned on). Set
@@ -286,14 +285,11 @@ the X4 Pro.
   sleep; it also wakes the device). BOOT wakes the device and forgets
   the paired keyboards on a 2 s hold.
 - Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
-  to apply): fast, the default, XType's quick update:
-  only the changed part of the screen is redrawn with a short
-  waveform, so typed text appears sooner without the screen blinking.
-  When typing pauses, one pass darkens the new text; large changes (a
-  new screen, scrolling) use the panel's own partial update, and every
-  250 updates the next one redraws the whole screen. Ctrl+R redraws it
-  at any time. Standard, the panel's own partial update, is there if
-  you prefer it.
+  to apply): fast, the default, the pulse refresh of SolarOS as on the
+  reTerminal Sticky: only the pixels that change are driven, in a few
+  short pulses, and keys typed meanwhile join the next pulse; Ctrl+R
+  redraws the whole screen. Standard, the panel's own partial update,
+  is there if you prefer it.
 - SD card via USB and Sync via browser.
 - The RTC, temperature / humidity sensor, motion sensor and audio codec
   are not used.
@@ -316,15 +312,14 @@ a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
   puts it to sleep on a short press (asking first about unsaved
   changes) and forgets the paired keyboards on a 2 s hold. On battery,
   sleep switches the device off completely; on USB power it sleeps.
-- Units with an SSD1677 panel controller (F1 -> System & Storage ->
-  Hardware information names it) offer two refresh methods, F1 ->
-  Settings -> Display -> "Refresh" (restart to apply): fast, the
-  default, XType's quick update as on the X4 boards: only the changed
-  part of the screen is redrawn with a short waveform, and when typing
-  pauses one pass darkens the new text; Ctrl+R redraws the whole
+- Two refresh methods, on units with either panel controller (SSD1677
+  or SSD2677; F1 -> System & Storage -> Hardware information names
+  it), F1 -> Settings -> Display -> "Refresh" (restart to apply): fast,
+  the default, the pulse refresh of SolarOS as on the CrowPanel 5.79":
+  only the pixels that change are driven, in a few short pulses, and
+  keys typed meanwhile join the next pulse; Ctrl+R redraws the whole
   screen. Standard, the panel's own partial update, is there if you
-  prefer it. Units with an SSD2677 have one method and no such
-  setting.
+  prefer it.
 - No SD card via USB or Sync via browser: the USB-C port goes through a
   USB-to-UART bridge.
 - Dual-OTA partition table, so the Crosspoint firmware can be installed

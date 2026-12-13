@@ -56,6 +56,8 @@
 #include "display_margins.h"
 #include "display_refresh_mode.h"
 #include "epd_ssd1677_quick.h"
+#include "epd_pulse.h"
+#include "epd_ssd1677_pulse.h"
 
 static const char *TAG = "DisplayWsEpd397";
 
@@ -124,7 +126,14 @@ static int       s_partial_count = 0;
 static void     *s_shared_i2c_bus = NULL;
 /* The fast refresh method (display_refresh_mode.h, epd_ssd1677_quick.h)
  * runs this session. */
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
 static bool      s_quick = false;
+#endif
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_PULSE)
+/* The fast refresh method runs through the pulse engine instead
+ * (epd_ssd1677_pulse.h). */
+static bool      s_pulse = false;
+#endif
 
 static int s_clip_x0 = -1, s_clip_y0 = -1, s_clip_x1 = -1, s_clip_y1 = -1;
 /* s_dirty_area_sum: the sum of the (clamped) area of every
@@ -306,7 +315,7 @@ static void ws_epd397_deep_sleep(void)
     epd_cmd(0x10); epd_data1(0x03); /* DEEP_SLEEP mode 2 */
 }
 
-#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK) || defined(CONFIG_DRAFTLING_EPD_SSD1677_PULSE)
 static void quick_param(const uint8_t *d, size_t n)
 {
     esp_lcd_panel_io_tx_param(s_io, -1, d, n);
@@ -420,6 +429,20 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
         s_quick = epd_quick_init(&qc);
     }
 #endif
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_PULSE)
+    if (display_refresh_fast()) {
+        epd_ssd1677_pulse_cfg_t pc = {};
+        pc.cmd = epd_cmd;
+        pc.param = quick_param;
+        pc.data = epd_data;
+        pc.busy_gpio = EPD_BUSY_PIN;
+        pc.width = PANEL_WIDTH;
+        pc.height = PANEL_HEIGHT;
+        pc.drives = CONFIG_DRAFTLING_EPD_SSD1677_PULSE_DRIVES;
+        pc.reinit = quick_reinit;
+        s_pulse = epd_ssd1677_pulse_start(&pc);
+    }
+#endif
 
     ESP_LOGI(TAG, "Waveshare ESP32-S3-ePaper-3.97 e-paper initialized (%dx%d)",
              s_width, s_height);
@@ -477,6 +500,16 @@ extern "C" void display_flush(void)
         epd_fb_clear_dirty(&s_epdfb);
         s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
         epd_quick_show(s_fb, s_force_full);
+        s_force_full = false;
+        return;
+    }
+#endif
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_PULSE)
+    if (s_pulse) {
+        /* The engine compares the whole frame with the glass. */
+        epd_fb_clear_dirty(&s_epdfb);
+        s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
+        epd_pulse_submit(s_fb, s_force_full);
         s_force_full = false;
         return;
     }
@@ -558,12 +591,16 @@ extern "C" void display_deep_sleep_prepare(void)
 #if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
         if (s_quick) asleep = epd_quick_prepare_sleep();
 #endif
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_PULSE)
+        /* The engine leaves the rails off; the controller is awake. */
+        if (s_pulse) epd_pulse_drain();
+#endif
         if (!asleep) ws_epd397_deep_sleep();
     }
     s_initialized = false;
 }
 
-#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK)
+#if defined(CONFIG_DRAFTLING_EPD_SSD1677_QUICK) || defined(CONFIG_DRAFTLING_EPD_SSD1677_PULSE)
 extern "C" bool display_fast_refresh_supported(void)
 {
     return true;

@@ -23,22 +23,21 @@
  * them apart by a chip-ID read (command 0x70) or, where the panel SDO
  * is not wired to MISO, by BUSY polarity after reset.
  *
- *   - SSD1677: two refresh methods, chosen by the user (F1 ->
- *     Settings -> Display -> "Refresh", display_refresh_mode.h,
- *     frozen at boot):
- *     - standard: the same reset timing, booster,
- *       borders and 0xFC refresh sequences as display_ws_epd397.cpp
- *       (full refresh = RED loaded with the inverse frame), the
- *       standard SSD1677 method in AGENTS.md. Only the first refresh
- *       after power-on is a full one; every later refresh is a fast
- *       one (display_flush()).
- *     - fast (the default): XType's quick update, shared with the
- *       other SSD1677 boards (epd_ssd1677_quick.h): short custom
- *       waveforms on the changed window, a settle pass when typing
- *       pauses, rails off and controller deep sleep when idle.
- *   - SSD2677: one method, ported from
- *     Seeed_GFX2's Driver_SSD2677.cpp, with the frame turned 180
- *     degrees; see the section below.
+ * Both controllers have two refresh methods, chosen by the user (F1 ->
+ * Settings -> Display -> "Refresh", display_refresh_mode.h, frozen at
+ * boot):
+ *
+ *   - standard:
+ *     - SSD1677: the same reset timing, booster, borders and 0xFC
+ *       refresh sequences as display_ws_epd397.cpp (full refresh = RED
+ *       loaded with the inverse frame), the standard SSD1677 method in
+ *       AGENTS.md;
+ *     - SSD2677: ported from Seeed_GFX2's Driver_SSD2677.cpp, with the
+ *       frame turned 180 degrees; see the section below.
+ *     Only the first refresh after power-on is a full one; every later
+ *     refresh is a fast one (display_flush()).
+ *   - fast (the default): SolarOS's pulse mode on either controller,
+ *     see the block comment above pulse_start().
  *
  * SPI clock: a conservative 10 MHz (the vendor peripheral demo's
  * value) because the bus is shared with the SD card.
@@ -54,13 +53,15 @@
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 #include "display.h"
 #include "epd_fb.h"
 #include "display_margins.h"
 #include "display_refresh_mode.h"
-#include "epd_ssd1677_quick.h"
+#include "epd_pulse.h"
+#include "epd_ssd1677_pulse.h"
 
 static const char *TAG = "DisplayReterminalSticky";
 
@@ -113,10 +114,11 @@ static epd_fb_t s_epdfb = EPD_FB_INIT(PANEL_WIDTH, PANEL_HEIGHT);
 /* SSD2677: previous frame. */
 static uint8_t  *s_prev = NULL;
 static bool      s_initialized = false;
-/* SSD1677: the user's refresh method for this session (see the top
- * of the file); true = fast, epd_ssd1677_quick.h runs the panel. */
+/* The user's refresh method for this session (see the top of the
+ * file); true = fast, the pulse engine (epd_pulse.h) runs the panel. */
 static bool      s_fast = false;
-/* Fast method: the next update is a clean full refresh (Ctrl+R). */
+/* Fast method: the next frame is a clean refresh (Ctrl+R, after
+ * display_clear()). */
 static bool      s_fast_full = false;
 /* SSD1677: the last frame sent to the panel. RED RAM is synchronized
  * from this snapshot after each differential refresh completes. */
@@ -167,6 +169,12 @@ static inline void epd_data1(uint8_t d)
 static inline void epd_data(const uint8_t *d, size_t n)
 {
     esp_lcd_panel_io_tx_color(s_io, -1, d, n);
+}
+
+/* Parameter bytes sent before the call returns (stack buffers). */
+static inline void epd_param(const uint8_t *d, size_t n)
+{
+    esp_lcd_panel_io_tx_param(s_io, -1, d, n);
 }
 
 /* Busy while HIGH on the SSD1677, while LOW on the SSD2677. */
@@ -590,20 +598,183 @@ static void sticky_deep_sleep(void)
     epd_cmd(0x10); epd_data1(0x03); /* DEEP_SLEEP mode 2 */
 }
 
-/* Fast method (epd_ssd1677_quick.h): parameter bytes are sent before
- * the call returns; the reset and init that wake the controller from
- * the engine's idle deep sleep (the MicroSD card shares only the SPI
- * lines, not the reset). */
-static void quick_param(const uint8_t *d, size_t n)
+#if CONFIG_DRAFTLING_EPD_STICKY_PULSE
+/*
+ * Fast refresh method ("Refresh: fast", display_refresh_mode.h): the
+ * pulse mode of SolarOS (github.com/nilseuropa/solar_os, commit
+ * e2e415f, Apache-2.0) on both Sticky controllers, through the shared
+ * engine (epd_pulse.h), with SolarOS's Sticky parameters:
+ *
+ *   - SSD1677: epd_ssd1677_pulse.h, 5 drives per change, and SolarOS's
+ *     Mode 1 full refresh for the Sticky as the clean refresh;
+ *   - SSD2677: the callbacks below, after SolarOS's epd_ssd2677.c: the
+ *     drive mask as (black << 1 | white) pairs through DTM1 into the
+ *     partial window (PTLW), SolarOS's RAM LUT (epd_ssd2677_waveform.c,
+ *     its transport adapted from the FreeInk SDK, github.com/Free-Ink/
+ *     freeink-sdk, commit f1e1d2b, MIT -- Copyright (c) 2026 FreeInk):
+ *     4 frames at PLL 0x05, 8 drives per change; the clean refresh is
+ *     the standard method's full refresh.
+ */
+#define PULSE_SSD2677_DRIVES  8
+#define PULSE_SSD2677_FRAMES  4
+#define PULSE_SSD2677_PLL     0x05
+#define PULSE_SSD2677_LUT     535
+
+static uint8_t s_lut2677[PULSE_SSD2677_LUT];
+
+/* SolarOS encode_count(): the RAM LUT's frame counter, bits 0..5 sent
+ * as transport bits 4, 7, 6, 1, 0, 3 (calibrated by SolarOS with BUSY
+ * on a Sticky V2). */
+static uint8_t pulse_ssd2677_count(unsigned value)
 {
-    esp_lcd_panel_io_tx_param(s_io, -1, d, n);
+    static const uint8_t bits[6] = { 4, 7, 6, 1, 0, 3 };
+    uint8_t encoded = 0xFF;
+    for (unsigned i = 0; i < 6; i++) {
+        if (value & (1U << i)) encoded ^= (uint8_t)(1U << bits[i]);
+    }
+    return encoded;
 }
 
-static bool quick_reinit(void)
+/* SolarOS solar_os_ssd2677_waveform_build(): a 7-byte header, then six
+ * 88-byte tables (VCOM, codes 00 / 01 / 10 / 11, power mode) of eight
+ * 11-byte groups; only code 01 (white) and 10 (black) are driven. */
+static void pulse_ssd2677_build(uint8_t *lut)
+{
+    memset(lut, 0xFF, PULSE_SSD2677_LUT);
+    static const uint8_t header[7] = { 0x00, 0x78, 0x78, 0x78, 0x78, 0x2C, 0x08 };
+    memcpy(lut, header, sizeof(header));
+    for (unsigned group = 0; group < 8; group++) lut[7 + group * 11 + 1] = 0x7F;
+    for (unsigned table = 0; table < 6; table++) {
+        uint8_t *g = lut + 7 + table * 88;
+        g[0] = pulse_ssd2677_count(PULSE_SSD2677_FRAMES);
+        if (table == 0 || table == 1 || table == 4) g[1] = 0x7F;
+        if (table == 2 || table == 3) {
+            const bool white = (table == 2);
+            g[1] = g[2] = white ? 0xD5 : 0xBA;
+        }
+        g[9] = g[10] = 0xEF;
+    }
+}
+
+static void ssd2677_reset(void)
+{
+    gpio_set_level((gpio_num_t)EPD_RST_PIN, 0);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    gpio_set_level((gpio_num_t)EPD_RST_PIN, 1);
+    vTaskDelay(pdMS_TO_TICKS(50));
+}
+
+/* SolarOS load_fastwave(): reset and init clear the factory waveform
+ * latch; then the RAM LUT and the frame rate. The panel's OTP analog
+ * settings stay. */
+static void pulse2677_load(void)
+{
+    ssd2677_power_off();
+    ssd2677_reset();
+    (void)ssd2677_ctrl_init();
+    pulse_ssd2677_build(s_lut2677);
+    epd_cmd(0x20); epd_param(s_lut2677, sizeof(s_lut2677));
+    epd_cmd(0x30); epd_data1(PULSE_SSD2677_PLL);
+}
+
+/* PTLW 0x83 over the window (physical rows counted from the bottom, as
+ * ssd2677_send_frame() sends them), then (black << 1 | white) pairs. */
+static void pulse2677_write_mask(const uint8_t *cur, const uint8_t *drv,
+                                 int c0, int c1, int y0, int y1)
+{
+    const int x0 = c0 * 8, x1 = c1 * 8 + 7;
+    const int py0 = PANEL_HEIGHT - 1 - y1, py1 = PANEL_HEIGHT - 1 - y0;
+    const uint8_t ptl[9] = {
+        (uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1,
+        (uint8_t)(py0 >> 8), (uint8_t)py0, (uint8_t)(py1 >> 8), (uint8_t)py1, 0x01,
+    };
+    epd_cmd(0x83); epd_param(ptl, sizeof(ptl));
+    uint8_t *o = s_tx;
+    for (int y = y1; y >= y0; --y) {
+        const size_t r = (size_t)y * PANEL_WIDTH_BYTES;
+        for (int c = c0; c <= c1; c++) {
+            uint8_t t = cur[r + c], m = drv[r + c];
+            ssd2677_pack((uint8_t)(~t & m), (uint8_t)(t & m), true, &o[0], &o[1]);
+            o += 2;
+        }
+    }
+    epd_cmd(0x10); /* DTM1 */
+    epd_data(s_tx, (size_t)(o - s_tx));
+}
+
+/* One drive: BUSY (active LOW) asserts within 50 ms, then clears. */
+static bool pulse2677_activate(void)
+{
+    ssd2677_power_on();
+    epd_cmd(0x12); epd_data1(0x00); /* DRF */
+    int64_t t0 = esp_timer_get_time();
+    while (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) != 0 &&
+           esp_timer_get_time() - t0 < 50 * 1000) {
+        vTaskDelay(1);
+    }
+    t0 = esp_timer_get_time();
+    while (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) == 0) {
+        if (esp_timer_get_time() - t0 > 2000 * 1000) {
+            ESP_LOGE(TAG, "pulse: BUSY timeout");
+            s_ssd2677_powered = false;
+            return false;
+        }
+        vTaskDelay(1);
+    }
+    return true;
+}
+
+static void pulse2677_power_off(void)
+{
+    ssd2677_power_off();
+}
+
+/* Reset (back to the OTP waveforms) and the standard full refresh. */
+static void pulse2677_clean(const uint8_t *frame)
+{
+    ssd2677_reset();
+    (void)ssd2677_ctrl_init();
+    ssd2677_display_full(frame);
+}
+
+static bool sticky_reinit_ssd1677(void)
 {
     epd_reset_pulse();
     return sticky_ctrl_init();
 }
+
+static bool pulse_start(void)
+{
+    if (s_ctrl == STICKY_CTRL_SSD1677) {
+        epd_ssd1677_pulse_cfg_t pc = {};
+        pc.cmd = epd_cmd;
+        pc.param = epd_param;
+        pc.data = epd_data;
+        pc.busy_gpio = EPD_BUSY_PIN;
+        pc.width = PANEL_WIDTH;
+        pc.height = PANEL_HEIGHT;
+        pc.drives = CONFIG_DRAFTLING_EPD_SSD1677_PULSE_DRIVES;
+        pc.mode1_clean = true;
+        pc.reinit = sticky_reinit_ssd1677;
+        return epd_ssd1677_pulse_start(&pc);
+    }
+    if (!s_tx) {
+        s_tx = (uint8_t *)heap_caps_malloc(SSD2677_TX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_tx) return false;
+    }
+    epd_pulse_ops_t ops = {};
+    ops.width = PANEL_WIDTH;
+    ops.height = PANEL_HEIGHT;
+    ops.drives = PULSE_SSD2677_DRIVES;
+    ops.row_align = 8;
+    ops.load = pulse2677_load;
+    ops.write_mask = pulse2677_write_mask;
+    ops.activate = pulse2677_activate;
+    ops.power_off = pulse2677_power_off;
+    ops.clean = pulse2677_clean;
+    return epd_pulse_start(&ops);
+}
+#endif /* CONFIG_DRAFTLING_EPD_STICKY_PULSE */
 
 /* ---- display.h public API ---- */
 
@@ -719,18 +890,9 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
 
-    if (s_ctrl == STICKY_CTRL_SSD1677 && display_refresh_fast()) {
-        epd_quick_cfg_t qc = {};
-        qc.cmd = epd_cmd;
-        qc.param = quick_param;
-        qc.data = epd_data;
-        qc.busy_gpio = EPD_BUSY_PIN;
-        qc.width = PANEL_WIDTH;
-        qc.height = PANEL_HEIGHT;
-        qc.type_frames = CONFIG_DRAFTLING_EPD_QUICK_FRAMES;
-        qc.reinit = quick_reinit;
-        s_fast = epd_quick_init(&qc);
-    }
+#if CONFIG_DRAFTLING_EPD_STICKY_PULSE
+    if (display_refresh_fast()) s_fast = pulse_start();
+#endif
 
     ESP_LOGI(TAG, "Seeed reTerminal Sticky e-paper initialized (%dx%d, %s, %s refresh)",
              s_width, s_height,
@@ -743,6 +905,8 @@ extern "C" void display_clear(uint8_t color)
     if (!s_initialized || !s_fb) return;
     memset(s_fb, color ? 0xFF : 0x00, FRAMEBUFFER_BYTES);
     epd_fb_mark_dirty(&s_epdfb, 0, 0, s_width, s_height);
+    /* Fast method: the repaint that follows is a clean refresh. */
+    if (s_fast) s_fast_full = true;
 }
 
 extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
@@ -796,15 +960,17 @@ extern "C" void display_flush(void)
     if (!s_initialized || !s_fb) return;
     if (s_dirty_x0 < 0) return;
 
+#if CONFIG_DRAFTLING_EPD_STICKY_PULSE
     if (s_fast) {
-        /* The engine compares the whole frame with the glass, so the
-         * dirty box and the typing clip are not needed. */
+        /* The worker compares the whole frame with what it drives, so
+         * the dirty box and the typing clip are not needed. */
         epd_fb_clear_dirty(&s_epdfb);
         s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
-        epd_quick_show(s_fb, s_fast_full);
+        epd_pulse_submit(s_fb, s_fast_full);
         s_fast_full = false;
         return;
     }
+#endif
 
     int x0 = s_dirty_x0, y0 = s_dirty_y0, x1 = s_dirty_x1, y1 = s_dirty_y1;
     epd_fb_clear_dirty(&s_epdfb);
@@ -845,8 +1011,8 @@ extern "C" void display_flush(void)
     s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
 }
 
-/* Fast method: redraws the whole screen with the panel's full-refresh
- * waveform. Otherwise a fast refresh like everything else (see
+/* Fast method: a clean refresh with the panel's OTP waveform.
+ * Otherwise a fast refresh like everything else (see
  * display_flush()). */
 extern "C" void display_full_refresh(void)
 {
@@ -883,10 +1049,13 @@ extern "C" void display_set_backlight(int /*percent*/)
 extern "C" void display_deep_sleep_prepare(void)
 {
     if (s_initialized) {
+#if CONFIG_DRAFTLING_EPD_STICKY_PULSE
+        /* The worker owns the panel in fast mode: let it finish. */
+        if (s_fast) epd_pulse_drain();
+#endif
         if (s_ctrl == STICKY_CTRL_SSD2677) {
             ssd2677_deep_sleep();
-        } else if (!s_fast || !epd_quick_prepare_sleep()) {
-            /* Unless the fast method's controller is asleep already. */
+        } else {
             sticky_deep_sleep();
         }
     }
@@ -896,7 +1065,7 @@ extern "C" void display_deep_sleep_prepare(void)
 
 extern "C" bool display_fast_refresh_supported(void)
 {
-    return s_ctrl == STICKY_CTRL_SSD1677;
+    return true;
 }
 
 const char *display_controller_name(void)

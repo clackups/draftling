@@ -108,6 +108,17 @@ in the git log.
 
 ### Changed
 
+- **Faster, cleaner typing on the Seeed reTerminal Sticky, the
+  Waveshare ESP32-S3-ePaper-3.97 and the Xteink X4 Pro / X4 Classic**:
+  the fast refresh method (F1 -> Settings -> Display -> "Refresh", the
+  default) is now the pulse refresh of SolarOS, as on the Elecrow
+  CrowPanel 5.79": only the pixels that change are driven, in a few
+  short pulses, and keys typed while earlier ones are still being drawn
+  join the next pulse. On the X4 boards this applies to units with an
+  SSD1677 panel controller (UC8179 units keep their fast method). Sticky
+  units with an SSD2677 panel controller, which had only one method,
+  now have the fast one too.
+
 - **Faster typing in long paragraphs**: typing, Backspace or Delete in
   a paragraph that wraps over many rows now redraws only the rows that
   actually change -- from the edited row down to the row where the

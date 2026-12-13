@@ -1,0 +1,69 @@
+#pragma once
+
+/*
+ * Pulse refresh engine for e-paper controllers with custom waveforms:
+ * the pulse mode of SolarOS (github.com/nilseuropa/solar_os, commit
+ * e2e415f, Apache-2.0: src/drivers/epd_pixel_budget.c and
+ * src/services/solar_os_epd.c), reimplemented. The engine keeps the
+ * per-pixel drive budget, the drive-mask window and the worker task;
+ * the controller is driven through the backend's callbacks
+ * (epd_pulse_ops_t). See epd_pulse.cpp.
+ *
+ * One engine per firmware (one panel): the backend calls
+ * epd_pulse_start() from display_init() and then hands every frame to
+ * epd_pulse_submit(); only the worker task talks to the controller
+ * until epd_pulse_drain().
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    /* Frame size in pixels (row-major, 1 bpp, MSB = leftmost pixel,
+     * 1 = white); width a multiple of 8. */
+    int width;
+    int height;
+    /* Drives each pixel whose target changes gets (1..31). */
+    int drives;
+    /* The drive-mask window's rows start and end on multiples of this
+     * (1 or 8). */
+    int row_align;
+    /* Loads the custom waveform (after a clean refresh, which leaves
+     * the controller with its OTP one). */
+    void (*load)(void);
+    /* Writes the drive mask of byte columns [c0, c1] and rows [y0, y1]:
+     * a pixel with cur = 1, drv = 1 is driven white, cur = 0, drv = 1
+     * black, drv = 0 not at all. cur and drv are frame-sized, stay
+     * valid until the next callback. */
+    void (*write_mask)(const uint8_t *cur, const uint8_t *drv,
+                       int c0, int c1, int y0, int y1);
+    /* One drive of the mask in RAM; waits for it. False when the panel
+     * did not answer (its power state is then unknown: forget it). */
+    bool (*activate)(void);
+    /* Analog rails off, if on. */
+    void (*power_off)(void);
+    /* Clean refresh of frame with the controller's OTP waveform,
+     * leaving both RAM planes (or the previous-frame buffer) holding
+     * it. The frame stays valid until the next callback. */
+    void (*clean)(const uint8_t *frame);
+} epd_pulse_ops_t;
+
+/* Allocates the engine's buffers (PSRAM) and starts the worker. False
+ * on failure: the backend keeps its standard method. */
+bool epd_pulse_start(const epd_pulse_ops_t *ops);
+
+/* Hands fb over (copied); clean: show it with a clean refresh. */
+void epd_pulse_submit(const uint8_t *fb, bool clean);
+
+/* Waits until every frame handed over is on the glass and the rails
+ * are off, then stops the worker (before deep sleep). */
+void epd_pulse_drain(void);
+
+#ifdef __cplusplus
+}
+#endif
