@@ -71,6 +71,7 @@ FW_SRCS := \
 	$(COMPONENTS)/display/display_orientation.cpp \
 	$(COMPONENTS)/display/display_flip.cpp \
 	$(COMPONENTS)/display/display_scale.cpp \
+	$(COMPONENTS)/display/display_panel.cpp \
 	$(COMPONENTS)/display/lv_rtl_line_width.c \
 	$(COMPONENTS)/display/lv_wrap_spaces.c \
 	$(COMPONENTS)/display/lv_glyph_aa.c
