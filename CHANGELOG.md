@@ -6,6 +6,14 @@ in the git log.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Linux: no more crash when a maximized or fullscreen window is
+  resized under Wayland.** Draftling kept drawing at the old size for a
+  moment after the window changed size, which some compositors (such as
+  Weston in kiosk mode) answer by closing the connection. The program
+  now always draws at the window's new size.
+
 ## [1.0.36] - 2026-12-13
 
 ### Added

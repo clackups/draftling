@@ -795,10 +795,28 @@ static void wl_present(const uint32_t *fb, int fb_w, int fb_h, int x, int y, int
         s_want_redraw = true;   /* shown when the compositor frees one */
         return;
     }
-    if (b->w != fb_w || b->h != fb_h) {
-        if (!buffer_alloc(b, fb_w, fb_h)) return;
+    /* The buffer always has the size last acked in xdg_surface.configure:
+     * the frame keeps its old size until the program has resized (a short
+     * settle time, longer while a dialog is open), and a maximized or
+     * fullscreen surface larger than its configured size is a protocol
+     * error that ends the connection (weston --shell=kiosk). Until then
+     * the frame is cut, or widened by repeating its last column / row. */
+    int bw = s_w > 0 ? s_w : fb_w, bh = s_h > 0 ? s_h : fb_h;
+    if (b->w != bw || b->h != bh) {
+        if (!buffer_alloc(b, bw, bh)) return;
     }
-    memcpy(b->data, fb, (size_t)fb_w * fb_h * 4);
+    if (bw == fb_w && bh == fb_h) {
+        memcpy(b->data, fb, (size_t)fb_w * fb_h * 4);
+    } else {
+        int cw = bw < fb_w ? bw : fb_w;
+        for (int row = 0; row < bh; row++) {
+            const uint32_t *src = fb + (size_t)(row < fb_h ? row : fb_h - 1) * fb_w;
+            uint32_t *dst = b->data + (size_t)row * bw;
+            memcpy(dst, src, (size_t)cw * 4);
+            for (int col = cw; col < bw; col++) dst[col] = src[cw - 1];
+        }
+        x = 0; y = 0; w = bw; h = bh;
+    }
     wl_surface_attach(s_surf, b->buf, 0, 0);
     wl_surface_damage_buffer(s_surf, x, y, w, h);
     wl_surface_commit(s_surf);
