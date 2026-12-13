@@ -43,6 +43,18 @@ esp_err_t wifi_manager_save_to_file(const char *ssid, const char *password)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
+esp_err_t wifi_manager_save_networks(const wifi_network_t *nets, int n)
+{
+    (void)nets; (void)n;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+int wifi_manager_get_networks(wifi_network_t *nets, int max)
+{
+    (void)nets; (void)max;
+    return 0;
+}
+
 bool wifi_manager_get_configured_ssid(char *ssid, size_t ssid_sz)
 {
     if (ssid && ssid_sz) ssid[0] = '\0';
@@ -58,4 +70,5 @@ bool wifi_manager_get_configured(char *ssid, size_t ssid_sz, char *pass, size_t 
 
 esp_err_t wifi_manager_forget(void) { return ESP_OK; }
 bool wifi_manager_last_failure_was_auth(void) { return false; }
+bool wifi_manager_last_failure_none_in_range(void) { return false; }
 bool wifi_manager_has_global_ipv6(void) { return false; }

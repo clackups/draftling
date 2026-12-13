@@ -307,6 +307,11 @@ letter `Q`; with unsaved changes the leave prompt with
 (`DRAFTLING_LANG_PACK_ALL`, see "Language packs") with every I/O
 backend as `build/bin/draftling`; other packs (`PACKS=`) become
 `draftling-<pack>` (`MAIN_PACK` names the one called `draftling`).
+`FEATURES=neo` (comma-separated, see "Feature packs") adds
+`firmware/sdkconfig.defaults.feature_<name>` per feature pack; objects
+go to `build/p/<pack>+<features>-<io>/`, and the program keeps its name
+and is relinked through a stamp file (`build/p/features-<pack>`) when
+the set changes. Packages are built without feature packs.
 `ARCH=<Debian architecture>` (`linux/arch.mk`, included by every
 makefile there) cross-builds with the `<triplet>-` toolchain into
 `build/<arch>/`, with `PKG_CONFIG_LIBDIR` set to the target's
@@ -375,7 +380,8 @@ program's sibling, not the online demo's: a hardware model of its own,
 `main/Kconfig.projbuild` declares off for every other build and
 `web_client/tools/Kconfig.web` sets; `main/boards/web.h`), selected by
 `web_client/sdkconfig.defaults` and always built with the `all`
-language pack. Its derived flags follow the Linux Flatpak's: COLOR,
+language pack (feature packs: `FEATURES=neo`, as for the Linux program,
+objects in `build/p+<features>/`; the deployed client has none). Its derived flags follow the Linux Flatpak's: COLOR,
 HIDPI, TOUCHSCREEN, RESIZABLE, NETWORK_HOST_MANAGED, NO_BLUETOOTH,
 STANDBY_DISPLAY_OFF, HAS_QUIT, HAS_BACKLIGHT ("Brightness", default
 100: the backend's `set_dim` hook hands the level to the page,
@@ -550,9 +556,13 @@ sdkconfig.defaults.lang_<pack>  Language-pack defaults (jkv,
                             chinese, indic; all, Linux and web only),
                             appended by
                             idf.py --lang-pack
+sdkconfig.defaults.feature_<name>  Feature-pack defaults (neo),
+                            appended by idf.py --feature-pack
 idf_ext.py                  idf.py extension: --lang-pack option /
                             DRAFTLING_LANG_PACK variable (see
-                            "Language packs")
+                            "Language packs") and --feature-pack /
+                            DRAFTLING_FEATURE_PACKS (see "Feature
+                            packs")
 main/                       Application entry point and hardware config
   main.cpp                  app_main(): initializes all subsystems
   app_config.h              Display macros; includes the active board header
@@ -568,8 +578,9 @@ components/                 Reusable IDF components
   display/                  Display backends (RLCD, e-paper, SPI / QSPI /
                             RGB / MIPI-DSI color LCDs) and the LVGL port
   editor/                   Gap-buffer text editor, Markdown / Fountain
-                            parsers, Markdown / Fountain / plain-text
-                            format hooks, LVGL UI, EPUB reader (epub.cpp)
+                            parsers, Markdown / Fountain / plain-text /
+                            NEO format hooks, LVGL UI, EPUB reader
+                            (epub.cpp), NEO libraries (neo_*.cpp)
   fonts/                    Custom LVGL bitmap fonts (Greybeard, Hack,
                             Vietnamese subsets, CJK pixel-font driver,
                             Tamil cluster-glyph driver, Devanagari /
@@ -875,14 +886,23 @@ Per-board display backends behind a single C API:
   fails. Typing in a long paragraph would still redraw the whole
   paragraph, since the editor rebuilds the cursor line's label and
   LVGL invalidates all of it: `RowClipGuard` in `editor_ui.cpp`
-  (`DRAFTLING_DISPLAY_RLCD` only; typed text, Backspace, Delete
-  without a selection) compares the label's display text and styling
-  before and after the key (`pane_t::cur_slot` is the cursor line's
-  slot) and cuts the areas invalidated during that key inside the
-  label's box (with its extra draw size) down to the rows from the
-  first changed character, less one row for a word moving back up;
-  it gives up when the cursor line, scroll, bars, line type or base
-  direction changed. Host test: `test/rlcd/run.sh` (the blit against the scalar
+  (`DRAFTLING_ROW_CLIP`: every PARTIAL-mode display, i.e. RLCD,
+  e-paper and color; typed text, Backspace, Delete without a
+  selection) compares the label's display text and styling before
+  and after the key (`pane_t::cur_slot` is the cursor line's slot) and
+  cuts the areas invalidated during that key inside the label's box
+  (with its extra draw size) to the rows from the first changed
+  character, less one row for a word moving back up, down to the row
+  where the wrap lines up again: `row_clip_resync_row()` breaks the
+  old and new display text into rows side by side with
+  `lv_text_get_next_line()` (the label's own row breaking, as
+  Home / End rely on) and finds the first row past the last changed
+  character (the common suffix of text and styling) that starts at
+  the same character as before; it and every row after it keep their
+  pixels (the cursor bar, before and after, is always kept in). It
+  gives up when the cursor line, scroll, bars, line type or base
+  direction changed, and drops only the bottom cut when the label's
+  content box moved. Host test: `test/rlcd/run.sh` (the blit against the scalar
   mapping, ASan / UBSan); `test/rlcd/render_bench.cpp` compares FULL
   and PARTIAL frames with real LVGL (see `docs/rlcd-performance.md`).
 - **display_epdiy.cpp** -- E-paper backend for the M5Stack PaperS3
@@ -1087,7 +1107,28 @@ Per-board display backends behind a single C API:
   0x21), Old RAM not resynced after a partial refresh, settle time
   (100-2500 ms) and the waveform (factory fast LUT and two custom
   LUTs showed the same symptom). See PR #47 for the full
-  investigation.
+  investigation. That is the standard method; the fast one, the
+  default (`DRAFTLING_EPD_SSD1683_PULSE`, F1 -> Settings -> Display ->
+  "Refresh"), is SolarOS's pulse mode (github.com/nilseuropa/solar_os,
+  Apache-2.0) with the Fastwave SSD1683 waveform (Apache-2.0, built by
+  `pulse_build_waveform()`): both chips get a custom LUT (a pixel with
+  old / new RAM bits 1 / 0 is driven black, 0 / 1 white, 0 / 0 not at
+  all; 8 frames at frame-rate code 4 plus one VSS frame), every pixel
+  whose target changes gets 6 such drives, one per activation, and
+  the RAM planes hold only that drive mask (rows of the current and
+  previous mask, both chips' full width, rewritten when it changes).
+  The activations run on `pulse_task()`; `display_flush()` only hands
+  it a copy of the frame (`pulse_submit()`), so keys typed meanwhile
+  join the next activation. Rails stay on through a burst (0xCC, then
+  0x0C) and go off (0x03) when no pixel is left;
+  `display_deep_sleep_prepare()` waits for that (`pulse_drain()`).
+  Clean refreshes (`pulse_clean()`: controller reset to the OTP
+  waveforms, then the standard full refresh twice): the first frame,
+  Ctrl+R, a repaint after `display_clear()` /
+  `display_request_full_refresh()`, and the next large change once 256
+  changed frames or 384 drives of one pixel have passed (any change
+  past twice that). The SolarOS frame is turned 180 degrees from this
+  backend's, so the addressing is this backend's own.
 - **display_ws_epd397.cpp** -- from-scratch SPI e-paper backend for
   the Waveshare ESP32-S3-ePaper-3.97, gated on
   `CONFIG_DRAFTLING_DISPLAY_WS_EPD397`. Unlike the Xteink X4 Pro, this
@@ -1739,6 +1780,108 @@ in the original project. The project name leads the default status of
 both screens (`browser_status_hint()`, `editor_default_status()`, fitted
 by `fit_status_text()`).
 
+**NEO projects** (user docs: `docs/neo-projects.md`), the `neo`
+feature pack (`CONFIG_DRAFTLING_FEATURE_NEO`, see "Feature packs"):
+without it the `neo_*.cpp` files are not compiled
+(`components/editor/CMakeLists.txt`; the Linux / web / demo makefiles
+filter them out), `editor_path_is_neo()` is always false, and the NEO
+code of `editor.cpp`, `editor_format.h` and `editor_ui.cpp` (the NEO
+browser, the choice pickers, NEO keys, help rows, the host hooks) is
+under `#if defined(CONFIG_DRAFTLING_FEATURE_NEO)`; `ask_project_type()`
+then creates a Draftling project at once. The project type,
+`project_dir_is_neo()` and git_sync's full-tree registration stay in
+every build, so a NEO project made by a NEO build still syncs whole,
+takes no documents (`new_doc_dir()`, Alt+M / Alt+C) and lists only
+"(a NEO library -- needs the NEO feature pack)". Keep new NEO code
+inside those gates. A project has a
+type (`project_type_t`, `project_set_type()`, `type=neo` in its hidden
+`.project.meta`, so local to the device): asked after the name of a
+new project (`ask_project_type()`, a choice on the menu screen:
+`choice_begin()` / `choice_add()` / `choice_show()`, `choice_done()` /
+`choice_cancel()`, `s_choice_*`, reused for the NEO pickers). A NEO
+project holds a library of Hugh Howey's NEO app
+(github.com/hughhowey/neo; the formats as of NEO commit `bd76b79f59f5`,
+2026-12-08, also named in `CHANGELOG.md`: compare NEO's later changes
+to its file formats against that commit): `library.json` (shelves), `book-*/book.json`
+(`chapterOrder`, `chapterTitles`, `chapterKinds`, `restartNumbering`,
+`removedChapters`), `book-*/chapters/<id>.html`, `darlings.json`.
+`editor_ui_init()` registers `project_dir_is_neo()` as git_sync's
+full-tree test, so it syncs every file (see components/git_sync/).
+Files:
+- `neo_json.cpp` (`neo_json.h`): a small JSON DOM (`nj_*`) that keeps
+  key order and number lexemes and writes what NEO's
+  `JSON.stringify(v, null, 2)` writes, so unchanged parts diff clean.
+- `neo_html.cpp` (`neo_html.h`): a chapter's HTML <-> editor text, one
+  line per `<p>` (the syntax is in the header: `*i*`, `**b**`, `_u_`,
+  `~~s~~`, `***` section break, trailing `\` = `<br>`, `{^note}`
+  footnote, `{!sid}` placeholder, `{<tag>}` / `{&ent;}` / `{attrs}` /
+  `{=html}` keep any other markup); saves write NEO's own tags; also the
+  darling helpers (`neo_text_fragment_html()`, `neo_text_cut_glue()`,
+  `neo_text_to_plain()` with NEO's plain-text offsets) and the line
+  tokenizer the format hooks use.
+- `neo_editor.cpp`: `neo_editor_format` (`EDITOR_DOC_NEO`, `.html`,
+  `editor_path_is_neo()`; `.html` stays out of `editor_path_format()`
+  so Draftling projects do not list it). `editor_open_file()` converts
+  on open, `editor_save_file()` on save. NEO's editing gestures (its
+  `app/typing.js` `handleEnter()`, `paragraphs.js` `handleFlush()`,
+  `typing-rules.js` `sceneBreakDelete()`): `neo_enter()` counts a run of
+  Enters by the document's generation and cursor (`run_note()`): an
+  empty paragraph under text, or the second Enter at a paragraph's
+  start, becomes `***`; under a `***` it calls the host's `split()`;
+  only where the host's `is_story()` says so. Shift+Enter makes
+  `{class="flush"}` paragraphs (`set_class()` edits the prefix);
+  `neo_delete()` (the `handle_delete` hook) removes a `***` whole and
+  makes a flush / poetry paragraph prose; `neo_typed()` (the `typed`
+  hook, before a key goes in) applies `neo_typing_rule()` to the
+  paragraph's plain text and replaces only a tail that is the same in
+  the raw text, never with a character the host's `has_glyph()` lacks.
+  The host (`neo_editor.h`, `neo_editor_set_host()`) is `editor_ui.cpp`:
+  `neo_host_is_story()` (the chapter's kind, cached in `s_neo_kinds`),
+  `neo_split_chapter()` (the new chapter's file and `book.json` first,
+  via `neo_chapter_create()` with its HTML, then this chapter saved
+  without the text), `neo_host_language()` (`library.json`
+  `spellLanguage`, `neo_library_language()`, cached in `s_neo_langs`;
+  both caches are dropped by `neo_show()`), `book_font_has_glyph()`.
+  `neo_toggle_style()` (Ctrl+B / I / U, Ctrl+Shift+S, checked in
+  `handle_editor_key()` before the Ctrl switch, so Ctrl+B is not the
+  backlight in a NEO chapter): a line is points (markers between two
+  content units) and units (code points, escapes, {...} tokens); the
+  range gets the style, or loses it when all of it has it, and only the
+  points whose toggles change are rewritten (asterisks last in a point,
+  a lone `~` or `\` next to one escaped). Without a selection: an empty
+  pair goes, at a closing marker the cursor steps over it, then the word
+  at the cursor, else a marker pair with the cursor inside.
+  Also `neo_goto_chapter()` (Ctrl+Alt+Up / Down and Ctrl+PgUp / PgDn
+  in a NEO chapter; saves first) and `neo_insert_footnote()`
+  (Ctrl+Shift+N).
+- `neo_typing.cpp` (`neo_typing.h`): NEO's typing aids, ported from
+  `typing-rules.js` on code points: dialogue dashes, sentence capitals
+  and English "i", `--` / `...`, French narrow spaces, quotation marks
+  by language (`QUOTE_STYLES`, the chapter's own guillemets winning as
+  in `bookQuotes()`, but only this chapter's text). No editor calls.
+- `neo_lib.cpp` (`neo_lib.h`): the library model, NEO's rules: chapter
+  names (`chapter_name()`: kinds, numbering, Roman part numbers),
+  new books (ids, files, shelf) and chapters (`<p><br></p>`, file
+  first, then `book.json`), kinds, titles, darlings (add with 60
+  UTF-16 units of anchor text each side; restore by NEO's
+  `findDarlingPosition()` or at the end of the chapter). Opening a book
+  adds chapter files with text that `book.json` neither lists nor
+  names as removed, a `*.draftling-conflict.html` copy after its
+  chapter as an unnumbered entry. No `.bak` files. Every id read from
+  JSON is checked (`id_ok()`) before it becomes a path.
+The browser (`editor_ui.cpp`, `neo_build_rows()`, `neo_browser_key()`,
+`neo_activate()`; `s_neo_view` library / book / Darlings, rows in
+`s_neo_rows[]` with `s_browser_count` 0) replaces the project's file
+list; nothing can be created before `library.json` arrives. A NEO
+project takes no other documents (`new_doc_dir()` refuses it, Alt+M /
+Alt+C and the migration leave it out). Ctrl+S saves a chapter in
+place; Ctrl+Shift+D (`neo_cut_to_darlings()`) writes the darling, then
+cuts and saves; `project_of_path()` accepts deeper paths only in NEO
+projects. Host test: `test/neo/run.sh` (conversion, JSON, and the
+library on a temporary folder, ASan / UBSan) and `test/neo_edit/run.sh`
+(the gestures on the real editor engine and the typing rules); run
+both after changing any `neo_*.cpp`.
+
 **New file.** `N` / `Ctrl+N` in either file browser (not in the
 editor, where replacing the document would drop unsaved changes) raise
 the format picker overlay (`s_newfmt_panel`,
@@ -1794,6 +1937,26 @@ documents back, shows the busy message pop-up and runs `fmt_task()`:
 pointing at the deleted files (open documents, Git repository,
 `git.cfg`).
 
+**Save before a restart or a card hand-off.** Everything that restarts
+the device or hands the card to someone else -- SD card via USB
+(`commit_usb_msc_pending_mode()`), Sync via browser
+(`kermit_start()`), the web file server
+(`wifi_file_server_start_ui()`), a firmware update (`fwu_start()`),
+"Restart now" after Settings changes (`restart_to_apply()`), factory
+reset (`factory_reset_now()`) and Ctrl+Alt+D
+(`switch_display_type()`) -- first calls `save_before(label, fn,
+cancel)`. It returns true when no document is unsaved
+(`unsaved_doc_cb()`: modified, not a book, an untitled one not empty)
+or the card is already handed off; with auto-save on
+(`s_autosave_s`) it saves every document (`editor_ui_save_all_docs()`,
+untitled ones as drafts) and returns true. Otherwise it shows the
+leave prompt with `EXIT_PURPOSE_ACTION` (two rows, `label` such as
+"Save and restart", and Cancel) and returns false: the caller stops.
+Save saves every document and calls `fn` again, which now goes
+through; Cancel or a failed save calls `cancel` (SD card via USB
+resets its pending mode). Format SD card is not gated: it discards the
+changes, the files are about to go.
+
 **Sync via browser.** The F1 -> Sync row `MENU_ITEM_KERMIT` (letter `B`,
 only on boards with `CONFIG_DRAFTLING_HAS_KERMIT`; its label names
 `context_project()`, "Sync via browser: <project>...", like the Git Sync
@@ -1802,8 +1965,8 @@ Start / Cancel picker rendered into `s_menu_list`, with the question in
 the menu header (`s_kermit_picker_open`, `refresh_kermit_picker_items()`,
 `kermit_picker_activate()`). `kermit_start()`
 refuses while the card is handed off (`sd_handed_off_msg()`), no card is
-mounted, a Git sync runs, or an untitled document has unsaved changes;
-otherwise it saves every modified document, collapses a split, closes
+mounted or a Git sync runs; then `save_before()` (see "Save before a
+restart or a card hand-off" below), collapses a split, closes
 every titled document (`editor_close_file()` on each, so stale buffers
 cannot be written back over files the client replaces), forces the file
 browser and calls `kermit_server_start()` (see `components/kermit/`)
@@ -1963,8 +2126,16 @@ Editor...     Base font size, Append-only editing, Suggest character
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
               save; a reload of the file a document shows keeps its
-              cursor), Hide status bars while typing, Show status bars
-              after idle (15 / 30 / 60 / 120 s, only while hiding)
+              cursor), Auto-save when typing pauses (off / 2 / 10 /
+              30 / 60 s, NVS `autosave`, off by default: every key,
+              `process_key_event()` -> `autosave_note_input()`,
+              restarts `s_autosave_timer`; when it fires,
+              `autosave_timer_cb()` saves every modified titled
+              document (`editor_doc_save()`, no status message) and
+              pauses; it waits another period while the card is
+              handed off, a Git sync runs or the leave / sleep prompt
+              is open), Hide status bars while typing, Show status
+              bars after idle (15 / 30 / 60 / 120 s, only while hiding)
 Display...    Backlight, Color theme, Anti-aliased text (color
               builds, NVS `fontaa`, on by default, applied at once:
               `glyph_aa_set_enabled()`), Orientation, Rotate 180
@@ -2408,8 +2579,22 @@ Behaviour:
   skipping the sync in that case means SNTP would never actually
   correct it after the device's very first boot.
 
+**Full-tree projects** (`git_sync_set_full_tree_cb()`, `s_cfg.full_tree`;
+the editor's NEO projects): the working tree is every file in every
+folder of the project (`full_list_worktree()`, depth
+`FULL_TREE_DEPTH`), except `git.cfg` at the top and names starting with
+a dot at any depth (`full_path_ignored()`). Trees are flattened to path
+lists (`git_tree_flatten()` / `git_tree_from_paths()` in `git_odb.c`)
+and merged per path (`git_merge_path_lists()` in `git_merge.c`): a file
+changed on both sides is not line-merged; the server's version keeps the
+path and the local one is added as `<stem>.draftling-conflict.<ext>`
+(`FULL_TREE_COPY_TAG`); a file deleted on one side and changed on the
+other keeps the changed version. Checkout (`full_checkout()`) creates and prunes folders.
+Host test case 15 covers it.
+
 Scope limits: one branch, no tags/submodules/signing, no shallow clone,
-flat `*.md` / `*.fountain` / `*.txt` working tree only, HTTP Basic auth only (no SSH).
+flat `*.md` / `*.fountain` / `*.txt` working tree only (but for
+full-tree projects), HTTP Basic auth only (no SSH).
 
 Public API: `git_sync_init()`, `git_sync_start()`,
 `git_sync_get_state()`, `git_sync_is_configured()`,
@@ -2882,10 +3067,10 @@ its source is left out without the flag.
   (internal-RAM stack, 6 KB, 12 KB over WiFi for TLS: flash writes
   switch the PSRAM off) behind the busy message pop-up, with the
   progress every 10 %, and restarts. `fwu_start()` refuses while the
-  card is handed off, a Git sync runs, an untitled document has unsaved
-  changes or the battery is below 20 % and not charging (the card is
-  required only for the SD card source), saves every open document and
-  holds `standby_set_inhibit()`.
+  card is handed off, a Git sync runs or the battery is below 20 % and
+  not charging (the card is required only for the SD card source),
+  goes through `save_before()` (the picker stays open under the save
+  prompt) and holds `standby_set_inhibit()`.
 - Over WiFi: `fw_update_net_find()` downloads
   `CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL` (prompted, default
   `https://flasher.draftling.art/manifest.json`) into PSRAM and walks it
@@ -3343,14 +3528,42 @@ functions with an event callback for connection state changes (idle,
 connecting, connected, disconnected, error). Required by `git_sync` for
 network access.
 
-`wifi_manager_connect()` reads `/sdcard/wifi.cfg` on *every* call, not
-only when NVS has nothing cached: if the file's SSID or password no
-longer matches what NVS remembers from a previous connection, the
-stale NVS entry is overwritten with the file's credentials before
-connecting. This is what makes editing `wifi.cfg` on the SD card take
-effect on the next `Ctrl+W` -- without it, once NVS was populated the
-file was never consulted again and the device kept reconnecting to
-whichever SSID it first learned.
+`wifi.cfg` (user docs: README.md, "WiFi (`wifi.cfg`)") lists up to
+`WIFI_CFG_MAX_NETWORKS` (8) networks as `ssid="..."` / `password="..."` lines,
+in the order they are tried; the original two-line file (SSID,
+password) is still read as one network. `wifi_cfg.c` /
+`include/wifi_cfg.h` parse and write it (`wifi_cfg_parse()`,
+`wifi_cfg_format()`, `wifi_cfg_put()`, `wifi_cfg_find()`): plain C
+without ESP-IDF calls, compiled by the device, the Linux program
+(`linux/draftling.mk`) and the online demo (`online_demo/variant.mk`),
+whose stand-ins use it too. Host test: `test/run.sh` (ASan / UBSan);
+run it after changing wifi_cfg.c. Every value must be in double quotes
+(`set_quoted()`: `\"` a quote, `\\` a backslash, another backslash
+kept; a network with an unquoted or badly quoted SSID or password is
+skipped); the writer quotes and escapes them (`put_quoted()`), so
+spaces at either end are kept and only a line break is refused.
+
+`wifi_manager_get_networks()` reads `/sdcard/wifi.cfg` on *every*
+call; only without networks in the file does it fall back to the one
+in NVS, the last network connected to (`wifi_manager_connect_to(...,
+save = true)`). NVS once came first, and a file edited after the first
+connection was never consulted again. `wifi_manager_connect()`
+(Ctrl+W) connects straight to a single network (no scan, so a hidden
+one works); with several it scans first (`scan_ex()`, hidden APs
+counted) and tries those in range in the file's order -- then, if a
+hidden AP answered, the others; if the scan failed, all of them; if it
+found none of them, it reports `WIFI_STATE_ERROR` with
+`wifi_manager_last_failure_none_in_range()`. While another network is
+still to be tried, `s_hold_error` keeps a failed attempt from
+reporting `WIFI_STATE_ERROR` (the editor would stop waiting for the
+connection); `wifi_manager_disconnect()` sets `s_connect_cancel`.
+`wifi_manager_save_to_file()` adds or updates one network
+(`wifi_cfg_put()`: in place, a new one last, an empty password keeps
+the saved one) and rewrites the file; `wifi_manager_save_networks()`
+replaces it (Format SD card). `wifi_manager_scan()` marks the
+networks the file has a password for `known` ("[saved]" in the
+picker), and `wifi_manager_connect_to()` given no password uses the
+one in the file.
 
 Connections are started explicitly: `wifi_manager_connect_to()` calls
 `esp_wifi_connect()` itself rather than relying on
@@ -3391,7 +3604,10 @@ Public API: `wifi_manager_init()`, `wifi_manager_connect()`,
 `wifi_manager_has_global_ipv6()`, `wifi_manager_network_up()` (the
 network can be reached: on a device the WiFi connection; the Linux
 program also counts a cable),
-`wifi_manager_get_configured()` (SSID + password Ctrl+W would use),
+`wifi_manager_get_networks()` (the networks Ctrl+W tries),
+`wifi_manager_get_configured()` (the first of them, SSID + password),
+`wifi_manager_save_to_file()` / `wifi_manager_save_networks()`,
+`wifi_manager_last_failure_none_in_range()`,
 `wifi_manager_forget()` (disconnect and erase the `wifi` NVS namespace
 plus the WiFi driver's own saved station config: `esp_wifi_restore()`
 once the driver is up, otherwise the `nvs.net80211` namespace),
@@ -3488,8 +3704,8 @@ languidlost.
   `innerHTML`. There are no network settings on the page; the mode and
   the password are chosen on the device.
 - In `editor_ui.cpp`, `wifi_file_server_start_ui()` refuses while the
-  card is handed off, no storage is mounted, a Git sync runs or an
-  untitled document has unsaved changes; it saves and closes every
+  card is handed off, no storage is mounted or a Git sync runs, goes
+  through `save_before()`, then closes every
   titled document, collapses a split, holds `standby_set_inhibit()` and
   shows `s_scr_wifi_file_server` (address, QR code, password; the QR
   code is `http://draftling.local/#pw=<password>` when mDNS starts,
@@ -4084,10 +4300,53 @@ fields (search, file names, WiFi) are not wired to the input methods.
 After changing a dictionary, regenerate the ja / zh font sets too
 (their repertoire includes the dictionary's characters).
 
+## Feature packs
+
+A feature pack is an optional feature that the released images (the
+web flasher, the Linux packages, the deployed web client) leave out;
+users who want it build the firmware themselves (user docs:
+`BUILDING.md`, "Feature packs"). The only one so far is `neo` (NEO
+projects, `CONFIG_DRAFTLING_FEATURE_NEO`), kept out of the flasher
+because setting up its synchronisation needs a good knowledge of Git
+(a repository shared with NEO, its token in `git.cfg`, the conflict
+copies).
+
+- Kconfig: one `DRAFTLING_FEATURE_<NAME>` bool per pack, default n, in
+  the "DRAFTLING Feature Packs" menu of
+  `components/editor/Kconfig.projbuild`, turned on by
+  `firmware/sdkconfig.defaults.feature_<name>`.
+- `idf.py --feature-pack <name>[,<name>...]` (`firmware/idf_ext.py`,
+  environment variable `DRAFTLING_FEATURE_PACKS`), combinable with
+  `--lang-pack`: the build directory becomes `build/<variant>/<board>`,
+  `<variant>` being the language pack (unless default) and the sorted
+  feature packs joined with `+` (`build/neo/<board>`,
+  `build/jkv+neo/<board>`); `sdkconfig.defaults.feature_<name>` is
+  appended to `SDKCONFIG_DEFAULTS` after the language pack's. The board
+  id in the image (`DRAFTLING_BOARD_ID`, the build directory's last
+  part) stays the preset name.
+- `idf_ext.py` always passes `-DDRAFTLING_FEATURE_PACKS=<list>` (empty
+  for none), and the top-level `CMakeLists.txt` stops with "Feature pack
+  mismatch" when any known pack (`FEATURE_PACKS` there) is on in the
+  sdkconfig without being asked for, or the reverse -- so a pack turned
+  on in menuconfig in `build/<board>` never reaches a release image.
+- `build_release.sh` unsets `DRAFTLING_FEATURE_PACKS`; the flasher gets
+  no feature-pack images.
+- Linux and web: the `FEATURES` make variable (`linux/draftling.mk`,
+  `web_client/client.mk`, `KNOWN_FEATURES`); the online demo has none.
+
+To add a feature pack: the Kconfig bool, `sdkconfig.defaults.feature_<name>`,
+the name in `FEATURE_PACKS` of `idf_ext.py` and `CMakeLists.txt` and in
+`KNOWN_FEATURES` of the two makefiles, source selection in the
+component `CMakeLists.txt` and the makefiles (including
+`online_demo/variant.mk`), `#if` gates in shared code, and the table in
+`BUILDING.md`.
+
 ## Hardware Definitions in Kconfig.projbuild
 
-There are two Kconfig.projbuild files that expose project-specific
-menuconfig options.
+There are three Kconfig.projbuild files that expose project-specific
+menuconfig options: the two below, and `components/editor/
+Kconfig.projbuild` (the key queue, and the "DRAFTLING Feature Packs"
+menu, see "Feature packs").
 
 ### main/Kconfig.projbuild -- Hardware Configuration
 
@@ -4801,7 +5060,8 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_SSD1683         | Selects `display_ssd1683.cpp` (dual-controller plain-SPI e-paper backend) | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
-| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK` boards, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK or DRAFTLING_EPD_UC8179_QUICK board (Sticky: SSD1677 units only; Xteink: SSD1677 and UC8179 units) |
+| DRAFTLING_EPD_SSD1683_PULSE       | Compiles the fast method into `display_ssd1683.cpp`: SolarOS's pulse mode with the Fastwave SSD1683 waveform, on a task of its own | Elecrow CrowPanel 5.79" |
+| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_UC8179_QUICK` and `_SSD1683_PULSE` boards, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_UC8179_QUICK or DRAFTLING_EPD_SSD1683_PULSE board (Sticky: SSD1677 units only; Xteink: SSD1677 and UC8179 units) |
 | DRAFTLING_EPD_UC8179_QUICK        | Compiles `epd_uc8179_quick.cpp`, XType's UC8179 quick refresh, as the fast method of a UC8179 backend; `DRAFTLING_EPD_UC8179_QUICK_FRAMES` (12) is the typing waveform's length (frames of about 5 ms) | Xteink X4 Pro / X4 Classic (UC8179 units), Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit |
 | DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | Xteink X4 Pro / X4 Classic (4), OnePage Reader (4), Seeed reTerminal Sticky (8), Waveshare ESP32-S3-ePaper-3.97 (8), M5Stack PaperMono (8) |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
@@ -5092,6 +5352,14 @@ A language pack other than the default is selected with `--lang-pack`
 idf.py --preset waveshare_rlcd42 --lang-pack jkv build
 ```
 
+Feature packs (see "Feature packs") are selected with `--feature-pack`
+(or `DRAFTLING_FEATURE_PACKS`) and build in `build/<variant>/<board>`:
+
+```bash
+idf.py --preset waveshare_rlcd42 --feature-pack neo build    # build/neo/...
+idf.py --preset waveshare_rlcd42 --lang-pack jkv --feature-pack neo build  # build/jkv+neo/...
+```
+
 If you pull new changes that touch `sdkconfig.defaults` or a board's
 `sdkconfig.defaults.<board>` file, delete the preset's generated
 `sdkconfig` so the defaults are re-applied. After a change to a
@@ -5127,10 +5395,12 @@ every board of the "Ready-made consumer grade hardware" list in
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev7`,
 `microjournal_rev8` -- plus the DIY
 boards it already offered: `waveshare_rlcd42`, `waveshare_epaper_397`,
-`seeed_trmnl_75_og_diy`, `freenove_fnk0104a`, `freenove_fnk0104s`
+`seeed_trmnl_75_og_diy`, `freenove_fnk0104a`, `freenove_fnk0104s`,
+`elecrow_crowpanel_579`
 (`DEP_GROUPS` in `firmware/build_release.sh`; when a board joins the
 "Ready-made" list, add it there and to the flasher). Every board gets
-every supported language pack (`default`, `jkv`, `chinese`, `indic`):
+every supported language pack (`default`, `jkv`, `chinese`, `indic`)
+and no feature pack (see "Feature packs"):
 the default pack is the release's `parts`, the others are in its
 `languagePacks` array in `manifest.json` (`defaultPackName` names the
 default one). Only a board with a 4 MB flash gets just the default

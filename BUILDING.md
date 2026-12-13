@@ -132,13 +132,57 @@ and Korean sets merged at build time. The generated fonts and dictionaries are
 committed; the scripts that make them and their sources are listed in
 [`AGENTS.md`](AGENTS.md) ("Language packs").
 
+## Feature packs
+
+A feature pack is an optional feature that the released images (the
+[web flasher](https://flasher.draftling.art/)) leave out. To have one,
+build the firmware yourself with the `--feature-pack` option (or the
+`DRAFTLING_FEATURE_PACKS` environment variable), a comma-separated
+list of feature packs:
+
+| Feature pack | What it adds |
+|--------------|--------------|
+| `neo` | NEO projects: libraries of Hugh Howey's NEO writing app, synced with Git ([docs/neo-projects.md](docs/neo-projects.md)). Not in the web flasher's images because setting up the synchronisation needs a good knowledge of Git |
+
+```bash
+cd firmware
+idf.py --preset waveshare_rlcd42 --feature-pack neo build
+idf.py --preset waveshare_rlcd42 --feature-pack neo -p /dev/ttyACM0 flash
+
+# together with a language pack
+idf.py --preset waveshare_rlcd42 --lang-pack jkv --feature-pack neo build
+
+# the same, with environment variables
+export IDF_PRESET=waveshare_rlcd42 DRAFTLING_FEATURE_PACKS=neo
+idf.py build
+```
+
+Like `--lang-pack`, the option selects the build directory, so give it
+for every command, `flash` and `monitor` included:
+`build/<variant>/<board>`, where `<variant>` is the language pack
+(unless `default`) and the feature packs joined with `+` -- e.g.
+`build/neo/waveshare_rlcd42` or `build/jkv+neo/waveshare_rlcd42`. It
+appends `sdkconfig.defaults.feature_<name>` to the preset's defaults.
+Turn feature packs on with the option, not in `idf.py menuconfig`
+(**DRAFTLING Editor -> DRAFTLING Feature Packs**): the build stops
+with a "Feature pack mismatch" error when the `sdkconfig` does not
+match the feature packs asked for.
+
+"Update firmware over WiFi" and "Update firmware from SD card" with an
+image from the web flasher install a release without feature packs.
+
+The Linux program and the web client take the same list in the
+`FEATURES` make variable: `make FEATURES=neo` (see
+[linux/README.md](linux/README.md)).
+
 ## Menuconfig Options
 
 Run `idf.py menuconfig` (supplying the preset name either on the
 command line or iin a variable) to open the interactive configuration
 UI. Draftling adds three custom menus described below (**DRAFTLING
 Configuration**, **DRAFTLING Language Pack and Keyboard Layouts** and
-**DRAFTLING Editor**). All other options (Bluetooth, LVGL fonts, etc.) use the
+**DRAFTLING Editor**, which holds the **DRAFTLING Feature Packs**
+submenu; set those with `--feature-pack`, see above). All other options (Bluetooth, LVGL fonts, etc.) use the
 ESP-IDF defaults from `sdkconfig.defaults` and normally do not need to
 be changed.
 

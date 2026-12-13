@@ -13,9 +13,10 @@
  *
  * With NetworkManager running, "Choose network..." scans and connects
  * through nmcli, and Ctrl+W / "Connect to <SSID>" connects to the
- * network named in <data folder>/wifi.cfg or the one saved in the
- * settings -- as on the device, wifi.cfg wins -- or, with neither,
- * lets NetworkManager connect the WiFi to a network it knows.
+ * networks named in <data folder>/wifi.cfg (in the file's order, until
+ * one connects) or the one saved in the settings -- as on the device,
+ * wifi.cfg wins -- or, with neither, lets NetworkManager connect the
+ * WiFi to a network it knows.
  * Disconnect disconnects the WiFi device. nmcli is the NetworkManager
  * command-line client; using it keeps D-Bus and libnm out of the
  * program. Without NetworkManager those commands report that WiFi is
@@ -327,9 +328,14 @@ static void probe(net_probe_t *p)
 
 static bool s_net_up;       /* any network (wifi_manager_network_up()) */
 
+/* wifi_manager_connect() goes on to the next network of wifi.cfg: a
+ * failure is not reported (the editor would stop waiting). */
+static volatile bool s_hold_error;
+
 static void set_state(wifi_state_t st)
 {
     wifi_state_callback_t cb;
+    if (st == WIFI_STATE_ERROR && s_hold_error) return;
     pthread_mutex_lock(&s_mu);
     s_state = st;
     cb = s_callback;
@@ -390,24 +396,17 @@ static void wifi_cfg_path(char *out, size_t n)
     snprintf(out, n, "%s/" WIFI_CFG_NAME, mp && mp[0] ? mp : ".");
 }
 
-static bool load_from_file(char *ssid, size_t ssid_sz, char *pass, size_t pass_sz)
+/* The networks in wifi.cfg (either format, see wifi_cfg.h). */
+static int load_from_file(wifi_network_t *nets, int max)
 {
     char path[64];
     wifi_cfg_path(path, sizeof(path));
     char *buf = NULL;
     size_t len = 0;
-    if (sd_card_read_file(path, &buf, &len) != ESP_OK || !buf) return false;
-    char *nl = strchr(buf, '\n');
-    if (!nl) { free(buf); return false; }
-    *nl = '\0';
-    char *cr = strchr(buf, '\r');
-    if (cr) *cr = '\0';
-    snprintf(ssid, ssid_sz, "%s", buf);
-    char *p2 = nl + 1;
-    p2[strcspn(p2, "\r\n")] = '\0';
-    snprintf(pass, pass_sz, "%s", p2);
+    if (sd_card_read_file(path, &buf, &len) != ESP_OK || !buf) return 0;
+    int n = wifi_cfg_parse(buf, len, nets, max);
     free(buf);
-    return ssid[0] != '\0';
+    return n;
 }
 
 static bool load_from_nvs(char *ssid, size_t ssid_sz, char *pass, size_t pass_sz)
@@ -430,10 +429,14 @@ static void save_to_nvs(const char *ssid, const char *pass)
     nvs_close(h);
 }
 
-static bool load_configured(char *ssid, size_t ssid_sz, char *pass, size_t pass_sz)
+int wifi_manager_get_networks(wifi_network_t *nets, int max)
 {
-    if (load_from_file(ssid, ssid_sz, pass, pass_sz)) return true;
-    return load_from_nvs(ssid, ssid_sz, pass, pass_sz);
+    if (!nets || max <= 0) return 0;
+    int n = load_from_file(nets, max);
+    if (n > 0) return n;
+    memset(&nets[0], 0, sizeof(nets[0]));
+    return load_from_nvs(nets[0].ssid, sizeof(nets[0].ssid),
+                         nets[0].pass, sizeof(nets[0].pass)) ? 1 : 0;
 }
 
 /* ---- API ------------------------------------------------------------------ */
@@ -459,9 +462,22 @@ esp_err_t wifi_manager_init(void)
 
 esp_err_t wifi_manager_connect(void)
 {
-    char ssid[33] = "", pass[65] = "";
-    if (load_configured(ssid, sizeof(ssid), pass, sizeof(pass)))
-        return wifi_manager_connect_to(ssid, pass, false);
+    wifi_network_t nets[WIFI_CFG_MAX_NETWORKS];
+    int n = wifi_manager_get_networks(nets, WIFI_CFG_MAX_NETWORKS);
+    if (n > 0) {
+        /* In the file's order until one connects: NetworkManager
+         * reports a network out of range at once. */
+        esp_err_t err = ESP_FAIL;
+        for (int i = 0; i < n; i++) {
+            s_hold_error = (i + 1 < n);
+            err = wifi_manager_connect_to(nets[i].ssid, nets[i].pass, false);
+            s_hold_error = false;
+            if (err == ESP_OK || err == ESP_ERR_INVALID_STATE ||
+                err == ESP_ERR_NOT_SUPPORTED)
+                break;
+        }
+        return err;
+    }
     /* No network named in wifi.cfg or the settings: let NetworkManager
      * connect the WiFi to the best of the networks it knows, as
      * switching WiFi back on in the desktop does. */
@@ -730,6 +746,14 @@ static esp_err_t nm_connect(const char *ssid, const char *password, bool save)
 esp_err_t wifi_manager_connect_to(const char *ssid, const char *password, bool save)
 {
     if (!ssid || !ssid[0]) return ESP_ERR_INVALID_ARG;
+    /* No password for a network wifi.cfg has one for (the picker's
+     * "[saved]" networks): use that one, else NetworkManager's. */
+    wifi_network_t nets[WIFI_CFG_MAX_NETWORKS];
+    if (!password || !password[0]) {
+        int n = load_from_file(nets, WIFI_CFG_MAX_NETWORKS);
+        int i = wifi_cfg_find(nets, n, ssid);
+        if (i >= 0) password = nets[i].pass;
+    }
     return nm_connect(ssid, password, save);
 }
 
@@ -814,6 +838,7 @@ void wifi_manager_set_callback(wifi_state_callback_t cb)
 const char *wifi_manager_get_ip(void) { return s_ip; }
 const char *wifi_manager_get_ssid(void) { return s_ssid; }
 bool wifi_manager_last_failure_was_auth(void) { return s_auth_failed; }
+bool wifi_manager_last_failure_none_in_range(void) { return false; }
 bool wifi_manager_has_global_ipv6(void) { return s_ipv6; }
 
 static int cmp_rssi(const void *a, const void *b)
@@ -877,40 +902,53 @@ esp_err_t wifi_manager_scan(wifi_scan_result_t *results, int max_results, int *o
      * asking for the password again. */
     scan_known_t sk = { results, n };
     nm_for_each_profile(scan_known_cb, &sk);
+    /* And those wifi.cfg has a password for. */
+    wifi_network_t nets[WIFI_CFG_MAX_NETWORKS];
+    int nn = load_from_file(nets, WIFI_CFG_MAX_NETWORKS);
+    for (int i = 0; i < n; i++) {
+        int k = wifi_cfg_find(nets, nn, results[i].ssid);
+        if (k >= 0 && nets[k].pass[0] && !results[i].open) results[i].known = true;
+    }
     qsort(results, (size_t)n, sizeof(results[0]), cmp_rssi);
     *out_count = n;
     pthread_mutex_unlock(&s_op_mu);
     return ESP_OK;
 }
 
-esp_err_t wifi_manager_save_to_file(const char *ssid, const char *password)
+esp_err_t wifi_manager_save_networks(const wifi_network_t *nets, int n)
 {
-    if (!ssid) return ESP_ERR_INVALID_ARG;
-    char buf[33 + 1 + 64 + 1 + 1];
-    int len = snprintf(buf, sizeof(buf), "%s\n%s\n", ssid, password ? password : "");
-    if (len < 0 || (size_t)len >= sizeof(buf)) return ESP_ERR_INVALID_SIZE;
+    if (!nets || n < 0) return ESP_ERR_INVALID_ARG;
+    char buf[WIFI_CFG_TEXT_MAX];
+    int len = wifi_cfg_format(nets, n, buf, sizeof(buf));
+    if (len < 0) return ESP_ERR_INVALID_ARG;
     char path[64];
     wifi_cfg_path(path, sizeof(path));
     return sd_card_write_file(path, buf, (size_t)len);
+}
+
+esp_err_t wifi_manager_save_to_file(const char *ssid, const char *password)
+{
+    if (!ssid) return ESP_ERR_INVALID_ARG;
+    wifi_network_t nets[WIFI_CFG_MAX_NETWORKS];
+    int n = load_from_file(nets, WIFI_CFG_MAX_NETWORKS);
+    n = wifi_cfg_put(nets, n, WIFI_CFG_MAX_NETWORKS, ssid, password);
+    return n < 0 ? ESP_ERR_INVALID_ARG : wifi_manager_save_networks(nets, n);
+}
+
+bool wifi_manager_get_configured(char *ssid, size_t ssid_sz, char *pass, size_t pass_sz)
+{
+    wifi_network_t nets[WIFI_CFG_MAX_NETWORKS];
+    bool ok = wifi_manager_get_networks(nets, WIFI_CFG_MAX_NETWORKS) > 0;
+    if (ssid && ssid_sz) snprintf(ssid, ssid_sz, "%s", ok ? nets[0].ssid : "");
+    if (pass && pass_sz) snprintf(pass, pass_sz, "%s", ok ? nets[0].pass : "");
+    return ok;
 }
 
 bool wifi_manager_get_configured_ssid(char *ssid, size_t ssid_sz)
 {
     char p[65];
     if (!ssid || ssid_sz == 0) return false;
-    bool ok = load_configured(ssid, ssid_sz, p, sizeof(p));
-    if (!ok) ssid[0] = '\0';
-    return ok;
-}
-
-bool wifi_manager_get_configured(char *ssid, size_t ssid_sz, char *pass, size_t pass_sz)
-{
-    bool ok = load_configured(ssid, ssid_sz, pass, pass_sz);
-    if (!ok) {
-        if (ssid_sz) ssid[0] = '\0';
-        if (pass_sz) pass[0] = '\0';
-    }
-    return ok;
+    return wifi_manager_get_configured(ssid, ssid_sz, p, sizeof(p));
 }
 
 /* Erases Draftling's saved credentials; NetworkManager's own saved

@@ -2,6 +2,7 @@
 #include <cstring>
 #include <cctype>
 #include <string>
+#include <map>
 #include <vector>
 #include <algorithm>
 #include <cmath>
@@ -22,9 +23,15 @@
 #include "sdkconfig.h"
 #include "lvgl.h"
 #include "widgets/label/lv_label_private.h"  /* offset / text_size of scrolling menu labels */
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+/* RowClipGuard (typing in a long paragraph redraws only the rows that
+ * change) on every display LVGL renders in PARTIAL mode. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD) || \
+    defined(CONFIG_DRAFTLING_DISPLAY_EPD) || \
+    defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
+#define DRAFTLING_ROW_CLIP 1
 #include "display/lv_display_private.h"  /* inv_areas: RowClipGuard */
 #include "core/lv_obj_draw_private.h"     /* lv_obj_get_ext_draw_size() */
+#include "misc/lv_text_private.h"         /* lv_text_get_next_line() */
 #endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -34,6 +41,11 @@
 #include "md_parser.h"
 #include "editor_format.h"
 #include "projects.h"
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+#include "neo_lib.h"
+#include "neo_html.h"
+#include "neo_editor.h"
+#endif
 #include "epub.h"
 #include "book_image.h"
 #include "ble_keyboard.h"
@@ -1501,10 +1513,10 @@ static char s_fwu_notice[160];
 static int        s_fmt_sel      = 0;
 static int        s_fmt_sel_prev = -1;
 static bool       s_fmt_keep_wifi = false;
-/* Credentials read before formatting, written back to wifi.cfg after
+/* The networks read before formatting, written back to wifi.cfg after
  * it when s_fmt_keep_wifi is set. Wiped when the picker closes. */
-static char       s_fmt_ssid[33];
-static char       s_fmt_pass[65];
+static wifi_network_t s_fmt_nets[WIFI_CFG_MAX_NETWORKS];
+static int        s_fmt_net_count = 0;
 
 #if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
 /* "SD card via USB" picker + deferred-apply state. Selecting the item
@@ -1660,6 +1672,15 @@ static sd_card_file_entry_t *s_browser_entries = NULL;
  * where untitled documents are saved and the browser reopens. */
 static project_name_t s_cur_project  = "";
 static project_name_t s_last_project = "";
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+/* The title bar's name of each chapter opened from a book: "Book:
+ * Chapter 3 - Title" by the chapter file's path. */
+static std::map<std::string, std::string> s_neo_titles;
+/* NEO chapter path -> its kind, and NEO project -> its writing language,
+ * read once (neo_show() forgets them) */
+static std::map<std::string, std::string> s_neo_kinds;
+static std::map<std::string, std::string> s_neo_langs;
+#endif
 /* The first editor_ui_show_file_browser() opens the last project. */
 static bool s_browser_started = false;
 /* The boot-time "create a project" / "move the root files" prompt was
@@ -1719,8 +1740,17 @@ typedef enum {
     SAVE_MODE_PROJECT_RENAME,  /* rename the selected project */
     SAVE_MODE_XFER_PROJECT,    /* new project for Alt+M / Alt+C */
     SAVE_MODE_XFER_NAME,       /* file name for Alt+M / Alt+C */
+    SAVE_MODE_NEO_BOOK_TITLE,  /* a new NEO book's title */
+    SAVE_MODE_NEO_CHAPTER_TITLE, /* a NEO chapter's title */
 } save_mode_t;
 static save_mode_t s_save_mode = SAVE_MODE_SAVE_AS;
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+static save_mode_t s_new_project_mode = SAVE_MODE_PROJECT_NEW;
+static void neo_title_prompt_confirm(void);
+#endif
+static void ask_project_type(const char *name, save_mode_t mode);
+#define save_mode_is_neo_title(m) \
+    ((m) == SAVE_MODE_NEO_BOOK_TITLE || (m) == SAVE_MODE_NEO_CHAPTER_TITLE)
 #define s_save_is_rename (s_save_mode == SAVE_MODE_RENAME)
 
 /* A name typed in another script (Cyrillic, Hebrew, Devanagari, ...)
@@ -1752,6 +1782,33 @@ static char      s_rename_src[512] = "";
 /* Return to the in-pane (split) selector rather than the full-screen
  * browser after a project prompt raised from it. */
 static bool      s_save_from_inpane = false;
+
+/* ---- A choice on the menu screen (see choice_show()) ---- */
+/* (NEO only so far; s_choice_open stays false without it) */
+static bool          s_choice_open = false;
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+typedef enum {
+    CHOICE_PROJECT_TYPE,      /* Draftling or NEO, for a new project */
+    CHOICE_NEO_NEW,           /* the kind of a new NEO chapter */
+    CHOICE_NEO_KIND,          /* the kind of a NEO chapter */
+    CHOICE_NEO_DEL_DARLING,   /* delete a darling? */
+} choice_kind_t;
+#define CHOICE_MAX 12
+static choice_kind_t s_choice_kind = CHOICE_PROJECT_TYPE;
+static bool          s_choice_from_inpane = false;
+static int           s_choice_sel = 0;
+static int           s_choice_sel_prev = -1;
+static int           s_choice_n = 0;
+static char          s_choice_hdr[96];
+static char          s_choice_rows[CHOICE_MAX][64];
+static int           s_choice_val[CHOICE_MAX];
+static void handle_choice_key(const kb_event_t *ev);
+/* What the choices act on. */
+static char          s_new_project_name[PROJECT_NAME_MAX + 1];
+static int           s_neo_new_after = -1;      /* new chapter after this index */
+static int           s_neo_new_shelf = -1;      /* new book on this shelf */
+static char          s_neo_target_id[96];       /* chapter or darling id acted on */
+#endif
 
 /* ---- Move / copy a file to a project (Alt+M / Alt+C) ----
  * A project picker on the menu screen (s_menu_list), like the Format SD
@@ -1808,6 +1865,46 @@ static int       s_wifi_pw_pos      = 0;      /* byte cursor into s_wifi_pw_buf 
 /* A network whose saved password (wifi_scan_result_t::known) was
  * refused: the next pick of it asks for the password. */
 static char      s_wifi_known_refused[33] = "";
+
+/* prefix + the networks' names + suffix into buf: "Home", "Home,
+ * Office", or "Home and 2 more" when the names do not fit in about
+ * 40 characters. */
+static void wifi_networks_label(const wifi_network_t *nets, int n, char *buf,
+                                size_t sz, const char *prefix, const char *suffix)
+{
+    char names[48] = "";
+    size_t len = 0;
+    int shown = 0;
+    for (int i = 0; i < n; i++) {
+        size_t add = strlen(nets[i].ssid) + (i ? 2 : 0);
+        if (i > 0 && len + add > 40) break;
+        len += (size_t)snprintf(names + len, sizeof(names) - len, "%s%s",
+                                i ? ", " : "", nets[i].ssid);
+        if (len >= sizeof(names)) len = sizeof(names) - 1;
+        shown++;
+    }
+    if (shown < n) {
+        /* Only the first one, and how many more. */
+        snprintf(buf, sz, "%s%s and %d more%s", prefix, nets[0].ssid, n - 1, suffix);
+    } else {
+        snprintf(buf, sz, "%s%s%s", prefix, names, suffix);
+    }
+}
+
+/* wifi_networks_label() of the networks Ctrl+W tries (wifi.cfg, else
+ * the network in NVS). Returns false, leaving buf alone, when there are
+ * none. Reads the SD card: for menus and prompts, not per frame. */
+static bool wifi_configured_label(char *buf, size_t sz, const char *prefix,
+                                  const char *suffix)
+{
+    wifi_network_t *nets = (wifi_network_t *)calloc(WIFI_CFG_MAX_NETWORKS, sizeof(*nets));
+    if (!nets) return false;
+    int n = wifi_manager_get_networks(nets, WIFI_CFG_MAX_NETWORKS);
+    if (n > 0) wifi_networks_label(nets, n, buf, sz, prefix, suffix);
+    memset(nets, 0, sizeof(*nets) * WIFI_CFG_MAX_NETWORKS);
+    free(nets);
+    return n > 0;
+}
 
 /* ---- "Connect a Draftbox repository" prompt ----
  * F1 menu row MENU_ITEM_DRAFTBOX. A two-step single-line prompt on the
@@ -1893,6 +1990,10 @@ typedef enum {
     EXIT_PURPOSE_SYNC,      /* Ctrl+G / Synchronize: save the project's
                              * documents first, or do not sync (two rows:
                              * the "without saving" row is hidden) */
+    EXIT_PURPOSE_ACTION,    /* save_before(): save every document before
+                             * a restart or before the card is handed
+                             * to someone else, or do not go on (two
+                             * rows, like the sync prompt) */
 } exit_purpose_t;
 
 static lv_obj_t *s_exit_panel    = NULL;
@@ -1927,6 +2028,14 @@ static const char *const SYNC_OPT_LABELS[EXIT_OPT_COUNT] = {
 
 /* The project the sync prompt (EXIT_PURPOSE_SYNC) is about. */
 static project_name_t s_sync_prompt_project = "";
+
+/* save_before(): what the prompt's Save row says ("Save and restart"),
+ * the action it runs after saving and what Cancel undoes. */
+static char s_gate_go[48] = "";
+static void (*s_gate_fn)(void) = NULL;
+static void (*s_gate_cancel)(void) = NULL;
+static bool save_before(const char *go_label, void (*fn)(void),
+                        void (*cancel)(void));
 
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
 static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
@@ -2257,6 +2366,113 @@ static void save_hide_bars_to_nvs(void)
         nvs_commit(h);
         nvs_close(h);
     }
+}
+
+/* ---- Auto-save ----
+ * F1 -> Settings -> Editor -> "Auto-save when typing pauses" (NVS
+ * `autosave`, seconds, 0 = off, the default): once no key has been
+ * pressed for that long, every open document with unsaved changes that
+ * has a file name is saved, without a status message (issue #143: a
+ * device switched off with its power switch keeps what was typed).
+ * Untitled documents are left alone: they get a name from Ctrl+S (or a
+ * draft name before a deep sleep, see editor_ui_save_all_docs()). Every
+ * key (process_key_event()) restarts the countdown, s_autosave_timer,
+ * which pauses itself after saving. While the card belongs to someone
+ * else, a Git sync runs or the leave / sleep prompt is open (it offers
+ * to discard the changes), it tries again after another period. */
+#define NVS_KEY_AUTOSAVE "autosave"
+static uint16_t s_autosave_s = 0;
+static const uint16_t AUTOSAVE_OPTIONS[] = { 0, 2, 10, 30, 60 };
+#define AUTOSAVE_OPTION_COUNT 5
+static lv_timer_t *s_autosave_timer = NULL;
+static bool s_autosave_failed = false;   /* reported once per failure */
+
+static int find_autosave_option(uint16_t s)
+{
+    for (int i = 0; i < AUTOSAVE_OPTION_COUNT; i++)
+        if (AUTOSAVE_OPTIONS[i] == s) return i;
+    return 0;   /* off */
+}
+
+static const char *autosave_label(uint16_t s)
+{
+    switch (s) {
+    case 0:  return "off";
+    case 2:  return "after 2 s";
+    case 10: return "after 10 s";
+    case 30: return "after 30 s";
+    default: return "after 1 min";
+    }
+}
+
+static void load_autosave_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint16_t v = 0;
+        if (nvs_get_u16(h, NVS_KEY_AUTOSAVE, &v) == ESP_OK)
+            s_autosave_s = AUTOSAVE_OPTIONS[find_autosave_option(v)];
+        nvs_close(h);
+    }
+}
+
+static void save_autosave_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u16(h, NVS_KEY_AUTOSAVE, s_autosave_s);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+/* editor_doc_foreach() callback: save a titled, modified document. */
+static void autosave_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    int *failed = (int *)ctx;
+    if (!editor_doc_is_modified(doc) || editor_doc_is_read_only(doc) ||
+        !editor_doc_get_path(doc))
+        return;
+    if (editor_doc_save(doc) != ESP_OK) (*failed)++;
+}
+
+static void autosave_timer_cb(lv_timer_t *t)
+{
+    if (s_autosave_s == 0) {
+        lv_timer_pause(t);
+        return;
+    }
+    /* Not now: try again after another period. */
+    if (sd_handed_off_msg() || !sd_card_is_ready() || s_exit_open ||
+        git_sync_get_state() == GIT_SYNC_IN_PROGRESS)
+        return;
+    lv_timer_pause(t);
+    int failed = 0;
+    editor_doc_foreach(autosave_doc_cb, &failed);
+    if (failed) {
+        ESP_LOGE(TAG, "Auto-save: %d document(s) not saved", failed);
+        if (!s_autosave_failed)
+            editor_ui_set_status("Auto-save failed: save with Ctrl+S");
+        s_autosave_failed = true;
+    } else {
+        s_autosave_failed = false;
+    }
+    update_title_bar();   /* the unsaved-changes mark */
+}
+
+/* A key was pressed: (re)start the countdown. */
+static void autosave_note_input(void)
+{
+    if (s_autosave_s == 0) return;
+    uint32_t ms = (uint32_t)s_autosave_s * 1000U;
+    if (!s_autosave_timer) {
+        s_autosave_timer = lv_timer_create(autosave_timer_cb, ms, NULL);
+        if (!s_autosave_timer) return;
+    } else {
+        lv_timer_set_period(s_autosave_timer, ms);
+    }
+    lv_timer_reset(s_autosave_timer);
+    lv_timer_resume(s_autosave_timer);
 }
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_HOST_ROTATE)
@@ -3319,6 +3535,11 @@ static void update_title_bar(void)
     if (path) {
         const char *slash = strrchr(path, '/');
         name = slash ? slash + 1 : path;
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        /* a NEO chapter: its book and name, not its file's */
+        auto it = s_neo_titles.find(path);
+        if (it != s_neo_titles.end()) name = it->second.c_str();
+#endif
     }
     char buf[384];
     int line, col;
@@ -5162,6 +5383,9 @@ static void editor_ui_move_visual(int direction)
  * list code; forward-declared here so list_touch_attach can store
  * them as function pointers in the static touch contexts. */
 static void browser_activate_item(int row);
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+static void neo_activate(int row);
+#endif
 static void menu_activate_item(int idx);
 static void settings_activate_item(int idx);
 #endif
@@ -5690,7 +5914,9 @@ static bool new_doc_dir(char *out, size_t n)
     else if (s_last_project[0] && project_exists(s_last_project)) snprintf(p, sizeof(p), "%s", s_last_project);
     else return false;
     project_dir(p, out, n);
-    return true;
+    /* A NEO library takes no loose documents: Git would sync them into
+     * the library NEO reads. */
+    return !project_dir_is_neo(out);
 }
 
 static int status_avail_width(void);
@@ -5707,6 +5933,246 @@ static void fit_status_text(char *buf, size_t n, const char *prefix,
     }
     snprintf(buf, n, "%s", prefix);
 }
+
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+/* ---- NEO projects: the browser's view of the library ----
+ *
+ * A NEO project (projects.h, project_dir_is_neo()) holds a library of
+ * Hugh Howey's NEO editor (neo_lib.h). Its browser shows the library as
+ * NEO does -- shelves with their books, a book's chapters and parts by
+ * NEO's names, the book's Darlings -- instead of the project's files.
+ * The rows carry an index into s_neo_rows[] (s_browser_count is 0, so
+ * browser_selected_entry() is NULL for every row). */
+
+static void set_status_with_timeout(const char *msg, uint32_t timeout_ms);
+
+typedef enum { NEO_VIEW_LIBRARY, NEO_VIEW_BOOK, NEO_VIEW_DARLINGS } neo_view_t;
+typedef enum {
+    NEO_ROW_SHELF, NEO_ROW_BOOK, NEO_ROW_DARLINGS, NEO_ROW_CHAPTER, NEO_ROW_DARLING,
+} neo_row_kind_t;
+typedef struct {
+    uint8_t kind;   /* neo_row_kind_t */
+    int     a, b;   /* shelf, book / chapter / darling index */
+} neo_row_t;
+
+static project_name_t s_neo_project = "";   /* the NEO project shown, "" none */
+static neo_view_t     s_neo_view = NEO_VIEW_LIBRARY;
+static char           s_neo_book_id[NEO_ID_MAX] = "";
+static neo_library_t  s_neo_lib;
+static neo_book_t     s_neo_bk;
+static neo_darling_t *s_neo_dl = NULL;
+static int            s_neo_ndl = 0;
+static neo_row_t     *s_neo_rows = NULL;
+static int            s_neo_nrows = 0;
+static bool           s_neo_have_lib = false;   /* library.json read */
+
+static bool neo_browser_active(void)
+{
+    return !browser_at_root() && s_neo_project[0] && strcmp(s_neo_project, s_cur_project) == 0;
+}
+
+static void neo_free_data(void)
+{
+    neo_library_free(&s_neo_lib);
+    neo_book_free(&s_neo_bk);
+    neo_darlings_free(s_neo_dl, s_neo_ndl);
+    s_neo_dl = NULL;
+    s_neo_ndl = 0;
+    free(s_neo_rows);
+    s_neo_rows = NULL;
+    s_neo_nrows = 0;
+    s_neo_have_lib = false;
+}
+
+/* The highlighted row, or NULL (a placeholder row has none). */
+static const neo_row_t *neo_selected_row(void)
+{
+    if (!neo_browser_active() || !s_browser_list) return NULL;
+    lv_obj_t *btn = lv_obj_get_child(s_browser_list, s_browser_sel);
+    if (!btn) return NULL;
+    int i = (int)(intptr_t)lv_obj_get_user_data(btn);
+    return (i >= 0 && i < s_neo_nrows) ? &s_neo_rows[i] : NULL;
+}
+
+/* What identifies a row across a reload: the id of its book, chapter
+ * or darling ("#darlings" for the Darlings row, "#shelf<N>" for a
+ * shelf). */
+static std::string neo_row_key(const neo_row_t *r)
+{
+    if (!r) return "";
+    switch (r->kind) {
+    case NEO_ROW_SHELF:    return "#shelf" + std::to_string(r->a);
+    case NEO_ROW_BOOK:     return s_neo_lib.shelves[r->a].books[r->b].id;
+    case NEO_ROW_DARLINGS: return "#darlings";
+    case NEO_ROW_CHAPTER:  return s_neo_bk.chapters[r->a].id;
+    case NEO_ROW_DARLING:  return s_neo_dl[r->a].id;
+    }
+    return "";
+}
+
+static bool neo_add_row(neo_row_kind_t kind, int a, int b)
+{
+    neo_row_t *v = (neo_row_t *)realloc(s_neo_rows, (size_t)(s_neo_nrows + 1) * sizeof(*v));
+    if (!v) return false;
+    s_neo_rows = v;
+    v[s_neo_nrows].kind = (uint8_t)kind;
+    v[s_neo_nrows].a = a;
+    v[s_neo_nrows].b = b;
+    s_neo_nrows++;
+    return true;
+}
+
+/* A darling's row: "<chapter>: <first words>" on one line. */
+static void neo_darling_label(const neo_darling_t *d, char *out, size_t n)
+{
+    char text[72];
+    size_t k = 0;
+    const char *p = d->text;
+    for (; *p && k + 1 < sizeof(text); p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20) c = ' ';
+        if (c == ' ' && k && text[k - 1] == ' ') continue;
+        text[k++] = (char)c;
+    }
+    bool more = *p != '\0';
+    /* never end in the middle of a UTF-8 sequence */
+    if (more) {
+        size_t lead = k;
+        while (lead && ((unsigned char)text[lead - 1] & 0xC0) == 0x80) lead--;
+        if (lead) {
+            unsigned char c = (unsigned char)text[lead - 1];
+            size_t need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+            if (k - (lead - 1) < need) k = lead - 1;
+        }
+    }
+    text[k] = '\0';
+    snprintf(out, n, "  %.40s: %s%s", d->label[0] ? d->label : "?", text, more ? "..." : "");
+}
+
+/* Fill s_browser_list for the NEO project in dir: the library, a book
+ * or its darlings. Returns the rows added (placeholders included); the
+ * row whose key is select goes to *restored. */
+static int neo_build_rows(const char *dir, const char *select, int *restored)
+{
+    const char *why = NULL;
+    char label[160];
+    int rows = 0;
+    neo_free_data();
+
+    if (s_neo_view != NEO_VIEW_LIBRARY) {
+        esp_err_t err = neo_book_load(dir, s_neo_book_id, &s_neo_bk, &why);
+        if (err != ESP_OK) {
+            /* the book went away (a sync) or cannot be read */
+            set_status_with_timeout(why ? why : "Cannot read the book", 6000);
+            select = s_neo_book_id;
+            s_neo_view = NEO_VIEW_LIBRARY;
+        } else if (s_neo_bk.adopted > 0) {
+            snprintf(label, sizeof(label), "Added %d chapter(s) found in the book's folder",
+                     s_neo_bk.adopted);
+            set_status_with_timeout(label, 6000);
+        }
+    }
+    if (s_neo_view == NEO_VIEW_DARLINGS &&
+        neo_darlings_load(dir, s_neo_book_id, &s_neo_dl, &s_neo_ndl, &why) != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot read the darlings", 6000);
+        s_neo_view = NEO_VIEW_BOOK;
+        select = "#darlings";
+    }
+
+    bool oom = false;
+    if (s_neo_view == NEO_VIEW_LIBRARY) {
+        esp_err_t err = neo_library_load(dir, &s_neo_lib, &why);
+        s_neo_have_lib = err == ESP_OK;
+        if (err == ESP_ERR_NOT_FOUND) {
+            lv_obj_t *btn = lv_list_add_btn(s_browser_list, NULL,
+                git_sync_is_configured(dir)
+                    ? "(no NEO library here yet -- Ctrl+G: sync it from the server)"
+                    : "(no NEO library here yet -- add git.cfg, then Ctrl+G)");
+            lv_obj_set_user_data(btn, (void *)(intptr_t)-1);
+            return 1;
+        }
+        if (err != ESP_OK) {
+            snprintf(label, sizeof(label), "(cannot read the NEO library: %s)",
+                     why ? why : "unknown error");
+            lv_obj_t *btn = lv_list_add_btn(s_browser_list, NULL, label);
+            lv_obj_set_user_data(btn, (void *)(intptr_t)-1);
+            return 1;
+        }
+        for (int s = 0; s < s_neo_lib.nshelves && !oom; s++) {
+            oom = !neo_add_row(NEO_ROW_SHELF, s, 0);
+            for (int b = 0; b < s_neo_lib.shelves[s].nbooks && !oom; b++)
+                oom = !neo_add_row(NEO_ROW_BOOK, s, b);
+        }
+    } else if (s_neo_view == NEO_VIEW_BOOK) {
+        oom = !neo_add_row(NEO_ROW_DARLINGS, 0, 0);
+        for (int c = 0; c < s_neo_bk.nchapters && !oom; c++)
+            oom = !neo_add_row(NEO_ROW_CHAPTER, c, 0);
+    } else {
+        for (int d = 0; d < s_neo_ndl && !oom; d++)
+            oom = !neo_add_row(NEO_ROW_DARLING, d, 0);
+    }
+    if (oom) editor_ui_set_status("Out of memory: the list is incomplete");
+
+    for (int i = 0; i < s_neo_nrows; i++) {
+        const neo_row_t &r = s_neo_rows[i];
+        switch (r.kind) {
+        case NEO_ROW_SHELF: {
+            const char *nm = s_neo_lib.shelves[r.a].name;
+            snprintf(label, sizeof(label), "%.100s:", nm ? nm : "Not on a shelf");
+            break;
+        }
+        case NEO_ROW_BOOK:
+            snprintf(label, sizeof(label), "  %.150s", s_neo_lib.shelves[r.a].books[r.b].title);
+            break;
+        case NEO_ROW_DARLINGS:
+            snprintf(label, sizeof(label), "Darlings (%d)", s_neo_bk.ndarlings);
+            break;
+        case NEO_ROW_CHAPTER: {
+            const neo_chapter_t &c = s_neo_bk.chapters[r.a];
+            /* chapters under a part are set in, as NEO's contents does */
+            snprintf(label, sizeof(label), "%s%.120s%s", strcmp(c.kind, "part") ? "  " : "",
+                     c.name, c.missing ? " (file missing)" : "");
+            break;
+        }
+        case NEO_ROW_DARLING:
+            neo_darling_label(&s_neo_dl[r.a], label, sizeof(label));
+            break;
+        }
+        lv_obj_t *btn = lv_list_add_btn(s_browser_list, NULL, label);
+        lv_obj_set_user_data(btn, (void *)(intptr_t)i);
+        if (select && select[0] && neo_row_key(&r) == select) *restored = rows;
+        rows++;
+    }
+    if (rows == 0) {
+        const char *ph = s_neo_view == NEO_VIEW_LIBRARY ? "(no books -- N: new book)"
+                       : "(no darlings -- Ctrl+Shift+D in a chapter moves the selection here)";
+        lv_obj_t *btn = lv_list_add_btn(s_browser_list, NULL, ph);
+        lv_obj_set_user_data(btn, (void *)(intptr_t)-1);
+        rows = 1;
+    }
+    return rows;
+}
+
+/* The parts of a NEO chapter's path: "<mount>/<project>/<book>/chapters/
+ * <chapter>.html". */
+static bool neo_parse_chapter_path(const char *path, project_name_t proj, char *book, char *ch)
+{
+    project_name_t p;
+    if (!path || !editor_path_is_neo(path) || !project_of_path(path, p, sizeof(p))) return false;
+    const char *rest = path + strlen(sd_card_get_mount_point()) + 1 + strlen(p);
+    if (*rest != '/') return false;
+    rest++;
+    const char *s1 = strchr(rest, '/');
+    if (!s1 || (size_t)(s1 - rest) >= NEO_ID_MAX || strncmp(s1, "/chapters/", 10) != 0) return false;
+    const char *f = s1 + 10;
+    size_t fl = strlen(f);
+    if (strchr(f, '/') || fl <= 5 || fl - 5 >= NEO_ID_MAX) return false;
+    if (proj) snprintf(proj, sizeof(project_name_t), "%s", p);
+    if (book) snprintf(book, NEO_ID_MAX, "%.*s", (int)(s1 - rest), rest);
+    if (ch) snprintf(ch, NEO_ID_MAX, "%.*s", (int)(fl - 5), f);
+    return true;
+}
+#endif
 
 static void browser_status_hint(char *buf, size_t buf_size)
 {
@@ -5732,6 +6198,31 @@ static void browser_status_hint(char *buf, size_t buf_size)
             "F1:Menu",
         };
         fit_status_text(buf, buf_size, "Projects  ", hints, 4);
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    } else if (neo_browser_active()) {
+        char prefix[PROJECT_NAME_MAX + 72];
+        if (s_neo_view == NEO_VIEW_LIBRARY) {
+            static const char *const hints[] = {
+                "Enter:Open  N:New book  Esc:Projects", "N:New book  Esc:Projects", "",
+            };
+            snprintf(prefix, sizeof(prefix), "%s  ", s_cur_project);
+            fit_status_text(buf, buf_size, prefix, s_neo_have_lib ? hints : hints + 2,
+                            s_neo_have_lib ? 3 : 1);
+        } else if (s_neo_view == NEO_VIEW_BOOK) {
+            static const char *const hints[] = {
+                "N:New  K:Kind  F2:Title  S:Section  Esc:Library",
+                "N:New  K:Kind  F2:Title  Esc:Library",
+                "N:New  Esc:Library", "",
+            };
+            snprintf(prefix, sizeof(prefix), "%.40s  ", s_neo_bk.title ? s_neo_bk.title : "");
+            fit_status_text(buf, buf_size, prefix, hints, 4);
+        } else {
+            static const char *const hints[] = {
+                "Enter:Put back  Del:Delete  Esc:Book", "Enter:Put back  Esc:Book", "",
+            };
+            fit_status_text(buf, buf_size, "Darlings  ", hints, 3);
+        }
+#endif
     } else {
         static const char *const hints[] = {
             "F1:Menu  N:New  F2:Rename  Alt+M:Move  Alt+C:Copy  Esc:Projects",
@@ -5754,6 +6245,13 @@ static void refresh_file_list(const char *select_name = NULL)
      * that added or removed files. select_name, when given, is
      * selected instead (e.g. a file's new name after a rename). */
     char remembered_name[sizeof(((sd_card_file_entry_t *)0)->name)] = {0};
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    if (!select_name && neo_browser_active()) {
+        /* a NEO list: its rows' ids */
+        snprintf(remembered_name, sizeof(remembered_name), "%s",
+                 neo_row_key(neo_selected_row()).c_str());
+    } else
+#endif
     if (select_name) {
         strncpy(remembered_name, select_name, sizeof(remembered_name) - 1);
     } else if (s_browser_list && s_browser_sel >= 0 &&
@@ -5781,7 +6279,22 @@ static void refresh_file_list(const char *select_name = NULL)
     char dir[64];
     if (browser_at_root()) snprintf(dir, sizeof(dir), "%s", sd_card_get_mount_point());
     else project_dir(s_cur_project, dir, sizeof(dir));
-    if (sd_card_list_dir(dir, &s_browser_entries, &s_browser_count) != ESP_OK) {
+    /* A NEO project shows its library; a project newly shown starts at
+     * the library's shelves. */
+    bool neo = !browser_at_root() && project_dir_is_neo(dir);
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    if (!neo) {
+        neo_free_data();
+        s_neo_project[0] = '\0';
+    } else if (strcmp(s_neo_project, s_cur_project) != 0) {
+        snprintf(s_neo_project, sizeof(s_neo_project), "%s", s_cur_project);
+        s_neo_view = NEO_VIEW_LIBRARY;
+        s_neo_book_id[0] = '\0';
+    }
+#endif
+    if (neo) {
+        /* no files listed (without the NEO feature pack: none at all) */
+    } else if (sd_card_list_dir(dir, &s_browser_entries, &s_browser_count) != ESP_OK) {
         s_browser_entries = NULL;
         s_browser_count = 0;
         if (sd_card_is_mounted()) editor_ui_set_status("Cannot read the " STORAGE_NAME " folder");
@@ -5812,6 +6325,9 @@ static void refresh_file_list(const char *select_name = NULL)
 
     int restored_row = -1;
     int row = 0;
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    if (neo) row = neo_build_rows(dir, remembered_name, &restored_row);
+#endif
     for (int i = 0; i < s_browser_count; i++) {
         const char *name = s_browser_entries[i].name;
         /* In a project only its documents and books are listed. */
@@ -5834,14 +6350,22 @@ static void refresh_file_list(const char *select_name = NULL)
     }
     if (row == 0) {
         /* Placeholder row: no entry behind it (user data -1). */
-        lv_obj_t *btn = lv_list_add_btn(s_browser_list, NULL,
-                                        browser_at_root() ? "(no projects -- N: new project)"
-                                                          : "(no files -- N: new file)");
+        const char *empty = browser_at_root() ? "(no projects -- N: new project)"
+                                              : "(no files -- N: new file)";
+#if !defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        /* a NEO library, made by a build with the NEO feature pack */
+        if (neo) empty = "(a NEO library -- needs the NEO feature pack)";
+#endif
+        lv_obj_t *btn = lv_list_add_btn(s_browser_list, NULL, empty);
         lv_obj_set_user_data(btn, (void *)(intptr_t)-1);
     }
     if (s_inpane_hdr) {
-        char hdr[PROJECT_NAME_MAX + 32];
+        char hdr[PROJECT_NAME_MAX + 96];
         if (browser_at_root()) snprintf(hdr, sizeof(hdr), "Open into pane: projects");
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        else if (neo && s_neo_view != NEO_VIEW_LIBRARY && s_neo_bk.title)
+            snprintf(hdr, sizeof(hdr), "Open into pane: %s / %.60s", s_cur_project, s_neo_bk.title);
+#endif
         else snprintf(hdr, sizeof(hdr), "Open into pane: %s", s_cur_project);
         lv_label_set_text(s_inpane_hdr, hdr);
     }
@@ -5902,6 +6426,15 @@ static void browser_enter_project(const char *name, const char *select = NULL)
 static void browser_remember_selection(void)
 {
     if (browser_at_root()) return;
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    if (neo_browser_active()) {
+        /* the book shown or highlighted */
+        const neo_row_t *r = neo_selected_row();
+        if (s_neo_view != NEO_VIEW_LIBRARY) project_set_last_file(s_cur_project, s_neo_book_id);
+        else if (r && r->kind == NEO_ROW_BOOK) project_set_last_file(s_cur_project, neo_row_key(r).c_str());
+        return;
+    }
+#endif
     const sd_card_file_entry_t *e = browser_selected_entry();
     if (e && !e->is_dir) project_set_last_file(s_cur_project, e->name);
 }
@@ -6118,11 +6651,26 @@ extern "C" void editor_ui_show_file_browser(void)
         project_name_t dp;
         const char *mp = sd_card_get_mount_point();
         size_t ml = strlen(mp);
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        char nbook[NEO_ID_MAX], nch[NEO_ID_MAX];
+#endif
         if (ap && project_of_path(ap, dp, sizeof(dp))) {
             snprintf(s_cur_project, sizeof(s_cur_project), "%s", dp);
             snprintf(s_last_project, sizeof(s_last_project), "%s", dp);
-            snprintf(select, sizeof(select), "%s", strrchr(ap, '/') + 1);
-            project_set_last_file(dp, select);
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+            if (neo_parse_chapter_path(ap, NULL, nbook, nch)) {
+                /* a NEO chapter: back to its book, the chapter selected */
+                snprintf(s_neo_project, sizeof(s_neo_project), "%s", dp);
+                s_neo_view = NEO_VIEW_BOOK;
+                snprintf(s_neo_book_id, sizeof(s_neo_book_id), "%s", nbook);
+                snprintf(select, sizeof(select), "%s", nch);
+                project_set_last_file(dp, nbook);
+            } else
+#endif
+            {
+                snprintf(select, sizeof(select), "%s", strrchr(ap, '/') + 1);
+                project_set_last_file(dp, select);
+            }
         } else if (ap && editor_path_is_book(ap) && !strncmp(ap, mp, ml) &&
                    ap[ml] == '/' && !strchr(ap + ml + 1, '/')) {
             s_cur_project[0] = '\0';
@@ -6726,10 +7274,7 @@ static void refresh_menu_items(void)
         {
             /* The network the server joins is the one Ctrl+W uses
              * (wifi.cfg or the last network connected to). */
-            char ssid[33] = "";
-            if (wifi_manager_get_configured_ssid(ssid, sizeof(ssid)))
-                snprintf(buf, sizeof(buf), "Start on WiFi %s", ssid);
-            else
+            if (!wifi_configured_label(buf, sizeof(buf), "Start on WiFi ", ""))
                 snprintf(buf, sizeof(buf), "Start on WiFi (no network configured)");
             menu_add(MENU_ITEM_WIFI_FILE_SERVER_STA, buf);
             /* An option of the row above, indented under it: the
@@ -6797,10 +7342,7 @@ static void refresh_menu_items(void)
         if (wifi_manager_is_connected()) {
             snprintf(buf, sizeof(buf), "Disconnect");
         } else {
-            char cfg_ssid[33];
-            if (wifi_manager_get_configured_ssid(cfg_ssid, sizeof(cfg_ssid)))
-                snprintf(buf, sizeof(buf), "Connect to %s", cfg_ssid);
-            else
+            if (!wifi_configured_label(buf, sizeof(buf), "Connect to ", ""))
                 snprintf(buf, sizeof(buf), "Connect (not configured)");
         }
         menu_add(MENU_ITEM_WIFI_TOGGLE, buf);
@@ -6927,6 +7469,7 @@ static void show_menu(void)
 #endif
     s_xfer_open = false;
     s_xfer_migrate = false;
+    s_choice_open = false;
     s_rootdocs_open = false;
     s_rootdocs_from_popup = false;
     rootdocs_free();
@@ -6969,6 +7512,12 @@ static void show_menu(void)
  *
  * Turning it off restarts the device (see usb_msc.h) -- this function
  * does not return in that case. */
+/* Cancel of the save prompt: SD card via USB stays as it is. */
+static void usbmsc_gate_cancel(void)
+{
+    s_usbmsc_pending_mode = usb_msc_get_mode();
+}
+
 static void commit_usb_msc_pending_mode(void)
 {
     usb_msc_mode_t cur = usb_msc_get_mode();
@@ -6995,6 +7544,11 @@ static void commit_usb_msc_pending_mode(void)
         return;
     }
 #endif
+
+    if (cur == USB_MSC_MODE_OFF &&
+        !save_before("Save and start SD card via USB",
+                     commit_usb_msc_pending_mode, usbmsc_gate_cancel))
+        return;
 
     if (cur == USB_MSC_MODE_OFF) {
         /* Taking the card away from local editing for the first time:
@@ -7073,6 +7627,7 @@ enum settings_item_t {
     SET_ITEM_SCENE_CAPS,
     SET_ITEM_KBD_JSON,       /* HAS_MATRIX_KBD */
     SET_ITEM_OPEN_POS,
+    SET_ITEM_AUTOSAVE,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
     /* Display */
@@ -7192,6 +7747,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Cursor on opening: %s",
                  OPEN_POS_LABELS[s_open_pos]);
         settings_add(SET_ITEM_OPEN_POS, buf);
+        /* Save open documents once typing pauses */
+        snprintf(buf, sizeof(buf), "Auto-save when typing pauses: %s",
+                 autosave_label(s_autosave_s));
+        settings_add(SET_ITEM_AUTOSAVE, buf);
         /* Hide the title / status bars while typing */
         if (s_hide_bars && status_ime_layout() != KB_LAYOUT_COUNT) {
             /* On, but kept off by a layout that types in the status bar. */
@@ -7761,6 +8320,14 @@ static bool settings_cycle_item(int row, int dir)
         editor_set_open_position(s_open_pos);
         refresh_settings_items();
         return true;
+    } else if (idx == SET_ITEM_AUTOSAVE) {
+        int oi = find_autosave_option(s_autosave_s);
+        oi = (oi + dir + AUTOSAVE_OPTION_COUNT) % AUTOSAVE_OPTION_COUNT;
+        s_autosave_s = AUTOSAVE_OPTIONS[oi];
+        save_autosave_to_nvs();
+        if (s_autosave_s == 0 && s_autosave_timer) lv_timer_pause(s_autosave_timer);
+        refresh_settings_items();
+        return true;
     } else if (idx == SET_ITEM_HIDE_BARS) {
         /* Only two states, so either direction toggles it. Switching
          * it off brings hidden bars back at once. */
@@ -7888,6 +8455,23 @@ static bool settings_cycle_item(int row, int dir)
     return false;
 }
 
+/* After save_before(): every document is saved (a restart skips the
+ * pre-sleep auto-save; this saves the sidecars too). */
+static void restart_to_apply(void)
+{
+    ESP_LOGI(TAG, "Restarting to apply new display settings");
+    editor_ui_save_all_docs();
+    esp_restart();
+}
+
+static void factory_reset_now(void)
+{
+    ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
+    editor_ui_save_all_docs();
+    nvs_flash_erase();
+    esp_restart();
+}
+
 static void settings_activate_item(int row)
 {
     const settings_item_t idx = settings_item_at(row);
@@ -7936,12 +8520,8 @@ static void settings_activate_item(int row)
     } else if (idx == SET_ITEM_RESET) {
         /* Factory reset -- requires double-press confirmation */
         if (s_factory_reset_confirm) {
-            ESP_LOGW(TAG, "Factory reset: erasing NVS and restarting");
-            /* A restart skips the pre-sleep auto-save. */
-            editor_ui_save_all_docs();
-            nvs_flash_erase();
-            esp_restart();
-            /* does not return */
+            if (save_before("Save and reset", factory_reset_now, NULL))
+                factory_reset_now();
         } else {
             s_factory_reset_confirm = true;
             refresh_settings_items();
@@ -7962,11 +8542,11 @@ static void handle_settings_key(const kb_event_t *ev)
             break;
         case KB_KEY_ENTER:
             if (s_restart_confirm_sel == 0) {
-                ESP_LOGI(TAG, "Restarting to apply new display settings");
-                /* A restart skips the pre-sleep auto-save. */
-                editor_ui_save_all_docs();
-                esp_restart();
-                /* does not return */
+                /* The prompt stays open under the save prompt;
+                 * Cancel returns to it. */
+                if (save_before("Save and restart", restart_to_apply, NULL))
+                    restart_to_apply();
+                break;
             }
             /* Keep editing: the new values stay saved in NVS and apply
              * on the next restart; do not ask again for them. */
@@ -8507,11 +9087,9 @@ static void refresh_dbx_prompt(void)
     if (!s_dbx_panel) return;
 
     if (s_dbx_step == DBX_STEP_WIFI) {
-        char cfg_ssid[33];
-        char hdr[80];
-        if (wifi_manager_get_configured_ssid(cfg_ssid, sizeof(cfg_ssid)))
-            snprintf(hdr, sizeof(hdr), "Connecting WiFi to %s... (Esc: cancel)", cfg_ssid);
-        else
+        char hdr[96];
+        if (!wifi_configured_label(hdr, sizeof(hdr), "Connecting WiFi to ",
+                                   "... (Esc: cancel)"))
             snprintf(hdr, sizeof(hdr), "Connecting WiFi... (Esc: cancel)");
         lv_label_set_text(s_dbx_hdr_lbl, hdr);
         lv_label_set_text(s_dbx_val_lbl, "");
@@ -8965,6 +9543,8 @@ static void kermit_start(void)
         editor_ui_set_status("Sync via browser: select a project first");
         return;
     }
+    if (!save_before("Save and start Sync via browser", kermit_start, NULL))
+        return;
     bool untitled = false;
     editor_doc_foreach(kermit_untitled_cb, &untitled);
     if (untitled) {
@@ -9413,6 +9993,9 @@ static void wifi_file_server_show_screen(void)
     lv_label_set_text(s_wifi_file_server_status, "Please wait");
 }
 
+static wifi_file_server_mode_t s_websrv_gate_mode = WIFI_FILE_SERVER_MODE_STA;
+static void websrv_gate_go(void) { wifi_file_server_start_ui(s_websrv_gate_mode); }
+
 static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
 {
     if (const char *busy = sd_handed_off_msg()) {
@@ -9435,6 +10018,9 @@ static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
             return;
         }
     }
+    s_websrv_gate_mode = mode;
+    if (!save_before("Save and start the web file server", websrv_gate_go, NULL))
+        return;
     bool modified_untitled = false;
     editor_doc_foreach(wifi_file_server_untitled_cb, &modified_untitled);
     if (modified_untitled) {
@@ -9890,7 +10476,8 @@ static void refresh_fmt_picker_items(void)
     case FMT_STEP_WIFI:
         lv_label_set_text(s_lbl_menu_hdr,
                           "Format " STORAGE_NAME ": keep the WiFi settings?");
-        snprintf(buf, sizeof(buf), "Keep WiFi settings (%s)", s_fmt_ssid);
+        wifi_networks_label(s_fmt_nets, s_fmt_net_count, buf, sizeof(buf),
+                            "Keep WiFi settings (", ")");
         lv_list_add_btn(s_menu_list, NULL, buf);
         lv_list_add_btn(s_menu_list, NULL, "Erase WiFi settings");
         lv_list_add_btn(s_menu_list, NULL, "Cancel");
@@ -9945,7 +10532,8 @@ static void fmt_set_step(fmt_step_t step)
 static void close_fmt_picker(void)
 {
     s_fmt_step = FMT_STEP_NONE;
-    memset(s_fmt_pass, 0, sizeof(s_fmt_pass));
+    memset(s_fmt_nets, 0, sizeof(s_fmt_nets));
+    s_fmt_net_count = 0;
     lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
     refresh_menu_items();
 }
@@ -9963,8 +10551,8 @@ static const char *fmt_blocked_reason(void)
 
 typedef struct {
     bool keep_wifi;
-    char ssid[33];
-    char pass[65];
+    int net_count;
+    wifi_network_t nets[WIFI_CFG_MAX_NETWORKS];
 } fmt_args_t;
 
 /* Formats the card off the LVGL task (it can take several seconds on
@@ -9985,7 +10573,7 @@ static void fmt_task(void *arg)
         } else
 #endif
         if (a->keep_wifi) {
-            wifi_msg = (wifi_manager_save_to_file(a->ssid, a->pass) == ESP_OK)
+            wifi_msg = (wifi_manager_save_networks(a->nets, a->net_count) == ESP_OK)
                 ? "The WiFi settings were written to the new wifi.cfg."
                 : "Could not write wifi.cfg; the WiFi settings stay in "
                   "the device memory.";
@@ -10034,8 +10622,8 @@ static void fmt_start(void)
         return;
     }
     a->keep_wifi = s_fmt_keep_wifi;
-    snprintf(a->ssid, sizeof(a->ssid), "%s", s_fmt_ssid);
-    snprintf(a->pass, sizeof(a->pass), "%s", s_fmt_pass);
+    a->net_count = s_fmt_net_count;
+    memcpy(a->nets, s_fmt_nets, sizeof(a->nets));
     close_fmt_picker();
 
     /* The files are about to disappear: drop unsaved edits so no
@@ -10095,8 +10683,8 @@ static void open_fmt_picker(void)
 #if defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
     bool have_wifi = false;
 #else
-    bool have_wifi = wifi_manager_get_configured(s_fmt_ssid, sizeof(s_fmt_ssid),
-                                                 s_fmt_pass, sizeof(s_fmt_pass));
+    s_fmt_net_count = wifi_manager_get_networks(s_fmt_nets, WIFI_CFG_MAX_NETWORKS);
+    bool have_wifi = s_fmt_net_count > 0;
 #endif
     fmt_set_step(have_wifi ? FMT_STEP_WIFI : FMT_STEP_CONFIRM1);
 }
@@ -10228,6 +10816,9 @@ static void fwu_task(void *arg)
 static void fwu_start(void)
 {
     const char *why = fwu_blocked_reason(!s_fwu_net);
+    /* The picker stays open under the prompt; Cancel returns to it. */
+    if (!why && !save_before("Save and update the firmware", fwu_start, NULL))
+        return;
     if (!why) {
         bool untitled = false;
         editor_doc_foreach(fwu_untitled_cb, &untitled);
@@ -10404,17 +10995,14 @@ static void open_fwu_net(void)
         s_fwu_checking = true;   /* the menu waits, Esc gives up */
         /* The network Ctrl+W would join; an attempt already running
          * names its own. */
-        char ssid[33] = "";
         bool connecting = (wifi_manager_get_state() == WIFI_STATE_CONNECTING);
         const char *cur = wifi_manager_get_ssid();
-        if (connecting && cur && cur[0])
-            snprintf(ssid, sizeof(ssid), "%s", cur);
-        else
-            wifi_manager_get_configured_ssid(ssid, sizeof(ssid));
         char hdr[128];
-        if (ssid[0])
-            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", ssid);
-        else
+        if (connecting && cur && cur[0])
+            snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi %s... (Esc: cancel)", cur);
+        else if (!wifi_configured_label(hdr, sizeof(hdr),
+                                        "Update firmware: connecting to WiFi ",
+                                        "... (Esc: cancel)"))
             snprintf(hdr, sizeof(hdr), "Update firmware: connecting to WiFi... (Esc: cancel)");
         lv_label_set_text(s_lbl_menu_hdr, hdr);
         if (!connecting) wifi_connect_async();
@@ -10833,6 +11421,12 @@ static void handle_xfer_picker_key(const kb_event_t *ev);
 
 static void handle_menu_key(const kb_event_t *ev)
 {
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    if (s_choice_open) {
+        handle_choice_key(ev);
+        return;
+    }
+#endif
     if (s_xfer_open) {
         handle_xfer_picker_key(ev);
         return;
@@ -11073,6 +11667,12 @@ static void help_heading(std::string &out, const char *title)
 }
 
 /* Shortcuts that work both in the editor and in the file browser. */
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+#define NEO_BOLD_NOTE " (bold in a NEO chapter)"
+#else
+#define NEO_BOLD_NOTE ""
+#endif
+
 static void help_common_rows(std::string &out, int cols, int kc)
 {
     help_row(out, cols, kc, "F1, Ctrl+M", "Menu");
@@ -11091,9 +11691,9 @@ static void help_common_rows(std::string &out, int cols, int kc)
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
 #if defined(CONFIG_DRAFTLING_WEB_PAGE)
-    help_row(out, cols, kc, "Ctrl+B", "Brightness");
+    help_row(out, cols, kc, "Ctrl+B", "Brightness" NEO_BOLD_NOTE);
 #else
-    help_row(out, cols, kc, "Ctrl+B", "Backlight brightness");
+    help_row(out, cols, kc, "Ctrl+B", "Backlight brightness" NEO_BOLD_NOTE);
 #endif
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
@@ -11190,7 +11790,11 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_heading(out, "Projects");
         help_row(out, cols, kc, "Up / Down", "Select a project");
         help_row(out, cols, kc, "Enter", "Open the project");
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        help_row(out, cols, kc, "N, Ctrl+N", "New project: a Draftling project, or a library of Hugh Howey's NEO editor");
+#else
         help_row(out, cols, kc, "N, Ctrl+N", "New project");
+#endif
         help_row(out, cols, kc, "F2, Alt+R", "Rename the project");
         help_row(out, cols, kc, "Del, Alt+D", "Delete the project (only when synchronized with Git)");
         help_row(out, cols, kc, "Alt+I", "Project information: files, size, Git status");
@@ -11215,6 +11819,20 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "B", "Book browser: books in any folder (see below)");
         if (origin == HELP_FROM_INPANE)
             help_row(out, cols, kc, "Ctrl+Tab", "Switch to the other pane");
+
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        help_heading(out, "NEO libraries");
+        help_row(out, cols, kc, "Start", "A new NEO project is empty: add its git.cfg (the repository NEO syncs to), then Ctrl+G brings the library");
+        help_row(out, cols, kc, "Library", "Shelves and their books, as NEO shows them. Enter opens a book; N: new book on the selected shelf");
+        help_row(out, cols, kc, "Book", "Darlings, then the chapters and parts by NEO's names. Enter: write in the chapter");
+        help_row(out, cols, kc, "N", "New chapter, part, prologue, ... after the selected one");
+        help_row(out, cols, kc, "K", "Change the kind of the selected entry (chapter, part, epilogue, ...)");
+        help_row(out, cols, kc, "F2, Alt+R", "Chapter title");
+        help_row(out, cols, kc, "S", "New section: a section break at the end of the chapter");
+        help_row(out, cols, kc, "Darlings", "Passages cut with Ctrl+Shift+D in a chapter. Enter puts one back where it was cut (or at the end of its chapter); Del deletes it");
+        help_row(out, cols, kc, "Esc, Backspace", "Back: Darlings -> book -> library -> projects");
+        help_row(out, cols, kc, "Ctrl+G", "Git sync: every file of the library but git.cfg; when both sides changed a file, the server's version is kept and yours saved next to it as *.draftling-conflict.*");
+#endif
         help_book_browser_rows(out, cols, kc);
         help_common_rows(out, cols, kc);
     }
@@ -11780,6 +12398,7 @@ static const char *fileinfo_format_name(editor_doc_format_t f)
     switch (f) {
     case EDITOR_DOC_FOUNTAIN: return "Fountain screenplay";
     case EDITOR_DOC_TEXT:     return "Plain text";
+    case EDITOR_DOC_NEO:      return "NEO chapter (HTML)";
     default:                  return "Markdown";
     }
 }
@@ -11807,7 +12426,12 @@ static void show_editor_fileinfo(void)
     if (path) {
         const char *slash = strrchr(path, '/');
         name = slash ? slash + 1 : path;
-        if (project_of_path(path, proj, sizeof(proj))) git_name = name;
+        if (project_of_path(path, proj, sizeof(proj))) {
+            /* the path in the project (a NEO chapter's lies deeper) */
+            char d[64];
+            project_dir(proj, d, sizeof(d));
+            git_name = path + strlen(d) + 1;
+        }
     }
     size_t len = 0;
     const char *data = editor_text_begin(&len);
@@ -12056,6 +12680,13 @@ static void show_save_prompt(void)
      * s_rename_src holds the folder the file is saved in: the file's
      * own, or for an untitled document its project's. */
     const char *path = editor_get_file_path();
+    if (path && editor_get_format() == EDITOR_DOC_NEO) {
+        /* A NEO chapter keeps its file name: book.json lists it. */
+        esp_err_t err = editor_save_file();
+        editor_ui_set_status(err == ESP_OK ? "Saved" : "Save failed!");
+        editor_ui_refresh();
+        return;
+    }
     if (path) {
         const char *slash = strrchr(path, '/');
         const char *name = slash ? slash + 1 : path;
@@ -12067,7 +12698,7 @@ static void show_save_prompt(void)
         s_save_buf[sizeof(s_save_buf) - 1] = '\0';
     } else {
         if (!new_doc_dir(s_rename_src, sizeof(s_rename_src))) {
-            editor_ui_set_status("Save failed: no project -- create one first");
+            editor_ui_set_status("Save failed: open a Draftling project first");
             return;
         }
         if (!generate_default_name(s_save_buf, sizeof(s_save_buf))) {
@@ -12094,7 +12725,7 @@ static void show_name_prompt(save_mode_t mode, const char *hdr, const char *init
     snprintf(s_save_buf, sizeof(s_save_buf), "%s", initial ? initial : "");
     s_save_pos = (int)strlen(s_save_buf);
     s_save_open = true;
-    save_prompt_force_latin();
+    if (!save_mode_is_neo_title(mode)) save_prompt_force_latin();
     s_save_mode = mode;
     s_save_from_inpane = s_inpane_browser_open;
     lv_label_set_text(s_save_hdr_lbl, hdr);
@@ -12321,6 +12952,9 @@ static void xfer_set_projects(const char *first, const char *exclude)
         if (first) snprintf(s_xfer_projects[s_xfer_nprojects++], sizeof(project_name_t), "%s", first);
         for (int i = 0; i < n; i++) {
             if (exclude && strcmp(all[i], exclude) == 0) continue;
+            char d[64];
+            project_dir(all[i], d, sizeof(d));
+            if (project_dir_is_neo(d)) continue;   /* takes no documents */
             snprintf(s_xfer_projects[s_xfer_nprojects++], sizeof(project_name_t), "%s", all[i]);
         }
     }
@@ -12495,15 +13129,9 @@ static void project_prompt_confirm(void)
             editor_ui_set_status("A project with this name exists");
             return;
         }
-        if (project_create(name) != ESP_OK) {
-            editor_ui_set_status("Cannot create the project folder");
-            return;
-        }
+        save_mode_t mode = s_save_mode;
         close_save_prompt();
-        browser_enter_project(name);
-        name_prompt_return();
-        snprintf(msg, sizeof(msg), "Created project %.32s -- N: new file", name);
-        editor_ui_set_status(msg);
+        ask_project_type(name, mode);
         return;
     }
     case SAVE_MODE_PROJECT_MIGRATE: {
@@ -12605,6 +13233,12 @@ static void save_prompt_confirm(void)
         rename_prompt_confirm();
         return;
     }
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    if (save_mode_is_neo_title(s_save_mode)) {
+        neo_title_prompt_confirm();
+        return;
+    }
+#endif
     if (s_save_mode != SAVE_MODE_SAVE_AS) {
         project_prompt_confirm();
         return;
@@ -12643,6 +13277,12 @@ static void save_prompt_confirm(void)
 /* What may be typed into the save-as / rename / project name field. */
 static bool save_name_accept(const char *text, size_t cur_len)
 {
+    /* NEO titles: any text on one line */
+    if (save_mode_is_neo_title(s_save_mode)) {
+        for (const unsigned char *p = (const unsigned char *)text; *p; p++)
+            if (*p < 0x20 || *p == 0x7F) return false;
+        return cur_len + strlen(text) < sizeof(s_save_buf);
+    }
     /* Project names: ASCII letters, digits, '-', '_', ' '. */
     if (save_mode_is_project_name(s_save_mode))
         return strlen(text) == 1 && project_name_char_ok(text[0]) &&
@@ -13677,16 +14317,24 @@ static void show_leave_prompt(exit_purpose_t purpose)
         hdr = "Unsaved changes -- quit anyway?";
     }
 #endif
-    bool sync = (purpose == EXIT_PURPOSE_SYNC);
-    if (sync) {
+    if (purpose == EXIT_PURPOSE_SYNC) {
         labels = SYNC_OPT_LABELS;
         hdr = "Unsaved changes -- save before Git sync?";
     }
+    static const char *action_labels[EXIT_OPT_COUNT];
+    if (purpose == EXIT_PURPOSE_ACTION) {
+        action_labels[EXIT_OPT_SAVE]    = s_gate_go;
+        action_labels[EXIT_OPT_DISCARD] = "";
+        action_labels[EXIT_OPT_CANCEL]  = "Cancel";
+        labels = action_labels;
+        hdr = "Unsaved changes -- save them first?";
+    }
+    bool sync = (purpose == EXIT_PURPOSE_SYNC || purpose == EXIT_PURPOSE_ACTION);
     for (int i = 0; i < EXIT_OPT_COUNT; i++) {
         if (s_exit_opt_lbl[i]) lv_label_set_text(s_exit_opt_lbl[i], labels[i]);
     }
     if (s_exit_hdr_lbl) lv_label_set_text(s_exit_hdr_lbl, hdr);
-    /* The sync prompt has no "without saving" row: hide it and move
+    /* The sync and action prompts have no "without saving" row: hide it and move
      * Cancel up into its place. */
     int rows = sync ? EXIT_OPT_COUNT - 1 : EXIT_OPT_COUNT;
     int row_y = overlay_row_y();
@@ -13725,6 +14373,60 @@ static void show_sync_save_prompt(const char *p, int n)
         lv_label_set_text(s_exit_opt_lbl[EXIT_OPT_SAVE], "Save both and sync");
 }
 
+/* A document a restart or a card hand-off would lose: modified, not a
+ * book, and for an untitled one not empty (the save gives that a draft
+ * name, see save_all_doc_cb()). */
+static void unsaved_doc_cb(editor_doc_t *doc, void *ctx)
+{
+    if (!editor_doc_is_modified(doc) || editor_doc_is_read_only(doc)) return;
+    if (!editor_doc_get_path(doc)) {
+        const char *a, *b;
+        size_t al, bl;
+        if (editor_doc_text_parts(doc, &a, &al, &b, &bl) == 0) return;
+    }
+    (*(int *)ctx)++;
+}
+
+/* Before anything that restarts the device or hands the card to
+ * someone else (SD card via USB, Sync via browser, the web file
+ * server, a firmware update, restart to apply settings, factory reset,
+ * another display type): returns true when nothing is unsaved, or when
+ * auto-save is on and every document was just saved -- the caller goes
+ * on. Otherwise it asks to save (go_label on the Save row) and returns
+ * false; Save saves every document (untitled ones as drafts) and calls
+ * fn, which calls save_before() again and now goes through. cancel
+ * (may be NULL) runs when the user cancels or a save fails. */
+static bool save_before(const char *go_label, void (*fn)(void),
+                        void (*cancel)(void))
+{
+    /* The card is someone else's: nothing can be saved now, and the
+     * documents were saved and closed when it was handed over. */
+    if (sd_handed_off_msg()) return true;
+    int n = 0;
+    editor_doc_foreach(unsaved_doc_cb, &n);
+    if (n == 0) return true;
+    if (s_autosave_s > 0) {
+        if (editor_ui_save_all_docs() == 0) {
+            if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+            return true;
+        }
+        editor_ui_set_status("A document could not be saved: save it with Ctrl+S");
+        if (cancel) cancel();
+        return false;
+    }
+    if (s_exit_open || s_save_open || s_del_open || s_newfmt_open ||
+        s_msg_open || !s_exit_panel) {
+        editor_ui_set_status("Save the open documents first");
+        if (cancel) cancel();
+        return false;
+    }
+    snprintf(s_gate_go, sizeof(s_gate_go), "%s", go_label);
+    s_gate_fn = fn;
+    s_gate_cancel = cancel;
+    show_leave_prompt(EXIT_PURPOSE_ACTION);
+    return false;
+}
+
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
 static void show_sleep_prompt(void) { show_leave_prompt(EXIT_PURPOSE_SLEEP); }
 
@@ -13754,6 +14456,28 @@ static void leave_prompt_proceed(exit_purpose_t purpose)
 static void exit_prompt_activate(void)
 {
     exit_purpose_t purpose = s_exit_purpose;
+
+    if (purpose == EXIT_PURPOSE_ACTION) {
+        close_exit_prompt();
+        void (*fn)(void) = s_gate_fn;
+        void (*cancel)(void) = s_gate_cancel;
+        s_gate_fn = NULL;
+        s_gate_cancel = NULL;
+        if (s_exit_sel != EXIT_OPT_SAVE) {
+            editor_ui_set_status("Cancelled");
+            if (cancel) cancel();
+            return;
+        }
+        if (editor_ui_save_all_docs()) {
+            if (s_editor_screen_active) editor_ui_refresh();
+            editor_ui_set_status("A document could not be saved: save it with Ctrl+S");
+            if (cancel) cancel();
+            return;
+        }
+        if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+        if (fn) fn();
+        return;
+    }
 
     if (purpose == EXIT_PURPOSE_SYNC) {
         close_exit_prompt();
@@ -13828,13 +14552,15 @@ static void handle_exit_prompt_key(const kb_event_t *ev)
     switch (ev->keycode) {
     case KB_KEY_UP:
         s_exit_sel = (s_exit_sel + EXIT_OPT_COUNT - 1) % EXIT_OPT_COUNT;
-        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+        if ((s_exit_purpose == EXIT_PURPOSE_SYNC ||
+             s_exit_purpose == EXIT_PURPOSE_ACTION) && s_exit_sel == EXIT_OPT_DISCARD)
             s_exit_sel = EXIT_OPT_SAVE;
         refresh_exit_prompt();
         return;
     case KB_KEY_DOWN:
         s_exit_sel = (s_exit_sel + 1) % EXIT_OPT_COUNT;
-        if (s_exit_purpose == EXIT_PURPOSE_SYNC && s_exit_sel == EXIT_OPT_DISCARD)
+        if ((s_exit_purpose == EXIT_PURPOSE_SYNC ||
+             s_exit_purpose == EXIT_PURPOSE_ACTION) && s_exit_sel == EXIT_OPT_DISCARD)
             s_exit_sel = EXIT_OPT_CANCEL;
         refresh_exit_prompt();
         return;
@@ -14250,24 +14976,74 @@ struct ClipGuard {
 };
 #endif /* CONFIG_DRAFTLING_DISPLAY_EPD */
 
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
-/* Typing redraw narrowing for the reflective LCD.
+#if defined(DRAFTLING_ROW_CLIP)
+/* Typing redraw narrowing (every display LVGL renders in PARTIAL mode:
+ * reflective LCD, e-paper, color LCDs).
  *
  * Every edit rebuilds the cursor line's label (styles, then the text),
  * and LVGL invalidates the whole label: every wrapped row of the
- * paragraph is rendered and converted again on each key, which at
- * 80 MHz made typing in a long paragraph slow. Only the rows from the
+ * paragraph is rendered, converted and sent to the panel again on each
+ * key, which made typing in a long paragraph slow (and on e-paper made
+ * the refreshed area the whole paragraph). Only the rows from the
  * first changed character on can change, though, plus the row before
  * it: with greedy word wrap the text before the change wraps the same
  * way, except that a row may take back the first word of the next one.
+ * Below the change, the first row that starts at the same character
+ * as before (the same text after it, at the same row number) and every
+ * row after it are unchanged too: the wrap is decided row by row from
+ * the row's start, as for Home / End.
  *
  * RowClipGuard records the label's display text and styling before a
  * key and the display's invalidation list position; afterwards it
- * finds the first display character that differs and cuts every area
- * invalidated during this key that lies inside the label's box down
- * to the rows from there on. Areas outside the label (the title bar,
- * other lines that moved, the other pane) are left as they are, and so
- * are areas from earlier keys. */
+ * finds the first and the last display character that differ, the row
+ * below them where the wrap lines up again (row_clip_resync_row()),
+ * and cuts every area invalidated during this key that lies inside the
+ * label's box down to the rows in between. Areas outside the label
+ * (the title bar, other lines that moved, the other pane) are left as
+ * they are, and so are areas from earlier keys. */
+
+/* The text flags LVGL's label code uses for its row breaking
+ * (get_label_flags() in lv_label.c). */
+static lv_text_flag_t row_clip_label_flags(lv_obj_t *obj)
+{
+    lv_label_t *l = (lv_label_t *)obj;
+    lv_text_flag_t flag = LV_TEXT_FLAG_NONE;
+    if (l->recolor) flag = (lv_text_flag_t)(flag | LV_TEXT_FLAG_RECOLOR);
+    if (l->expand)  flag = (lv_text_flag_t)(flag | LV_TEXT_FLAG_EXPAND);
+    if (lv_obj_get_style_width(obj, LV_PART_MAIN) == LV_SIZE_CONTENT &&
+        lv_obj_get_style_max_width(obj, LV_PART_MAIN) == LV_COORD_MAX &&
+        !obj->w_layout)
+        flag = (lv_text_flag_t)(flag | LV_TEXT_FLAG_FIT);
+    return flag;
+}
+
+/* Breaks the old (pre) and the new (post) display text of a label into
+ * rows the way the label does (lv_label_get_letter_pos()), side by
+ * side, and returns the number of the first row that starts at or
+ * after post_end (the end of the changed bytes in post) at the same
+ * character as the row of the same number in pre: from there on both
+ * texts are the same and wrap the same way. -1 when there is none
+ * (the paragraph ends first, or gained or lost rows). */
+static int row_clip_resync_row(const char *pre, const char *post,
+                               size_t post_end, long delta,
+                               const lv_font_t *font,
+                               lv_text_attributes_t *attr)
+{
+    uint32_t pi = 0, qi = 0;
+    for (int row = 0; row < 4096; row++) {
+        if (qi >= post_end && (long)pi == (long)qi - delta) return row;
+        if (pre[pi] == '\0' || post[qi] == '\0') return -1;
+        uint32_t pn = lv_text_get_next_line(&pre[pi], LV_TEXT_LEN_MAX,
+                                            font, NULL, attr);
+        uint32_t qn = lv_text_get_next_line(&post[qi], LV_TEXT_LEN_MAX,
+                                            font, NULL, attr);
+        if (pn == 0 || qn == 0) return -1;
+        pi += pn;
+        qi += qn;
+    }
+    return -1;
+}
+
 struct RowClipGuard {
     bool          eligible = false;
     bool          valid    = false;
@@ -14281,6 +15057,8 @@ struct RowClipGuard {
     int           pane_h   = 0;
     int           dir      = 0;
     int32_t       cur_y    = 0;
+    int32_t       cur_y2   = 0;
+    lv_area_t     content  = {};     /* the label's content box before */
     uint32_t      inv_start = 0;
     bool          bars_hidden = false;
     bool          hr       = false;
@@ -14315,6 +15093,8 @@ struct RowClipGuard {
         lv_area_t ca;
         lv_obj_get_coords(s_cursor, &ca);
         cur_y        = ca.y1;
+        cur_y2       = ca.y2;
+        lv_obj_get_content_coords(label, &content);
         inv_start    = disp->inv_p;
         valid        = true;
     }
@@ -14360,6 +15140,29 @@ struct RowClipGuard {
         }
         if (flags.size() != v.flags.size() && fn < d) d = (uint32_t)fn;
 
+        /* Last differing display character: the common suffix of the
+         * text and the styling, whole characters, not overlapping the
+         * prefix. post_end is the byte after the change in post. */
+        size_t pre_chars = flags.size(), post_chars = v.flags.size();
+        size_t ps = text.size(), qs = post.size();   /* suffix starts */
+        size_t sfx = 0;                               /* suffix chars */
+        while (ps > b && qs > b) {
+            size_t pk = ps - 1, qk = qs - 1;
+            while (pk > b && ((unsigned char)text[pk] & 0xC0) == 0x80) pk--;
+            while (qk > b && ((unsigned char)post[qk] & 0xC0) == 0x80) qk--;
+            if (ps - pk != qs - qk ||
+                memcmp(text.data() + pk, post.data() + qk, ps - pk) != 0)
+                break;
+            if (sfx >= pre_chars || sfx >= post_chars ||
+                flags[pre_chars - 1 - sfx] != v.flags[post_chars - 1 - sfx])
+                break;
+            ps = pk;
+            qs = qk;
+            sfx++;
+        }
+        size_t post_end = qs;
+        long delta = (long)post.size() - (long)text.size();
+
         lv_obj_t *label = pane->line_labels[slot];
         lv_area_t lr;
         lv_obj_get_coords(label, &lr);
@@ -14377,7 +15180,33 @@ struct RowClipGuard {
         /* One row more for a word moving back up, and the decorations'
          * extra draw size (line_deco_ext_size_cb()). */
         top -= row + 4;
-        if (top <= lr.y1 - 4) return;
+
+        /* The rows from the one where the wrap lines up again keep
+         * their pixels. Only with the label where it was: its content
+         * box decides the rows. */
+        int32_t bottom = LV_COORD_MAX;
+        lv_area_t cc;
+        lv_obj_get_content_coords(label, &cc);
+        if (cc.x1 == content.x1 && cc.x2 == content.x2 &&
+            cc.y1 == content.y1 && font) {
+            lv_text_attributes_t attr = {};
+            attr.text_flags   = row_clip_label_flags(label);
+            attr.line_space   = lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
+            attr.letter_space = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
+            attr.max_width    = lv_area_get_width(&cc);
+            int rs = row_clip_resync_row(text.c_str(), post.c_str(),
+                                         post_end, delta, font, &attr);
+            if (rs > 0) {
+                bottom = cc.y1 + rs * row - 1;
+                /* The cursor bar, before and after, and the
+                 * decorations' extra draw size. */
+                if (ca.y2 > bottom) bottom = ca.y2;
+                if (cur_y2 > bottom) bottom = cur_y2;
+                bottom += 4;
+            }
+        }
+        if (top <= lr.y1 - 4 && bottom == LV_COORD_MAX) return;
+        if (bottom != LV_COORD_MAX && top > bottom) return;
 
         /* The label's box with its extra draw size (LVGL's own for
          * italics, line_deco_ext_size_cb()'s): areas inside it come
@@ -14393,8 +15222,9 @@ struct RowClipGuard {
             lv_area_t a = disp->inv_areas[r];
             bool inside = a.x1 >= bx1 && a.y1 >= by1 &&
                           a.x2 <= bx2 && a.y2 <= by2;
-            if (inside && a.y1 < top) {
-                a.y1 = top;
+            if (inside) {
+                if (a.y1 < top)    a.y1 = top;
+                if (a.y2 > bottom) a.y2 = bottom;
                 if (a.y1 > a.y2) continue;  /* nothing left: drop it */
             }
             disp->inv_areas[w++] = a;
@@ -14402,7 +15232,7 @@ struct RowClipGuard {
         disp->inv_p = w;
     }
 };
-#endif /* CONFIG_DRAFTLING_DISPLAY_RLCD */
+#endif /* DRAFTLING_ROW_CLIP */
 
 /* Return true when the line containing the cursor is rendered
  * right-to-left.  We mirror LVGL's auto base-direction detection
@@ -14981,6 +15811,11 @@ static bool suggest_handle_key(const kb_event_t *ev)
 }
 
 static void handle_editor_key_main(const kb_event_t *ev);
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+static void neo_cut_to_darlings(void);
+static void neo_goto_chapter(int step);
+static void neo_insert_footnote(void);
+#endif
 
 /* Show another chapter of the book in the focused pane. */
 /* ---- The book view ----
@@ -15308,7 +16143,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
     ClipGuard clip_guard;
     bool &fast_path_eligible = clip_guard.eligible;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
     RowClipGuard row_clip;
 #endif
 
@@ -15393,6 +16228,19 @@ static void handle_editor_key_main(const kb_event_t *ev)
          * to -- see kb_layout.h. */
         char ch = kb_layout_shortcut_char(ev->keycode);
 
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        /* NEO's style keys in a NEO chapter (Ctrl+B is the backlight
+         * elsewhere; F1 -> Settings -> Display still has it). */
+        if (editor_get_format() == EDITOR_DOC_NEO && !(ev->modifier & (KB_MOD_LALT | KB_MOD_RALT)) &&
+            (((ch == 'b' || ch == 'i' || ch == 'u') && !shift) || (ch == 's' && shift))) {
+            const char *msg = neo_toggle_style(ch, s_append_only);
+            if (msg) editor_ui_set_status(msg);
+            ensure_cursor_visible();
+            editor_ui_refresh();
+            return;
+        }
+#endif
+
         /* Ctrl+1 / Ctrl+2 / Ctrl+3 control the split layout. HID
          * keycodes: 1 = 0x1E, 2 = 0x1F, 3 = 0x20. Handled by keycode
          * (not layout translation) so they work in any layout. */
@@ -15438,6 +16286,17 @@ static void handle_editor_key_main(const kb_event_t *ev)
             editor_ui_refresh();
             return;
         }
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        /* In a NEO chapter, NEO's keys for the next / previous chapter:
+         * Ctrl+Alt+Down / Up and Ctrl+PgDn / PgUp. */
+        if (editor_get_format() == EDITOR_DOC_NEO && !shift &&
+            (((ev->modifier & (KB_MOD_LALT | KB_MOD_RALT)) &&
+              (ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_UP)) ||
+             ev->keycode == KB_KEY_PAGEDOWN || ev->keycode == KB_KEY_PAGEUP)) {
+            neo_goto_chapter(ev->keycode == KB_KEY_DOWN || ev->keycode == KB_KEY_PAGEDOWN ? 1 : -1);
+            return;
+        }
+#endif
         if (ev->keycode == KB_KEY_DOWN) {     /* Ctrl+Down: same as PgDn */
             /* Keycode matches plain Down, which the goal_x reset above
              * skips -- clear it here so a following bare Up/Down starts
@@ -15477,6 +16336,22 @@ static void handle_editor_key_main(const kb_event_t *ev)
         }
 
         switch (ch) {
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+        case 'd':
+            /* Ctrl+Shift+D in a NEO chapter: move to the Darlings. */
+            if (shift && editor_get_format() == EDITOR_DOC_NEO) {
+                neo_cut_to_darlings();
+                return;
+            }
+            break;
+        case 'n':
+            /* Ctrl+Shift+N in a NEO chapter: a footnote, as in NEO */
+            if (shift && editor_get_format() == EDITOR_DOC_NEO) {
+                neo_insert_footnote();
+                return;
+            }
+            break;
+#endif
         case 'z':
             /* Ctrl+Z undo, Ctrl+Shift+Z redo. */
             editor_undo_redo(shift);
@@ -15764,12 +16639,15 @@ static void handle_editor_key_main(const kb_event_t *ev)
             break;
         }
         content_changed = true;
+        if (!editor_selection_active() && editor_format_active()->handle_delete &&
+            editor_format_active()->handle_delete(false, s_append_only))
+            break;
         if (!editor_delete_selection()) {
             editor_delete_back();
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
             fast_path_eligible = true;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
             row_clip.eligible = true;
 #endif
         }
@@ -15780,19 +16658,22 @@ static void handle_editor_key_main(const kb_event_t *ev)
             break;
         }
         content_changed = true;
+        if (!editor_selection_active() && editor_format_active()->handle_delete &&
+            editor_format_active()->handle_delete(true, s_append_only))
+            break;
         if (!editor_delete_selection()) {
             editor_delete_forward();
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
             fast_path_eligible = true;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
             row_clip.eligible = true;
 #endif
         }
         break;
     case KB_KEY_ENTER:
         content_changed = true;
-        if (editor_format_active()->handle_enter(shift)) break;
+        if (editor_format_active()->handle_enter(shift, s_append_only)) break;
         /* Newlines are the one insertion allowed anywhere while
          * append-only editing is active, so no end-of-document jump
          * is needed here -- but deletion is still disallowed, so a
@@ -15850,7 +16731,11 @@ static void handle_editor_key_main(const kb_event_t *ev)
                 editor_delete_selection();
             }
             bool tag_fixed = false;
-            if (!editor_insert_text(text, strlen(text))) {
+            const editor_format_t *tf = editor_format_active();
+            if (!s_append_only && tf->typed && tf->typed(text)) {
+                /* the format put it in, changed (NEO's typing aids) */
+                tag_fixed = true;
+            } else if (!editor_insert_text(text, strlen(text))) {
                 editor_ui_set_status("Buffer full -- increase editor size in menuconfig");
             } else if (s_scene_caps) {
                 /* The separator after "int" / "ext" / ... has made the
@@ -15868,7 +16753,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
             (void)tag_fixed;
             (void)had_sel;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
             /* A replaced selection is refused by the guard itself; a
              * fixed tag is a change like any other. */
             row_clip.eligible = true;
@@ -15895,7 +16780,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
         fast_path_eligible = false;
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(DRAFTLING_ROW_CLIP)
         row_clip.eligible = false;
 #endif
     }
@@ -16001,6 +16886,9 @@ static void close_inpane_browser(void)
 /* Open the file (or descend into the directory) selected by the
  * given row index in the file browser. Shared between the Enter-key
  * handler and the touchscreen tap-to-activate path. */
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+static void neo_activate(int row);
+#endif
 static void browser_activate_item(int row)
 {
     /* Touch-tap path for opening a file -- mirrors the keyboard guard
@@ -16010,6 +16898,12 @@ static void browser_activate_item(int row)
         editor_ui_set_status(busy);
         return;
     }
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    if (neo_browser_active()) {
+        neo_activate(row);
+        return;
+    }
+#endif
     lv_obj_t *btn = lv_obj_get_child(s_browser_list, row);
     if (!btn) return;
     int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
@@ -16115,6 +17009,864 @@ static bool open_path_in_editor(const char *path)
     editor_ui_show_editor();
     return true;
 }
+
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+/* ---- A choice on the menu screen ----
+ * A short list of choices in s_menu_list, as the Alt+M project picker:
+ * the type of a new project, the kind of a new NEO chapter, ... Enter
+ * acts on the highlighted row (choice_done()), Esc goes back
+ * (choice_cancel()); both first return to the browser it came from. */
+
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+static list_touch_ctx_t s_choice_touch_ctx;
+#endif
+static void choice_activate(int idx);
+
+static void choice_begin(choice_kind_t kind, const char *hdr)
+{
+    s_choice_kind = kind;
+    s_choice_n = 0;
+    snprintf(s_choice_hdr, sizeof(s_choice_hdr), "%s", hdr);
+}
+
+static void choice_add(const char *label, int val)
+{
+    if (s_choice_n >= CHOICE_MAX) return;
+    snprintf(s_choice_rows[s_choice_n], sizeof(s_choice_rows[0]), "%s", label);
+    s_choice_val[s_choice_n] = val;
+    s_choice_n++;
+}
+
+static void choice_show(int sel, bool from_inpane)
+{
+    s_choice_from_inpane = from_inpane;
+    if (s_inpane_browser_open) close_inpane_browser();
+    show_menu();   /* clears the picker flags */
+    s_choice_open = true;
+    s_choice_sel = (sel >= 0 && sel < s_choice_n) ? sel : 0;
+    lv_label_set_text(s_lbl_menu_hdr, s_choice_hdr);
+    lv_obj_clean(s_menu_list);
+    for (int i = 0; i < s_choice_n; i++) lv_list_add_btn(s_menu_list, NULL, s_choice_rows[i]);
+    apply_list_selection_styles(s_menu_list, s_choice_sel);
+    s_choice_sel_prev = s_choice_sel;
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    s_choice_touch_ctx.p_sel      = &s_choice_sel;
+    s_choice_touch_ctx.p_sel_prev = &s_choice_sel_prev;
+    s_choice_touch_ctx.activate   = choice_activate;
+    list_touch_attach(s_menu_list, &s_choice_touch_ctx);
+#endif
+    sync_battery_labels();
+}
+
+/* Back to the browser the choice was raised from. Its start-up checks
+ * (check_project_setup()) wait: the choice may be what they ask for. */
+static void choice_close(void)
+{
+    s_choice_open = false;
+    s_menu_open = false;
+    lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
+    bool busy = s_setup_busy;
+    s_setup_busy = true;
+    if (s_choice_from_inpane) {
+        editor_ui_show_editor();
+        show_inpane_browser();
+    } else {
+        editor_ui_show_file_browser();
+    }
+    s_setup_busy = busy;
+}
+
+static void choice_done(choice_kind_t kind, int val);
+static void choice_cancel(choice_kind_t kind);
+
+static void choice_activate(int idx)
+{
+    if (idx < 0 || idx >= s_choice_n) return;
+    choice_kind_t kind = s_choice_kind;
+    int val = s_choice_val[idx];
+    choice_close();
+    choice_done(kind, val);
+}
+
+static void handle_choice_key(const kb_event_t *ev)
+{
+    switch (ev->keycode) {
+    case KB_KEY_UP:
+        if (s_choice_sel > 0) s_choice_sel--;
+        break;
+    case KB_KEY_DOWN:
+        if (s_choice_sel < s_choice_n - 1) s_choice_sel++;
+        break;
+    case KB_KEY_ENTER:
+        choice_activate(s_choice_sel);
+        return;
+    case KB_KEY_ESCAPE: {
+        choice_kind_t kind = s_choice_kind;
+        choice_close();
+        choice_cancel(kind);
+        return;
+    }
+    default:
+        return;
+    }
+    update_list_highlight(s_menu_list, s_choice_sel, s_choice_sel_prev);
+    s_choice_sel_prev = s_choice_sel;
+}
+
+/* ---- New projects: Draftling or NEO ---- */
+
+/* After the name prompt of a new project: ask its type. */
+static void ask_project_type(const char *name, save_mode_t mode)
+{
+    snprintf(s_new_project_name, sizeof(s_new_project_name), "%.*s", PROJECT_NAME_MAX, name);
+    s_new_project_mode = mode;
+    char hdr[96];
+    snprintf(hdr, sizeof(hdr), "Type of project %.32s:", name);
+    choice_begin(CHOICE_PROJECT_TYPE, hdr);
+    choice_add("Draftling project (Markdown, Fountain, text)", PROJECT_TYPE_DRAFTLING);
+    choice_add("Hugh Howey's NEO library (synced with Git)", PROJECT_TYPE_NEO);
+    choice_show(0, s_save_from_inpane);
+}
+
+static void create_project_of_type(project_type_t type)
+{
+    const char *name = s_new_project_name;
+    char msg[128];
+    if (project_exists(name)) {
+        editor_ui_set_status("A project with this name exists");
+        return;
+    }
+    if (project_create(name) != ESP_OK) {
+        editor_ui_set_status("Cannot create the project folder");
+        return;
+    }
+    if (type == PROJECT_TYPE_NEO && project_set_type(name, PROJECT_TYPE_NEO) != ESP_OK) {
+        /* a Draftling project then; say so rather than pretend */
+        browser_enter_project(name);
+        set_status_with_timeout("Created, but cannot mark it as a NEO project", 6000);
+        return;
+    }
+    browser_enter_project(name);
+    if (type == PROJECT_TYPE_NEO)
+        snprintf(msg, sizeof(msg), "Created NEO project %.32s -- add git.cfg, then Ctrl+G", name);
+    else
+        snprintf(msg, sizeof(msg), "Created project %.32s -- N: new file", name);
+    set_status_with_timeout(msg, 6000);
+}
+
+/* ---- NEO projects: what the browser does with them ---- */
+
+static void neo_project_dir(char *out, size_t n) { project_dir(s_cur_project, out, n); }
+
+static void neo_forget_cached(void);
+
+static void neo_show(neo_view_t view, const char *select)
+{
+    neo_forget_cached();   /* book.json or library.json may have changed */
+    s_neo_view = view;
+    s_browser_sel = 0;
+    refresh_file_list(select ? select : "");
+    restore_default_status();
+}
+
+/* Is a document of this file open with unsaved changes? */
+typedef struct { const char *path; bool modified; bool open; } neo_open_check_t;
+static void neo_open_check_cb(editor_doc_t *doc, void *ctx)
+{
+    neo_open_check_t *c = (neo_open_check_t *)ctx;
+    const char *p = editor_doc_get_path(doc);
+    if (p && strcmp(p, c->path) == 0) {
+        c->open = true;
+        if (editor_doc_is_modified(doc)) c->modified = true;
+    }
+}
+
+static void neo_open_chapter(int idx, bool new_section)
+{
+    if (idx < 0 || idx >= s_neo_bk.nchapters) return;
+    const neo_chapter_t &c = s_neo_bk.chapters[idx];
+    if (c.missing) {
+        editor_ui_set_status("This chapter's file is not in the book's folder");
+        return;
+    }
+    char dir[64], path[320];
+    neo_project_dir(dir, sizeof(dir));
+    if (!neo_chapter_path(dir, s_neo_book_id, c.id, path, sizeof(path))) {
+        editor_ui_set_status("Path too long");
+        return;
+    }
+    s_neo_titles[path] = std::string(s_neo_bk.title ? s_neo_bk.title : "") + ": " + c.name;
+    s_neo_kinds[path] = c.kind;
+    project_set_last_file(s_cur_project, s_neo_book_id);
+    snprintf(s_last_project, sizeof(s_last_project), "%s", s_cur_project);
+    std::string name = c.name;   /* the list is gone once the editor shows */
+    if (!open_path_in_editor(path) || !new_section) return;
+    /* S: a new section, as NEO starts one: a section break at the end
+     * of the chapter, the cursor on the empty paragraph after it. */
+    pane_bind_focus();
+    editor_move_doc_end();
+    size_t len = editor_get_length();
+    bool empty = len == 0;
+    const char *add = empty ? "" : (editor_char_at(len - 1) == '\n' ? "***\n" : "\n***\n");
+    if (add[0] && !editor_insert_text(add, strlen(add))) {
+        editor_ui_set_status("No room for a new section");
+        return;
+    }
+    ensure_cursor_visible();
+    editor_ui_refresh();
+    char msg[96];
+    snprintf(msg, sizeof(msg), "New section at the end of %.60s", name.c_str());
+    editor_ui_set_status(msg);
+}
+
+static void neo_restore_darling(int idx)
+{
+    if (idx < 0 || idx >= s_neo_ndl) return;
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
+        editor_ui_set_status("Wait for Git sync to finish");
+        return;
+    }
+    char dir[64];
+    neo_project_dir(dir, sizeof(dir));
+    std::string id = s_neo_dl[idx].id, label = s_neo_dl[idx].label;
+    /* The chapter it goes back to must not have unsaved changes: they
+     * would be saved over it, or the reload would drop them. Which
+     * chapter that is, is known only once the spot is found, so every
+     * chapter of the book is checked. */
+    for (int c = 0; c < s_neo_bk.nchapters; c++) {
+        char path[320];
+        if (!neo_chapter_path(dir, s_neo_book_id, s_neo_bk.chapters[c].id, path, sizeof(path))) continue;
+        neo_open_check_t chk = { path, false, false };
+        editor_doc_foreach(neo_open_check_cb, &chk);
+        if (chk.modified) {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "Save %.60s first", s_neo_bk.chapters[c].name);
+            editor_ui_set_status(msg);
+            return;
+        }
+    }
+    char path[320];
+    bool at_spot = false;
+    const char *why = NULL;
+    esp_err_t err = neo_darling_restore(dir, s_neo_book_id, id.c_str(), path, sizeof(path),
+                                        &at_spot, &why);
+    /* the chapter may have changed even when a later step failed; an
+     * open copy has no unsaved changes (checked above) */
+    if (path[0] && editor_reload_path(path) != ESP_OK)
+        ESP_LOGW(TAG, "NEO: reload of %s failed", path);
+    if (err != ESP_OK) {
+        neo_show(NEO_VIEW_DARLINGS, NULL);
+        set_status_with_timeout(why ? why : "Cannot put the darling back", 6000);
+        return;
+    }
+    neo_show(NEO_VIEW_DARLINGS, NULL);
+    char msg[128];
+    snprintf(msg, sizeof(msg), at_spot ? "Put back in %.60s" : "Put back at the end of %.60s",
+             label.empty() ? "its chapter" : label.c_str());
+    set_status_with_timeout(msg, 6000);
+}
+
+/* Enter (or a tap) on a row of a NEO list. */
+static void neo_activate(int row)
+{
+    lv_obj_t *btn = s_browser_list ? lv_obj_get_child(s_browser_list, row) : NULL;
+    int i = btn ? (int)(intptr_t)lv_obj_get_user_data(btn) : -1;
+    if (i < 0 || i >= s_neo_nrows) return;
+    const neo_row_t r = s_neo_rows[i];
+    switch (r.kind) {
+    case NEO_ROW_SHELF:
+        editor_ui_set_status("N: new book on this shelf");
+        return;
+    case NEO_ROW_BOOK:
+        snprintf(s_neo_book_id, sizeof(s_neo_book_id), "%s", s_neo_lib.shelves[r.a].books[r.b].id);
+        project_set_last_file(s_cur_project, s_neo_book_id);
+        neo_show(NEO_VIEW_BOOK, NULL);
+        return;
+    case NEO_ROW_DARLINGS:
+        neo_show(NEO_VIEW_DARLINGS, NULL);
+        return;
+    case NEO_ROW_CHAPTER:
+        neo_open_chapter(r.a, false);
+        return;
+    case NEO_ROW_DARLING:
+        neo_restore_darling(r.a);
+        return;
+    }
+}
+
+/* The kinds offered for a new entry or a change of kind: the usual
+ * ones first. */
+static void neo_add_kind_choices(void)
+{
+    static const int order[] = { 6, 5, 7, 4, 8, 0, 1, 2, 3, 9, 10 };   /* neo_chapter_kinds[] */
+    for (int k : order) choice_add(neo_chapter_kind_names[k], k);
+}
+
+/* The chapter index the highlighted row stands for (-1: before the
+ * first, the Darlings row). */
+static int neo_selected_chapter(void)
+{
+    const neo_row_t *r = neo_selected_row();
+    return (r && r->kind == NEO_ROW_CHAPTER) ? r->a : -1;
+}
+
+static void neo_new_entry(int kind)
+{
+    if (kind < 0 || kind >= NEO_CHAPTER_KINDS) return;
+    char dir[64], id[NEO_ID_MAX];
+    neo_project_dir(dir, sizeof(dir));
+    const char *why = NULL;
+    esp_err_t err = neo_chapter_create(dir, s_neo_book_id, s_neo_new_after, neo_chapter_kinds[kind], NULL,
+                                       id, sizeof(id), &why);
+    if (err != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot make the chapter", 6000);
+        return;
+    }
+    neo_show(NEO_VIEW_BOOK, id);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "New %.40s -- Enter to write, F2 to give it a title",
+             neo_chapter_kind_names[kind]);
+    set_status_with_timeout(msg, 6000);
+}
+
+static void neo_set_kind(int kind)
+{
+    if (kind < 0 || kind >= NEO_CHAPTER_KINDS) return;
+    char dir[64];
+    neo_project_dir(dir, sizeof(dir));
+    const char *why = NULL;
+    if (neo_chapter_set_kind(dir, s_neo_book_id, s_neo_target_id, neo_chapter_kinds[kind],
+                             &why) != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot change the kind", 6000);
+        return;
+    }
+    neo_show(NEO_VIEW_BOOK, s_neo_target_id);
+}
+
+static void neo_delete_darling(void)
+{
+    char dir[64];
+    neo_project_dir(dir, sizeof(dir));
+    const char *why = NULL;
+    if (neo_darling_remove(dir, s_neo_book_id, s_neo_target_id, &why) != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot delete the darling", 6000);
+        return;
+    }
+    neo_show(NEO_VIEW_DARLINGS, NULL);
+    editor_ui_set_status("Darling deleted");
+}
+
+static void choice_done(choice_kind_t kind, int val)
+{
+    switch (kind) {
+    case CHOICE_PROJECT_TYPE:   create_project_of_type((project_type_t)val); break;
+    case CHOICE_NEO_NEW:        neo_new_entry(val); break;
+    case CHOICE_NEO_KIND:       neo_set_kind(val); break;
+    case CHOICE_NEO_DEL_DARLING:
+        if (val) neo_delete_darling();
+        else restore_default_status();
+        break;
+    }
+}
+
+static void choice_cancel(choice_kind_t kind)
+{
+    if (kind == CHOICE_PROJECT_TYPE) {
+        /* back to the project's name */
+        show_name_prompt(s_new_project_mode,
+                         s_new_project_mode == SAVE_MODE_PROJECT_FIRST
+                             ? "Create a project (Enter):" : "New project (Enter/Esc):",
+                         s_new_project_name);
+        return;
+    }
+    restore_default_status();
+}
+
+/* Keys of the browser that act differently on a NEO list; true when
+ * the key was taken. */
+static bool neo_browser_key(const kb_event_t *ev, char ch, bool ctrl, bool alt)
+{
+    const neo_row_t *r = neo_selected_row();
+    bool plain = !ctrl && !alt;
+    char hdr[96];
+
+    if (ev->keycode == KB_KEY_ESCAPE || ev->keycode == KB_KEY_BACKSPACE) {
+        if (s_neo_view == NEO_VIEW_DARLINGS) neo_show(NEO_VIEW_BOOK, "#darlings");
+        else if (s_neo_view == NEO_VIEW_BOOK) neo_show(NEO_VIEW_LIBRARY, s_neo_book_id);
+        else return false;   /* up to the list of projects */
+        return true;
+    }
+    if (ev->keycode == KB_KEY_ENTER) {
+        neo_activate(s_browser_sel);
+        return true;
+    }
+    if (ch == 'n' && !alt) {
+        if (s_neo_view == NEO_VIEW_LIBRARY) {
+            if (!s_neo_have_lib) {
+                /* NEO makes the library; a sync brings it */
+                editor_ui_set_status("Sync the NEO library first (Ctrl+G)");
+                return true;
+            }
+            s_neo_new_shelf = -1;
+            for (int i = s_browser_sel; r && i >= 0; i--) {
+                lv_obj_t *b = lv_obj_get_child(s_browser_list, i);
+                int k = b ? (int)(intptr_t)lv_obj_get_user_data(b) : -1;
+                if (k >= 0 && k < s_neo_nrows && s_neo_rows[k].kind == NEO_ROW_SHELF) {
+                    /* a shelf of library.json (the loose books' list is not one) */
+                    if (s_neo_lib.shelves[s_neo_rows[k].a].name) s_neo_new_shelf = s_neo_rows[k].a;
+                    break;
+                }
+            }
+            show_name_prompt(SAVE_MODE_NEO_BOOK_TITLE, "Title of the new book (Enter/Esc):", "");
+            return true;
+        }
+        if (s_neo_view == NEO_VIEW_BOOK) {
+            s_neo_new_after = neo_selected_chapter();
+            int after = s_neo_new_after;
+            snprintf(hdr, sizeof(hdr), "New, after %.60s:",
+                     after >= 0 ? s_neo_bk.chapters[after].name : "the Darlings (at the start)");
+            choice_begin(CHOICE_NEO_NEW, hdr);
+            neo_add_kind_choices();
+            choice_show(0, s_inpane_browser_open);
+            return true;
+        }
+        editor_ui_set_status("Darlings come from chapters: Ctrl+Shift+D there");
+        return true;
+    }
+    if (ch == 'k' && plain && s_neo_view == NEO_VIEW_BOOK) {
+        int c = neo_selected_chapter();
+        if (c < 0) {
+            editor_ui_set_status("Select a chapter first");
+            return true;
+        }
+        snprintf(s_neo_target_id, sizeof(s_neo_target_id), "%s", s_neo_bk.chapters[c].id);
+        snprintf(hdr, sizeof(hdr), "Kind of %.60s:", s_neo_bk.chapters[c].name);
+        choice_begin(CHOICE_NEO_KIND, hdr);
+        neo_add_kind_choices();
+        int sel = 0;
+        for (int i = 0; i < s_choice_n; i++)
+            if (!strcmp(neo_chapter_kinds[s_choice_val[i]], s_neo_bk.chapters[c].kind)) sel = i;
+        choice_show(sel, s_inpane_browser_open);
+        return true;
+    }
+    if (ch == 's' && plain && s_neo_view == NEO_VIEW_BOOK) {
+        int c = neo_selected_chapter();
+        if (c < 0) editor_ui_set_status("Select a chapter first");
+        else neo_open_chapter(c, true);
+        return true;
+    }
+    if (ev->keycode == KB_KEY_F2 || (ch == 'r' && alt && !ctrl)) {
+        int c = s_neo_view == NEO_VIEW_BOOK ? neo_selected_chapter() : -1;
+        if (c < 0) {
+            editor_ui_set_status(s_neo_view == NEO_VIEW_BOOK ? "Select a chapter first"
+                                                             : "Rename books in NEO");
+            return true;
+        }
+        snprintf(s_neo_target_id, sizeof(s_neo_target_id), "%s", s_neo_bk.chapters[c].id);
+        show_name_prompt(SAVE_MODE_NEO_CHAPTER_TITLE, "Chapter title (Enter/Esc, empty: none):",
+                         s_neo_bk.chapters[c].title);
+        return true;
+    }
+    if ((ev->keycode == KB_KEY_DELETE && plain) || (ch == 'd' && alt && !ctrl)) {
+        if (s_neo_view == NEO_VIEW_DARLINGS && r && r->kind == NEO_ROW_DARLING) {
+            snprintf(s_neo_target_id, sizeof(s_neo_target_id), "%s", s_neo_dl[r->a].id);
+            choice_begin(CHOICE_NEO_DEL_DARLING, "Delete this darling for good?");
+            choice_add("Cancel", 0);
+            choice_add("Delete", 1);
+            choice_show(0, s_inpane_browser_open);
+        } else {
+            editor_ui_set_status("Delete chapters and books in NEO");
+        }
+        return true;
+    }
+    if ((ch == 'm' || ch == 'c') && alt && !ctrl) {
+        editor_ui_set_status("A NEO library's files stay where NEO put them");
+        return true;
+    }
+    return false;
+}
+
+/* The name prompt's NEO titles. */
+static void neo_title_prompt_confirm(void)
+{
+    char dir[64], id[NEO_ID_MAX];
+    neo_project_dir(dir, sizeof(dir));
+    const char *why = NULL;
+    std::string title = s_save_buf;
+    save_mode_t mode = s_save_mode;
+    close_save_prompt();
+    name_prompt_return();
+    if (mode == SAVE_MODE_NEO_BOOK_TITLE) {
+        if (neo_book_create(dir, title.c_str(), s_neo_new_shelf, id, sizeof(id), &why) != ESP_OK) {
+            set_status_with_timeout(why ? why : "Cannot make the book", 6000);
+            return;
+        }
+        neo_show(NEO_VIEW_LIBRARY, id);
+        editor_ui_set_status("New book -- Enter to open it, then N: new chapter");
+        return;
+    }
+    if (neo_chapter_set_title(dir, s_neo_book_id, s_neo_target_id, title.c_str(), &why) != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot set the title", 6000);
+        return;
+    }
+    neo_show(NEO_VIEW_BOOK, s_neo_target_id);
+}
+
+/* Ctrl+Shift+D in a NEO chapter: move the selection to the book's
+ * Darlings, as NEO's "Move to Darlings" does. The darling is written
+ * first and the chapter saved after, so a failed save never loses the
+ * passage. */
+static void neo_cut_to_darlings(void)
+{
+    project_name_t proj;
+    char book[NEO_ID_MAX], ch[NEO_ID_MAX], dir[64];
+    const char *path = editor_get_file_path();
+    if (!neo_parse_chapter_path(path, proj, book, ch)) {
+        editor_ui_set_status("Darlings: only in a chapter of a NEO book");
+        return;
+    }
+    if (!editor_selection_active()) {
+        editor_ui_set_status("Select the passage first");
+        return;
+    }
+    if (s_append_only) {
+        editor_ui_set_status("Append-only: deletion disabled");
+        return;
+    }
+    project_dir(proj, dir, sizeof(dir));
+
+    size_t s, e, len = 0, hl = 0, pl = 0, *map = NULL;
+    editor_get_selection_range(&s, &e);
+    const char *t = editor_text_begin(&len);
+    char glue[12] = "";
+    char *html = t ? neo_text_fragment_html(t, len, &s, &e, &hl) : NULL;
+    if (html && e <= s) {
+        /* only markers were selected */
+        editor_text_end();
+        free(html);
+        editor_ui_set_status("Nothing to move");
+        return;
+    }
+    if (html) neo_text_cut_glue(t, len, s, e, glue);
+    char *text = html ? neo_text_to_plain(t + s, e - s, "\n", NULL, &pl) : NULL;
+    char *plain = text ? neo_text_to_plain(t, len, NULL, &map, &pl) : NULL;
+    std::string before, after;
+    if (plain) {
+        /* the plain text before and after the cut (map: plain -> text) */
+        size_t ps = 0, pe = 0;
+        while (ps < pl && map[ps] < s) ps++;
+        pe = ps;
+        while (pe < pl && map[pe] < e) pe++;
+        before.assign(plain, ps);
+        after.assign(plain + pe, pl - pe);
+    }
+    editor_text_end();
+    free(map);
+    free(plain);
+    if (!html || !text) {
+        free(html);
+        free(text);
+        editor_ui_set_status(t ? "Out of memory" : "Cannot read the chapter");
+        return;
+    }
+
+    /* the label NEO shows: the chapter's name */
+    std::string label;
+    {
+        neo_book_t bk;
+        const char *why = NULL;
+        if (neo_book_load(dir, book, &bk, &why) == ESP_OK) {
+            for (int i = 0; i < bk.nchapters; i++)
+                if (!strcmp(bk.chapters[i].id, ch)) label = bk.chapters[i].name;
+            neo_book_free(&bk);
+        }
+    }
+    const char *why = NULL;
+    esp_err_t err = neo_darling_add(dir, book, ch, label.c_str(), html, text, before.c_str(),
+                                    after.c_str(), &why);
+    free(html);
+    free(text);
+    if (err != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot write darlings.json", 6000);
+        return;
+    }
+    editor_clear_selection();
+    if (editor_replace_range(s, e, glue) != ESP_OK) {
+        /* kept twice rather than lost */
+        set_status_with_timeout("Copied to the Darlings, but could not cut it here", 6000);
+        return;
+    }
+    editor_set_cursor(s + strlen(glue));
+    editor_undo_seal();
+    err = editor_save_file();
+    ensure_cursor_visible();
+    editor_ui_refresh();
+    set_status_with_timeout(err == ESP_OK ? "Moved to the book's Darlings"
+                                          : "Moved to the Darlings -- but the chapter was not saved!",
+                            6000);
+}
+
+/* ---- NEO's gestures in a chapter (neo_editor.h) ---- */
+
+
+static void neo_forget_cached(void)
+{
+    s_neo_kinds.clear();
+    s_neo_langs.clear();
+}
+
+static bool neo_host_is_story(void)
+{
+    const char *path = editor_get_file_path();
+    project_name_t proj;
+    char book[NEO_ID_MAX], ch[NEO_ID_MAX];
+    if (!neo_parse_chapter_path(path, proj, book, ch)) return true;
+    auto it = s_neo_kinds.find(path);
+    if (it == s_neo_kinds.end()) {
+        char dir[64];
+        project_dir(proj, dir, sizeof(dir));
+        neo_book_t bk;
+        const char *why = NULL;
+        std::string kind = "chapter";
+        if (neo_book_load(dir, book, &bk, &why) == ESP_OK) {
+            for (int i = 0; i < bk.nchapters; i++)
+                if (!strcmp(bk.chapters[i].id, ch)) kind = bk.chapters[i].kind;
+            neo_book_free(&bk);
+            it = s_neo_kinds.emplace(path, kind).first;
+        } else {
+            /* not kept: the next Enter reads book.json again */
+            return true;
+        }
+    }
+    const std::string &k = it->second;
+    return k == "chapter" || k == "unnumbered" || k == "prologue" || k == "epilogue";
+}
+
+static const char *neo_host_language(void)
+{
+    project_name_t proj;
+    if (!neo_parse_chapter_path(editor_get_file_path(), proj, NULL, NULL)) return "";
+    auto it = s_neo_langs.find(proj);
+    if (it == s_neo_langs.end()) {
+        char dir[64], lang[24];
+        project_dir(proj, dir, sizeof(dir));
+        neo_library_language(dir, lang, sizeof(lang));
+        it = s_neo_langs.emplace(proj, lang).first;
+    }
+    return it->second.c_str();
+}
+
+/* Open chapter ch_id of a book in the editor, the cursor at its start
+ * when at_start. The chapter shown before must be saved by the caller. */
+static bool neo_open_chapter_id(const char *proj, const char *book_id, const char *ch_id,
+                                bool at_start)
+{
+    char dir[64], path[320];
+    project_dir(proj, dir, sizeof(dir));
+    neo_book_t bk;
+    const char *why = NULL;
+    if (neo_book_load(dir, book_id, &bk, &why) != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot read book.json", 6000);
+        return false;
+    }
+    int idx = -1;
+    for (int i = 0; i < bk.nchapters; i++)
+        if (!strcmp(bk.chapters[i].id, ch_id)) idx = i;
+    bool ok = idx >= 0 && neo_chapter_path(dir, book_id, ch_id, path, sizeof(path));
+    if (ok) {
+        s_neo_titles[path] = std::string(bk.title ? bk.title : "") + ": " + bk.chapters[idx].name;
+        s_neo_kinds[path] = bk.chapters[idx].kind;
+    }
+    neo_book_free(&bk);
+    if (!ok) {
+        editor_ui_set_status("The chapter is not in the book's list");
+        return false;
+    }
+    if (!open_path_in_editor(path)) return false;
+    if (at_start) {
+        pane_bind_focus();
+        editor_clear_selection();
+        editor_set_cursor(0);
+        ensure_cursor_visible();
+        editor_ui_refresh();
+    }
+    return true;
+}
+
+/* A line of a chapter's text that is an empty paragraph. */
+static bool neo_text_line_blank(const std::string &l)
+{
+    if (neo_line_is_raw(l.data(), l.size()) || neo_line_continues(l.data(), l.size())) return false;
+    for (size_t i = neo_line_body(l.data(), l.size()); i < l.size(); i++)
+        if (!isspace((unsigned char)l[i])) return false;
+    return true;
+}
+
+/* The third Enter: the text from `line` on becomes a new chapter after
+ * this one; the section break above it goes, and so do empty
+ * paragraphs at the seam (NEO's splitChapterAt()). The new chapter's
+ * file and book.json are written first, then this chapter is saved
+ * without the text: a failure leaves the text twice, never lost. */
+static void neo_split_chapter(int line)
+{
+    project_name_t proj;
+    char book[NEO_ID_MAX], ch[NEO_ID_MAX], dir[64], nid[NEO_ID_MAX];
+    if (!neo_parse_chapter_path(editor_get_file_path(), proj, book, ch)) return;
+    if (git_sync_get_state() == GIT_SYNC_IN_PROGRESS) {
+        editor_ui_set_status("Wait for Git sync to finish");
+        return;
+    }
+    int nlines = editor_get_line_count();
+    if (line <= 0 || line >= nlines) return;
+    project_dir(proj, dir, sizeof(dir));
+    int idx = -1;
+    {
+        neo_book_t bk;
+        const char *why = NULL;
+        if (neo_book_load(dir, book, &bk, &why) != ESP_OK) {
+            set_status_with_timeout(why ? why : "Cannot read book.json", 6000);
+            return;
+        }
+        for (int i = 0; i < bk.nchapters; i++)
+            if (!strcmp(bk.chapters[i].id, ch)) idx = i;
+        neo_book_free(&bk);
+    }
+    if (idx < 0) {
+        editor_ui_set_status("This chapter is not in the book's list");
+        return;
+    }
+    size_t ll = 0, brk_off = 0, first_off = 0, len = 0;
+    editor_get_line_off(line - 1, &ll, &brk_off);
+    editor_get_line_off(line, &ll, &first_off);
+    const char *t = editor_text_begin(&len);
+    std::string all = t ? std::string(t, len) : std::string();
+    editor_text_end();
+    if (!t || first_off > all.size()) {
+        editor_ui_set_status("Cannot read the chapter");
+        return;
+    }
+    std::string moved = all.substr(first_off);
+    std::string keep = all.substr(0, brk_off ? brk_off - 1 : 0);
+    for (;;) {   /* the new chapter opens on its first words */
+        size_t nl = moved.find('\n');
+        if (nl == std::string::npos || !neo_text_line_blank(moved.substr(0, nl))) break;
+        moved.erase(0, nl + 1);
+    }
+    for (;;) {   /* and this one does not end on empty lines */
+        size_t nl = keep.rfind('\n');
+        if (nl == std::string::npos || !neo_text_line_blank(keep.substr(nl + 1))) break;
+        size_t ps = nl ? keep.rfind('\n', nl - 1) : std::string::npos;
+        size_t start = ps == std::string::npos ? 0 : ps + 1;
+        std::string prev = keep.substr(start, nl - start);
+        if (neo_line_continues(prev.data(), prev.size())) break;   /* that line goes on */
+        keep.erase(nl);
+    }
+    size_t hl = 0;
+    char *html = neo_text_to_html(moved.data(), moved.size(), &hl);
+    if (!html) {
+        editor_ui_set_status("Out of memory");
+        return;
+    }
+    const char *why = NULL;
+    esp_err_t err = neo_chapter_create(dir, book, idx, NULL, html, nid, sizeof(nid), &why);
+    free(html);
+    if (err != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot make the new chapter", 6000);
+        return;
+    }
+    editor_clear_selection();
+    if (editor_replace_range(keep.size(), all.size(), "") != ESP_OK) {
+        set_status_with_timeout("New chapter made -- its text is still here too", 6000);
+        return;
+    }
+    editor_set_cursor(keep.size());
+    editor_undo_seal();
+    if (editor_save_file() != ESP_OK) {
+        ensure_cursor_visible();
+        editor_ui_refresh();
+        set_status_with_timeout("New chapter made -- but this chapter was not saved!", 6000);
+        return;
+    }
+    if (neo_open_chapter_id(proj, book, nid, true))
+        set_status_with_timeout("New chapter -- Backspace does not join them back: do that in NEO",
+                                6000);
+}
+
+/* Ctrl+Alt+Down / Up, Ctrl+PgDn / PgUp: the next / previous chapter,
+ * the one shown saved first (NEO saves as one types). */
+static void neo_goto_chapter(int step)
+{
+    project_name_t proj;
+    char book[NEO_ID_MAX], ch[NEO_ID_MAX], dir[64];
+    if (!neo_parse_chapter_path(editor_get_file_path(), proj, book, ch)) {
+        editor_ui_set_status("Not a chapter of a NEO book");
+        return;
+    }
+    project_dir(proj, dir, sizeof(dir));
+    neo_book_t bk;
+    const char *why = NULL;
+    if (neo_book_load(dir, book, &bk, &why) != ESP_OK) {
+        set_status_with_timeout(why ? why : "Cannot read book.json", 6000);
+        return;
+    }
+    int idx = -1;
+    for (int i = 0; i < bk.nchapters; i++)
+        if (!strcmp(bk.chapters[i].id, ch)) idx = i;
+    int to = idx < 0 ? -1 : idx + step;
+    while (to >= 0 && to < bk.nchapters && bk.chapters[to].missing) to += step;
+    std::string target = (idx >= 0 && to >= 0 && to < bk.nchapters) ? bk.chapters[to].id : "";
+    neo_book_free(&bk);
+    if (target.empty()) {
+        editor_ui_set_status(idx < 0 ? "This chapter is not in the book's list"
+                                     : step > 0 ? "The last chapter" : "The first chapter");
+        return;
+    }
+    if (editor_is_modified() && editor_save_file() != ESP_OK) {
+        set_status_with_timeout("Cannot save this chapter", 6000);
+        return;
+    }
+    neo_open_chapter_id(proj, book, target.c_str(), true);
+}
+
+/* Ctrl+Shift+N: a footnote at the cursor, the cursor in its text. */
+static void neo_insert_footnote(void)
+{
+    if (s_append_only) {
+        editor_clear_selection();
+        if (!cursor_at_doc_end()) editor_move_doc_end();
+    } else if (editor_selection_active()) {
+        size_t s, e;
+        editor_get_selection_range(&s, &e);
+        editor_clear_selection();
+        editor_set_cursor(e);
+    }
+    if (!editor_insert_text("{^}", 3)) {
+        editor_ui_set_status("Buffer full -- increase editor size in menuconfig");
+        return;
+    }
+    editor_set_cursor(editor_get_cursor() - 1);
+    ensure_cursor_visible();
+    editor_ui_refresh();
+    editor_ui_set_status("Footnote: type its text inside {^...}");
+}
+
+#else
+/* Without the NEO feature pack every project is a Draftling project:
+ * created as soon as its name is confirmed. */
+static void ask_project_type(const char *name, save_mode_t mode)
+{
+    (void)mode;
+    char msg[128];
+    if (project_create(name) != ESP_OK) {
+        editor_ui_set_status("Cannot create the project folder");
+        return;
+    }
+    browser_enter_project(name);
+    name_prompt_return();
+    snprintf(msg, sizeof(msg), "Created project %.32s -- N: new file", name);
+    editor_ui_set_status(msg);
+}
+#endif
 
 static void handle_browser_key(const kb_event_t *ev)
 {
@@ -16245,6 +17997,10 @@ static void handle_browser_key(const kb_event_t *ev)
      * document's format first. */
     char ch = kb_layout_shortcut_char(ev->keycode);
     bool alt = (ev->modifier & (KB_MOD_LALT | KB_MOD_RALT)) != 0;
+
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    if (neo_browser_active() && neo_browser_key(ev, ch, ctrl, alt)) return;
+#endif
 
     if (ch == 'n' && !alt) {
         if (browser_at_root()) {
@@ -16400,6 +18156,7 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
  * the other restarts. */
 static void switch_display_type(void)
 {
+    if (!save_before("Save and restart", switch_display_type, NULL)) return;
     int next = display_type_select_next();
     if (next == 0) {
         /* A restart would only bring the same display back. */
@@ -16480,6 +18237,7 @@ static void process_key_event(const kb_event_t *ev)
         s_repeat_firing = false;
         return;
     }
+    autosave_note_input();
 
     /* Normalize Keypad Enter to regular Enter so all handlers
      * only need to check for KB_KEY_ENTER. */
@@ -17449,7 +19207,9 @@ static void wifi_state_apply(wifi_state_t state)
             char buf[80];
             const char *ssid = wifi_manager_get_ssid();
             bool auth = wifi_manager_last_failure_was_auth();
-            if (ssid && ssid[0]) {
+            if (wifi_manager_last_failure_none_in_range()) {
+                snprintf(buf, sizeof(buf), "WiFi: none of the saved networks is in range");
+            } else if (ssid && ssid[0]) {
                 snprintf(buf, sizeof(buf), auth ? "WiFi: wrong password for %s"
                                                 : "WiFi: failed to connect to %s", ssid);
             } else if (auth) {
@@ -17487,10 +19247,14 @@ static void wifi_state_apply(wifi_state_t state)
         char reason[96];
         const char *ssid = wifi_manager_get_ssid();
         bool auth = wifi_manager_last_failure_was_auth();
-        snprintf(reason, sizeof(reason), "%s%s%s.",
-                 auth ? "Wrong password" : "Connection failed",
-                 (ssid && ssid[0]) ? " for " : "",
-                 (ssid && ssid[0]) ? ssid : "");
+        if (wifi_manager_last_failure_none_in_range())
+            snprintf(reason, sizeof(reason),
+                     "None of the WiFi networks in wifi.cfg is in range.");
+        else
+            snprintf(reason, sizeof(reason), "%s%s%s.",
+                     auth ? "Wrong password" : "Connection failed",
+                     (ssid && ssid[0]) ? " for " : "",
+                     (ssid && ssid[0]) ? ssid : "");
         dbx_wifi_done(false, reason);
 #if defined(CONFIG_DRAFTLING_HAS_FW_UPDATE)
         fwu_wifi_done(false, reason);
@@ -18831,7 +20595,7 @@ extern "C" bool editor_ui_can_relayout(void)
 #endif
     if (s_restart_confirm_open || s_fmt_step != FMT_STEP_NONE || s_rootdocs_open ||
         s_books_open || s_toc_open || s_factory_reset_confirm || s_theme_picker_open ||
-        s_layouts_picker_open || s_save_open || s_xfer_open ||
+        s_layouts_picker_open || s_save_open || s_xfer_open || s_choice_open ||
         s_setup_busy || s_wifi_scan_picker_open ||
         s_wifi_scan_in_progress || s_wifi_pw_open || s_dbx_open ||
         s_msg_open || s_search_open || s_exit_open || s_newfmt_open ||
@@ -18876,6 +20640,9 @@ extern "C" void editor_ui_relayout(void)
 
 extern "C" void editor_ui_init(void)
 {
+    /* A NEO project syncs every file of its library (git_sync.h). */
+    git_sync_set_full_tree_cb(project_dir_is_neo);
+
     /* Chain optional font subsets (Cyrillic / Hebrew / Vietnamese /
      * CJK) into the base font's fallback slot before any text is
      * rendered. High-density boards use the Hack family; all others
@@ -18887,6 +20654,14 @@ extern "C" void editor_ui_init(void)
 #endif
     /* Books: characters the fonts cannot draw become ASCII look-alikes. */
     epub_set_glyph_check(book_font_has_glyph);
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    {
+        static const neo_editor_host_t neo_host = {
+            neo_host_is_story, neo_split_chapter, neo_host_language, book_font_has_glyph,
+        };
+        neo_editor_set_host(&neo_host);
+    }
+#endif
 #ifdef DRAFTLING_HAS_IME
     ime_init(&s_ime_host, ime_builtin_ja_dict(), ime_builtin_zh_dict());
     ime_set_status_cells(status_avail_width() / char_width_for_font(FONT_11));
@@ -18915,6 +20690,7 @@ extern "C" void editor_ui_init(void)
     load_scene_caps_from_nvs();
     load_open_pos_from_nvs();
     load_hide_bars_from_nvs();
+    load_autosave_from_nvs();
     load_active_layouts_from_nvs();
     load_current_layout_from_nvs();
     load_margins_from_nvs();

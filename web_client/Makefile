@@ -5,6 +5,8 @@
 #                   (every language), assemble dist/
 #   make serve      build, then serve dist/ on http://localhost:8001/
 #                   with the headers it needs (tools/serve.py)
+#   make FEATURES=neo   with optional feature packs (comma-separated,
+#                   as idf.py --feature-pack)
 #   make clean      remove the build output (keeps the fetched sources)
 #   make distclean  remove everything that is not in git
 #
@@ -66,7 +68,7 @@ lvgl: deps
 		LVGL_LIB=$(LVGL_LIB) LVGL_CFLAGS='$(LVGL_CFLAGS)'
 
 program: lvgl
-	@$(MAKE) --no-print-directory -f client.mk
+	@$(MAKE) --no-print-directory -f client.mk FEATURES='$(FEATURES)'
 
 # Every file of the site but index.html and sw.js, which name the build.
 WEB_FILES := $(filter-out web/index.html web/sw.js,$(wildcard web/*))

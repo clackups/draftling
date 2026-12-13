@@ -8,6 +8,56 @@ in the git log.
 
 ### Added
 
+- **NEO projects** (a feature pack, not in the web flasher's images,
+  since setting up its synchronisation needs a good knowledge of Git:
+  build the firmware with `idf.py --feature-pack neo`, or the Linux
+  program and the web client with `make FEATURES=neo`; see
+  `BUILDING.md`, "Feature packs"): a new project can be a library of
+  Hugh Howey's NEO writing app instead of a Draftling project (the
+  type is asked after the name). Add the library's `git.cfg` and sync with Ctrl+G; the
+  browser then shows NEO's shelves and books, a book's chapters and
+  parts by NEO's names ("Chapter 3 - The Storm", "Part II",
+  "Prologue"), and its Darlings. Chapters open in the editor with
+  NEO's styling (italic, bold, underline, strikethrough, section
+  breaks, footnotes) and are saved back as NEO's HTML. N makes a new
+  book, chapter or part, K changes a chapter's kind, F2 sets its title,
+  S starts a new section; Ctrl+Shift+D in a chapter moves the selection
+  to the Darlings, and Enter on a darling puts it back where it was
+  cut. In a chapter the keys work as in NEO: Enter twice makes a
+  section break, a third Enter starts a new chapter from there,
+  Shift+Enter a flush paragraph, Backspace removes a section break
+  whole, `--`, `...` and quotes become dashes, ellipses and the
+  quotation marks of the book's language, sentences start with a
+  capital, Ctrl+B / Ctrl+I / Ctrl+U / Ctrl+Shift+S make the selection
+  (or the word at the cursor) bold, italic, underlined or struck
+  through (in a chapter Ctrl+B is not the backlight key; F1 -> Settings
+  -> Display still sets it), Ctrl+Shift+N adds a footnote and
+  Ctrl+Alt+Up / Down (or
+  Ctrl+PgUp / PgDn) go to the previous / next chapter. A NEO project syncs every file of the library except `git.cfg`;
+  when both sides changed a file, the server's version is kept and the
+  device's saved next to it as `*.draftling-conflict.*`. See
+  `docs/neo-projects.md`. Follows NEO's file formats as of commit
+  `bd76b79f59f52078150bd72580930df3aa75b3be` (2026-12-08) of
+  github.com/hughhowey/neo.
+- **Auto-save**: F1 -> Settings -> Editor -> "Auto-save when typing
+  pauses" saves every open document that has a file name after 2 s,
+  10 s, 30 s or 1 minute without a key press, quietly, without a status
+  message. Off by default. With it on, a device switched off with its
+  power switch (as the Micro Journal Rev.8) keeps what was typed.
+  Untitled documents are not saved until you name them (Ctrl+S).
+- **Several WiFi networks**: `wifi.cfg` can list up to 8 networks
+  (for example home and work), as `ssid="..."` / `password="..."`
+  lines (in double quotes, `\"` for a quote and `\\` for a backslash
+  inside them). Ctrl+W
+  connects to whichever of them is in range, trying them in the order
+  of the file. A network chosen in F1 -> Connectivity -> WiFi ->
+  "Choose network..." is added to the list instead of replacing it,
+  and networks already in the file are marked `[saved]` there and
+  connect without asking for the password again. "Format SD card"
+  keeps all of them when you keep the WiFi settings. The two-line
+  `wifi.cfg` of earlier versions is still read; the device rewrites it
+  in the new format the next time it saves a network. An older
+  firmware does not read the new format.
 - **Your own key map on the Micro Journal Rev.6 and Rev.8**: with F1 ->
   Settings -> Editor -> "Use keyboard.json" on, the built-in keyboard
   takes its keys from a `keyboard.json` file in the top folder of the
@@ -57,6 +107,30 @@ in the git log.
   press RESET after sleep. See HARDWARE.md.
 
 ### Changed
+
+- **Faster typing in long paragraphs**: typing, Backspace or Delete in
+  a paragraph that wraps over many rows now redraws only the rows that
+  actually change -- from the edited row down to the row where the
+  line breaks fall where they were before -- instead of everything
+  from the edited row to the end of the paragraph. This speeds up
+  typing on every board, and on e-paper boards the refreshed area
+  stays small.
+- **Faster screen updates on the Elecrow CrowPanel 5.79"**: the panel
+  now uses a fast refresh by default, the pulse mode of SolarOS with
+  the Fastwave waveform: only the pixels that change are driven, in a
+  few short pulses, so typed text appears quickly and the screen no
+  longer blinks on every key. After many updates the next large change
+  redraws the whole screen; Ctrl+R does it at any time. If you prefer
+  the previous behaviour, F1 -> Settings -> Display -> "Refresh:
+  standard" (restart to apply) brings it back.
+
+- **Save prompt before a restart or a card hand-off**: SD card via
+  USB, Sync via browser, the web file server, a firmware update,
+  restart to apply settings, factory reset and switching the display
+  type now ask to save unsaved documents first (Save / Cancel) instead
+  of saving them without a word or refusing because of a new, unnamed
+  document; an unnamed one is saved as a draft. With auto-save on
+  they are saved without asking.
 
 - **WiFi switched off after a sync that turned it on**: when Ctrl+G
   (or F1 -> Sync -> Synchronize) has to connect WiFi first, the

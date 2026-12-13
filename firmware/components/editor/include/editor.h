@@ -136,6 +136,7 @@ typedef enum {
     EDITOR_DOC_MARKDOWN,
     EDITOR_DOC_FOUNTAIN,
     EDITOR_DOC_TEXT,
+    EDITOR_DOC_NEO,       /* a NEO chapter, HTML on the card (neo_html.h) */
 } editor_doc_format_t;
 
 editor_doc_format_t editor_get_format(void);
@@ -143,6 +144,11 @@ void editor_set_format(editor_doc_format_t f);
 /* True if path ends in a document extension; stores its format in
  * *out (when non-NULL). */
 bool editor_path_format(const char *path, editor_doc_format_t *out);
+/* A NEO chapter's name (".html"): opened as EDITOR_DOC_NEO. Not a
+ * document of an ordinary project (editor_path_format() is false).
+ * Always false in a build without the NEO feature pack
+ * (CONFIG_DRAFTLING_FEATURE_NEO). */
+bool editor_path_is_neo(const char *path);
 
 /* ---- Books (EPUB) ----
  *

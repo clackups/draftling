@@ -1,11 +1,12 @@
 # One Draftling program: one language pack. Run by the Makefile:
 #
-#   make -f draftling.mk PACK=<language pack> IO="wayland x11"
+#   make -f draftling.mk PACK=<language pack> IO="wayland x11" [FEATURES=neo]
 #
 # linux/sdkconfig.defaults (the DRAFTLING_MODEL_LINUX "board") plus,
 # for a pack other than "default", sdkconfig.defaults.lang_<pack> drive
 # the firmware's Kconfig, like `idf.py --preset <board> --lang-pack
-# <pack>`. The resulting CONFIG_* values are read back into make
+# <pack>`; each feature pack of FEATURES (comma- or space-separated,
+# like `idf.py --feature-pack`) adds sdkconfig.defaults.feature_<name>. The resulting CONFIG_* values are read back into make
 # (config.mk) and select the sources, font data and input methods
 # exactly as the firmware's component CMakeLists.txt files do.
 # Output: <out>/bin/draftling (MAIN_PACK, "all" unless the Makefile
@@ -29,7 +30,20 @@ MINIZ      := $(BUILD)/miniz/miniz.c
 # folder per pack and backend set.
 empty :=
 space := $(empty) $(empty)
-PDIR := $(OUT)/p/$(PACK)-$(subst $(space),_,$(strip $(IO)))
+comma := ,
+# Feature packs (firmware/idf_ext.py has the same list).
+KNOWN_FEATURES := neo
+FEATURE_LIST := $(sort $(subst $(comma),$(space),$(FEATURES)))
+BAD_FEATURES := $(filter-out $(KNOWN_FEATURES),$(FEATURE_LIST))
+ifneq ($(BAD_FEATURES),)
+$(error Unknown feature pack(s): $(BAD_FEATURES) (known: $(KNOWN_FEATURES)))
+endif
+FTAG := $(subst $(space),+,$(FEATURE_LIST))
+PDIR := $(OUT)/p/$(PACK)$(if $(FTAG),+$(FTAG))-$(subst $(space),_,$(strip $(IO)))
+# The program keeps its name whatever the feature packs: relinked when
+# they change (the objects of each set are in their own PDIR).
+FSTAMP := $(OUT)/p/features-$(PACK)
+$(shell mkdir -p $(OUT)/p && (echo '$(FTAG)' | cmp -s - $(FSTAMP) || echo '$(FTAG)' > $(FSTAMP)))
 MAIN_PACK ?= all
 PROG := $(OUT)/bin/draftling$(if $(filter $(MAIN_PACK),$(PACK)),,-$(PACK))
 
@@ -41,6 +55,7 @@ endif
 ifneq ($(PACK),default)
 DEFAULTS  += $(FIRMWARE)/sdkconfig.defaults.lang_$(PACK)
 endif
+DEFAULTS  += $(foreach f,$(FEATURE_LIST),$(FIRMWARE)/sdkconfig.defaults.feature_$(f))
 
 VERSION := $(shell sed -n 's/^set(PROJECT_VER "\(.*\)")/\1/p' $(FIRMWARE)/CMakeLists.txt)
 
@@ -83,6 +98,7 @@ FW_SRCS := \
 	$(wildcard $(COMPONENTS)/editor/*.c) \
 	$(COMPONENTS)/kb_layout/kb_layout.cpp \
 	$(COMPONENTS)/sd_card/sd_card.cpp \
+	$(COMPONENTS)/wifi_manager/wifi_cfg.c \
 	$(COMPONENTS)/display/display_margins.cpp \
 	$(COMPONENTS)/display/display_orientation.cpp \
 	$(COMPONENTS)/display/display_flip.cpp \
@@ -90,6 +106,12 @@ FW_SRCS := \
 	$(COMPONENTS)/display/lv_rtl_line_width.c \
 	$(COMPONENTS)/display/lv_wrap_spaces.c \
 	$(COMPONENTS)/display/lv_glyph_aa.c
+
+# NEO projects only with the NEO feature pack (components/editor/
+# CMakeLists.txt).
+ifndef CONFIG_DRAFTLING_FEATURE_NEO
+FW_SRCS := $(filter-out $(COMPONENTS)/editor/neo_%,$(FW_SRCS))
+endif
 
 # The real Git client (components/git_sync/CMakeLists.txt).
 G := $(COMPONENTS)/git_sync
@@ -304,7 +326,7 @@ LDLIBS := $(LVGL_LIB) $(if $(strip $(PKG_STATIC)),$(LD_STATIC) $(PKG_STATIC) $(L
 
 # ---- rules ------------------------------------------------------------------
 
-$(PROG): $(OBJS) $(LVGL_LIB)
+$(PROG): $(OBJS) $(LVGL_LIB) $(FSTAMP)
 	@mkdir -p $(dir $@)
 	@echo "LD  $@"
 	@$(CXX) $(LDFLAGS) $(OBJS) $(LDLIBS) -o $@

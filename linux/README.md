@@ -83,7 +83,8 @@ user documentation in `docs/`), with these differences:
   a network connection; the status names the WiFi network or the
   active connection. With NetworkManager running, F1 -> Connectivity ->
   WiFi scans and connects through `nmcli`, and Ctrl+W
-  connects to the network in `wifi.cfg` or the one saved before. A
+  connects to a network in `wifi.cfg` (tried in the file's order until
+  one connects) or the one saved before. A
   network NetworkManager already has a profile for is connected with
   that profile (`nmcli connection up`); "Choose network..." marks it
   `[saved]` and does not ask for its password, unless NetworkManager
@@ -258,6 +259,7 @@ make -j8                          # build/bin/draftling: every language, Wayland
 make -j8 PACKS="all default"      # also build/bin/draftling-default (smaller)
 make -j8 PACKS=jkv MAIN_PACK=jkv  # build/bin/draftling: Japanese, Korean, Vietnamese only
 make -j8 IO=x11                   # only some I/O backends
+make -j8 FEATURES=neo             # with feature packs (comma-separated)
 make run ARGS="-v"                # build and run
 make install PREFIX=/usr/local    # also DESTDIR=... for staging
 make deb                          # dist/draftling_<version>_<arch>.deb
@@ -282,6 +284,15 @@ is the ja, zh and ko sets merged at build time by
 the ja and ko sets; kana from ja, bopomofo from zh, Hangul
 from ko, Han characters in the Japanese style where the Japanese set
 has them, else the Chinese one).
+
+**Feature packs** (`FEATURES`, default none) are the firmware's
+optional features, `idf.py --feature-pack` there (see
+[BUILDING.md](../BUILDING.md), "Feature packs"): `neo`, NEO projects
+([docs/neo-projects.md](../docs/neo-projects.md)). Each name adds
+`firmware/sdkconfig.defaults.feature_<name>`; the objects of each set
+are kept apart (`build/p/<pack>+<features>-<io>/`) and the program,
+which keeps its name, is relinked when the set changes. The Debian
+packages and Flatpaks of a release are built without any.
 
 **I/O backends** (`IO`, default `wayland x11`): either or both can be
 compiled in; at run time the first that works is used, in that order,

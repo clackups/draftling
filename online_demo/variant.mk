@@ -66,6 +66,7 @@ FW_SRCS := \
 	$(wildcard $(COMPONENTS)/editor/*.c) \
 	$(COMPONENTS)/kb_layout/kb_layout.cpp \
 	$(COMPONENTS)/sd_card/sd_card.cpp \
+	$(COMPONENTS)/wifi_manager/wifi_cfg.c \
 	$(COMPONENTS)/display/display_margins.cpp \
 	$(COMPONENTS)/display/display_orientation.cpp \
 	$(COMPONENTS)/display/display_flip.cpp \
@@ -73,6 +74,12 @@ FW_SRCS := \
 	$(COMPONENTS)/display/lv_rtl_line_width.c \
 	$(COMPONENTS)/display/lv_wrap_spaces.c \
 	$(COMPONENTS)/display/lv_glyph_aa.c
+
+# NEO projects only with the NEO feature pack (components/editor/
+# CMakeLists.txt).
+ifndef CONFIG_DRAFTLING_FEATURE_NEO
+FW_SRCS := $(filter-out $(COMPONENTS)/editor/neo_%,$(FW_SRCS))
+endif
 
 EMBED :=
 

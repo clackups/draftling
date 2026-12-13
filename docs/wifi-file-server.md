@@ -64,7 +64,8 @@ offline while it stays joined. A browser opened from the second QR code may stil
 time out on a phone that sends everything over mobile data; then use
 the sign-in window, choose "Use this network as is" in its menu, or
 switch mobile data off while you use the page. The editor is
-paused meanwhile: open documents are saved and closed first, and the
+paused meanwhile: open documents are saved (with unsaved changes it
+asks first, unless auto-save is on) and closed first, and the
 device stays awake.
 Press Esc, Enter or F1 (or tap "Stop server and return") to stop the
 server; the page's "Stop server" button stops it too. Either way

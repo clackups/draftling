@@ -267,6 +267,9 @@ esp_err_t git_sync_start(const char *project_dir, git_sync_direction_t direction
 
 git_sync_state_t git_sync_get_state(void) { return g_state; }
 void git_sync_set_callback(git_sync_callback_t cb) { g_cb = cb; }
+/* The simulated sync has no full-tree mode: a NEO project's library is
+ * never brought in, so the browser shows how to start one. */
+void git_sync_set_full_tree_cb(git_sync_full_tree_cb_t cb) { (void)cb; }
 
 bool git_sync_is_configured(const char *project_dir)
 {

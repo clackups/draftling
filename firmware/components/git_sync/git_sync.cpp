@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <string>
 #include <strings.h>
+#include <unistd.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -61,6 +62,7 @@ typedef struct {
     char author_email[96];
     char local_path[160];      /* project folder, e.g. "/sdcard/MyDrafts" */
     bool configured;
+    bool full_tree;            /* every file of the folder tree is synced */
     bool bad_branch;           /* branch= is not a valid branch name */
     bool too_long;             /* repo_url= or path= does not fit */
 } git_cfg_t;
@@ -71,6 +73,7 @@ typedef struct {
 static git_cfg_t s_cfg;
 
 static git_sync_state_t    s_state    = GIT_SYNC_IDLE;
+static git_sync_full_tree_cb_t s_full_tree_cb = NULL;
 static git_sync_callback_t s_callback = NULL;
 static char s_last_error[128] = "";
 
@@ -409,6 +412,281 @@ static esp_err_t checkout_subtree(const git_oid *tree_oid, int *out_written,
     return ret;
 }
 
+/* ---- projects whose whole folder tree is synced ------------------
+ *
+ * A full-tree project (git_sync_set_full_tree_cb()) syncs every file in
+ * its folder and the folders below it, whatever its name, except the
+ * project's own git.cfg (at the top) and hidden files and folders (a
+ * name starting with '.': .git, the editor's sidecars). Entries the
+ * sync leaves alone (hidden ones, a git.cfg at the top, names the card
+ * cannot store, symlinks, submodules) stay in Git as they are. Paths
+ * are relative to the project folder, '/'-separated. */
+
+#define FULL_TREE_DEPTH 16
+
+/* Whether every component of a relative path is one the sync writes:
+ * not hidden, storable on FAT. */
+static bool full_path_name_ok(const char *path)
+{
+    char comp[GIT_PATH_MAX];
+    const char *p = path;
+    while (*p) {
+        const char *sl = strchr(p, '/');
+        size_t n = sl ? (size_t)(sl - p) : strlen(p);
+        if (n == 0 || n >= sizeof(comp)) return false;
+        memcpy(comp, p, n);
+        comp[n] = '\0';
+        if (comp[0] == '.' || !fat_name_ok(comp)) return false;
+        p = sl ? sl + 1 : p + n;
+    }
+    return true;
+}
+
+static bool full_path_ignored(const char *path)
+{
+    /* the device's own repository settings, and anything hidden */
+    if (strcmp(path, "git.cfg") == 0) return true;
+    if (path[0] == '.' || strstr(path, "/.")) return true;
+    return false;
+}
+
+/* A path list entry the sync keeps in step with the card. */
+static bool full_synced(const git_path_entry *e)
+{
+    return (e->mode & 0170000) == 0100000 && !full_path_ignored(e->path) &&
+           full_path_name_ok(e->path);
+}
+
+/* The files of the working folder (full-tree rules), sorted, with zero
+ * oids. Hidden entries are not listed by sd_card_list_dir(). */
+static esp_err_t full_list_rec(const char *dir, char *rel, size_t rlen, int depth,
+                               git_path_list *out)
+{
+    if (depth > FULL_TREE_DEPTH) {
+        ESP_LOGE(TAG, "worktree: folders nested too deep at %s", rel);
+        return ESP_ERR_INVALID_SIZE;
+    }
+    sd_card_file_entry_t *entries = NULL;
+    int count = 0;
+    esp_err_t ret = sd_card_list_dir(dir, &entries, &count);
+    if (ret != ESP_OK) return ret;
+    static const git_oid zero = {};
+    for (int i = 0; i < count && ret == ESP_OK; i++) {
+        size_t nl = strlen(entries[i].name);
+        if (rlen + nl + 2 > GIT_PATH_MAX) {
+            ESP_LOGE(TAG, "worktree: path too long: %s%s", rel, entries[i].name);
+            ret = ESP_ERR_INVALID_SIZE;
+            break;
+        }
+        memcpy(rel + rlen, entries[i].name, nl + 1);
+        if (full_path_ignored(rel)) { rel[rlen] = '\0'; continue; }
+        char path[400];
+        joinp(path, sizeof(path), dir, entries[i].name);
+        if (!path[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
+        if (entries[i].is_dir) {
+            rel[rlen + nl] = '/';
+            rel[rlen + nl + 1] = '\0';
+            ret = full_list_rec(path, rel, rlen + nl + 1, depth + 1, out);
+        } else if (!git_path_list_add(out, rel, 0100644, &zero)) {
+            ret = ESP_ERR_NO_MEM;
+        }
+        rel[rlen] = '\0';
+    }
+    sd_card_free_list(entries);
+    return ret;
+}
+
+static esp_err_t full_list_worktree(const char *root, git_path_list *out)
+{
+    memset(out, 0, sizeof(*out));
+    char rel[GIT_PATH_MAX];
+    rel[0] = '\0';
+    esp_err_t ret = full_list_rec(root, rel, 0, 0, out);
+    if (ret != ESP_OK) { git_path_list_free(out); return ret; }
+    git_path_list_sort(out);
+    return ESP_OK;
+}
+
+/* "<root>/<rel>"; empty when it does not fit. */
+static void full_abs(char *out, size_t osz, const char *root, const char *rel)
+{
+    joinp(out, osz, root, rel);
+}
+
+static esp_err_t full_has_files(bool *out)
+{
+    git_path_list l;
+    esp_err_t ret = full_list_worktree(s_cfg.local_path, &l);
+    *out = ret == ESP_OK && l.n > 0;
+    git_path_list_free(&l);
+    return ret;
+}
+
+/* The synced sub-tree from the working folder: files on the card
+ * replace or join the tree's, synced files of base that are gone from
+ * the card are removed, everything else in base is kept. */
+static esp_err_t full_build_worktree(const git_oid *base, git_oid *out, int *out_nfiles)
+{
+    git_oid_clear(out);
+    *out_nfiles = 0;
+    git_path_list t, local;
+    esp_err_t ret = git_tree_flatten(base, &t);
+    if (ret != ESP_OK) return ret;
+    ret = full_list_worktree(s_cfg.local_path, &local);
+    if (ret != ESP_OK) { git_path_list_free(&t); return ret; }
+
+    /* deleted on the card */
+    for (int i = t.n - 1; i >= 0; i--) {
+        if (full_synced(&t.v[i]) && !git_path_list_find(&local, t.v[i].path))
+            git_path_list_remove(&t, &t.v[i]);
+    }
+    int known = t.n;    /* t.v[0 .. known) stays sorted for the lookups below */
+    for (int i = 0; i < local.n && ret == ESP_OK; i++) {
+        char path[400];
+        full_abs(path, sizeof(path), s_cfg.local_path, local.v[i].path);
+        if (!path[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
+        git_oid blob;
+        ret = git_odb_write_file(GIT_OBJ_BLOB, path, &blob);
+        if (ret == ESP_ERR_NOT_FOUND) { ret = ESP_OK; continue; }   /* vanished */
+        if (ret != ESP_OK) break;
+        /* a file keeps its mode in the tree (the card has none) */
+        git_path_list head = { t.v, known, known };
+        const git_path_entry *old = git_path_list_find(&head, local.v[i].path);
+        uint32_t mode = (old && full_synced(old)) ? old->mode : 0100644;
+        if (!git_path_list_add(&t, local.v[i].path, mode, &blob)) ret = ESP_ERR_NO_MEM;
+        else (*out_nfiles)++;
+    }
+    git_path_list_free(&local);
+    if (ret == ESP_OK) {
+        git_path_list_sort(&t);      /* the card's copy wins over base's */
+        ret = git_tree_from_paths(&t, out);
+    }
+    git_path_list_free(&t);
+    return ret;
+}
+
+/* Remove the now empty folders above a deleted file, up to the root
+ * (a folder that still holds anything stays). */
+static void full_prune_parents(const char *root, const char *rel)
+{
+    char r[GIT_PATH_MAX];
+    snprintf(r, sizeof(r), "%s", rel);
+    for (char *sl = strrchr(r, '/'); sl; sl = strrchr(r, '/')) {
+        *sl = '\0';
+        char path[400];
+        full_abs(path, sizeof(path), root, r);
+        if (!path[0] || rmdir(path) != 0) break;
+    }
+}
+
+/* Make the folders of a relative file path; false when one cannot be
+ * made (a file of that name is in the way). */
+static bool full_make_parents(const char *root, const char *rel)
+{
+    char r[GIT_PATH_MAX];
+    snprintf(r, sizeof(r), "%s", rel);
+    char *sl = strrchr(r, '/');
+    if (!sl) return true;
+    *sl = '\0';
+    char path[400];
+    full_abs(path, sizeof(path), root, r);
+    if (!path[0]) return false;
+    if (sd_card_is_dir(path)) return true;
+    return sd_card_mkdir(path) == ESP_OK && sd_card_is_dir(path);
+}
+
+/* Write the synced files of a tree into the working folder, delete
+ * synced files that are not in it. Every file is tried; the result is
+ * an error if any of them failed. */
+static esp_err_t full_checkout(const git_oid *tree_oid, int *out_written, int *out_skipped)
+{
+    if (out_written) *out_written = 0;
+    if (out_skipped) *out_skipped = 0;
+    git_path_list t;
+    esp_err_t ret = git_tree_flatten(tree_oid, &t);
+    if (ret != ESP_OK) return ret;
+    for (int i = 0; i < t.n; i++) {
+        const git_path_entry *e = &t.v[i];
+        if (full_path_ignored(e->path)) continue;
+        if (!full_synced(e)) {
+            ESP_LOGW(TAG, "checkout: skipping %s (not a plain file, or a name "
+                          "the SD card cannot store)", e->path);
+            if (out_skipped) (*out_skipped)++;
+            continue;
+        }
+        char path[400];
+        full_abs(path, sizeof(path), s_cfg.local_path, e->path);
+        if (!path[0]) { ret = ESP_FAIL; continue; }
+        git_oid cur;
+        if (git_odb_hash_file(GIT_OBJ_BLOB, path, &cur) == ESP_OK && git_oid_eq(&cur, &e->oid))
+            continue;
+        git_obj_type ot;
+        if (!full_make_parents(s_cfg.local_path, e->path) ||
+            git_odb_read_type(&e->oid, &ot, NULL) != ESP_OK || ot != GIT_OBJ_BLOB ||
+            git_odb_read_to_file(&e->oid, NULL, path) != ESP_OK) {
+            ESP_LOGE(TAG, "checkout: cannot write %s", path);
+            ret = ESP_FAIL;
+            continue;
+        }
+        if (out_written) (*out_written)++;
+    }
+
+    git_path_list local;
+    esp_err_t lr = full_list_worktree(s_cfg.local_path, &local);
+    if (lr == ESP_OK) {
+        for (int i = 0; i < local.n; i++) {
+            if (git_path_list_find(&t, local.v[i].path)) continue;
+            char path[400];
+            full_abs(path, sizeof(path), s_cfg.local_path, local.v[i].path);
+            if (!path[0] || sd_card_delete_file(path) != ESP_OK) {
+                ESP_LOGE(TAG, "checkout: cannot delete %s", path);
+                ret = ESP_FAIL;
+                continue;
+            }
+            full_prune_parents(s_cfg.local_path, local.v[i].path);
+        }
+        git_path_list_free(&local);
+    } else {
+        ret = lr;
+    }
+    git_path_list_free(&t);
+    return ret;
+}
+
+/* What went wrong with a folder tree, for the status bar. */
+static const char *tree_error(esp_err_t ret, const char *other)
+{
+    if (ret == ESP_ERR_INVALID_SIZE) return "A file path is too long or nested too deep";
+    if (ret == ESP_ERR_INVALID_STATE) return "A name is both a file and a folder";
+    if (ret == ESP_ERR_NO_MEM) return "Out of memory";
+    return other;
+}
+
+/* Three-way merge of two synced sub-trees. A file changed on both
+ * sides is not merged line by line (conflict markers would break the
+ * JSON and HTML these projects hold): ours keeps the path, theirs is
+ * kept next to it as "<stem>.draftling-conflict.<ext>". */
+#define FULL_TREE_COPY_TAG "draftling-conflict"
+
+static esp_err_t full_merge(const git_oid *base, const git_oid *ours, const git_oid *theirs,
+                            git_oid *out, int *nconf)
+{
+    *nconf = 0;
+    git_path_list b = {}, o = {}, t = {}, m = {};
+    esp_err_t ret = git_tree_flatten(base, &b);
+    if (ret == ESP_OK) ret = git_tree_flatten(ours, &o);
+    if (ret == ESP_OK) ret = git_tree_flatten(theirs, &t);
+    if (ret == ESP_OK)
+        ret = git_merge_path_lists(&b, &o, &t, "ours (remote)", "theirs (local)",
+                                   FULL_TREE_COPY_TAG, &m, nconf);
+    if (ret == ESP_OK) ret = git_tree_from_paths(&m, out);
+    git_path_list_free(&b);
+    git_path_list_free(&o);
+    git_path_list_free(&t);
+    git_path_list_free(&m);
+    return ret;
+}
+
 /* Turn merge results into a stored flat tree. */
 static esp_err_t results_to_tree(const git_merge_path_result *res, int n, git_oid *out)
 {
@@ -597,7 +875,8 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
          * commit (files on one side are kept, a file on both sides is
          * merged with conflict markers). */
         bool have_local_docs = false;
-        if (worktree_has_docs(&have_local_docs) != ESP_OK) {
+        if ((s_cfg.full_tree ? full_has_files(&have_local_docs)
+                             : worktree_has_docs(&have_local_docs)) != ESP_OK) {
             set_error("Cannot read working tree");
             return ESP_FAIL;
         }
@@ -607,9 +886,11 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
              * sync starts over as a first sync. */
             git_oid sub;
             ret = subtree_for_commit(&remote_sha, &sub);
-            if (ret == ESP_OK) ret = checkout_subtree(&sub, NULL, &st->files_skipped);
+            if (ret == ESP_OK)
+                ret = s_cfg.full_tree ? full_checkout(&sub, NULL, &st->files_skipped)
+                                      : checkout_subtree(&sub, NULL, &st->files_skipped);
             if (ret != ESP_OK) {
-                set_error("Cannot write files to the SD card");
+                set_error(tree_error(ret, "Cannot write files to the SD card"));
                 return ret;
             }
             if (!ref_write(localref, &remote_sha)) return ESP_FAIL;
@@ -628,8 +909,9 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
 
     git_oid ours_sub;
     int nfiles = 0;
-    ret = build_worktree_subtree(&cur_sub, &ours_sub, &nfiles);
-    if (ret != ESP_OK) { set_error("Cannot read working tree"); return ret; }
+    ret = s_cfg.full_tree ? full_build_worktree(&cur_sub, &ours_sub, &nfiles)
+                          : build_worktree_subtree(&cur_sub, &ours_sub, &nfiles);
+    if (ret != ESP_OK) { set_error(tree_error(ret, "Cannot read working tree")); return ret; }
 
     if (!git_oid_eq(&ours_sub, &cur_sub)) {
         git_oid base_root;
@@ -741,16 +1023,19 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
                 if (ret == ESP_OK) ret = subtree_for_commit(&commits[i], &theirs_sub);
                 if (ret != ESP_OK) { git_commit_free(&cc); break; }
 
-                git_merge_path_result *res = NULL;
-                int nres = 0, nconf = 0;
-                ret = git_merge_trees_flat(&base_sub, &ours_sub2, &theirs_sub,
-                                           "ours (remote)", "theirs (local)",
-                                           &res, &nres, &nconf);
-                if (ret != ESP_OK) { git_commit_free(&cc); break; }
-
+                int nconf = 0;
                 git_oid merged_sub;
-                ret = results_to_tree(res, nres, &merged_sub);
-                free(res);
+                if (s_cfg.full_tree) {
+                    ret = full_merge(&base_sub, &ours_sub2, &theirs_sub, &merged_sub, &nconf);
+                } else {
+                    git_merge_path_result *res = NULL;
+                    int nres = 0;
+                    ret = git_merge_trees_flat(&base_sub, &ours_sub2, &theirs_sub,
+                                               "ours (remote)", "theirs (local)",
+                                               &res, &nres, &nconf);
+                    if (ret == ESP_OK) ret = results_to_tree(res, nres, &merged_sub);
+                    free(res);
+                }
                 if (ret != ESP_OK) { git_commit_free(&cc); break; }
 
                 git_oid nb_root;
@@ -763,7 +1048,10 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
 
                 char msg[256];
                 if (nconf)
-                    snprintf(msg, sizeof(msg), "%s\n\n[draftling] %d conflict(s) committed with markers",
+                    snprintf(msg, sizeof(msg),
+                             s_cfg.full_tree
+                                 ? "%s\n\n[draftling] %d conflict(s), local copies kept as *." FULL_TREE_COPY_TAG ".*"
+                                 : "%s\n\n[draftling] %d conflict(s) committed with markers",
                              cc.message ? cc.message : "Draftling sync", nconf);
                 else
                     snprintf(msg, sizeof(msg), "%s", cc.message ? cc.message : "Draftling sync");
@@ -777,7 +1065,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
                 st->nconflicts += nconf;
             }
             free(commits);
-            if (ret != ESP_OK) { set_error("Rebase failed"); return ret; }
+            if (ret != ESP_OK) { set_error(tree_error(ret, "Rebase failed")); return ret; }
 
             local_head = newbase;
             st->rebased = true;
@@ -792,10 +1080,11 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
         ret = subtree_for_commit(&local_head, &sub);
         if (ret == ESP_OK) {
             notify(GIT_SYNC_IN_PROGRESS, "Updating working files...");
-            ret = checkout_subtree(&sub, &st->files_out, &st->files_skipped);
+            ret = s_cfg.full_tree ? full_checkout(&sub, &st->files_out, &st->files_skipped)
+                                  : checkout_subtree(&sub, &st->files_out, &st->files_skipped);
         }
         if (ret != ESP_OK) {
-            set_error("Cannot write files to the SD card");
+            set_error(tree_error(ret, "Cannot write files to the SD card"));
             return ret;
         }
         if (!git_oid_eq(&local_head, &committed_head) && !ref_write(localref, &local_head))
@@ -1039,6 +1328,7 @@ static bool load_config(git_cfg_t *c, const char *dir)
     } else {
         parse_config(c, "", dir);
     }
+    c->full_tree = s_full_tree_cb && s_full_tree_cb(dir);
     return c->configured;
 }
 
@@ -1321,7 +1611,14 @@ static git_sync_file_status_t file_diff_cfg(git_cfg_t *c, const char *project_di
                                             int *added, int *deleted)
 {
     if (!load_config(c, project_dir)) return GIT_SYNC_FILE_NOT_CONFIGURED;
-    if (!name || !*name || strchr(name, '/') || !is_doc(name)) return GIT_SYNC_FILE_NOT_PUSHED;
+    if (!name || !*name) return GIT_SYNC_FILE_NOT_PUSHED;
+    if (c->full_tree) {
+        /* a path below the project folder */
+        if (strlen(name) >= GIT_PATH_MAX || full_path_ignored(name) || !full_path_name_ok(name))
+            return GIT_SYNC_FILE_NOT_PUSHED;
+    } else if (strchr(name, '/') || !is_doc(name)) {
+        return GIT_SYNC_FILE_NOT_PUSHED;
+    }
 
     /* Look for the remote-tracking ref first: git_repo_open() would
      * create an empty repository on a card that was never synced. */
@@ -1344,12 +1641,24 @@ static git_sync_file_status_t file_diff_cfg(git_cfg_t *c, const char *project_di
     if (git_ref_read(remoteref, &pushed) != ESP_OK) {
         result = GIT_SYNC_FILE_NOT_PUSHED;
     } else if (subtree_for_commit_at(c->remote_path, &pushed, &sub) == ESP_OK) {
-        if (git_oid_is_zero(&sub)) {
+        /* a path in a sub-folder: that folder's tree, then the name */
+        const char *leaf = strrchr(name, '/');
+        esp_err_t dr = ESP_OK;
+        if (leaf && !git_oid_is_zero(&sub)) {
+            char dir[GIT_PATH_MAX];
+            snprintf(dir, sizeof(dir), "%.*s", (int)(leaf - name), name);
+            dr = git_tree_subtree_oid(&sub, dir, &sub);
+            if (dr == ESP_ERR_NOT_FOUND) { git_oid_clear(&sub); dr = ESP_OK; }
+        }
+        leaf = leaf ? leaf + 1 : name;
+        if (dr != ESP_OK) {
+            result = GIT_SYNC_FILE_ERROR;
+        } else if (git_oid_is_zero(&sub)) {
             result = GIT_SYNC_FILE_NOT_PUSHED;
         } else {
             git_tree t = {};
             if (git_tree_load(&sub, &t) == ESP_OK) {
-                const git_tree_entry *e = git_tree_get(&t, name);
+                const git_tree_entry *e = git_tree_get(&t, leaf);
                 if (!e)                              result = GIT_SYNC_FILE_NOT_PUSHED;
                 else if (git_oid_eq(&e->oid, &work_blob)) result = GIT_SYNC_FILE_PUSHED;
                 else                                 result = GIT_SYNC_FILE_MODIFIED;
@@ -1364,11 +1673,66 @@ static git_sync_file_status_t file_diff_cfg(git_cfg_t *c, const char *project_di
     return result;
 }
 
+/* project_status_cfg() of a full-tree project: every synced file,
+ * however deep. */
+static void project_status_full(git_cfg_t *c, const char *project_dir,
+                                git_sync_project_status_t *st)
+{
+    git_path_list local;
+    if (full_list_worktree(project_dir, &local) != ESP_OK) { st->error = true; return; }
+
+    char remoteref[96];
+    snprintf(remoteref, sizeof(remoteref), "refs/remotes/origin/%s", c->branch);
+    char refpath[400];
+    snprintf(refpath, sizeof(refpath), "%s/.git/%s", project_dir, remoteref);
+
+    git_path_list t = {};
+    bool have_tree = false;
+    if (sd_card_file_exists(refpath) && git_repo_open(project_dir) == ESP_OK) {
+        git_oid pushed, sub;
+        if (git_ref_read(remoteref, &pushed) == ESP_OK &&
+            subtree_for_commit_at(c->remote_path, &pushed, &sub) == ESP_OK &&
+            git_tree_flatten(&sub, &t) == ESP_OK)
+            have_tree = true;
+        else
+            st->error = true;
+    }
+    st->never_pushed = !have_tree && !st->error;
+
+    int seen_on_server = 0;
+    for (int i = 0; i < local.n; i++) {
+        st->files++;
+        const git_path_entry *e = have_tree ? git_path_list_find(&t, local.v[i].path) : NULL;
+        if (!e) { st->not_pushed++; continue; }
+        seen_on_server++;
+        char path[400];
+        joinp(path, sizeof(path), project_dir, local.v[i].path);
+        git_oid blob;
+        if (!path[0] || git_odb_hash_file(GIT_OBJ_BLOB, path, &blob) != ESP_OK) {
+            st->error = true;
+            continue;
+        }
+        if (git_oid_eq(&e->oid, &blob)) st->pushed++;
+        else st->modified++;
+    }
+    if (have_tree) {
+        int server_files = 0;
+        for (int i = 0; i < t.n; i++)
+            if (full_synced(&t.v[i])) server_files++;
+        st->deleted_locally = server_files - seen_on_server;
+        if (st->deleted_locally < 0) st->deleted_locally = 0;
+    }
+    git_path_list_free(&t);
+    git_path_list_free(&local);
+    git_repo_close();
+}
+
 static void project_status_cfg(git_cfg_t *c, const char *project_dir,
                                git_sync_project_status_t *st)
 {
     if (!load_config(c, project_dir)) return;
     st->configured = true;
+    if (c->full_tree) { project_status_full(c, project_dir, st); return; }
 
     sd_card_file_entry_t *entries = NULL;
     int count = 0;
@@ -1446,6 +1810,7 @@ extern "C" git_sync_file_status_t git_sync_file_status(const char *project_dir,
     return git_sync_file_diff(project_dir, name, NULL, 0, NULL, NULL);
 }
 
+extern "C" void git_sync_set_full_tree_cb(git_sync_full_tree_cb_t cb) { s_full_tree_cb = cb; }
 extern "C" git_sync_state_t git_sync_get_state(void) { return s_state; }
 extern "C" void git_sync_set_callback(git_sync_callback_t cb) { s_callback = cb; }
 extern "C" bool git_sync_is_configured(const char *project_dir)

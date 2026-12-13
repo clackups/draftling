@@ -132,7 +132,14 @@ cd web_client
 source /opt/emsdk/emsdk_env.sh
 make -j8        # -> dist/
 make serve      # build, then serve dist/ on http://localhost:8001/
+make -j8 FEATURES=neo   # with feature packs (comma-separated)
 ```
+
+`FEATURES` names the firmware's optional feature packs (`idf.py
+--feature-pack` there, see [BUILDING.md](../BUILDING.md), "Feature
+packs"): `neo`, NEO projects. Each adds
+`firmware/sdkconfig.defaults.feature_<name>`; the objects of each set
+go to `build/p+<features>/`. The deployed client has none.
 
 `make clean` removes the build output, `make distclean` also the
 fetched sources. `build/` and `dist/` stay out of git.

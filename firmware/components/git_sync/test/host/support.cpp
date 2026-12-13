@@ -1,5 +1,6 @@
 // Host stand-ins: SD card on the local filesystem, FreeRTOS task, and an
 // esp_http_client that runs `git http-backend` as a CGI.
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -57,6 +58,14 @@ extern "C" esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **o
     return ESP_OK;
 }
 extern "C" void sd_card_free_list(sd_card_file_entry_t *l) { free(l); }
+extern "C" bool sd_card_is_dir(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISDIR(st.st_mode); }
+extern "C" esp_err_t sd_card_mkdir(const char *path)
+{
+    std::string t(path);
+    for (size_t i = 1; i < t.size(); i++)
+        if (t[i] == '/') mkdir(t.substr(0, i).c_str(), 0777);
+    return (mkdir(path, 0777) == 0 || errno == EEXIST) ? ESP_OK : ESP_FAIL;
+}
 
 /* ---- tasks: run synchronously ---- */
 extern "C" void vTaskDelete(TaskHandle_t t) { (void)t; }

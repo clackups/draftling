@@ -616,11 +616,208 @@ static esp_err_t blob_to_file(const git_oid *oid, const char *path)
     return ret;
 }
 
-static bool name_seen(char (*names)[256], int n, const char *name)
+/* One side's entry for a path; mode 0 = absent. */
+typedef struct {
+    uint32_t mode;
+    git_oid  oid;
+} pside_t;
+
+static bool is_plain(const pside_t *e)
 {
-    for (int i = 0; i < n; i++)
-        if (strcmp(names[i], name) == 0) return true;
-    return false;
+    return !e->mode || (e->mode & 0170000) == 0100000;
+}
+
+/* The three-way rule for one path. Sets *out (oid zero = deleted) and
+ * *conflict; *marker_conflict when the content was line-merged with
+ * conflict markers (so the caller may prefer to keep both sides). With
+ * no_markers a text conflict is not line-merged at all: *out is ours
+ * and *marker_conflict is set. */
+static esp_err_t merge_one(const char *nm, const pside_t *be, const pside_t *oe,
+                           const pside_t *te, const char *ours_label,
+                           const char *theirs_label, bool no_markers,
+                           pside_t *out, bool *conflict, bool *marker_conflict)
+{
+    *conflict = false;
+    *marker_conflict = false;
+    out->mode = 0;
+    git_oid_clear(&out->oid);
+    /* Entries other than plain files (folders, symlinks, submodules)
+     * cannot be line-merged. */
+    bool plain = is_plain(be) && is_plain(oe) && is_plain(te);
+
+    if (git_oid_eq(&oe->oid, &te->oid)) {
+        *out = *oe;                        /* identical (incl. both deleted) */
+    } else if (git_oid_eq(&oe->oid, &be->oid)) {
+        *out = *te;                        /* only theirs changed */
+    } else if (git_oid_eq(&te->oid, &be->oid)) {
+        *out = *oe;                        /* only ours changed */
+    } else if (git_oid_is_zero(&oe->oid) || git_oid_is_zero(&te->oid) || !plain) {
+        /* delete/modify conflict: keep the surviving content; both
+         * sides changed a folder or other non-file entry: keep ours */
+        *out = !git_oid_is_zero(&oe->oid) ? *oe : *te;
+        *conflict = true;
+    } else if (no_markers) {
+        *out = *oe;
+        *conflict = true;
+        *marker_conflict = true;
+    } else {
+        /* content conflict: diff3 line merge, through scratch files on
+         * the SD card */
+        char pb[320], po[320], pt[320], pm[320];
+        git_odb_tmp_path(pb, sizeof(pb), "merge-base");
+        git_odb_tmp_path(po, sizeof(po), "merge-ours");
+        git_odb_tmp_path(pt, sizeof(pt), "merge-theirs");
+        git_odb_tmp_path(pm, sizeof(pm), "merge-out");
+        bool c = false;
+        esp_err_t ret = blob_to_file(&be->oid, pb);
+        if (ret == ESP_OK) ret = blob_to_file(&oe->oid, po);
+        if (ret == ESP_OK) ret = blob_to_file(&te->oid, pt);
+        if (ret == ESP_OK) {
+            out_t o = { .f = fopen(pm, "wb"), .buf = malloc(IO_CHUNK), .last = -1 };
+            if (!o.f || !o.buf) ret = ESP_ERR_NO_MEM;
+            else ret = diff3_merge(pb, po, pt, ours_label, theirs_label, &o, &c);
+            if (o.f && fclose(o.f) != 0 && ret == ESP_OK) ret = ESP_FAIL;
+            free(o.buf);
+        }
+        if (ret == ESP_OK) ret = git_odb_write_file(GIT_OBJ_BLOB, pm, &out->oid);
+        remove(pb); remove(po); remove(pt); remove(pm);
+        if (ret != ESP_OK) return ret;
+        out->mode = oe->mode;
+        *conflict = c;
+        *marker_conflict = c;
+        ESP_LOGI(TAG, "merged %s%s", nm, c ? " (CONFLICT)" : "");
+    }
+    /* The mode is merged on its own, like git does: a change of mode on
+     * one side (100644 -> 100755) survives even where the content came
+     * from the other side or did not change. Both sides changing it
+     * differently keeps ours. A mode of another entry type than the
+     * content taken is not used. */
+    if (!git_oid_is_zero(&out->oid)) {
+        uint32_t bm = be->mode, om = oe->mode, tm = te->mode;
+        uint32_t m = (om == tm) ? om : (om == bm) ? tm : om;
+        if (m && (m & 0170000) == (out->mode & 0170000)) out->mode = m;
+    }
+    return ESP_OK;
+}
+
+static pside_t side_of(const git_path_entry *e)
+{
+    pside_t s = {0};
+    if (e) { s.mode = e->mode; s.oid = e->oid; }
+    return s;
+}
+
+/* "<dir>/<stem>.<tag>[-k].<ext>" for path (the extension is what
+ * follows the last '.' of the file name, unless the name starts with
+ * it); false when it does not fit. */
+static bool copy_path(char *out, size_t osz, const char *path, const char *tag, int k)
+{
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    const char *dot = strrchr(base, '.');
+    if (dot == base) dot = NULL;
+    size_t stem = dot ? (size_t)(dot - path) : strlen(path);
+    char t[48];
+    if (k > 1) snprintf(t, sizeof(t), "%s-%d", tag, k);
+    else snprintf(t, sizeof(t), "%s", tag);
+    int n = snprintf(out, osz, "%.*s.%s%s", (int)stem, path, t, dot ? dot : "");
+    return n > 0 && (size_t)n < osz && (size_t)n < GIT_PATH_MAX;
+}
+
+esp_err_t git_merge_path_lists(const git_path_list *base,
+                               const git_path_list *ours,
+                               const git_path_list *theirs,
+                               const char *ours_label,
+                               const char *theirs_label,
+                               const char *copy_tag,
+                               git_path_list *out, int *out_nconflicts)
+{
+    memset(out, 0, sizeof(*out));
+    *out_nconflicts = 0;
+    /* paths whose theirs side is kept as a copy, added once every
+     * other path is known (a copy must not take a path in use) */
+    git_path_list copies = {0};
+    esp_err_t ret = ESP_OK;
+    int ib = 0, io = 0, it = 0;
+    while (ret == ESP_OK && (ib < base->n || io < ours->n || it < theirs->n)) {
+        /* the smallest path of the three heads */
+        const char *nm = NULL;
+        if (ib < base->n) nm = base->v[ib].path;
+        if (io < ours->n && (!nm || strcmp(ours->v[io].path, nm) < 0)) nm = ours->v[io].path;
+        if (it < theirs->n && (!nm || strcmp(theirs->v[it].path, nm) < 0)) nm = theirs->v[it].path;
+        const git_path_entry *b = (ib < base->n && strcmp(base->v[ib].path, nm) == 0) ? &base->v[ib] : NULL;
+        const git_path_entry *o = (io < ours->n && strcmp(ours->v[io].path, nm) == 0) ? &ours->v[io] : NULL;
+        const git_path_entry *t = (it < theirs->n && strcmp(theirs->v[it].path, nm) == 0) ? &theirs->v[it] : NULL;
+
+        pside_t bs = side_of(b), os = side_of(o), ts = side_of(t), rs;
+        bool conflict, marker;
+        ret = merge_one(nm, &bs, &os, &ts, ours_label, theirs_label, copy_tag != NULL,
+                        &rs, &conflict, &marker);
+        if (ret != ESP_OK) break;
+        if (!git_oid_is_zero(&rs.oid) && !git_path_list_add(out, nm, rs.mode, &rs.oid))
+            ret = ESP_ERR_NO_MEM;
+        if (ret == ESP_OK && marker && copy_tag &&
+            !git_path_list_add(&copies, nm, ts.mode, &ts.oid))
+            ret = ESP_ERR_NO_MEM;
+        if (conflict) (*out_nconflicts)++;
+        if (b) ib++;
+        if (o) io++;
+        if (t) it++;
+    }
+    /* The lists are sorted, so out is too (no duplicates). */
+    for (int i = 0; ret == ESP_OK && i < copies.n; i++) {
+        char cp[GIT_PATH_MAX + 64];
+        bool placed = false;
+        for (int k = 1; k < 100 && !placed; k++) {
+            if (!copy_path(cp, sizeof(cp), copies.v[i].path, copy_tag, k)) break;
+            git_path_entry *ex = git_path_list_find(out, cp);
+            /* the same copy, made by an earlier sync: already there */
+            if (ex && git_oid_eq(&ex->oid, &copies.v[i].oid)) { placed = true; break; }
+            if (ex) continue;
+            if (!git_path_list_add(out, cp, copies.v[i].mode, &copies.v[i].oid)) {
+                ret = ESP_ERR_NO_MEM;
+                break;
+            }
+            git_path_list_sort(out);
+            placed = true;
+            ESP_LOGI(TAG, "conflict in %s: theirs kept as %s", copies.v[i].path, cp);
+        }
+        if (ret == ESP_OK && !placed) {
+            /* No path for the copy: markers after all, so that neither
+             * side is lost. */
+            ESP_LOGW(TAG, "no path for a copy of %s, merging with markers", copies.v[i].path);
+            git_path_entry *ex = git_path_list_find(out, copies.v[i].path);
+            git_path_entry *bb = git_path_list_find(base, copies.v[i].path);
+            pside_t bs = side_of(bb), os = side_of(ex), ts = side_of(&copies.v[i]), rs;
+            bool conflict, marker;
+            ret = merge_one(copies.v[i].path, &bs, &os, &ts, ours_label, theirs_label,
+                            false, &rs, &conflict, &marker);
+            if (ret == ESP_OK && ex) { ex->oid = rs.oid; ex->mode = rs.mode; }
+        }
+    }
+    git_path_list_free(&copies);
+    if (ret != ESP_OK) git_path_list_free(out);
+    return ret;
+}
+
+/* One level of a tree as a sorted path list (folders included as
+ * entries, not walked). */
+static esp_err_t level_list(const git_oid *oid, git_path_list *out)
+{
+    memset(out, 0, sizeof(*out));
+    git_tree t;
+    esp_err_t ret = git_tree_load(oid, &t);
+    if (ret != ESP_OK) return ret;
+    for (int i = 0; i < t.count; i++) {
+        if (!git_path_list_add(out, t.entries[i].name, t.entries[i].mode, &t.entries[i].oid)) {
+            ret = ESP_ERR_NO_MEM;
+            break;
+        }
+    }
+    git_tree_free(&t);
+    if (ret != ESP_OK) { git_path_list_free(out); return ret; }
+    git_path_list_sort(out);
+    return ESP_OK;
 }
 
 esp_err_t git_merge_trees_flat(const git_oid *base_oid,
@@ -635,113 +832,31 @@ esp_err_t git_merge_trees_flat(const git_oid *base_oid,
     *out_count = 0;
     *out_nconflicts = 0;
 
-    git_tree base = {0}, ours = {0}, theirs = {0};
-    esp_err_t ret;
-    if ((ret = git_tree_load(base_oid, &base)) != ESP_OK) goto done;
-    if ((ret = git_tree_load(ours_oid, &ours)) != ESP_OK) goto done;
-    if ((ret = git_tree_load(theirs_oid, &theirs)) != ESP_OK) goto done;
-
-    int cap = base.count + ours.count + theirs.count + 1;
-    char (*names)[256] = calloc((size_t)cap, sizeof(*names));
-    git_merge_path_result *res = calloc((size_t)cap, sizeof(*res));
-    if (!names || !res) { free(names); free(res); ret = ESP_ERR_NO_MEM; goto done; }
-    int nn = 0;
-
-    git_tree *all[3] = { &ours, &theirs, &base };
-    for (int s = 0; s < 3; s++) {
-        for (int i = 0; i < all[s]->count; i++) {
-            const char *nm = all[s]->entries[i].name;
-            if (name_seen(names, nn, nm)) continue;
-            snprintf(names[nn], sizeof(names[nn]), "%s", nm);
-
-            const git_tree_entry *be = git_tree_get(&base, nm);
-            const git_tree_entry *oe = git_tree_get(&ours, nm);
-            const git_tree_entry *te = git_tree_get(&theirs, nm);
-            git_oid bo = be ? be->oid : (git_oid){0};
-            git_oid oo = oe ? oe->oid : (git_oid){0};
-            git_oid to = te ? te->oid : (git_oid){0};
-
-            git_merge_path_result *r = &res[nn];
-            snprintf(r->name, sizeof(r->name), "%s", nm);
-            r->conflict = false;
-            /* Entries other than plain files (folders, symlinks,
-             * submodules) cannot be line-merged. */
-            bool plain = (!oe || (oe->mode & 0170000) == 0100000) &&
-                         (!te || (te->mode & 0170000) == 0100000) &&
-                         (!be || (be->mode & 0170000) == 0100000);
-
-            if (git_oid_eq(&oo, &to)) {
-                r->oid = oo;                       /* identical (incl. both deleted) */
-                r->mode = oe ? oe->mode : 0;
-            } else if (git_oid_eq(&oo, &bo)) {
-                r->oid = to;                       /* only theirs changed */
-                r->mode = te ? te->mode : 0;
-            } else if (git_oid_eq(&to, &bo)) {
-                r->oid = oo;                       /* only ours changed */
-                r->mode = oe ? oe->mode : 0;
-            } else if (git_oid_is_zero(&oo) || git_oid_is_zero(&to) || !plain) {
-                /* delete/modify conflict: keep the surviving content;
-                 * both sides changed a folder or other non-file entry:
-                 * keep ours */
-                bool take_ours = !git_oid_is_zero(&oo);
-                r->oid = take_ours ? oo : to;
-                r->mode = take_ours ? oe->mode : te->mode;
-                r->conflict = true;
-                (*out_nconflicts)++;
-            } else {
-                /* content conflict: diff3 line merge, through scratch
-                 * files on the SD card */
-                char pb[320], po[320], pt[320], pm[320];
-                git_odb_tmp_path(pb, sizeof(pb), "merge-base");
-                git_odb_tmp_path(po, sizeof(po), "merge-ours");
-                git_odb_tmp_path(pt, sizeof(pt), "merge-theirs");
-                git_odb_tmp_path(pm, sizeof(pm), "merge-out");
-                bool conflict = false;
-                ret = blob_to_file(&bo, pb);
-                if (ret == ESP_OK) ret = blob_to_file(&oo, po);
-                if (ret == ESP_OK) ret = blob_to_file(&to, pt);
-                if (ret == ESP_OK) {
-                    out_t o = { .f = fopen(pm, "wb"), .buf = malloc(IO_CHUNK), .last = -1 };
-                    if (!o.f || !o.buf) ret = ESP_ERR_NO_MEM;
-                    else ret = diff3_merge(pb, po, pt, ours_label, theirs_label, &o, &conflict);
-                    if (o.f && fclose(o.f) != 0 && ret == ESP_OK) ret = ESP_FAIL;
-                    free(o.buf);
-                }
-                if (ret == ESP_OK) ret = git_odb_write_file(GIT_OBJ_BLOB, pm, &r->oid);
-                remove(pb); remove(po); remove(pt); remove(pm);
-                if (ret != ESP_OK) goto done_res;
-                r->mode = oe->mode;
-                r->conflict = conflict;
-                if (conflict) (*out_nconflicts)++;
-                ESP_LOGI(TAG, "merged %s%s", nm, conflict ? " (CONFLICT)" : "");
+    git_path_list base = {0}, ours = {0}, theirs = {0}, merged = {0};
+    esp_err_t ret = level_list(base_oid, &base);
+    if (ret == ESP_OK) ret = level_list(ours_oid, &ours);
+    if (ret == ESP_OK) ret = level_list(theirs_oid, &theirs);
+    if (ret == ESP_OK)
+        ret = git_merge_path_lists(&base, &ours, &theirs, ours_label, theirs_label,
+                                   NULL, &merged, out_nconflicts);
+    if (ret == ESP_OK && merged.n > 0) {
+        git_merge_path_result *res = calloc((size_t)merged.n, sizeof(*res));
+        if (!res) {
+            ret = ESP_ERR_NO_MEM;
+        } else {
+            for (int i = 0; i < merged.n; i++) {
+                /* one tree level: names are tree entry names, < 256 */
+                snprintf(res[i].name, sizeof(res[i].name), "%s", merged.v[i].path);
+                res[i].oid = merged.v[i].oid;
+                res[i].mode = merged.v[i].mode;
             }
-            /* The mode is merged on its own, like git does: a change of
-             * mode on one side (100644 -> 100755) survives even where
-             * the content came from the other side or did not change.
-             * Both sides changing it differently keeps ours. A mode of
-             * another entry type than the content taken is not used. */
-            if (!git_oid_is_zero(&r->oid)) {
-                uint32_t bm = be ? be->mode : 0, om = oe ? oe->mode : 0,
-                         tm = te ? te->mode : 0;
-                uint32_t m = (om == tm) ? om : (om == bm) ? tm : om;
-                if (m && (m & 0170000) == (r->mode & 0170000)) r->mode = m;
-            }
-            nn++;
+            *out = res;
+            *out_count = merged.n;
         }
     }
-
-    ret = ESP_OK;
-done_res:
-    free(names);
-    if (ret == ESP_OK) {
-        *out = res;
-        *out_count = nn;
-    } else {
-        free(res);
-    }
-done:
-    git_tree_free(&base);
-    git_tree_free(&ours);
-    git_tree_free(&theirs);
+    git_path_list_free(&base);
+    git_path_list_free(&ours);
+    git_path_list_free(&theirs);
+    git_path_list_free(&merged);
     return ret;
 }
