@@ -875,14 +875,23 @@ Per-board display backends behind a single C API:
   fails. Typing in a long paragraph would still redraw the whole
   paragraph, since the editor rebuilds the cursor line's label and
   LVGL invalidates all of it: `RowClipGuard` in `editor_ui.cpp`
-  (`DRAFTLING_DISPLAY_RLCD` only; typed text, Backspace, Delete
-  without a selection) compares the label's display text and styling
-  before and after the key (`pane_t::cur_slot` is the cursor line's
-  slot) and cuts the areas invalidated during that key inside the
-  label's box (with its extra draw size) down to the rows from the
-  first changed character, less one row for a word moving back up;
-  it gives up when the cursor line, scroll, bars, line type or base
-  direction changed. Host test: `test/rlcd/run.sh` (the blit against the scalar
+  (`DRAFTLING_ROW_CLIP`: every PARTIAL-mode display, i.e. RLCD,
+  e-paper and color; typed text, Backspace, Delete without a
+  selection) compares the label's display text and styling before
+  and after the key (`pane_t::cur_slot` is the cursor line's slot) and
+  cuts the areas invalidated during that key inside the label's box
+  (with its extra draw size) to the rows from the first changed
+  character, less one row for a word moving back up, down to the row
+  where the wrap lines up again: `row_clip_resync_row()` breaks the
+  old and new display text into rows side by side with
+  `lv_text_get_next_line()` (the label's own row breaking, as
+  Home / End rely on) and finds the first row past the last changed
+  character (the common suffix of text and styling) that starts at
+  the same character as before; it and every row after it keep their
+  pixels (the cursor bar, before and after, is always kept in). It
+  gives up when the cursor line, scroll, bars, line type or base
+  direction changed, and drops only the bottom cut when the label's
+  content box moved. Host test: `test/rlcd/run.sh` (the blit against the scalar
   mapping, ASan / UBSan); `test/rlcd/render_bench.cpp` compares FULL
   and PARTIAL frames with real LVGL (see `docs/rlcd-performance.md`).
 - **display_epdiy.cpp** -- E-paper backend for the M5Stack PaperS3

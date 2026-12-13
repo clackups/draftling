@@ -68,6 +68,13 @@ in the git log.
 
 ### Changed
 
+- **Faster typing in long paragraphs**: typing, Backspace or Delete in
+  a paragraph that wraps over many rows now redraws only the rows that
+  actually change -- from the edited row down to the row where the
+  line breaks fall where they were before -- instead of everything
+  from the edited row to the end of the paragraph. This speeds up
+  typing on every board, and on e-paper boards the refreshed area
+  stays small.
 - **Faster screen updates on the Elecrow CrowPanel 5.79"**: the panel
   now uses a fast refresh by default, the pulse mode of SolarOS with
   the Fastwave waveform: only the pixels that change are driven, in a
