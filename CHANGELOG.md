@@ -108,6 +108,14 @@ in the git log.
 
 ### Changed
 
+- **Faster, cleaner typing on the Seeed reTerminal Sticky, on both panel
+  types**: the fast refresh method (F1 -> Settings -> Display ->
+  "Refresh", the default) is now the pulse refresh of SolarOS, as on the
+  Elecrow CrowPanel 5.79": only the pixels that change are driven, in a
+  few short pulses, and keys typed while earlier ones are still being
+  drawn join the next pulse. Sticky units with an SSD2677 panel
+  controller, which had only one method, now have the fast one too.
+
 - **Faster typing in long paragraphs**: typing, Backspace or Delete in
   a paragraph that wraps over many rows now redraws only the rows that
   actually change -- from the edited row down to the row where the

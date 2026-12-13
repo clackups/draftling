@@ -23,22 +23,21 @@
  * them apart by a chip-ID read (command 0x70) or, where the panel SDO
  * is not wired to MISO, by BUSY polarity after reset.
  *
- *   - SSD1677: two refresh methods, chosen by the user (F1 ->
- *     Settings -> Display -> "Refresh", display_refresh_mode.h,
- *     frozen at boot):
- *     - standard: the same reset timing, booster,
- *       borders and 0xFC refresh sequences as display_ws_epd397.cpp
- *       (full refresh = RED loaded with the inverse frame), the
- *       standard SSD1677 method in AGENTS.md. Only the first refresh
- *       after power-on is a full one; every later refresh is a fast
- *       one (display_flush()).
- *     - fast (the default): XType's quick update, shared with the
- *       other SSD1677 boards (epd_ssd1677_quick.h): short custom
- *       waveforms on the changed window, a settle pass when typing
- *       pauses, rails off and controller deep sleep when idle.
- *   - SSD2677: one method, ported from
- *     Seeed_GFX2's Driver_SSD2677.cpp, with the frame turned 180
- *     degrees; see the section below.
+ * Both controllers have two refresh methods, chosen by the user (F1 ->
+ * Settings -> Display -> "Refresh", display_refresh_mode.h, frozen at
+ * boot):
+ *
+ *   - standard:
+ *     - SSD1677: the same reset timing, booster, borders and 0xFC
+ *       refresh sequences as display_ws_epd397.cpp (full refresh = RED
+ *       loaded with the inverse frame), the standard SSD1677 method in
+ *       AGENTS.md;
+ *     - SSD2677: ported from Seeed_GFX2's Driver_SSD2677.cpp, with the
+ *       frame turned 180 degrees; see the section below.
+ *     Only the first refresh after power-on is a full one; every later
+ *     refresh is a fast one (display_flush()).
+ *   - fast (the default): SolarOS's pulse mode on either controller,
+ *     see the block comment above pulse_task().
  *
  * SPI clock: a conservative 10 MHz (the vendor peripheral demo's
  * value) because the bus is shared with the SD card.
@@ -54,13 +53,13 @@
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 #include "display.h"
 #include "epd_fb.h"
 #include "display_margins.h"
 #include "display_refresh_mode.h"
-#include "epd_ssd1677_quick.h"
 
 static const char *TAG = "DisplayReterminalSticky";
 
@@ -113,10 +112,11 @@ static epd_fb_t s_epdfb = EPD_FB_INIT(PANEL_WIDTH, PANEL_HEIGHT);
 /* SSD2677: previous frame. */
 static uint8_t  *s_prev = NULL;
 static bool      s_initialized = false;
-/* SSD1677: the user's refresh method for this session (see the top
- * of the file); true = fast, epd_ssd1677_quick.h runs the panel. */
+/* The user's refresh method for this session (see the top of the
+ * file); true = fast, pulse_task() runs the panel. */
 static bool      s_fast = false;
-/* Fast method: the next update is a clean full refresh (Ctrl+R). */
+/* Fast method: the next frame is a clean refresh (Ctrl+R, after
+ * display_clear()). */
 static bool      s_fast_full = false;
 /* SSD1677: the last frame sent to the panel. RED RAM is synchronized
  * from this snapshot after each differential refresh completes. */
@@ -167,6 +167,12 @@ static inline void epd_data1(uint8_t d)
 static inline void epd_data(const uint8_t *d, size_t n)
 {
     esp_lcd_panel_io_tx_color(s_io, -1, d, n);
+}
+
+/* Parameter bytes sent before the call returns (stack buffers). */
+static inline void epd_param(const uint8_t *d, size_t n)
+{
+    esp_lcd_panel_io_tx_param(s_io, -1, d, n);
 }
 
 /* Busy while HIGH on the SSD1677, while LOW on the SSD2677. */
@@ -590,20 +596,523 @@ static void sticky_deep_sleep(void)
     epd_cmd(0x10); epd_data1(0x03); /* DEEP_SLEEP mode 2 */
 }
 
-/* Fast method (epd_ssd1677_quick.h): parameter bytes are sent before
- * the call returns; the reset and init that wake the controller from
- * the engine's idle deep sleep (the MicroSD card shares only the SPI
- * lines, not the reset). */
-static void quick_param(const uint8_t *d, size_t n)
+#if CONFIG_DRAFTLING_EPD_STICKY_PULSE
+/*
+ * Fast refresh method ("Refresh: fast", display_refresh_mode.h): the
+ * pulse mode of SolarOS (github.com/nilseuropa/solar_os, commit
+ * e2e415f, Apache-2.0: src/drivers/epd_ssd1677.c, epd_ssd2677.c,
+ * epd_pixel_budget.c and src/services/solar_os_epd.c) on both Sticky
+ * controllers, with SolarOS's parameters for the Sticky. The
+ * waveforms are SolarOS's:
+ *
+ *   - SSD1677: the Mode 2 table of Fastwave (github.com/bootdsc/
+ *     Fastwave-Eink-Driver, ports/ssd1677-seeed-426, commit c7d20ee,
+ *     Apache-2.0 -- Copyright 2026 Bootdsc) as SolarOS builds it
+ *     (epd_ssd1677_waveform.c), with the panel's nominal voltages;
+ *   - SSD2677: SolarOS's RAM LUT (epd_ssd2677_waveform.c), whose
+ *     transport was adapted from the FreeInk SDK (github.com/Free-Ink/
+ *     freeink-sdk, commit f1e1d2b, MIT -- Copyright (c) 2026 FreeInk).
+ *
+ * Reimplemented for this backend's frame (row-major, MSB = leftmost
+ * pixel, 1 = white) and its RAM addressing; the structure follows the
+ * CrowPanel 5.79" port in display_ssd1683.cpp.
+ *
+ *   - The RAM holds a drive mask, not the picture: a pixel coded 01
+ *     (SSD1677: RED 0 / BW 1) is driven white, 10 black, 00 not at
+ *     all. Each activation is one short drive (SSD1677: 8 frames of
+ *     5 ms plus one at VSS; SSD2677: 4 frames at PLL 0x05).
+ *   - A pixel whose target colour changes gets PULSE_DRIVES() drives,
+ *     one per activation (SSD1677 5, SSD2677 8); a pixel changed again
+ *     meanwhile starts over, one that keeps its target keeps its
+ *     remaining drives. The mask is rewritten only when it changes,
+ *     over the box of the pixels still being driven and the previous
+ *     box (SSD2677: through its partial window, PTLW).
+ *   - The activations run on a task of their own (pulse_task()), so
+ *     display_flush() only hands it the new frame: a key typed while
+ *     earlier ones are still being driven joins at the next activation.
+ *     The analog rails stay on during a burst and are switched off when
+ *     no pixel is left.
+ *   - Clean refreshes: the first frame, Ctrl+R (display_full_refresh()),
+ *     a repaint after display_clear() / display_request_full_refresh()
+ *     and, once the panel has had PULSE_CLEAN_AGE changed frames or one
+ *     pixel PULSE_CLEAN_EVERY * PULSE_DRIVES() drives, the next large
+ *     change (or any change past twice those). The controller is reset
+ *     and refreshed with its OTP waveform, as SolarOS does: on the
+ *     SSD1677 the full Mode 1 refresh (CTRL2 0xF7, border 0x01, both
+ *     RAM planes holding the frame) SolarOS uses for the Sticky; on the
+ *     SSD2677 the full refresh of the standard method.
+ */
+#define PULSE_SSD1677_DRIVES  5
+#define PULSE_SSD1677_FRAMES  8
+#define PULSE_SSD1677_FR      8     /* frame-rate code: 5 ms frames */
+#define PULSE_SSD2677_DRIVES  8
+#define PULSE_SSD2677_FRAMES  4
+#define PULSE_SSD2677_PLL     0x05
+#define PULSE_DRIVES()        (s_ctrl == STICKY_CTRL_SSD2677 ? PULSE_SSD2677_DRIVES \
+                                                             : PULSE_SSD1677_DRIVES)
+#define PULSE_CLEAN_EVERY     64
+#define PULSE_CLEAN_AGE       (4 * PULSE_CLEAN_EVERY)
+#define PULSE_LARGE_BYTES     (FRAMEBUFFER_BYTES / 6)
+#define PULSE_SLEEP_WAIT_MS   15000
+#define PULSE_SSD1677_LUT     105
+#define PULSE_SSD2677_LUT     535
+/* Per-pixel state: drives left in the low bits, drives since the last
+ * clean refresh above them. */
+#define PX_LEFT_MASK          0x1F
+#define PX_HIST_SHIFT         5
+#define PX_HIST_MAX           0x7FF
+
+static SemaphoreHandle_t s_pulse_mtx = NULL;
+static TaskHandle_t      s_pulse_task = NULL;
+static uint8_t          *s_target = NULL;  /* latest frame from display_flush() */
+static uint32_t          s_target_seq = 0; /* bumped per frame, under s_pulse_mtx */
+static bool              s_clean_req = false;  /* under s_pulse_mtx */
+static volatile bool     s_pulse_busy = false; /* worker has work in hand */
+
+/* Worker-only state. */
+static uint8_t  *s_snap = NULL;    /* the frame being driven to */
+static uint8_t  *s_cur  = NULL;    /* each pixel's current target */
+static uint8_t  *s_drv  = NULL;    /* 1 = pixel has drives left */
+static uint16_t *s_px   = NULL;    /* per-pixel drives left / history */
+static uint8_t  *s_mask_w = NULL;  /* SSD1677 white / black drive masks */
+static uint8_t  *s_mask_b = NULL;
+static uint32_t  s_seen_seq = 0;
+static size_t    s_pending = 0;    /* pixels with drives left */
+static int       s_age = 0;        /* changed frames since the last clean */
+static int       s_peak = 0;       /* most drives of one pixel since then */
+static bool      s_baseline = false;   /* a clean refresh has run */
+static bool      s_lut_loaded = false;
+static bool      s_analog_on = false;  /* SSD1677 rails (SSD2677: s_ssd2677_powered) */
+static bool      s_mask_dirty = true;
+static bool      s_win_valid = false;  /* RAM holds a drive mask */
+static bool      s_win_has = false;    /* ... with pixels in s_win_* */
+static int       s_win_c0, s_win_c1, s_win_y0, s_win_y1;
+static uint8_t   s_lut2677[PULSE_SSD2677_LUT];
+
+/* SolarOS solar_os_ssd1677_waveform_build(): Mode 2, LUT1 (RED 0 /
+ * BW 1) at white and LUT2 (1 / 0) at black for PULSE_SSD1677_FRAMES
+ * frames, then one frame at VSS; LUT0 / LUT3 hold at VSS. */
+static void pulse_load_ssd1677(void)
 {
-    esp_lcd_panel_io_tx_param(s_io, -1, d, n);
+    uint8_t lut[PULSE_SSD1677_LUT] = {};
+    lut[10] = 0x80;
+    lut[20] = 0x40;
+    lut[50] = PULSE_SSD1677_FRAMES;
+    lut[51] = 1;
+    for (int i = 100; i < 105; i++) lut[i] = (PULSE_SSD1677_FR << 4) | PULSE_SSD1677_FR;
+
+    epd_cmd(0x22); epd_data1(0x80); /* clock on */
+    epd_cmd(0x20);
+    vTaskDelay(pdMS_TO_TICKS(2));
+    epd_wait_busy();
+    epd_cmd(0x32); epd_param(lut, sizeof(lut));
+    epd_cmd(0x03); epd_data1(0x17);                       /* VGH */
+    static const uint8_t source[3] = { 0x41, 0xA8, 0x32 }; /* VSH1, VSH2, VSL */
+    epd_cmd(0x04); epd_param(source, sizeof(source));
+    epd_cmd(0x2C); epd_data1(0x30);                       /* VCOM */
+    epd_cmd(0x3C); epd_data1(0x80);                       /* border */
+    static const uint8_t ram_opt[10] = {};                /* no RAM ping-pong */
+    epd_cmd(0x37); epd_param(ram_opt, sizeof(ram_opt));
 }
 
-static bool quick_reinit(void)
+/* SolarOS encode_count(): the RAM LUT's frame counter, bits 0..5 sent
+ * as transport bits 4, 7, 6, 1, 0, 3 (calibrated by SolarOS with BUSY
+ * on a Sticky V2). */
+static uint8_t pulse_ssd2677_count(unsigned value)
 {
-    epd_reset_pulse();
-    return sticky_ctrl_init();
+    static const uint8_t bits[6] = { 4, 7, 6, 1, 0, 3 };
+    uint8_t encoded = 0xFF;
+    for (unsigned i = 0; i < 6; i++) {
+        if (value & (1U << i)) encoded ^= (uint8_t)(1U << bits[i]);
+    }
+    return encoded;
 }
+
+/* SolarOS solar_os_ssd2677_waveform_build(): a 7-byte header, then six
+ * 88-byte tables (VCOM, codes 00 / 01 / 10 / 11, power mode) of eight
+ * 11-byte groups; only code 01 (white) and 10 (black) are driven. */
+static void pulse_ssd2677_build(uint8_t *lut)
+{
+    memset(lut, 0xFF, PULSE_SSD2677_LUT);
+    static const uint8_t header[7] = { 0x00, 0x78, 0x78, 0x78, 0x78, 0x2C, 0x08 };
+    memcpy(lut, header, sizeof(header));
+    for (unsigned group = 0; group < 8; group++) lut[7 + group * 11 + 1] = 0x7F;
+    for (unsigned table = 0; table < 6; table++) {
+        uint8_t *g = lut + 7 + table * 88;
+        g[0] = pulse_ssd2677_count(PULSE_SSD2677_FRAMES);
+        if (table == 0 || table == 1 || table == 4) g[1] = 0x7F;
+        if (table == 2 || table == 3) {
+            const bool white = (table == 2);
+            g[1] = g[2] = white ? 0xD5 : 0xBA;
+        }
+        g[9] = g[10] = 0xEF;
+    }
+}
+
+static void ssd2677_reset(void)
+{
+    gpio_set_level((gpio_num_t)EPD_RST_PIN, 0);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    gpio_set_level((gpio_num_t)EPD_RST_PIN, 1);
+    vTaskDelay(pdMS_TO_TICKS(50));
+}
+
+/* SolarOS load_fastwave(): reset and init clear the factory waveform
+ * latch; then the RAM LUT and the frame rate. The panel's OTP analog
+ * settings stay. */
+static void pulse_load_ssd2677(void)
+{
+    ssd2677_power_off();
+    ssd2677_reset();
+    (void)ssd2677_ctrl_init();
+    pulse_ssd2677_build(s_lut2677);
+    epd_cmd(0x20); epd_param(s_lut2677, sizeof(s_lut2677));
+    epd_cmd(0x30); epd_data1(PULSE_SSD2677_PLL);
+}
+
+/* Wait for one activation: BUSY asserts, then clears. False when the
+ * panel did not finish. */
+static bool pulse_wait(void)
+{
+    const int busy = (s_ctrl == STICKY_CTRL_SSD2677) ? 0 : 1;
+    int64_t t0 = esp_timer_get_time();
+    while (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) != busy &&
+           esp_timer_get_time() - t0 < 50 * 1000) {
+        vTaskDelay(1);
+    }
+    t0 = esp_timer_get_time();
+    while (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) == busy) {
+        if (esp_timer_get_time() - t0 > 2000 * 1000) {
+            ESP_LOGE(TAG, "pulse: BUSY timeout");
+            return false;
+        }
+        vTaskDelay(1);
+    }
+    return true;
+}
+
+static void pulse_power_off(void)
+{
+    if (s_ctrl == STICKY_CTRL_SSD2677) {
+        ssd2677_power_off();
+        return;
+    }
+    if (!s_analog_on) return;
+    epd_cmd(0x22); epd_data1(0x03);
+    epd_cmd(0x20);
+    (void)pulse_wait();
+    s_analog_on = false;
+}
+
+/* Clean refresh of s_snap with the controller's OTP waveform; resets
+ * the drives. */
+static void pulse_clean(void)
+{
+    pulse_power_off();
+    if (s_ctrl == STICKY_CTRL_SSD2677) {
+        ssd2677_reset();
+        (void)ssd2677_ctrl_init();
+        ssd2677_display_full(s_snap);
+    } else {
+        epd_reset_pulse();
+        (void)sticky_ctrl_init();
+        sticky_set_ram_area_full();
+        epd_cmd(0x24); epd_data(s_snap, FRAMEBUFFER_BYTES);
+        sticky_set_ram_area_full();
+        epd_cmd(0x26); epd_data(s_snap, FRAMEBUFFER_BYTES);
+        epd_cmd(0x21); epd_data1(0x00);
+        epd_cmd(0x3C); epd_data1(0x01);
+        epd_cmd(0x22); epd_data1(0xF7);
+        epd_cmd(0x20);
+        vTaskDelay(pdMS_TO_TICKS(2));
+        epd_wait_busy();
+        /* Keep both planes aligned with the frame on the glass. */
+        sticky_set_ram_area_full();
+        epd_cmd(0x24); epd_data(s_snap, FRAMEBUFFER_BYTES);
+        sticky_set_ram_area_full();
+        epd_cmd(0x26); epd_data(s_snap, FRAMEBUFFER_BYTES);
+        s_analog_on = false;
+    }
+    memcpy(s_cur, s_snap, FRAMEBUFFER_BYTES);
+    memset(s_drv, 0, FRAMEBUFFER_BYTES);
+    memset(s_px, 0, (size_t)PANEL_WIDTH * PANEL_HEIGHT * sizeof(uint16_t));
+    s_pending = 0;
+    s_age = 0;
+    s_peak = 0;
+    s_baseline = true;
+    s_lut_loaded = false;
+    s_win_valid = false;
+    s_win_has = false;
+    s_mask_dirty = true;
+}
+
+/* Give every pixel whose target changed a fresh set of drives.
+ * Returns the number of frame bytes that changed. */
+static size_t pulse_retarget(void)
+{
+    const uint16_t drives = (uint16_t)PULSE_DRIVES();
+    size_t changed = 0;
+    for (size_t i = 0; i < FRAMEBUFFER_BYTES; i++) {
+        uint8_t diff = (uint8_t)(s_snap[i] ^ s_cur[i]);
+        if (!diff) continue;
+        changed++;
+        size_t px0 = (i / PANEL_WIDTH_BYTES) * PANEL_WIDTH + (i % PANEL_WIDTH_BYTES) * 8;
+        for (int b = 0; b < 8; b++) {
+            if (!(diff & (0x80 >> b))) continue;
+            uint16_t *p = &s_px[px0 + b];
+            if ((*p & PX_LEFT_MASK) == 0) s_pending++;
+            *p = (uint16_t)((*p & ~PX_LEFT_MASK) | drives);
+        }
+        s_drv[i] |= diff;
+        s_cur[i] = s_snap[i];
+    }
+    if (changed) s_mask_dirty = true;
+    return changed;
+}
+
+/* Byte columns and rows holding pixels with drives left. */
+static bool pulse_active_box(int *c0, int *c1, int *y0, int *y1)
+{
+    int cc0 = PANEL_WIDTH_BYTES, cc1 = -1, yy0 = -1, yy1 = -1;
+    for (int y = 0; y < PANEL_HEIGHT; y++) {
+        const uint8_t *r = s_drv + (size_t)y * PANEL_WIDTH_BYTES;
+        bool any = false;
+        for (int c = 0; c < PANEL_WIDTH_BYTES; c++) {
+            if (!r[c]) continue;
+            any = true;
+            if (c < cc0) cc0 = c;
+            if (c > cc1) cc1 = c;
+        }
+        if (!any) continue;
+        if (yy0 < 0) yy0 = y;
+        yy1 = y;
+    }
+    if (yy0 < 0) return false;
+    *c0 = cc0; *c1 = cc1; *y0 = yy0; *y1 = yy1;
+    return true;
+}
+
+/* SSD1677: RED = black drives, BW = white drives, in the window. */
+static void pulse_write_ssd1677(int c0, int c1, int y0, int y1)
+{
+    const int cols = c1 - c0 + 1, rows = y1 - y0 + 1;
+    uint8_t *w = s_mask_w, *bl = s_mask_b;
+    for (int y = y0; y <= y1; y++) {
+        const size_t o = (size_t)y * PANEL_WIDTH_BYTES;
+        for (int c = c0; c <= c1; c++) {
+            uint8_t t = s_cur[o + c], m = s_drv[o + c];
+            *w++  = (uint8_t)(t & m);
+            *bl++ = (uint8_t)(~t & m);
+        }
+    }
+    const size_t n = (size_t)cols * (size_t)rows;
+    epd_cmd(0x21); epd_data1(0x00);
+    sticky_set_ram_area(c0 * 8, y0, cols * 8, rows);
+    epd_cmd(0x26); epd_data(s_mask_b, n);
+    sticky_set_ram_area(c0 * 8, y0, cols * 8, rows);
+    epd_cmd(0x24); epd_data(s_mask_w, n);
+}
+
+/* SSD2677: (black << 1 | white) pairs through DTM1 into the partial
+ * window (PTLW 0x83, physical rows = rows counted from the bottom, as
+ * ssd2677_send_frame() sends them). */
+static void pulse_write_ssd2677(int c0, int c1, int y0, int y1)
+{
+    const int x0 = c0 * 8, x1 = c1 * 8 + 7;
+    const int py0 = PANEL_HEIGHT - 1 - y1, py1 = PANEL_HEIGHT - 1 - y0;
+    const uint8_t ptl[9] = {
+        (uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1,
+        (uint8_t)(py0 >> 8), (uint8_t)py0, (uint8_t)(py1 >> 8), (uint8_t)py1, 0x01,
+    };
+    epd_cmd(0x83); epd_param(ptl, sizeof(ptl));
+    uint8_t *o = s_tx;
+    for (int y = y1; y >= y0; --y) {
+        const size_t r = (size_t)y * PANEL_WIDTH_BYTES;
+        for (int c = c0; c <= c1; c++) {
+            uint8_t t = s_cur[r + c], m = s_drv[r + c];
+            ssd2677_pack((uint8_t)(~t & m), (uint8_t)(t & m), true, &o[0], &o[1]);
+            o += 2;
+        }
+    }
+    epd_cmd(0x10); /* DTM1 */
+    epd_data(s_tx, (size_t)(o - s_tx));
+}
+
+static void pulse_write_mask(void)
+{
+    int c0 = 0, c1 = 0, y0 = 0, y1 = 0;
+    const bool active = pulse_active_box(&c0, &c1, &y0, &y1);
+    if (active && s_ctrl == STICKY_CTRL_SSD2677) {
+        y0 &= ~7;
+        y1 |= 7;
+    }
+    const int a_c0 = c0, a_c1 = c1, a_y0 = y0, a_y1 = y1;
+    if (!s_win_valid) {
+        /* The RAM still holds a frame: replace it whole once. */
+        c0 = 0; c1 = PANEL_WIDTH_BYTES - 1; y0 = 0; y1 = PANEL_HEIGHT - 1;
+    } else if (!active) {
+        if (!s_win_has) { s_mask_dirty = false; return; }  /* already clear */
+        c0 = s_win_c0; c1 = s_win_c1; y0 = s_win_y0; y1 = s_win_y1;
+    } else if (s_win_has) {
+        /* Also clear the bits of the previous mask. */
+        c0 = std::min(c0, s_win_c0); c1 = std::max(c1, s_win_c1);
+        y0 = std::min(y0, s_win_y0); y1 = std::max(y1, s_win_y1);
+    }
+    if (s_ctrl == STICKY_CTRL_SSD2677) pulse_write_ssd2677(c0, c1, y0, y1);
+    else                               pulse_write_ssd1677(c0, c1, y0, y1);
+    s_win_has = active;
+    s_win_c0 = a_c0; s_win_c1 = a_c1; s_win_y0 = a_y0; s_win_y1 = a_y1;
+    s_win_valid = true;
+    s_mask_dirty = false;
+}
+
+/* One activation; then one drive less for every pixel driven.
+ * False when the panel did not answer. */
+static bool pulse_cycle(void)
+{
+    if (!s_lut_loaded) {
+        if (s_ctrl == STICKY_CTRL_SSD2677) pulse_load_ssd2677();
+        else                               pulse_load_ssd1677();
+        s_lut_loaded = true;
+        s_win_valid = false;
+        s_win_has = false;
+        s_mask_dirty = true;
+    }
+    if (s_mask_dirty) pulse_write_mask();
+    if (s_ctrl == STICKY_CTRL_SSD2677) {
+        ssd2677_power_on();
+        epd_cmd(0x12); epd_data1(0x00); /* DRF */
+    } else {
+        epd_cmd(0x22); epd_data1(s_analog_on ? 0x0C : 0xCC);
+        epd_cmd(0x20);
+        s_analog_on = true;
+    }
+    if (!pulse_wait()) return false;
+    for (size_t i = 0; i < FRAMEBUFFER_BYTES; i++) {
+        uint8_t m = s_drv[i];
+        if (!m) continue;
+        size_t px0 = (i / PANEL_WIDTH_BYTES) * PANEL_WIDTH + (i % PANEL_WIDTH_BYTES) * 8;
+        for (int b = 0; b < 8; b++) {
+            uint8_t bit = (uint8_t)(0x80 >> b);
+            if (!(m & bit)) continue;
+            uint16_t *p = &s_px[px0 + b];
+            unsigned hist = *p >> PX_HIST_SHIFT;
+            unsigned left = *p & PX_LEFT_MASK;
+            if (hist < PX_HIST_MAX) hist++;
+            if ((int)hist > s_peak) s_peak = (int)hist;
+            if (left) left--;
+            *p = (uint16_t)((hist << PX_HIST_SHIFT) | left);
+            if (left == 0) {
+                s_drv[i] &= (uint8_t)~bit;
+                s_pending--;
+                s_mask_dirty = true;
+            }
+        }
+    }
+    return true;
+}
+
+static void pulse_task(void *)
+{
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, s_pending ? 0 : portMAX_DELAY);
+
+        bool clean = false, fresh = false;
+        xSemaphoreTake(s_pulse_mtx, portMAX_DELAY);
+        if (s_target_seq != s_seen_seq) {
+            memcpy(s_snap, s_target, FRAMEBUFFER_BYTES);
+            s_seen_seq = s_target_seq;
+            fresh = true;
+        }
+        clean = s_clean_req;
+        s_clean_req = false;
+        s_pulse_busy = fresh || clean || s_pending;
+        xSemaphoreGive(s_pulse_mtx);
+
+        if (fresh && s_baseline && !clean) {
+            size_t changed = pulse_retarget();
+            if (changed) {
+                const int drives = PULSE_CLEAN_EVERY * PULSE_DRIVES();
+                s_age++;
+                bool due  = s_age >= PULSE_CLEAN_AGE || s_peak >= drives;
+                bool over = s_age >= 2 * PULSE_CLEAN_AGE || s_peak >= 2 * drives;
+                if (over || (due && changed > PULSE_LARGE_BYTES)) clean = true;
+            }
+        }
+        if (clean || (fresh && !s_baseline)) pulse_clean();
+
+        if (s_pending && !pulse_cycle()) {
+            /* The panel did not answer: start over from a clean
+             * refresh of the frame rather than guess its state. */
+            s_analog_on = false;
+            s_ssd2677_powered = false;
+            pulse_clean();
+        }
+        if (!s_pending) {
+            pulse_power_off();
+            xSemaphoreTake(s_pulse_mtx, portMAX_DELAY);
+            if (s_target_seq == s_seen_seq && !s_clean_req) s_pulse_busy = false;
+            xSemaphoreGive(s_pulse_mtx);
+        }
+    }
+}
+
+static bool pulse_start(void)
+{
+    const size_t px = (size_t)PANEL_WIDTH * PANEL_HEIGHT;
+    s_target = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM);
+    s_snap   = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM);
+    s_cur    = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM);
+    s_drv    = (uint8_t *)heap_caps_calloc(1, FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM);
+    s_px     = (uint16_t *)heap_caps_calloc(px, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    s_pulse_mtx = xSemaphoreCreateMutex();
+    bool ok = s_target && s_snap && s_cur && s_drv && s_px && s_pulse_mtx;
+    if (ok && s_ctrl == STICKY_CTRL_SSD1677) {
+        s_mask_w = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM);
+        s_mask_b = (uint8_t *)heap_caps_malloc(FRAMEBUFFER_BYTES, MALLOC_CAP_SPIRAM);
+        ok = s_mask_w && s_mask_b;
+    }
+    if (ok && s_ctrl == STICKY_CTRL_SSD2677 && !s_tx) {
+        s_tx = (uint8_t *)heap_caps_malloc(SSD2677_TX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        ok = s_tx != NULL;
+    }
+    if (!ok) {
+        ESP_LOGE(TAG, "pulse: out of memory, standard refresh");
+        return false;
+    }
+    /* Internal-RAM stack; below the LVGL task (5), which only hands
+     * frames over. */
+    if (xTaskCreate(pulse_task, "epd_pulse", 4096, NULL, 4, &s_pulse_task) != pdPASS) {
+        ESP_LOGE(TAG, "pulse: no task, standard refresh");
+        return false;
+    }
+    return true;
+}
+
+/* display_flush() in fast mode: hand the frame to pulse_task(). */
+static void pulse_submit(bool clean)
+{
+    xSemaphoreTake(s_pulse_mtx, portMAX_DELAY);
+    memcpy(s_target, s_fb, FRAMEBUFFER_BYTES);
+    s_target_seq++;
+    if (clean) s_clean_req = true;
+    s_pulse_busy = true;
+    xSemaphoreGive(s_pulse_mtx);
+    xTaskNotifyGive(s_pulse_task);
+}
+
+/* Wait until every frame handed over is on the glass and the rails are
+ * off, then stop the worker (before deep sleep). */
+static void pulse_drain(void)
+{
+    int ms = 0;
+    for (; ms < PULSE_SLEEP_WAIT_MS && s_pulse_busy; ms += 10) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (s_pulse_busy) ESP_LOGW(TAG, "pulse: still busy before sleep");
+    vTaskSuspend(s_pulse_task);
+}
+#endif /* CONFIG_DRAFTLING_EPD_STICKY_PULSE */
 
 /* ---- display.h public API ---- */
 
@@ -719,18 +1228,9 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
 
-    if (s_ctrl == STICKY_CTRL_SSD1677 && display_refresh_fast()) {
-        epd_quick_cfg_t qc = {};
-        qc.cmd = epd_cmd;
-        qc.param = quick_param;
-        qc.data = epd_data;
-        qc.busy_gpio = EPD_BUSY_PIN;
-        qc.width = PANEL_WIDTH;
-        qc.height = PANEL_HEIGHT;
-        qc.type_frames = CONFIG_DRAFTLING_EPD_QUICK_FRAMES;
-        qc.reinit = quick_reinit;
-        s_fast = epd_quick_init(&qc);
-    }
+#if CONFIG_DRAFTLING_EPD_STICKY_PULSE
+    if (display_refresh_fast()) s_fast = pulse_start();
+#endif
 
     ESP_LOGI(TAG, "Seeed reTerminal Sticky e-paper initialized (%dx%d, %s, %s refresh)",
              s_width, s_height,
@@ -743,6 +1243,8 @@ extern "C" void display_clear(uint8_t color)
     if (!s_initialized || !s_fb) return;
     memset(s_fb, color ? 0xFF : 0x00, FRAMEBUFFER_BYTES);
     epd_fb_mark_dirty(&s_epdfb, 0, 0, s_width, s_height);
+    /* Fast method: the repaint that follows is a clean refresh. */
+    if (s_fast) s_fast_full = true;
 }
 
 extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
@@ -796,15 +1298,17 @@ extern "C" void display_flush(void)
     if (!s_initialized || !s_fb) return;
     if (s_dirty_x0 < 0) return;
 
+#if CONFIG_DRAFTLING_EPD_STICKY_PULSE
     if (s_fast) {
-        /* The engine compares the whole frame with the glass, so the
-         * dirty box and the typing clip are not needed. */
+        /* The worker compares the whole frame with what it drives, so
+         * the dirty box and the typing clip are not needed. */
         epd_fb_clear_dirty(&s_epdfb);
         s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
-        epd_quick_show(s_fb, s_fast_full);
+        pulse_submit(s_fast_full);
         s_fast_full = false;
         return;
     }
+#endif
 
     int x0 = s_dirty_x0, y0 = s_dirty_y0, x1 = s_dirty_x1, y1 = s_dirty_y1;
     epd_fb_clear_dirty(&s_epdfb);
@@ -845,8 +1349,8 @@ extern "C" void display_flush(void)
     s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
 }
 
-/* Fast method: redraws the whole screen with the panel's full-refresh
- * waveform. Otherwise a fast refresh like everything else (see
+/* Fast method: a clean refresh with the panel's OTP waveform.
+ * Otherwise a fast refresh like everything else (see
  * display_flush()). */
 extern "C" void display_full_refresh(void)
 {
@@ -883,10 +1387,13 @@ extern "C" void display_set_backlight(int /*percent*/)
 extern "C" void display_deep_sleep_prepare(void)
 {
     if (s_initialized) {
+#if CONFIG_DRAFTLING_EPD_STICKY_PULSE
+        /* The worker owns the panel in fast mode: let it finish. */
+        if (s_fast) pulse_drain();
+#endif
         if (s_ctrl == STICKY_CTRL_SSD2677) {
             ssd2677_deep_sleep();
-        } else if (!s_fast || !epd_quick_prepare_sleep()) {
-            /* Unless the fast method's controller is asleep already. */
+        } else {
             sticky_deep_sleep();
         }
     }
@@ -896,7 +1403,7 @@ extern "C" void display_deep_sleep_prepare(void)
 
 extern "C" bool display_fast_refresh_supported(void)
 {
-    return s_ctrl == STICKY_CTRL_SSD1677;
+    return true;
 }
 
 const char *display_controller_name(void)

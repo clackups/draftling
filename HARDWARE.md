@@ -316,15 +316,14 @@ a battery-powered, magnetically mounted e-paper badge, 32 MB flash.
   puts it to sleep on a short press (asking first about unsaved
   changes) and forgets the paired keyboards on a 2 s hold. On battery,
   sleep switches the device off completely; on USB power it sleeps.
-- Units with an SSD1677 panel controller (F1 -> System & Storage ->
-  Hardware information names it) offer two refresh methods, F1 ->
-  Settings -> Display -> "Refresh" (restart to apply): fast, the
-  default, XType's quick update as on the X4 boards: only the changed
-  part of the screen is redrawn with a short waveform, and when typing
-  pauses one pass darkens the new text; Ctrl+R redraws the whole
+- Two refresh methods, on units with either panel controller (SSD1677
+  or SSD2677; F1 -> System & Storage -> Hardware information names
+  it), F1 -> Settings -> Display -> "Refresh" (restart to apply): fast,
+  the default, the pulse refresh of SolarOS as on the CrowPanel 5.79":
+  only the pixels that change are driven, in a few short pulses, and
+  keys typed meanwhile join the next pulse; Ctrl+R redraws the whole
   screen. Standard, the panel's own partial update, is there if you
-  prefer it. Units with an SSD2677 have one method and no such
-  setting.
+  prefer it.
 - No SD card via USB or Sync via browser: the USB-C port goes through a
   USB-to-UART bridge.
 - Dual-OTA partition table, so the Crosspoint firmware can be installed

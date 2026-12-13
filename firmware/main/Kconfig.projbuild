@@ -1315,11 +1315,10 @@ config DRAFTLING_DISPLAY_RETERMINAL_STICKY
 # (components/display/epd_ssd1677_quick.cpp): short custom waveforms on
 # the changed window, a settle pass when typing pauses, rails off and
 # controller deep sleep when idle. Only the SSD1677 units of the Xteink
-# boards and the Sticky: the backend checks the controller it detected.
+# boards: the backend checks the controller it detected.
 config DRAFTLING_EPD_SSD1677_QUICK
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
-    default y if DRAFTLING_DISPLAY_RETERMINAL_STICKY
     default y if DRAFTLING_DISPLAY_WS_EPD397
     default y if DRAFTLING_DISPLAY_M5_PAPERMONO
     default y if DRAFTLING_DISPLAY_XTEINK_EPD
@@ -1332,7 +1331,6 @@ config DRAFTLING_EPD_SSD1677_QUICK
 config DRAFTLING_EPD_QUICK_FRAMES
     int
     depends on DRAFTLING_EPD_SSD1677_QUICK
-    default 8 if DRAFTLING_DISPLAY_RETERMINAL_STICKY
     default 8 if DRAFTLING_DISPLAY_WS_EPD397
     default 8 if DRAFTLING_DISPLAY_M5_PAPERMONO
     default 4
@@ -1364,17 +1362,28 @@ config DRAFTLING_EPD_SSD1683_PULSE
     default y if DRAFTLING_DISPLAY_SSD1683
     default n
 
+# DRAFTLING_EPD_STICKY_PULSE compiles the fast refresh method of the
+# Seeed reTerminal Sticky (display_reterminal_sticky.cpp): SolarOS's
+# pulse mode on the SSD1677 and the SSD2677, driven from a task of its
+# own.
+config DRAFTLING_EPD_STICKY_PULSE
+    bool
+    depends on !DRAFTLING_TARGET_ONLINE_DEMO
+    default y if DRAFTLING_DISPLAY_RETERMINAL_STICKY
+    default n
+
 # DRAFTLING_DISPLAY_FAST_REFRESH_OPTION: the e-paper backend has a
 # second, quicker refresh method next to the standard one, and F1 ->
 # Settings -> Display offers "Refresh: standard / fast" (restart to
 # apply; display_refresh_mode.h). The backend implements
-# display_fast_refresh_supported() (the Sticky: SSD1677 units only).
+# display_fast_refresh_supported().
 config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
     default y if DRAFTLING_EPD_SSD1677_QUICK
     default y if DRAFTLING_EPD_UC8179_QUICK
     default y if DRAFTLING_EPD_SSD1683_PULSE
+    default y if DRAFTLING_EPD_STICKY_PULSE
     default n
 
 # DRAFTLING_EPD_FAST_REFRESH_DEFAULT: "Refresh: fast" is the default
@@ -1385,6 +1394,7 @@ config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
     default y if DRAFTLING_EPD_SSD1677_QUICK
     default y if DRAFTLING_EPD_UC8179_QUICK
     default y if DRAFTLING_EPD_SSD1683_PULSE
+    default y if DRAFTLING_EPD_STICKY_PULSE
     default n
 
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper
