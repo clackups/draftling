@@ -455,7 +455,7 @@ static int s_char_w       = 6;
  *
  * Defined near s_rp below (VISIBLE_LINES expands to an s_rp
  * dereference), rather than here alongside VISIBLE_LINES itself. */
-#define SCROLL_JUMP_FRACTION 0.6f
+#define SCROLL_JUMP_FRACTION 0.7f
 
 /* Forward declaration (defined below) */
 static int char_width_for_font(const lv_font_t *font);
@@ -4607,6 +4607,11 @@ static void refresh_active_pane(bool draw_cursor)
         cur_h = LINE_H;
         cur_rendered = false;
         bool counted_visible = false; /* first hidden slot -> s_visible_line_count */
+        /* Top, height and row pitch of each line laid out this pass
+         * (relative to the pane), for the pixel scroll below. */
+        int slot_top[MAX_LINE_LABELS], slot_h[MAX_LINE_LABELS];
+        int slot_pitch[MAX_LINE_LABELS];
+        int n_slots = 0;
 
         for (int i = 0; i < MAX_LINE_LABELS; i++) {
             int line_idx = scroll + i;
@@ -4892,12 +4897,17 @@ static void refresh_active_pane(bool draw_cursor)
                 }
             }
 
+            int pitch = line_h + lv_obj_get_style_text_line_space(
+                            s_line_labels[i], LV_PART_MAIN);
+            if (pitch <= 0) pitch = LINE_H;
             if (i == 0) {
                 first_h = rendered_h;
-                first_pitch = line_h + lv_obj_get_style_text_line_space(
-                                  s_line_labels[i], LV_PART_MAIN);
-                if (first_pitch <= 0) first_pitch = LINE_H;
+                first_pitch = pitch;
             }
+            slot_top[n_slots]   = y_pos;
+            slot_h[n_slots]     = rendered_h;
+            slot_pitch[n_slots] = pitch;
+            n_slots++;
             y_pos += rendered_h;
         }
         /* Every slot fit on screen without tripping the count above
@@ -4912,7 +4922,7 @@ static void refresh_active_pane(bool draw_cursor)
          * other scroll site in this file (see SCROLL_JUMP_FRACTION) --
          * otherwise a wrapped paragraph near the bottom of the screen
          * made this correction nudge by exactly one line while an
-         * unwrapped one jumped by ~60% via ensure_cursor_visible(),
+         * unwrapped one jumped by ~70% via ensure_cursor_visible(),
          * which felt like inconsistent, unpredictable scrolling.
          * Clamped to cur_line so the jump cannot scroll past the very
          * line it is trying to bring into view. Use cur_y + cur_h to
@@ -4920,6 +4930,35 @@ static void refresh_active_pane(bool draw_cursor)
         if (s_no_autoscroll || book) break;
         if (scroll < cur_line &&
             (!cur_rendered || cur_y + cur_h > s_rp->h)) {
+            /* Where the cursor row is now: drawn, or (not drawn) the
+             * top of the line right after the last one drawn -- the
+             * new line Enter made at the bottom. Then move the view by
+             * pixels so that row lands SCROLL_JUMP_FRACTION of a pane
+             * above the bottom, with whole rows of the text before it
+             * above: a jump counted in lines overshoots when those
+             * lines are wrapped paragraphs, and the clamp to cur_line
+             * then left the cursor alone at the top of a blank pane. */
+            int cy = -1;
+            if (cur_rendered) cy = cur_y;
+            else if (cur_line == scroll + n_slots) cy = y_pos;
+            if (cy >= 0 && n_slots > 0) {
+                int tgt = s_rp->h - (int)(s_rp->h * SCROLL_JUMP_FRACTION);
+                int d = cy - tgt;      /* pixels to move the text up */
+                int j = 0;
+                while (j + 1 < n_slots && slot_top[j + 1] <= d) j++;
+                int off = d - slot_top[j];
+                if (off >= slot_h[j]) {
+                    /* Nothing drawn stays above: the cursor line
+                     * becomes the scroll line (placed below). */
+                    editor_set_scroll_line(cur_line);
+                    pane_set_top_px(0);
+                } else {
+                    editor_set_scroll_line(scroll + j);
+                    pane_set_top_px(off > 0 ? off / slot_pitch[j] * slot_pitch[j] : 0);
+                }
+                if (editor_get_scroll_line() != scroll || pane_top_px() != top_px)
+                    continue;
+            }
             int new_scroll = scroll + scroll_jump_step();
             if (new_scroll > cur_line) new_scroll = cur_line;
             editor_set_scroll_line(new_scroll);

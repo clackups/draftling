@@ -175,6 +175,12 @@ in the git log.
 
 ### Fixed
 
+- **Enter at the bottom of the screen no longer leaves a blank page**:
+  when the cursor moves below the last row, the text now scrolls so that
+  the top 30% or so of the screen still shows the text before the
+  cursor. Before, in text with long wrapped paragraphs, the screen could jump
+  all the way to the new line, with the cursor at the top of an empty page.
+
 - **Draftbox: long branch or user names refused instead of dropped**:
   when a Draftbox server sent a branch or user name too long for the
   device to store, connecting went ahead without it, so later syncs
