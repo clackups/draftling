@@ -1314,24 +1314,21 @@ config DRAFTLING_DISPLAY_RETERMINAL_STICKY
 # panel can run XType's quick refresh as its fast method
 # (components/display/epd_ssd1677_quick.cpp): short custom waveforms on
 # the changed window, a settle pass when typing pauses, rails off and
-# controller deep sleep when idle. Only the SSD1677 units of the Xteink
-# boards: the backend checks the controller it detected.
+# controller deep sleep when idle. The boards with
+# DRAFTLING_EPD_SSD1677_PULSE use the pulse refresh instead.
 config DRAFTLING_EPD_SSD1677_QUICK
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
-    default y if DRAFTLING_DISPLAY_WS_EPD397
     default y if DRAFTLING_DISPLAY_M5_PAPERMONO
-    default y if DRAFTLING_DISPLAY_XTEINK_EPD
     default y if DRAFTLING_DISPLAY_SSD1677_SPI
     default n
 
 # DRAFTLING_EPD_QUICK_FRAMES: frames (20 ms each) of the quick refresh's
-# typing waveform: XType's value for the Xteink X4's 4.26" panel; the
-# 3.97" panels get more.
+# typing waveform: XType's value for the 4.26" panel of the Xteink X4
+# and the OnePage Reader; the 3.97" PaperMono gets more.
 config DRAFTLING_EPD_QUICK_FRAMES
     int
     depends on DRAFTLING_EPD_SSD1677_QUICK
-    default 8 if DRAFTLING_DISPLAY_WS_EPD397
     default 8 if DRAFTLING_DISPLAY_M5_PAPERMONO
     default 4
 
@@ -1364,12 +1361,41 @@ config DRAFTLING_EPD_SSD1683_PULSE
 
 # DRAFTLING_EPD_STICKY_PULSE compiles the fast refresh method of the
 # Seeed reTerminal Sticky (display_reterminal_sticky.cpp): SolarOS's
-# pulse mode on the SSD1677 and the SSD2677, driven from a task of its
-# own.
+# pulse mode on the SSD1677 (DRAFTLING_EPD_SSD1677_PULSE) and the
+# SSD2677.
 config DRAFTLING_EPD_STICKY_PULSE
     bool
     depends on !DRAFTLING_TARGET_ONLINE_DEMO
     default y if DRAFTLING_DISPLAY_RETERMINAL_STICKY
+    default n
+
+# DRAFTLING_EPD_SSD1677_PULSE compiles epd_ssd1677_pulse.cpp, SolarOS's
+# SSD1677 pulse mode with the Fastwave waveform, as the fast refresh
+# method of the board's SSD1677 backend (Xteink: SSD1677 units only).
+# DRAFTLING_EPD_SSD1677_PULSE_DRIVES is the number of short drives a
+# changed pixel gets: SolarOS's 5 on the Sticky's 3.97" panel (also on
+# the Waveshare 3.97"), its generic 3 elsewhere.
+config DRAFTLING_EPD_SSD1677_PULSE
+    bool
+    depends on !DRAFTLING_TARGET_ONLINE_DEMO
+    default y if DRAFTLING_EPD_STICKY_PULSE
+    default y if DRAFTLING_DISPLAY_WS_EPD397
+    default y if DRAFTLING_DISPLAY_XTEINK_EPD
+    default n
+
+config DRAFTLING_EPD_SSD1677_PULSE_DRIVES
+    int
+    depends on DRAFTLING_EPD_SSD1677_PULSE
+    default 5 if DRAFTLING_DISPLAY_RETERMINAL_STICKY
+    default 5 if DRAFTLING_DISPLAY_WS_EPD397
+    default 3
+
+# DRAFTLING_EPD_PULSE compiles epd_pulse.cpp, the pulse engine shared
+# by the controllers above.
+config DRAFTLING_EPD_PULSE
+    bool
+    default y if DRAFTLING_EPD_STICKY_PULSE
+    default y if DRAFTLING_EPD_SSD1677_PULSE
     default n
 
 # DRAFTLING_DISPLAY_FAST_REFRESH_OPTION: the e-paper backend has a
@@ -1384,6 +1410,7 @@ config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     default y if DRAFTLING_EPD_UC8179_QUICK
     default y if DRAFTLING_EPD_SSD1683_PULSE
     default y if DRAFTLING_EPD_STICKY_PULSE
+    default y if DRAFTLING_EPD_SSD1677_PULSE
     default n
 
 # DRAFTLING_EPD_FAST_REFRESH_DEFAULT: "Refresh: fast" is the default
@@ -1395,6 +1422,7 @@ config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
     default y if DRAFTLING_EPD_UC8179_QUICK
     default y if DRAFTLING_EPD_SSD1683_PULSE
     default y if DRAFTLING_EPD_STICKY_PULSE
+    default y if DRAFTLING_EPD_SSD1677_PULSE
     default n
 
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper
