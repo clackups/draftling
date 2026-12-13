@@ -6,6 +6,8 @@ in the git log.
 
 ## [Unreleased]
 
+## [1.0.36] - 2026-12-13
+
 ### Added
 
 - **NEO projects** (a feature pack, not in the web flasher's images,
