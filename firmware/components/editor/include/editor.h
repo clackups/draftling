@@ -145,7 +145,9 @@ void editor_set_format(editor_doc_format_t f);
  * *out (when non-NULL). */
 bool editor_path_format(const char *path, editor_doc_format_t *out);
 /* A NEO chapter's name (".html"): opened as EDITOR_DOC_NEO. Not a
- * document of an ordinary project (editor_path_format() is false). */
+ * document of an ordinary project (editor_path_format() is false).
+ * Always false in a build without the NEO feature pack
+ * (CONFIG_DRAFTLING_FEATURE_NEO). */
 bool editor_path_is_neo(const char *path);
 
 /* ---- Books (EPUB) ----

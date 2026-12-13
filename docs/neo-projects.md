@@ -6,6 +6,27 @@ and darlings NEO wrote on your computer show up on the device the way NEO
 shows them, and what you write on the device goes back to NEO through
 the same repository.
 
+NEO projects are a **feature pack**: the firmware images of the
+[web flasher](https://flasher.draftling.art/) do not have them. Build
+the firmware yourself with the `neo` feature pack (see
+[BUILDING.md](../BUILDING.md), "Feature packs"):
+
+```bash
+cd firmware
+idf.py --preset <board> --feature-pack neo build
+idf.py --preset <board> --feature-pack neo -p <port> flash
+```
+
+The Linux program and the web client: `make FEATURES=neo` in `linux/`
+or `web_client/`.
+
+Firmware without the feature pack does not offer NEO projects. A NEO
+project made by a build with it shows only "(a NEO library -- needs
+the NEO feature pack)" there, takes no documents, and its Git sync
+still carries the whole library. A firmware update from the web
+flasher (over WiFi or from the SD card) installs a release without
+the feature pack.
+
 ## Making a NEO project
 
 1. In the list of projects, press **N**, type the project's name and

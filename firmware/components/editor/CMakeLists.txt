@@ -1,5 +1,13 @@
+# NEO projects: only with the NEO feature pack (idf.py --feature-pack neo,
+# CONFIG_DRAFTLING_FEATURE_NEO). CONFIG_* is empty in the early
+# requirements pass, which needs no sources.
+set(neo_srcs)
+if(CONFIG_DRAFTLING_FEATURE_NEO)
+    set(neo_srcs "neo_json.cpp" "neo_html.cpp" "neo_editor.cpp" "neo_lib.cpp" "neo_typing.cpp")
+endif()
+
 idf_component_register(
-    SRCS "editor.cpp" "epub.cpp" "book_image.cpp" "book_jpeg.c" "projects.cpp" "md_parser.cpp" "fountain_parser.cpp" "md_editor.cpp" "fountain_editor.cpp" "text_editor.cpp" "neo_json.cpp" "neo_html.cpp" "neo_editor.cpp" "neo_lib.cpp" "neo_typing.cpp" "editor_ui.cpp" "wifi_icon.c"
+    SRCS "editor.cpp" "epub.cpp" "book_image.cpp" "book_jpeg.c" "projects.cpp" "md_parser.cpp" "fountain_parser.cpp" "md_editor.cpp" "fountain_editor.cpp" "text_editor.cpp" ${neo_srcs} "editor_ui.cpp" "wifi_icon.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "private_include"
     PRIV_REQUIRES display sd_card ble_keyboard kb_layout wifi_manager git_sync standby battery lvgl__lvgl fonts nvs_flash esp_app_format spi_flash esp_psram

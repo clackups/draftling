@@ -7,8 +7,11 @@
 #include <esp_log.h>
 #include <esp_heap_caps.h>
 
+#include "sdkconfig.h"
 #include "editor.h"
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
 #include "neo_html.h"
+#endif
 #include "sd_card.h"
 #include "epub.h"
 
@@ -1078,6 +1081,7 @@ static esp_err_t book_load_chapter(int chapter, bool at_end)
     return ESP_OK;
 }
 
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
 /* A NEO chapter (neo_html.h): its HTML read whole, converted, and the
  * text put in the buffer. The document is untouched on failure. */
 static esp_err_t open_neo(const char *path)
@@ -1106,6 +1110,7 @@ static esp_err_t open_neo(const char *path)
     doc_drop_book(s_active);
     return ESP_OK;
 }
+#endif
 
 extern "C" esp_err_t editor_open_file(const char *path)
 {
@@ -1124,6 +1129,7 @@ extern "C" esp_err_t editor_open_file(const char *path)
     int keep_scroll = s_scroll_line;
     long keep_sc = s_active->saved_cursor, keep_ss = s_active->saved_scroll;
     book_keep_position();   /* before the buffer is overwritten */
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
     if (editor_path_is_neo(path)) {
         esp_err_t nr = open_neo(path);
         if (nr != ESP_OK) return nr;
@@ -1144,6 +1150,7 @@ extern "C" esp_err_t editor_open_file(const char *path)
         ESP_LOGI(TAG, "Opened NEO chapter: %s (%zu bytes of text)", path, s_gap_start);
         return ESP_OK;
     }
+#endif
     FILE *f = fopen(path, "rb");
     if (!f) { ESP_LOGE(TAG, "Open failed: %s", path); return ESP_ERR_NOT_FOUND; }
     fseek(f, 0, SEEK_END);
@@ -1241,6 +1248,7 @@ extern "C" esp_err_t editor_save_file(void)
     if (READ_ONLY()) return ESP_ERR_NOT_SUPPORTED;
     if (s_path[0] == '\0') return ESP_ERR_INVALID_STATE;
     esp_err_t ret;
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
     if (s_format == EDITOR_DOC_NEO) {
         /* written back as NEO's HTML (neo_html.h) */
         size_t tl = 0, hl = 0;
@@ -1253,7 +1261,9 @@ extern "C" esp_err_t editor_save_file(void)
         }
         ret = sd_card_write_file(s_path, html, hl);
         free(html);
-    } else {
+    } else
+#endif
+    {
         ret = sd_card_write_file_parts(s_path, s_buf, s_gap_start,
                                        s_buf + s_gap_end, s_buf_size - s_gap_end);
     }
@@ -1308,8 +1318,14 @@ extern "C" bool editor_path_format(const char *path, editor_doc_format_t *out)
 
 extern "C" bool editor_path_is_neo(const char *path)
 {
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
     size_t n = path ? strlen(path) : 0;
     return has_ext(path, n, ".html");
+#else
+    /* built without the NEO feature pack: no chapter is opened as one */
+    (void)path;
+    return false;
+#endif
 }
 
 extern "C" const char *editor_format_ext(editor_doc_format_t f)

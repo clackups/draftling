@@ -307,6 +307,11 @@ letter `Q`; with unsaved changes the leave prompt with
 (`DRAFTLING_LANG_PACK_ALL`, see "Language packs") with every I/O
 backend as `build/bin/draftling`; other packs (`PACKS=`) become
 `draftling-<pack>` (`MAIN_PACK` names the one called `draftling`).
+`FEATURES=neo` (comma-separated, see "Feature packs") adds
+`firmware/sdkconfig.defaults.feature_<name>` per feature pack; objects
+go to `build/p/<pack>+<features>-<io>/`, and the program keeps its name
+and is relinked through a stamp file (`build/p/features-<pack>`) when
+the set changes. Packages are built without feature packs.
 `ARCH=<Debian architecture>` (`linux/arch.mk`, included by every
 makefile there) cross-builds with the `<triplet>-` toolchain into
 `build/<arch>/`, with `PKG_CONFIG_LIBDIR` set to the target's
@@ -375,7 +380,8 @@ program's sibling, not the online demo's: a hardware model of its own,
 `main/Kconfig.projbuild` declares off for every other build and
 `web_client/tools/Kconfig.web` sets; `main/boards/web.h`), selected by
 `web_client/sdkconfig.defaults` and always built with the `all`
-language pack. Its derived flags follow the Linux Flatpak's: COLOR,
+language pack (feature packs: `FEATURES=neo`, as for the Linux program,
+objects in `build/p+<features>/`; the deployed client has none). Its derived flags follow the Linux Flatpak's: COLOR,
 HIDPI, TOUCHSCREEN, RESIZABLE, NETWORK_HOST_MANAGED, NO_BLUETOOTH,
 STANDBY_DISPLAY_OFF, HAS_QUIT, HAS_BACKLIGHT ("Brightness", default
 100: the backend's `set_dim` hook hands the level to the page,
@@ -550,9 +556,13 @@ sdkconfig.defaults.lang_<pack>  Language-pack defaults (jkv,
                             chinese, indic; all, Linux and web only),
                             appended by
                             idf.py --lang-pack
+sdkconfig.defaults.feature_<name>  Feature-pack defaults (neo),
+                            appended by idf.py --feature-pack
 idf_ext.py                  idf.py extension: --lang-pack option /
                             DRAFTLING_LANG_PACK variable (see
-                            "Language packs")
+                            "Language packs") and --feature-pack /
+                            DRAFTLING_FEATURE_PACKS (see "Feature
+                            packs")
 main/                       Application entry point and hardware config
   main.cpp                  app_main(): initializes all subsystems
   app_config.h              Display macros; includes the active board header
@@ -1770,7 +1780,20 @@ in the original project. The project name leads the default status of
 both screens (`browser_status_hint()`, `editor_default_status()`, fitted
 by `fit_status_text()`).
 
-**NEO projects** (user docs: `docs/neo-projects.md`). A project has a
+**NEO projects** (user docs: `docs/neo-projects.md`), the `neo`
+feature pack (`CONFIG_DRAFTLING_FEATURE_NEO`, see "Feature packs"):
+without it the `neo_*.cpp` files are not compiled
+(`components/editor/CMakeLists.txt`; the Linux / web / demo makefiles
+filter them out), `editor_path_is_neo()` is always false, and the NEO
+code of `editor.cpp`, `editor_format.h` and `editor_ui.cpp` (the NEO
+browser, the choice pickers, NEO keys, help rows, the host hooks) is
+under `#if defined(CONFIG_DRAFTLING_FEATURE_NEO)`; `ask_project_type()`
+then creates a Draftling project at once. The project type,
+`project_dir_is_neo()` and git_sync's full-tree registration stay in
+every build, so a NEO project made by a NEO build still syncs whole,
+takes no documents (`new_doc_dir()`, Alt+M / Alt+C) and lists only
+"(a NEO library -- needs the NEO feature pack)". Keep new NEO code
+inside those gates. A project has a
 type (`project_type_t`, `project_set_type()`, `type=neo` in its hidden
 `.project.meta`, so local to the device): asked after the name of a
 new project (`ask_project_type()`, a choice on the menu screen:
@@ -4235,10 +4258,50 @@ fields (search, file names, WiFi) are not wired to the input methods.
 After changing a dictionary, regenerate the ja / zh font sets too
 (their repertoire includes the dictionary's characters).
 
+## Feature packs
+
+A feature pack is an optional feature that the released images (the
+web flasher, the Linux packages, the deployed web client) leave out;
+users who want it build the firmware themselves (user docs:
+`BUILDING.md`, "Feature packs"). The only one so far is `neo` (NEO
+projects, `CONFIG_DRAFTLING_FEATURE_NEO`).
+
+- Kconfig: one `DRAFTLING_FEATURE_<NAME>` bool per pack, default n, in
+  the "DRAFTLING Feature Packs" menu of
+  `components/editor/Kconfig.projbuild`, turned on by
+  `firmware/sdkconfig.defaults.feature_<name>`.
+- `idf.py --feature-pack <name>[,<name>...]` (`firmware/idf_ext.py`,
+  environment variable `DRAFTLING_FEATURE_PACKS`), combinable with
+  `--lang-pack`: the build directory becomes `build/<variant>/<board>`,
+  `<variant>` being the language pack (unless default) and the sorted
+  feature packs joined with `+` (`build/neo/<board>`,
+  `build/jkv+neo/<board>`); `sdkconfig.defaults.feature_<name>` is
+  appended to `SDKCONFIG_DEFAULTS` after the language pack's. The board
+  id in the image (`DRAFTLING_BOARD_ID`, the build directory's last
+  part) stays the preset name.
+- `idf_ext.py` always passes `-DDRAFTLING_FEATURE_PACKS=<list>` (empty
+  for none), and the top-level `CMakeLists.txt` stops with "Feature pack
+  mismatch" when any known pack (`FEATURE_PACKS` there) is on in the
+  sdkconfig without being asked for, or the reverse -- so a pack turned
+  on in menuconfig in `build/<board>` never reaches a release image.
+- `build_release.sh` unsets `DRAFTLING_FEATURE_PACKS`; the flasher gets
+  no feature-pack images.
+- Linux and web: the `FEATURES` make variable (`linux/draftling.mk`,
+  `web_client/client.mk`, `KNOWN_FEATURES`); the online demo has none.
+
+To add a feature pack: the Kconfig bool, `sdkconfig.defaults.feature_<name>`,
+the name in `FEATURE_PACKS` of `idf_ext.py` and `CMakeLists.txt` and in
+`KNOWN_FEATURES` of the two makefiles, source selection in the
+component `CMakeLists.txt` and the makefiles (including
+`online_demo/variant.mk`), `#if` gates in shared code, and the table in
+`BUILDING.md`.
+
 ## Hardware Definitions in Kconfig.projbuild
 
-There are two Kconfig.projbuild files that expose project-specific
-menuconfig options.
+There are three Kconfig.projbuild files that expose project-specific
+menuconfig options: the two below, and `components/editor/
+Kconfig.projbuild` (the key queue, and the "DRAFTLING Feature Packs"
+menu, see "Feature packs").
 
 ### main/Kconfig.projbuild -- Hardware Configuration
 
@@ -5244,6 +5307,14 @@ A language pack other than the default is selected with `--lang-pack`
 idf.py --preset waveshare_rlcd42 --lang-pack jkv build
 ```
 
+Feature packs (see "Feature packs") are selected with `--feature-pack`
+(or `DRAFTLING_FEATURE_PACKS`) and build in `build/<variant>/<board>`:
+
+```bash
+idf.py --preset waveshare_rlcd42 --feature-pack neo build    # build/neo/...
+idf.py --preset waveshare_rlcd42 --lang-pack jkv --feature-pack neo build  # build/jkv+neo/...
+```
+
 If you pull new changes that touch `sdkconfig.defaults` or a board's
 `sdkconfig.defaults.<board>` file, delete the preset's generated
 `sdkconfig` so the defaults are re-applied. After a change to a
@@ -5283,7 +5354,8 @@ boards it already offered: `waveshare_rlcd42`, `waveshare_epaper_397`,
 `elecrow_crowpanel_579`
 (`DEP_GROUPS` in `firmware/build_release.sh`; when a board joins the
 "Ready-made" list, add it there and to the flasher). Every board gets
-every supported language pack (`default`, `jkv`, `chinese`, `indic`):
+every supported language pack (`default`, `jkv`, `chinese`, `indic`)
+and no feature pack (see "Feature packs"):
 the default pack is the release's `parts`, the others are in its
 `languagePacks` array in `manifest.json` (`defaultPackName` names the
 default one). Only a board with a 4 MB flash gets just the default

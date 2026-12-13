@@ -8,6 +8,9 @@
 #                               draftling (all), draftling-jkv, ...
 #   make IO=x11                 only some of the I/O backends
 #                               (default: wayland x11)
+#   make FEATURES=neo           with optional feature packs (comma-
+#                               separated; as idf.py --feature-pack;
+#                               the packages are built without any)
 #   make run ARGS="-v"          build and run build/bin/draftling
 #   make install DESTDIR=... PREFIX=/usr
 #   make deb                    Debian package in dist/ (packaging/deb/)
@@ -126,7 +129,7 @@ programs: $(addprefix program-,$(PACKS))
 
 program-%: lvgl
 	@$(MAKE) --no-print-directory -f draftling.mk PACK=$* IO='$(IO)' MAIN_PACK=$(MAIN_PACK) \
-		ARCH=$(ARCH) FLATPAK=$(FLATPAK) LINK=$(LINK)
+		ARCH=$(ARCH) FLATPAK=$(FLATPAK) LINK=$(LINK) FEATURES='$(FEATURES)'
 
 prog = $(OUT)/bin/draftling$(if $(filter $(MAIN_PACK),$(1)),,-$(1))
 

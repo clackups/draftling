@@ -21,3 +21,24 @@ config DRAFTLING_KEY_DRAIN_PERIOD_MS
         wakeups; higher values save power but feel less responsive.
 
 endmenu
+
+menu "DRAFTLING Feature Packs"
+
+    # Optional features left out of the released images. Each is turned
+    # on by idf.py --feature-pack <name>[,<name>...] (firmware/idf_ext.py),
+    # which appends sdkconfig.defaults.feature_<name> and builds in a
+    # directory of its own; FEATURES= does the same for the Linux
+    # program and the web client.
+
+    config DRAFTLING_FEATURE_NEO
+        bool "NEO projects (feature pack \"neo\")"
+        default n
+        help
+            Projects that hold a library of Hugh Howey's NEO editor
+            (library.json, a folder per book, chapters as HTML): the
+            file browser shows its shelves, books and chapters, a
+            chapter is edited as text with NEO's typing aids, and Git
+            sync carries the whole folder tree. Not in the images of
+            the web flasher; see docs/neo-projects.md.
+
+endmenu

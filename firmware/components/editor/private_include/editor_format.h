@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "sdkconfig.h"
 #include "lvgl.h"
 #include "editor.h"
 #include "md_parser.h"
@@ -130,6 +131,7 @@ typedef struct {
 extern const editor_format_t md_editor_format;
 extern const editor_format_t fountain_editor_format;
 extern const editor_format_t text_editor_format;
+/* only with the NEO feature pack (CONFIG_DRAFTLING_FEATURE_NEO) */
 extern const editor_format_t neo_editor_format;
 
 /* The format of the active document. */
@@ -138,7 +140,9 @@ static inline const editor_format_t *editor_format_active(void)
     switch (editor_get_format()) {
     case EDITOR_DOC_FOUNTAIN: return &fountain_editor_format;
     case EDITOR_DOC_TEXT:     return &text_editor_format;
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
     case EDITOR_DOC_NEO:      return &neo_editor_format;
+#endif
     default:                  return &md_editor_format;
     }
 }

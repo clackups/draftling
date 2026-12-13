@@ -64,6 +64,42 @@ if(DEFINED DRAFTLING_LANG_PACK AND NOT DRAFTLING_LANG_PACK STREQUAL CONFIG_DRAFT
         "Delete that sdkconfig (or the whole build directory) and build again.")
 endif()
 
+# Feature pack consistency, the same way: idf.py --feature-pack
+# (idf_ext.py) passes DRAFTLING_FEATURE_PACKS, the comma-separated list
+# asked for (empty: none). Every known feature pack must be on in the
+# sdkconfig exactly when it is asked for. Keep FEATURE_PACKS in step
+# with idf_ext.py; each name <n> has a CONFIG_DRAFTLING_FEATURE_<N> and
+# a sdkconfig.defaults.feature_<n>.
+set(FEATURE_PACKS neo)
+if(DEFINED DRAFTLING_FEATURE_PACKS)
+    string(REPLACE "," ";" draftling_features_asked "${DRAFTLING_FEATURE_PACKS}")
+    foreach(f IN LISTS FEATURE_PACKS)
+        string(TOUPPER "${f}" fu)
+        list(FIND draftling_features_asked "${f}" idx)
+        if(idx GREATER -1)
+            set(asked TRUE)
+        else()
+            set(asked FALSE)
+        endif()
+        if(CONFIG_DRAFTLING_FEATURE_${fu})
+            set(built TRUE)
+            set(state "on")
+        else()
+            set(built FALSE)
+            set(state "off")
+        endif()
+        if(NOT asked STREQUAL built)
+            message(FATAL_ERROR
+                "Feature pack mismatch: idf.py asked for feature packs "
+                "'${DRAFTLING_FEATURE_PACKS}', but ${SDKCONFIG} has the "
+                "${f} feature pack ${state}. Turn feature packs on with "
+                "idf.py --feature-pack (not menuconfig), which builds in a "
+                "directory of its own; delete that sdkconfig (or the whole "
+                "build directory) and build again.")
+        endif()
+    endforeach()
+endif()
+
 # Only the default language pack fits the app partition of a 4 MB flash
 # (partitions_4mb.csv, ~3.9 MB; the Japanese part of jkv alone overflows
 # it): refuse the others there before compiling anything, instead of

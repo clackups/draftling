@@ -27,6 +27,9 @@
 
 set -u
 cd "$(dirname "$0")"
+# Release images carry no feature packs (idf.py --feature-pack): they
+# are for users who build the firmware themselves.
+unset DRAFTLING_FEATURE_PACKS
 
 ALL_PACKS="default jkv chinese indic"
 # The flasher boards, one line per dependency set: every board of the

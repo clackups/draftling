@@ -14,6 +14,7 @@ R=$(cd "$E/../../.." && pwd)
 OUT=${OUT:-$H/out}
 mkdir -p "$OUT"
 g++ -g -O0 -fsanitize=address,undefined -std=gnu++17 -Wall -Wextra -Wno-unused-parameter \
+    -DCONFIG_DRAFTLING_FEATURE_NEO=1 \
     -I"$H/stub" -I"$E/test/undo/stub" -I"$R/linux/shim/include" -I"$E/include" \
     -I"$E/private_include" -I"$R/firmware/components/sd_card/include" \
     "$E/editor.cpp" "$E/neo_html.cpp" "$E/neo_typing.cpp" "$E/neo_editor.cpp" "$H/test.cpp" \

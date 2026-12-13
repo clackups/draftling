@@ -20,13 +20,31 @@ LVGL_LIB   := $(BUILD)/liblvgl.a
 KCONFIGLIB := $(BUILD)/kconfiglib/kconfiglib.py
 MINIZ      := $(BUILD)/miniz/miniz.c
 
+empty :=
+space := $(empty) $(empty)
+comma := ,
+# Feature packs, FEATURES=neo (as idf.py --feature-pack; the list is
+# also in linux/draftling.mk and firmware/idf_ext.py).
+KNOWN_FEATURES := neo
+FEATURE_LIST := $(sort $(subst $(comma),$(space),$(FEATURES)))
+BAD_FEATURES := $(filter-out $(KNOWN_FEATURES),$(FEATURE_LIST))
+ifneq ($(BAD_FEATURES),)
+$(error Unknown feature pack(s): $(BAD_FEATURES) (known: $(KNOWN_FEATURES)))
+endif
+FTAG := $(subst $(space),+,$(FEATURE_LIST))
+
 PACK := all
-PDIR := $(BUILD)/p
+PDIR := $(BUILD)/p$(if $(FTAG),+$(FTAG))
 OUT  := $(BUILD)/out
 PROG := $(OUT)/draftling.js
+# The program is relinked when the feature packs change (the objects of
+# each set are in their own PDIR).
+FSTAMP := $(BUILD)/features
+$(shell mkdir -p $(BUILD) && (echo '$(FTAG)' | cmp -s - $(FSTAMP) || echo '$(FTAG)' > $(FSTAMP)))
 
 SDKCONFIG := $(PDIR)/sdkconfig.h
-DEFAULTS  := sdkconfig.defaults $(FIRMWARE)/sdkconfig.defaults.lang_$(PACK)
+DEFAULTS  := sdkconfig.defaults $(FIRMWARE)/sdkconfig.defaults.lang_$(PACK) \
+	$(foreach f,$(FEATURE_LIST),$(FIRMWARE)/sdkconfig.defaults.feature_$(f))
 
 VERSION := $(shell sed -n 's/^set(PROJECT_VER "\(.*\)")/\1/p' $(FIRMWARE)/CMakeLists.txt)
 
@@ -84,6 +102,12 @@ FW_SRCS := \
 	$(COMPONENTS)/display/lv_rtl_line_width.c \
 	$(COMPONENTS)/display/lv_wrap_spaces.c \
 	$(COMPONENTS)/display/lv_glyph_aa.c
+
+# NEO projects only with the NEO feature pack (components/editor/
+# CMakeLists.txt).
+ifndef CONFIG_DRAFTLING_FEATURE_NEO
+FW_SRCS := $(filter-out $(COMPONENTS)/editor/neo_%,$(FW_SRCS))
+endif
 
 # The real Git client (components/git_sync/CMakeLists.txt).
 G := $(COMPONENTS)/git_sync
@@ -226,7 +250,7 @@ LDFLAGS := $(OPT) -pthread -sPROXY_TO_PTHREAD=1 -sPTHREAD_POOL_SIZE=6 \
 
 # ---- rules ------------------------------------------------------------------
 
-$(PROG): $(OBJS) $(LVGL_LIB) src/glue.js
+$(PROG): $(OBJS) $(LVGL_LIB) src/glue.js $(FSTAMP)
 	@mkdir -p $(dir $@)
 	@echo "LD  $@"
 	@$(CXX) $(OBJS) $(LVGL_LIB) $(LDFLAGS) -o $@
