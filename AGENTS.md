@@ -307,6 +307,11 @@ letter `Q`; with unsaved changes the leave prompt with
 (`DRAFTLING_LANG_PACK_ALL`, see "Language packs") with every I/O
 backend as `build/bin/draftling`; other packs (`PACKS=`) become
 `draftling-<pack>` (`MAIN_PACK` names the one called `draftling`).
+`FEATURES=neo` (comma-separated, see "Feature packs") adds
+`firmware/sdkconfig.defaults.feature_<name>` per feature pack; objects
+go to `build/p/<pack>+<features>-<io>/`, and the program keeps its name
+and is relinked through a stamp file (`build/p/features-<pack>`) when
+the set changes. Packages are built without feature packs.
 `ARCH=<Debian architecture>` (`linux/arch.mk`, included by every
 makefile there) cross-builds with the `<triplet>-` toolchain into
 `build/<arch>/`, with `PKG_CONFIG_LIBDIR` set to the target's
@@ -375,7 +380,8 @@ program's sibling, not the online demo's: a hardware model of its own,
 `main/Kconfig.projbuild` declares off for every other build and
 `web_client/tools/Kconfig.web` sets; `main/boards/web.h`), selected by
 `web_client/sdkconfig.defaults` and always built with the `all`
-language pack. Its derived flags follow the Linux Flatpak's: COLOR,
+language pack (feature packs: `FEATURES=neo`, as for the Linux program,
+objects in `build/p+<features>/`; the deployed client has none). Its derived flags follow the Linux Flatpak's: COLOR,
 HIDPI, TOUCHSCREEN, RESIZABLE, NETWORK_HOST_MANAGED, NO_BLUETOOTH,
 STANDBY_DISPLAY_OFF, HAS_QUIT, HAS_BACKLIGHT ("Brightness", default
 100: the backend's `set_dim` hook hands the level to the page,
@@ -550,9 +556,13 @@ sdkconfig.defaults.lang_<pack>  Language-pack defaults (jkv,
                             chinese, indic; all, Linux and web only),
                             appended by
                             idf.py --lang-pack
+sdkconfig.defaults.feature_<name>  Feature-pack defaults (neo),
+                            appended by idf.py --feature-pack
 idf_ext.py                  idf.py extension: --lang-pack option /
                             DRAFTLING_LANG_PACK variable (see
-                            "Language packs")
+                            "Language packs") and --feature-pack /
+                            DRAFTLING_FEATURE_PACKS (see "Feature
+                            packs")
 main/                       Application entry point and hardware config
   main.cpp                  app_main(): initializes all subsystems
   app_config.h              Display macros; includes the active board header
@@ -568,8 +578,9 @@ components/                 Reusable IDF components
   display/                  Display backends (RLCD, e-paper, SPI / QSPI /
                             RGB / MIPI-DSI color LCDs) and the LVGL port
   editor/                   Gap-buffer text editor, Markdown / Fountain
-                            parsers, Markdown / Fountain / plain-text
-                            format hooks, LVGL UI, EPUB reader (epub.cpp)
+                            parsers, Markdown / Fountain / plain-text /
+                            NEO format hooks, LVGL UI, EPUB reader
+                            (epub.cpp), NEO libraries (neo_*.cpp)
   fonts/                    Custom LVGL bitmap fonts (Greybeard, Hack,
                             Vietnamese subsets, CJK pixel-font driver,
                             Tamil cluster-glyph driver, Devanagari /
@@ -1769,6 +1780,108 @@ in the original project. The project name leads the default status of
 both screens (`browser_status_hint()`, `editor_default_status()`, fitted
 by `fit_status_text()`).
 
+**NEO projects** (user docs: `docs/neo-projects.md`), the `neo`
+feature pack (`CONFIG_DRAFTLING_FEATURE_NEO`, see "Feature packs"):
+without it the `neo_*.cpp` files are not compiled
+(`components/editor/CMakeLists.txt`; the Linux / web / demo makefiles
+filter them out), `editor_path_is_neo()` is always false, and the NEO
+code of `editor.cpp`, `editor_format.h` and `editor_ui.cpp` (the NEO
+browser, the choice pickers, NEO keys, help rows, the host hooks) is
+under `#if defined(CONFIG_DRAFTLING_FEATURE_NEO)`; `ask_project_type()`
+then creates a Draftling project at once. The project type,
+`project_dir_is_neo()` and git_sync's full-tree registration stay in
+every build, so a NEO project made by a NEO build still syncs whole,
+takes no documents (`new_doc_dir()`, Alt+M / Alt+C) and lists only
+"(a NEO library -- needs the NEO feature pack)". Keep new NEO code
+inside those gates. A project has a
+type (`project_type_t`, `project_set_type()`, `type=neo` in its hidden
+`.project.meta`, so local to the device): asked after the name of a
+new project (`ask_project_type()`, a choice on the menu screen:
+`choice_begin()` / `choice_add()` / `choice_show()`, `choice_done()` /
+`choice_cancel()`, `s_choice_*`, reused for the NEO pickers). A NEO
+project holds a library of Hugh Howey's NEO app
+(github.com/hughhowey/neo; the formats as of NEO commit `bd76b79f59f5`,
+2026-12-08, also named in `CHANGELOG.md`: compare NEO's later changes
+to its file formats against that commit): `library.json` (shelves), `book-*/book.json`
+(`chapterOrder`, `chapterTitles`, `chapterKinds`, `restartNumbering`,
+`removedChapters`), `book-*/chapters/<id>.html`, `darlings.json`.
+`editor_ui_init()` registers `project_dir_is_neo()` as git_sync's
+full-tree test, so it syncs every file (see components/git_sync/).
+Files:
+- `neo_json.cpp` (`neo_json.h`): a small JSON DOM (`nj_*`) that keeps
+  key order and number lexemes and writes what NEO's
+  `JSON.stringify(v, null, 2)` writes, so unchanged parts diff clean.
+- `neo_html.cpp` (`neo_html.h`): a chapter's HTML <-> editor text, one
+  line per `<p>` (the syntax is in the header: `*i*`, `**b**`, `_u_`,
+  `~~s~~`, `***` section break, trailing `\` = `<br>`, `{^note}`
+  footnote, `{!sid}` placeholder, `{<tag>}` / `{&ent;}` / `{attrs}` /
+  `{=html}` keep any other markup); saves write NEO's own tags; also the
+  darling helpers (`neo_text_fragment_html()`, `neo_text_cut_glue()`,
+  `neo_text_to_plain()` with NEO's plain-text offsets) and the line
+  tokenizer the format hooks use.
+- `neo_editor.cpp`: `neo_editor_format` (`EDITOR_DOC_NEO`, `.html`,
+  `editor_path_is_neo()`; `.html` stays out of `editor_path_format()`
+  so Draftling projects do not list it). `editor_open_file()` converts
+  on open, `editor_save_file()` on save. NEO's editing gestures (its
+  `app/typing.js` `handleEnter()`, `paragraphs.js` `handleFlush()`,
+  `typing-rules.js` `sceneBreakDelete()`): `neo_enter()` counts a run of
+  Enters by the document's generation and cursor (`run_note()`): an
+  empty paragraph under text, or the second Enter at a paragraph's
+  start, becomes `***`; under a `***` it calls the host's `split()`;
+  only where the host's `is_story()` says so. Shift+Enter makes
+  `{class="flush"}` paragraphs (`set_class()` edits the prefix);
+  `neo_delete()` (the `handle_delete` hook) removes a `***` whole and
+  makes a flush / poetry paragraph prose; `neo_typed()` (the `typed`
+  hook, before a key goes in) applies `neo_typing_rule()` to the
+  paragraph's plain text and replaces only a tail that is the same in
+  the raw text, never with a character the host's `has_glyph()` lacks.
+  The host (`neo_editor.h`, `neo_editor_set_host()`) is `editor_ui.cpp`:
+  `neo_host_is_story()` (the chapter's kind, cached in `s_neo_kinds`),
+  `neo_split_chapter()` (the new chapter's file and `book.json` first,
+  via `neo_chapter_create()` with its HTML, then this chapter saved
+  without the text), `neo_host_language()` (`library.json`
+  `spellLanguage`, `neo_library_language()`, cached in `s_neo_langs`;
+  both caches are dropped by `neo_show()`), `book_font_has_glyph()`.
+  `neo_toggle_style()` (Ctrl+B / I / U, Ctrl+Shift+S, checked in
+  `handle_editor_key()` before the Ctrl switch, so Ctrl+B is not the
+  backlight in a NEO chapter): a line is points (markers between two
+  content units) and units (code points, escapes, {...} tokens); the
+  range gets the style, or loses it when all of it has it, and only the
+  points whose toggles change are rewritten (asterisks last in a point,
+  a lone `~` or `\` next to one escaped). Without a selection: an empty
+  pair goes, at a closing marker the cursor steps over it, then the word
+  at the cursor, else a marker pair with the cursor inside.
+  Also `neo_goto_chapter()` (Ctrl+Alt+Up / Down and Ctrl+PgUp / PgDn
+  in a NEO chapter; saves first) and `neo_insert_footnote()`
+  (Ctrl+Shift+N).
+- `neo_typing.cpp` (`neo_typing.h`): NEO's typing aids, ported from
+  `typing-rules.js` on code points: dialogue dashes, sentence capitals
+  and English "i", `--` / `...`, French narrow spaces, quotation marks
+  by language (`QUOTE_STYLES`, the chapter's own guillemets winning as
+  in `bookQuotes()`, but only this chapter's text). No editor calls.
+- `neo_lib.cpp` (`neo_lib.h`): the library model, NEO's rules: chapter
+  names (`chapter_name()`: kinds, numbering, Roman part numbers),
+  new books (ids, files, shelf) and chapters (`<p><br></p>`, file
+  first, then `book.json`), kinds, titles, darlings (add with 60
+  UTF-16 units of anchor text each side; restore by NEO's
+  `findDarlingPosition()` or at the end of the chapter). Opening a book
+  adds chapter files with text that `book.json` neither lists nor
+  names as removed, a `*.draftling-conflict.html` copy after its
+  chapter as an unnumbered entry. No `.bak` files. Every id read from
+  JSON is checked (`id_ok()`) before it becomes a path.
+The browser (`editor_ui.cpp`, `neo_build_rows()`, `neo_browser_key()`,
+`neo_activate()`; `s_neo_view` library / book / Darlings, rows in
+`s_neo_rows[]` with `s_browser_count` 0) replaces the project's file
+list; nothing can be created before `library.json` arrives. A NEO
+project takes no other documents (`new_doc_dir()` refuses it, Alt+M /
+Alt+C and the migration leave it out). Ctrl+S saves a chapter in
+place; Ctrl+Shift+D (`neo_cut_to_darlings()`) writes the darling, then
+cuts and saves; `project_of_path()` accepts deeper paths only in NEO
+projects. Host test: `test/neo/run.sh` (conversion, JSON, and the
+library on a temporary folder, ASan / UBSan) and `test/neo_edit/run.sh`
+(the gestures on the real editor engine and the typing rules); run
+both after changing any `neo_*.cpp`.
+
 **New file.** `N` / `Ctrl+N` in either file browser (not in the
 editor, where replacing the document would drop unsaved changes) raise
 the format picker overlay (`s_newfmt_panel`,
@@ -2464,8 +2577,22 @@ Behaviour:
   skipping the sync in that case means SNTP would never actually
   correct it after the device's very first boot.
 
+**Full-tree projects** (`git_sync_set_full_tree_cb()`, `s_cfg.full_tree`;
+the editor's NEO projects): the working tree is every file in every
+folder of the project (`full_list_worktree()`, depth
+`FULL_TREE_DEPTH`), except `git.cfg` at the top and names starting with
+a dot at any depth (`full_path_ignored()`). Trees are flattened to path
+lists (`git_tree_flatten()` / `git_tree_from_paths()` in `git_odb.c`)
+and merged per path (`git_merge_path_lists()` in `git_merge.c`): a file
+changed on both sides is not line-merged; the server's version keeps the
+path and the local one is added as `<stem>.draftling-conflict.<ext>`
+(`FULL_TREE_COPY_TAG`); a file deleted on one side and changed on the
+other keeps the changed version. Checkout (`full_checkout()`) creates and prunes folders.
+Host test case 15 covers it.
+
 Scope limits: one branch, no tags/submodules/signing, no shallow clone,
-flat `*.md` / `*.fountain` / `*.txt` working tree only, HTTP Basic auth only (no SSH).
+flat `*.md` / `*.fountain` / `*.txt` working tree only (but for
+full-tree projects), HTTP Basic auth only (no SSH).
 
 Public API: `git_sync_init()`, `git_sync_start()`,
 `git_sync_get_state()`, `git_sync_is_configured()`,
@@ -4131,10 +4258,50 @@ fields (search, file names, WiFi) are not wired to the input methods.
 After changing a dictionary, regenerate the ja / zh font sets too
 (their repertoire includes the dictionary's characters).
 
+## Feature packs
+
+A feature pack is an optional feature that the released images (the
+web flasher, the Linux packages, the deployed web client) leave out;
+users who want it build the firmware themselves (user docs:
+`BUILDING.md`, "Feature packs"). The only one so far is `neo` (NEO
+projects, `CONFIG_DRAFTLING_FEATURE_NEO`).
+
+- Kconfig: one `DRAFTLING_FEATURE_<NAME>` bool per pack, default n, in
+  the "DRAFTLING Feature Packs" menu of
+  `components/editor/Kconfig.projbuild`, turned on by
+  `firmware/sdkconfig.defaults.feature_<name>`.
+- `idf.py --feature-pack <name>[,<name>...]` (`firmware/idf_ext.py`,
+  environment variable `DRAFTLING_FEATURE_PACKS`), combinable with
+  `--lang-pack`: the build directory becomes `build/<variant>/<board>`,
+  `<variant>` being the language pack (unless default) and the sorted
+  feature packs joined with `+` (`build/neo/<board>`,
+  `build/jkv+neo/<board>`); `sdkconfig.defaults.feature_<name>` is
+  appended to `SDKCONFIG_DEFAULTS` after the language pack's. The board
+  id in the image (`DRAFTLING_BOARD_ID`, the build directory's last
+  part) stays the preset name.
+- `idf_ext.py` always passes `-DDRAFTLING_FEATURE_PACKS=<list>` (empty
+  for none), and the top-level `CMakeLists.txt` stops with "Feature pack
+  mismatch" when any known pack (`FEATURE_PACKS` there) is on in the
+  sdkconfig without being asked for, or the reverse -- so a pack turned
+  on in menuconfig in `build/<board>` never reaches a release image.
+- `build_release.sh` unsets `DRAFTLING_FEATURE_PACKS`; the flasher gets
+  no feature-pack images.
+- Linux and web: the `FEATURES` make variable (`linux/draftling.mk`,
+  `web_client/client.mk`, `KNOWN_FEATURES`); the online demo has none.
+
+To add a feature pack: the Kconfig bool, `sdkconfig.defaults.feature_<name>`,
+the name in `FEATURE_PACKS` of `idf_ext.py` and `CMakeLists.txt` and in
+`KNOWN_FEATURES` of the two makefiles, source selection in the
+component `CMakeLists.txt` and the makefiles (including
+`online_demo/variant.mk`), `#if` gates in shared code, and the table in
+`BUILDING.md`.
+
 ## Hardware Definitions in Kconfig.projbuild
 
-There are two Kconfig.projbuild files that expose project-specific
-menuconfig options.
+There are three Kconfig.projbuild files that expose project-specific
+menuconfig options: the two below, and `components/editor/
+Kconfig.projbuild` (the key queue, and the "DRAFTLING Feature Packs"
+menu, see "Feature packs").
 
 ### main/Kconfig.projbuild -- Hardware Configuration
 
@@ -5140,6 +5307,14 @@ A language pack other than the default is selected with `--lang-pack`
 idf.py --preset waveshare_rlcd42 --lang-pack jkv build
 ```
 
+Feature packs (see "Feature packs") are selected with `--feature-pack`
+(or `DRAFTLING_FEATURE_PACKS`) and build in `build/<variant>/<board>`:
+
+```bash
+idf.py --preset waveshare_rlcd42 --feature-pack neo build    # build/neo/...
+idf.py --preset waveshare_rlcd42 --lang-pack jkv --feature-pack neo build  # build/jkv+neo/...
+```
+
 If you pull new changes that touch `sdkconfig.defaults` or a board's
 `sdkconfig.defaults.<board>` file, delete the preset's generated
 `sdkconfig` so the defaults are re-applied. After a change to a
@@ -5179,7 +5354,8 @@ boards it already offered: `waveshare_rlcd42`, `waveshare_epaper_397`,
 `elecrow_crowpanel_579`
 (`DEP_GROUPS` in `firmware/build_release.sh`; when a board joins the
 "Ready-made" list, add it there and to the flasher). Every board gets
-every supported language pack (`default`, `jkv`, `chinese`, `indic`):
+every supported language pack (`default`, `jkv`, `chinese`, `indic`)
+and no feature pack (see "Feature packs"):
 the default pack is the release's `parts`, the others are in its
 `languagePacks` array in `manifest.json` (`defaultPackName` names the
 default one). Only a board with a 4 MB flash gets just the default

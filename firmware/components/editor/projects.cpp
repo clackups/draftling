@@ -138,12 +138,19 @@ extern "C" bool project_of_path(const char *path, char *out, size_t out_sz)
     if (strncmp(path, mp, ml) != 0 || path[ml] != '/') return false;
     const char *p = path + ml + 1;
     const char *slash = strchr(p, '/');
-    if (!slash || strchr(slash + 1, '/')) return false;
+    if (!slash) return false;
     size_t n = (size_t)(slash - p);
     if (n == 0 || n > PROJECT_NAME_MAX || n >= out_sz) return false;
     memcpy(out, p, n);
     out[n] = '\0';
-    return project_name_problem(out) == NULL;
+    if (project_name_problem(out)) return false;
+    /* deeper only in a NEO project (its chapters) */
+    if (strchr(slash + 1, '/')) {
+        char dir[96];
+        snprintf(dir, sizeof(dir), "%s/%s", mp, out);
+        return project_dir_is_neo(dir);
+    }
+    return true;
 }
 
 typedef std::vector<std::string> name_list_t;
@@ -359,23 +366,24 @@ extern "C" void project_stats(const char *name, int *files, uint64_t *bytes)
     sd_card_free_list(e);
 }
 
-/* "last=<value>" metadata files. */
-static void meta_read(const char *path, char *out, size_t out_sz)
+/* Metadata files: "key=value" lines. */
+static void meta_read_key(const char *path, const char *key, char *out, size_t out_sz)
 {
     out[0] = '\0';
     char *data = NULL;
     size_t len = 0;
     if (!sd_card_file_exists(path) || sd_card_read_file(path, &data, &len) != ESP_OK || !data)
         return;
+    size_t kl = strlen(key);
     const char *p = data;
     while (p && *p) {
         const char *nl = strchr(p, '\n');
         size_t l = nl ? (size_t)(nl - p) : strlen(p);
-        if (l > 5 && strncmp(p, "last=", 5) == 0) {
-            size_t v = l - 5;
-            while (v && (p[5 + v - 1] == '\r')) v--;
+        if (l > kl && strncmp(p, key, kl) == 0 && p[kl] == '=') {
+            size_t v = l - kl - 1;
+            while (v && (p[kl + v] == '\r')) v--;
             if (v >= out_sz) v = out_sz - 1;
-            memcpy(out, p + 5, v);
+            memcpy(out, p + kl + 1, v);
             out[v] = '\0';
             break;
         }
@@ -384,14 +392,83 @@ static void meta_read(const char *path, char *out, size_t out_sz)
     free(data);
 }
 
+/* Set key's line, keeping the file's other lines. */
+static esp_err_t meta_write_key(const char *path, const char *key, const char *value)
+{
+    if (!value) value = "";
+    if (strchr(value, '\n') || strchr(value, '\r')) return ESP_ERR_INVALID_ARG;
+    char cur[256];
+    meta_read_key(path, key, cur, sizeof(cur));
+    if (strcmp(cur, value) == 0 && (value[0] || !sd_card_file_exists(path)))
+        return ESP_OK;                                  /* spare the card */
+    char *data = NULL;
+    size_t len = 0;
+    if (sd_card_file_exists(path) && sd_card_read_file(path, &data, &len) != ESP_OK) data = NULL;
+    std::string body;
+    size_t kl = strlen(key);
+    for (const char *p = data; p && *p;) {
+        const char *nl = strchr(p, '\n');
+        size_t l = nl ? (size_t)(nl - p) : strlen(p);
+        bool mine = l > kl && strncmp(p, key, kl) == 0 && p[kl] == '=';
+        if (!mine && l) { body.append(p, l); body += '\n'; }
+        p = nl ? nl + 1 : NULL;
+    }
+    free(data);
+    body += key;
+    body += '=';
+    body += value;
+    body += '\n';
+    return sd_card_write_file(path, body.data(), body.size());
+}
+
+static void meta_read(const char *path, char *out, size_t out_sz)
+{
+    meta_read_key(path, "last", out, out_sz);
+}
+
 static void meta_write(const char *path, const char *value)
 {
-    char cur[256];
-    meta_read(path, cur, sizeof(cur));
-    if (strcmp(cur, value ? value : "") == 0) return;   /* spare the card */
-    char body[300];
-    int n = snprintf(body, sizeof(body), "last=%s\n", value ? value : "");
-    if (n > 0 && n < (int)sizeof(body)) sd_card_write_file(path, body, (size_t)n);
+    meta_write_key(path, "last", value);
+}
+
+extern "C" project_type_t project_type(const char *name)
+{
+    char path[96], v[16];
+    snprintf(path, sizeof(path), "%s/%s/" PROJECT_META_NAME, mount(), name ? name : "");
+    meta_read_key(path, "type", v, sizeof(v));
+    return strcmp(v, "neo") == 0 ? PROJECT_TYPE_NEO : PROJECT_TYPE_DRAFTLING;
+}
+
+extern "C" bool project_dir_is_neo(const char *dir)
+{
+    char path[320], v[16];
+    if (!dir || snprintf(path, sizeof(path), "%s/" PROJECT_META_NAME, dir) >= (int)sizeof(path))
+        return false;
+    meta_read_key(path, "type", v, sizeof(v));
+    return strcmp(v, "neo") == 0;
+}
+
+extern "C" esp_err_t project_set_type(const char *name, project_type_t type)
+{
+    if (!name || !name[0] || !project_exists(name)) return ESP_ERR_NOT_FOUND;
+    char path[96];
+    snprintf(path, sizeof(path), "%s/%s/" PROJECT_META_NAME, mount(), name);
+    return meta_write_key(path, "type", type == PROJECT_TYPE_NEO ? "neo" : "");
+}
+
+extern "C" void project_get_meta(const char *name, const char *key, char *out, size_t out_sz)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "%s/%s/" PROJECT_META_NAME, mount(), name ? name : "");
+    meta_read_key(path, key, out, out_sz);
+}
+
+extern "C" void project_set_meta(const char *name, const char *key, const char *value)
+{
+    if (!name || !name[0] || !project_exists(name)) return;
+    char path[96];
+    snprintf(path, sizeof(path), "%s/%s/" PROJECT_META_NAME, mount(), name);
+    meta_write_key(path, key, value);
 }
 
 extern "C" void project_get_last_file(const char *name, char *out, size_t out_sz)

@@ -781,6 +781,200 @@ esp_err_t git_tree_splice_subtree(const git_oid *root, const char *prefix,
 }
 
 /* ------------------------------------------------------------------ */
+/* trees as path lists                                                */
+/* ------------------------------------------------------------------ */
+
+void git_path_list_free(git_path_list *l)
+{
+    for (int i = 0; i < l->n; i++) free(l->v[i].path);
+    if (l->v) heap_caps_free(l->v);
+    l->v = NULL;
+    l->n = l->cap = 0;
+}
+
+bool git_path_list_add(git_path_list *l, const char *path, uint32_t mode,
+                       const git_oid *oid)
+{
+    if (l->n == l->cap) {
+        int nc = l->cap ? l->cap * 2 : 64;
+        git_path_entry *nv = heap_caps_realloc(l->v, (size_t)nc * sizeof(*nv),
+                                               MALLOC_CAP_SPIRAM);
+        if (!nv) nv = realloc(l->v, (size_t)nc * sizeof(*nv));
+        if (!nv) return false;
+        l->v = nv;
+        l->cap = nc;
+    }
+    char *p = strdup(path);
+    if (!p) return false;
+    git_path_entry *e = &l->v[l->n++];
+    e->path = p;
+    e->mode = mode;
+    e->oid = *oid;
+    return true;
+}
+
+/* Sorts pointers to the slots: equal paths are then ordered by the slot
+ * they were added in, so that the last one added wins below. */
+static int path_ptr_cmp(const void *pa, const void *pb)
+{
+    const git_path_entry *a = *(const git_path_entry *const *)pa;
+    const git_path_entry *b = *(const git_path_entry *const *)pb;
+    int c = strcmp(a->path, b->path);
+    if (c) return c;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+static int path_entry_cmp(const void *pa, const void *pb)
+{
+    return strcmp(((const git_path_entry *)pa)->path, ((const git_path_entry *)pb)->path);
+}
+
+void git_path_list_sort(git_path_list *l)
+{
+    if (l->n < 2) return;
+    git_path_entry **idx = heap_caps_malloc((size_t)l->n * sizeof(*idx), MALLOC_CAP_SPIRAM);
+    if (!idx) idx = malloc((size_t)l->n * sizeof(*idx));
+    git_path_entry *copy = idx ? heap_caps_malloc((size_t)l->n * sizeof(*copy), MALLOC_CAP_SPIRAM)
+                               : NULL;
+    if (idx && !copy) copy = malloc((size_t)l->n * sizeof(*copy));
+    if (!idx || !copy) {
+        /* Out of memory: sort in place; of equal paths any one may
+         * survive (callers add each path once anyway). */
+        if (idx) heap_caps_free(idx);
+        qsort(l->v, (size_t)l->n, sizeof(*l->v), path_entry_cmp);
+    } else {
+        for (int i = 0; i < l->n; i++) idx[i] = &l->v[i];
+        qsort(idx, (size_t)l->n, sizeof(*idx), path_ptr_cmp);
+        for (int i = 0; i < l->n; i++) copy[i] = *idx[i];
+        memcpy(l->v, copy, (size_t)l->n * sizeof(*copy));
+        heap_caps_free(idx);
+        heap_caps_free(copy);
+    }
+    /* drop duplicates, keeping the last of each run */
+    int w = 0;
+    for (int i = 0; i < l->n; i++) {
+        if (i + 1 < l->n && strcmp(l->v[i].path, l->v[i + 1].path) == 0) {
+            free(l->v[i].path);
+            continue;
+        }
+        l->v[w++] = l->v[i];
+    }
+    l->n = w;
+}
+
+git_path_entry *git_path_list_find(const git_path_list *l, const char *path)
+{
+    int lo = 0, hi = l->n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        int c = strcmp(l->v[mid].path, path);
+        if (c == 0) return &l->v[mid];
+        if (c < 0) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return NULL;
+}
+
+void git_path_list_remove(git_path_list *l, git_path_entry *e)
+{
+    int i = (int)(e - l->v);
+    if (i < 0 || i >= l->n) return;
+    free(l->v[i].path);
+    memmove(&l->v[i], &l->v[i + 1], (size_t)(l->n - i - 1) * sizeof(*l->v));
+    l->n--;
+}
+
+static esp_err_t flatten_rec(const git_oid *oid, char *prefix, size_t plen,
+                             int depth, git_path_list *out)
+{
+    if (depth > 32) return ESP_ERR_INVALID_SIZE;   /* a tree that nests itself */
+    git_tree t;
+    esp_err_t ret = git_tree_load(oid, &t);
+    if (ret != ESP_OK) return ret;
+    for (int i = 0; i < t.count && ret == ESP_OK; i++) {
+        const git_tree_entry *e = &t.entries[i];
+        size_t nl = strlen(e->name);
+        if (plen + nl + 2 > GIT_PATH_MAX) { ret = ESP_ERR_INVALID_SIZE; break; }
+        memcpy(prefix + plen, e->name, nl + 1);
+        if ((e->mode & 0170000) == 040000) {
+            prefix[plen + nl] = '/';
+            prefix[plen + nl + 1] = '\0';
+            ret = flatten_rec(&e->oid, prefix, plen + nl + 1, depth + 1, out);
+        } else if (!git_path_list_add(out, prefix, e->mode, &e->oid)) {
+            ret = ESP_ERR_NO_MEM;
+        }
+        prefix[plen] = '\0';
+    }
+    git_tree_free(&t);
+    return ret;
+}
+
+esp_err_t git_tree_flatten(const git_oid *oid, git_path_list *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!oid || git_oid_is_zero(oid)) return ESP_OK;
+    char prefix[GIT_PATH_MAX];
+    prefix[0] = '\0';
+    esp_err_t ret = flatten_rec(oid, prefix, 0, 0, out);
+    if (ret == ESP_ERR_INVALID_SIZE) ESP_LOGE(TAG, "tree: a path is too long or too deep");
+    if (ret != ESP_OK) { git_path_list_free(out); return ret; }
+    git_path_list_sort(out);
+    return ESP_OK;
+}
+
+/* Build the tree of l->v[from .. to), whose paths all start with the
+ * first `skip` bytes (the folder's own "dir/" prefix). */
+static esp_err_t paths_rec(const git_path_list *l, int from, int to, size_t skip,
+                           git_oid *out)
+{
+    git_tree t = {0};
+    esp_err_t ret = ESP_OK;
+    int i = from;
+    while (i < to && ret == ESP_OK) {
+        const char *rest = l->v[i].path + skip;
+        const char *slash = strchr(rest, '/');
+        if (!*rest || slash == rest) { ret = ESP_ERR_INVALID_STATE; break; }
+        if (!slash) {
+            /* a file here (a folder of the same name sorts after it and
+             * is refused below) */
+            if (strlen(rest) >= sizeof(t.entries[0].name)) { ret = ESP_ERR_INVALID_SIZE; break; }
+            if (!git_tree_set(&t, l->v[i].mode, rest, &l->v[i].oid)) ret = ESP_ERR_NO_MEM;
+            i++;
+            continue;
+        }
+        /* a folder: the run of paths with the same first component */
+        size_t cl = (size_t)(slash - rest);
+        if (cl >= sizeof(t.entries[0].name)) { ret = ESP_ERR_INVALID_SIZE; break; }
+        char name[sizeof(t.entries[0].name)];
+        memcpy(name, rest, cl);
+        name[cl] = '\0';
+        if (git_tree_get(&t, name)) { ret = ESP_ERR_INVALID_STATE; break; }
+        int j = i + 1;
+        while (j < to && strncmp(l->v[j].path + skip, rest, cl + 1) == 0) j++;
+        git_oid sub;
+        ret = paths_rec(l, i, j, skip + cl + 1, &sub);
+        if (ret == ESP_OK && !git_oid_is_zero(&sub) && !git_tree_set(&t, 040000, name, &sub))
+            ret = ESP_ERR_NO_MEM;
+        i = j;
+    }
+    if (ret == ESP_OK) {
+        if (t.count > 0) ret = git_tree_write(&t, out);
+        else git_oid_clear(out);
+    }
+    git_tree_free(&t);
+    return ret;
+}
+
+esp_err_t git_tree_from_paths(const git_path_list *l, git_oid *out)
+{
+    git_oid_clear(out);
+    esp_err_t ret = paths_rec(l, 0, l->n, 0, out);
+    if (ret == ESP_ERR_INVALID_STATE)
+        ESP_LOGE(TAG, "tree: a path is both a file and a folder, or empty");
+    return ret;
+}
+
+/* ------------------------------------------------------------------ */
 /* commits                                                            */
 /* ------------------------------------------------------------------ */
 

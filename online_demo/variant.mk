@@ -75,6 +75,12 @@ FW_SRCS := \
 	$(COMPONENTS)/display/lv_wrap_spaces.c \
 	$(COMPONENTS)/display/lv_glyph_aa.c
 
+# NEO projects only with the NEO feature pack (components/editor/
+# CMakeLists.txt).
+ifndef CONFIG_DRAFTLING_FEATURE_NEO
+FW_SRCS := $(filter-out $(COMPONENTS)/editor/neo_%,$(FW_SRCS))
+endif
+
 EMBED :=
 
 # Fonts, as components/fonts/CMakeLists.txt selects them.

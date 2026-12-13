@@ -11,12 +11,13 @@
  * the per-element label layout, whether the e-paper typing fast path
  * may be used, and format-specific Enter / Tab behaviour.
  *
- * md_editor.cpp implements Markdown, fountain_editor.cpp Fountain and
- * text_editor.cpp plain text. */
+ * md_editor.cpp implements Markdown, fountain_editor.cpp Fountain,
+ * text_editor.cpp plain text and neo_editor.cpp NEO chapters. */
 
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "sdkconfig.h"
 #include "lvgl.h"
 #include "editor.h"
 #include "md_parser.h"
@@ -39,6 +40,7 @@ typedef struct {
     size_t      cursor;     /* cursor byte offset in the document */
     bool        in_code;    /* Markdown: inside a fenced code block */
     ftn_state_t ftn;        /* Fountain: element state */
+    bool        neo_cont;   /* NEO: the line above ends in a line break */
 } fmt_scan_t;
 
 /* Line-wide marks a format sets for one classified line. hide and
@@ -95,7 +97,7 @@ typedef struct {
     bool (*line_is_plain)(const char *lt, size_t ll);
     /* Key hooks for the focused document: return true when the key was
      * handled (the text may have changed). */
-    bool (*handle_enter)(bool shift);
+    bool (*handle_enter)(bool shift, bool append_only);
     bool (*handle_tab)(bool append_only);
     /* Help screen: section title and formatting cheat sheet, the rows
      * terminated by { NULL, NULL }. */
@@ -115,11 +117,22 @@ typedef struct {
      * heading's tag before the cursor in capitals. Returns true when
      * it changed the text. NULL when the format has none. */
     bool (*caps_fix_tag)(void);
+    /* Called with the text of a typed key before it goes in (no
+     * selection, not in append-only editing): return true when the
+     * format has put it in itself, changed (NEO: dashes, quotation
+     * marks, capitals). NULL when the format has none. */
+    bool (*typed)(const char *text);
+    /* Backspace (forward false) or Delete with no selection: return true
+     * when the format handled it (NEO: a section break goes whole).
+     * NULL when the format has none. */
+    bool (*handle_delete)(bool forward, bool append_only);
 } editor_format_t;
 
 extern const editor_format_t md_editor_format;
 extern const editor_format_t fountain_editor_format;
 extern const editor_format_t text_editor_format;
+/* only with the NEO feature pack (CONFIG_DRAFTLING_FEATURE_NEO) */
+extern const editor_format_t neo_editor_format;
 
 /* The format of the active document. */
 static inline const editor_format_t *editor_format_active(void)
@@ -127,6 +140,9 @@ static inline const editor_format_t *editor_format_active(void)
     switch (editor_get_format()) {
     case EDITOR_DOC_FOUNTAIN: return &fountain_editor_format;
     case EDITOR_DOC_TEXT:     return &text_editor_format;
+#if defined(CONFIG_DRAFTLING_FEATURE_NEO)
+    case EDITOR_DOC_NEO:      return &neo_editor_format;
+#endif
     default:                  return &md_editor_format;
     }
 }

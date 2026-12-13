@@ -126,8 +126,9 @@ static bool md_line_is_plain(const char *lt, size_t ll)
     return memchr(lt, '\t', ll) == NULL;
 }
 
-static bool md_enter(bool shift)
+static bool md_enter(bool shift, bool append_only)
 {
+    (void)append_only;
     (void)shift;
     return false;
 }
@@ -166,6 +167,8 @@ extern const editor_format_t md_editor_format = {
     md_tab,
     "Markdown formatting",
     md_help,
+    NULL,
+    NULL,
     NULL,
     NULL,
     NULL,

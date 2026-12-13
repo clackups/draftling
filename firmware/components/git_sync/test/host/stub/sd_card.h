@@ -14,6 +14,8 @@ esp_err_t sd_card_replace_with(const char *tmp, const char *path);
 esp_err_t sd_card_delete_file(const char *path);
 esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **out, int *count);
 void sd_card_free_list(sd_card_file_entry_t *l);
+bool sd_card_is_dir(const char *path);
+esp_err_t sd_card_mkdir(const char *path);
 #ifdef __cplusplus
 }
 #endif

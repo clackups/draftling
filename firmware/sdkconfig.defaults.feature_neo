@@ -1,0 +1,2 @@
+# Feature pack "neo": NEO projects (idf.py --feature-pack neo).
+CONFIG_DRAFTLING_FEATURE_NEO=y
