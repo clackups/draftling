@@ -5593,6 +5593,38 @@ extern "C" bool kb_layout_dead_key_pending(void)
     return s_dead != NULL || s_lvl5;
 }
 
+/* Custom characters (kb_layout_set_custom_chars()), as UTF-8. */
+static char s_custom[KB_LAYOUT_CUSTOM_KEY_COUNT][5];
+static int  s_custom_n;
+
+extern "C" void kb_layout_set_custom_chars(const uint32_t *cps, int n)
+{
+    if (n < 0 || !cps) n = 0;
+    if (n > KB_LAYOUT_CUSTOM_KEY_COUNT) n = KB_LAYOUT_CUSTOM_KEY_COUNT;
+    for (int i = 0; i < n; i++) {
+        uint32_t cp = cps[i];
+        char *b = s_custom[i];
+        if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            b[0] = '\0';
+        } else if (cp < 0x80) {
+            b[0] = (char)cp; b[1] = '\0';
+        } else if (cp < 0x800) {
+            b[0] = (char)(0xC0 | (cp >> 6));
+            b[1] = (char)(0x80 | (cp & 0x3F)); b[2] = '\0';
+        } else if (cp < 0x10000) {
+            b[0] = (char)(0xE0 | (cp >> 12));
+            b[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            b[2] = (char)(0x80 | (cp & 0x3F)); b[3] = '\0';
+        } else {
+            b[0] = (char)(0xF0 | (cp >> 18));
+            b[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+            b[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            b[3] = (char)(0x80 | (cp & 0x3F)); b[4] = '\0';
+        }
+    }
+    s_custom_n = n;
+}
+
 extern "C" const char *kb_layout_translate(uint8_t keycode, uint8_t modifier)
 {
     if (keycode < KC_A) return NULL;
@@ -5602,6 +5634,20 @@ extern "C" const char *kb_layout_translate(uint8_t keycode, uint8_t modifier)
     bool altgr = (modifier & MOD_RALT) != 0;
 
     const char *result = NULL;
+
+    if (keycode >= KB_LAYOUT_CUSTOM_KEY_FIRST &&
+        keycode < KB_LAYOUT_CUSTOM_KEY_FIRST + s_custom_n) {
+        s_lvl5 = false;
+        result = s_custom[keycode - KB_LAYOUT_CUSTOM_KEY_FIRST];
+        if (!result[0]) result = NULL;
+        if (s_dead) {
+            const char *dk = s_dead;
+            s_dead = NULL;
+            if (!result) return NULL;
+            return apply_dead_key(dk, result);
+        }
+        return result;
+    }
 
     if (s_lvl5) {
         /* The key after the level-5 latch; one without a level-5

@@ -44,6 +44,14 @@ void editor_ui_show_fatal(const char *msg);
  * builds only. */
 void editor_ui_firmware_update_notice(bool rolled_back, const char *ver);
 
+/* The built-in keyboard (CONFIG_DRAFTLING_HAS_MATRIX_KBD builds): with
+ * F1 -> Settings -> Editor -> "Use keyboard.json" on, read the keymap
+ * from keyboard.json in the root of the card. main.cpp calls it once
+ * the storage is mounted and the keyboard runs, with the LVGL lock
+ * held; a missing or broken file is reported when the file browser
+ * shows. */
+void editor_ui_keyboard_json_init(void);
+
 /* Replace the text on the boot "BLE prompt" screen. Used by main.cpp
  * to delay the "Searching for BLE keyboard..." prompt until after
  * the USB host probe window, so a wired keyboard never sees that

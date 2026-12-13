@@ -220,6 +220,16 @@ bool kb_layout_dead_key_pending(void);
  * shortcuts; on other layouts either Alt key works. */
 bool kb_layout_has_altgr(void);
 
+/* Custom characters: keys of a user keymap (the matrix keyboard's
+ * keyboard.json, see matrix_kbd_json.h) that type a character the US
+ * layout has no key for are sent as the otherwise unused HID usages
+ * KB_LAYOUT_CUSTOM_KEY_FIRST + i, which kb_layout_translate() turns into
+ * cps[i] in every layout (without Caps Lock; a pending dead key
+ * combines as usual). n = 0 removes them. The array is copied. */
+#define KB_LAYOUT_CUSTOM_KEY_FIRST 0xA5
+#define KB_LAYOUT_CUSTOM_KEY_COUNT 59     /* 0xA5 .. 0xDF */
+void kb_layout_set_custom_chars(const uint32_t *cps, int n);
+
 /* HID keycode of the Caps Lock key. */
 #define KB_KEYCODE_CAPS_LOCK 0x39
 

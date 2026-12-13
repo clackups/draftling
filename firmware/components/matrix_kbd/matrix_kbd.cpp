@@ -39,6 +39,7 @@ static TaskHandle_t s_task;
 static volatile bool s_stop;
 static volatile bool s_stopped;
 static bool s_present;
+static const matrix_kbd_keymap_t *volatile s_km;  /* NULL: s_cfg's keymap */
 
 static bool     s_stable[MAX_KEYS];   /* debounced state */
 static bool     s_last_raw[MAX_KEYS]; /* previous scan */
@@ -69,6 +70,19 @@ static void held_state(uint8_t *mods, uint8_t *osm_held, uint8_t *layer)
 static uint16_t resolve(int k, uint8_t mods, uint8_t layer)
 {
     const int n = nkeys();
+    const matrix_kbd_keymap_t *km = s_km;
+    if (km) {
+        bool shift = (mods & SHIFT_MODS) != 0;
+        if (layer >= km->nlayers) layer = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            int l = pass ? 0 : layer;
+            if (shift && km->shift_layers[l * n + k] != MKBD_TRANS)
+                return km->shift_layers[l * n + k];
+            if (km->layers[l * n + k] != MKBD_TRANS)
+                return km->layers[l * n + k];
+        }
+        return MKBD_NONE;
+    }
     if ((mods & SHIFT_MODS) && s_cfg->shift_layer &&
         s_cfg->shift_layer[k] != MKBD_TRANS) {
         return s_cfg->shift_layer[k];
@@ -101,9 +115,11 @@ static void key_changed(int k, bool pressed)
         s_stable[k] = true;
         switch (KIND(a)) {
         case 0x0100:
-        case 0x0200: {
+        case 0x0200:
+        case 0x0700: {
             uint8_t m = mods | osm_held | s_osm_pending;
             if (KIND(a) == 0x0200) m &= ~SHIFT_MODS;
+            if (KIND(a) == 0x0700) m |= KB_MOD_LSHIFT;
             s_osm_pending = 0;
             s_key_mods[k] = m;
             emit(ARG(a), m, true);
@@ -120,7 +136,7 @@ static void key_changed(int k, bool pressed)
         uint16_t a = s_action[k];
         s_stable[k] = false;
         s_action[k] = MKBD_NONE;
-        if (KIND(a) == 0x0100 || KIND(a) == 0x0200) {
+        if (KIND(a) == 0x0100 || KIND(a) == 0x0200 || KIND(a) == 0x0700) {
             emit(ARG(a), s_key_mods[k], false);
         }
     }
@@ -216,6 +232,16 @@ extern "C" int matrix_kbd_init(const matrix_kbd_config_t *cfg)
     s_present = true;
     ESP_LOGI(TAG, "%dx%d key matrix ready", cfg->nrows, cfg->ncols);
     return 0;
+}
+
+extern "C" void matrix_kbd_set_keymap(const matrix_kbd_keymap_t *km)
+{
+    s_km = km;
+}
+
+extern "C" int matrix_kbd_key_count(void)
+{
+    return s_cfg ? nkeys() : 0;
 }
 
 extern "C" bool matrix_kbd_is_present(void)

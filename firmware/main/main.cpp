@@ -4101,6 +4101,11 @@ extern "C" void app_main(void)
             KBD_SHIFT_LAYER,
         };
         matrix_kbd_present = matrix_kbd_init(&kcfg) == 0;
+        /* The user's keymap (keyboard.json), when chosen in Settings. */
+        if (matrix_kbd_present && draftling_lvgl_port_lock(-1)) {
+            editor_ui_keyboard_json_init();
+            draftling_lvgl_port_unlock();
+        }
     }
 #endif
 
