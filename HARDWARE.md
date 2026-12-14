@@ -60,6 +60,7 @@ Features used in the table:
 | [Freenove FNK0104A](#freenove-fnk0104a-fnk0104b-fnk0104s-fnk0104n) | `freenove_fnk0104a` | 2.8" 320x240 LCD | - | yes | yes | yes |
 | [Freenove FNK0104B](#freenove-fnk0104a-fnk0104b-fnk0104s-fnk0104n) | `freenove_fnk0104b` | 2.8" 320x240 LCD | yes | yes | yes | yes |
 | [Freenove FNK0104S](#freenove-fnk0104a-fnk0104b-fnk0104s-fnk0104n) | `freenove_fnk0104s` | 4.0" 480x320 LCD | yes | yes | yes | yes |
+| [Hosyond ES3C40P](#freenove-fnk0104a-fnk0104b-fnk0104s-fnk0104n) | `freenove_fnk0104s` | 4.0" 480x320 IPS | yes | yes | yes | yes |
 | [Freenove FNK0104N](#freenove-fnk0104a-fnk0104b-fnk0104s-fnk0104n) | `freenove_fnk0104n` | 3.5" 480x320 IPS | yes | yes | yes | yes |
 | [Viewe UEDX24320028E-WB-A + UEED035HV](#viewe-uedx24320028e-wb-a-with-ueed035hv-rx40-l001-display) | `viewe_uedx24320028_ueed035hv` | 3.5" 480x320 transflective | yes | yes | - | yes |
 | [MicroJournal Rev 5.0 / 5.1](#microjournal-rev-50--51) | `microjournal_rev5` | 2.8" 320x240 LCD | - | - | - | - |
@@ -591,6 +592,17 @@ kits: small, inexpensive color-LCD boards.
 - FNK0104N: 3.5" 480x320 IPS LCD (ST77922) with touch built into the
   display controller.
 - All: backlight, battery level, SD card via USB and Sync via browser.
+
+The Hosyond ES3C40P ([LCDWIKI](https://www.lcdwiki.com/4.0inch_ESP32-S3_Display))
+is a copy of the FNK0104S with another 4.0" IPS panel (ST7796S) and
+uses the FNK0104S firmware. The firmware cannot tell the two panels
+apart and starts with the Freenove one: on an ES3C40P the picture is
+shifted to the right, with noise at the right edge. Connect a keyboard
+and press Ctrl+Alt+D: it saves your documents, switches to the ES3C40P
+panel (display type 2) and restarts. The choice is kept for later
+starts; pressing Ctrl+Alt+D again goes back to the Freenove panel.
+F1 -> System & Storage -> Hardware information shows which one is in
+use.
 
 
 ## Viewe UEDX24320028E-WB-A with UEED035HV-RX40-L001 display

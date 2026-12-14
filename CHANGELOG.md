@@ -6,6 +6,15 @@ in the git log.
 
 ## [Unreleased]
 
+### Added
+
+- **Hosyond ES3C40P.** This copy of the Freenove FNK0104S 4" board has
+  another display panel and now works with the FNK0104S firmware. On
+  an ES3C40P the picture first comes up shifted to the right: connect
+  a keyboard and press Ctrl+Alt+D once. The device saves your
+  documents, switches to the ES3C40P display and restarts, and keeps
+  that choice for later starts.
+
 ### Fixed
 
 - **Linux: no more crash when a maximized or fullscreen window is

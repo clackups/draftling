@@ -11,7 +11,11 @@
  * SPI protocol (8-bit command + 8-bit parameter bytes, one CS pulse
  * per command/data-burst) and the same RGB565 pixel format, so one
  * file serves both, selecting the vendor init table with #if
- * CONFIG_DRAFTLING_DISPLAY_ST7796.
+ * CONFIG_DRAFTLING_DISPLAY_ST7796. The FNK0104S build also drives the
+ * Hosyond ES3C40P, the same board with another ST7796S panel, as
+ * display type 2 (CONFIG_DRAFTLING_DISPLAY_SWITCHABLE, Ctrl+Alt+D):
+ * es3c40p_init_sequence(). The panels cannot be told apart by reading
+ * them (both are ST7796, and the FNK0104S wires no MISO).
  *
  * The panel wiring (SPI pins, optional hardware RST, backlight,
  * interface-mode straps, SPI clock and backlight PWM frequency) is
@@ -78,6 +82,7 @@
 #include "display.h"
 #include "bl_ledc.h"
 #include "display_margins.h"
+#include "display_type.h"
 
 static const char *TAG = "DisplayILI9341";
 
@@ -688,6 +693,71 @@ static void st7796_init_sequence(void)
 
     send_command(0x29); /* DISPON */
 }
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+/* Display type 2 of the FNK0104S build: the Hosyond ES3C40P, a copy of
+ * the Freenove FNK0104S (same pins, same FT6336U touch) with another
+ * 320x480 ST7796S IPS panel. With the Freenove sequence above its
+ * picture sat shifted to the right with uninitialised RAM showing at
+ * the right edge (seen on hardware). The sequence below is the
+ * vendor's (lcdwiki.com, ES3C40P ST7796_Init.txt), in its order, with
+ * the landscape MADCTL of the Freenove panel in place of the vendor's
+ * portrait 0x48. */
+static void es3c40p_init_sequence(void)
+{
+    panel_hw_reset();
+    send_command(0x01); /* SWRESET */
+    vTaskDelay(pdMS_TO_TICKS(150));
+
+    static const uint8_t cmd_lock_en1[]  = {0xC3};
+    static const uint8_t cmd_lock_en2[]  = {0x96};
+    static const uint8_t madctl[]        = {FNK_MADCTL_LANDSCAPE};
+    static const uint8_t colmod[]        = {0x05};
+    static const uint8_t b0[]            = {0x80};
+    static const uint8_t b6[]            = {0x00, 0x02};
+    static const uint8_t b5[]            = {0x02, 0x03, 0x00, 0x04};
+    static const uint8_t b1[]            = {0x80, 0x10};
+    static const uint8_t b4[]            = {0x00};
+    static const uint8_t b7[]            = {0xC6};
+    static const uint8_t c5[]            = {0x1C};
+    static const uint8_t e4[]            = {0x31};
+    static const uint8_t e8[]            = {0x40, 0x8A, 0x00, 0x00, 0x29,
+                                            0x19, 0xA5, 0x33};
+    static const uint8_t c2[]            = {0xA7};
+    static const uint8_t e0[]            = {0xF0, 0x09, 0x13, 0x12, 0x12, 0x2B,
+                                            0x3C, 0x44, 0x4B, 0x1B, 0x18, 0x17,
+                                            0x1D, 0x21};
+    static const uint8_t e1[]            = {0xF0, 0x09, 0x13, 0x0C, 0x0D, 0x27,
+                                            0x3B, 0x44, 0x4D, 0x0B, 0x17, 0x17,
+                                            0x1D, 0x21};
+    static const uint8_t cmd_lock_dis1[] = {0x3C};
+    static const uint8_t cmd_lock_dis2[] = {0x69};
+
+    send_cmd_data(0xF0, cmd_lock_en1, sizeof(cmd_lock_en1));
+    send_cmd_data(0xF0, cmd_lock_en2, sizeof(cmd_lock_en2));
+    send_cmd_data(0x36, madctl, sizeof(madctl));
+    send_cmd_data(0x3A, colmod, sizeof(colmod));
+    send_cmd_data(0xB0, b0, sizeof(b0));
+    send_cmd_data(0xB6, b6, sizeof(b6));
+    send_cmd_data(0xB5, b5, sizeof(b5));
+    send_cmd_data(0xB1, b1, sizeof(b1));
+    send_cmd_data(0xB4, b4, sizeof(b4));
+    send_cmd_data(0xB7, b7, sizeof(b7));
+    send_cmd_data(0xC5, c5, sizeof(c5));
+    send_cmd_data(0xE4, e4, sizeof(e4));
+    send_cmd_data(0xE8, e8, sizeof(e8));
+    send_cmd_data(0xC2, c2, sizeof(c2));
+    send_cmd_data(0xE0, e0, sizeof(e0));
+    send_cmd_data(0xE1, e1, sizeof(e1));
+    send_command(0x21); /* INVON */
+    send_cmd_data(0xF0, cmd_lock_dis1, sizeof(cmd_lock_dis1));
+    send_cmd_data(0xF0, cmd_lock_dis2, sizeof(cmd_lock_dis2));
+    send_command(0x13); /* NORON */
+    send_command(0x11); /* SLPOUT */
+    vTaskDelay(pdMS_TO_TICKS(150));
+    send_command(0x29); /* DISPON */
+}
+#endif /* CONFIG_DRAFTLING_DISPLAY_SWITCHABLE */
 #endif
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_ST7365)
@@ -889,6 +959,12 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     st7365_init_sequence();
 #elif defined(CONFIG_DRAFTLING_DISPLAY_ST7789)
     st7789_init_sequence();
+#elif defined(CONFIG_DRAFTLING_DISPLAY_ST7796) && defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+    if (display_type_get() == 2) {
+        es3c40p_init_sequence();
+    } else {
+        st7796_init_sequence();
+    }
 #elif defined(CONFIG_DRAFTLING_DISPLAY_ST7796)
     st7796_init_sequence();
 #else
@@ -1130,6 +1206,8 @@ const char *display_controller_name(void)
 {
 #if defined(CONFIG_DRAFTLING_DISPLAY_SPI_TFT_AUTODETECT)
     return s_ctrl == TFT_CTRL_ST7789 ? "ST7789" : "ILI9341";
+#elif defined(CONFIG_DRAFTLING_DISPLAY_ST7796) && defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+    return display_type_get() == 2 ? "ST7796S (Hosyond ES3C40P)" : "ST7796 (Freenove)";
 #elif defined(CONFIG_DRAFTLING_DISPLAY_ST7796)
     return "ST7796";
 #elif defined(CONFIG_DRAFTLING_DISPLAY_ST7365)

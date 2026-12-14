@@ -115,7 +115,7 @@ card).
 | Freenove FNK0104A | 2.8-inch ILI9341 color LCD, 320x240, no touch |
 | Freenove FNK0104B | 2.8-inch ILI9341 color LCD, 320x240, FT6336U touch |
 | Freenove FNK0104N | 3.5-inch ST77922 QSPI color LCD, 480x320, ST77922 built-in touch |
-| Freenove FNK0104S | 4.0-inch ST7796 color LCD, 480x320, FT6336U touch |
+| Freenove FNK0104S / Hosyond ES3C40P | 4.0-inch ST7796 color LCD, 480x320, FT6336U touch; the ES3C40P (a copy with another ST7796S panel) is display type 2, Ctrl+Alt+D |
 | MicroJournal Rev 5.0 / 5.1 | ILI9341 (5.0) or ST7789 (5.1) color LCD, auto-detected, 320x240, shared-SPI MicroSD, USB host |
 | MicroJournal Rev.6 | the Rev 5 display and MicroSD wiring (ILI9341 or ST7789, auto-detected, 320x240), built-in 48-key keyboard matrix on GPIO pins, no Bluetooth |
 | MicroJournal Rev.8 | 4.2-inch ST7306 reflective LCD (YDP420H001, "type 2"; or the older "type 1" module, Ctrl+Alt+D), 400x300, built-in key-matrix keyboard, documents in internal flash (16 MB), no Bluetooth |
@@ -1343,8 +1343,8 @@ Per-board display backends behind a single C API:
   orientation" and "Display upside down" sections further down.
 - **display_type.cpp** -- the display type of boards that come with
   one of several display modules the firmware cannot tell apart
-  (`CONFIG_DRAFTLING_DISPLAY_SWITCHABLE`, currently the MicroJournal
-  Rev.8): types 1 .. `CONFIG_DRAFTLING_DISPLAY_TYPES`, as the board's
+  (`CONFIG_DRAFTLING_DISPLAY_SWITCHABLE`: the MicroJournal Rev.8, the
+  WKS ESP32-S31 CB and the Freenove FNK0104S / Hosyond ES3C40P): types 1 .. `CONFIG_DRAFTLING_DISPLAY_TYPES`, as the board's
   backend numbers them, the first boot's from
   `CONFIG_DRAFTLING_DISPLAY_TYPE_DEFAULT`; NVS namespace `disptype`,
   key `type` (u8). Frozen like the flip setting: main.cpp calls
@@ -4514,7 +4514,15 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   capacitive touch controller. *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_FREENOVE_FNK0104S** -- Freenove FNK0104S: 4.0"
   ST7796 color SPI LCD, 480x320, with an on-board FT6336U I2C touch
-  controller. *Requires ESP32-S3.*
+  controller. The same build runs the Hosyond ES3C40P (lcdwiki.com
+  "4.0inch ESP32-S3 Display"), a copy of the board with another
+  ST7796S IPS panel: `DRAFTLING_DISPLAY_SWITCHABLE` (2 types, first
+  boot type 1 = Freenove; not in the online demo), and
+  `display_ili9341.cpp` sends the vendor's init sequence
+  (`es3c40p_init_sequence()`) for type 2. With the Freenove sequence
+  the ES3C40P's picture sat shifted right, with uninitialised RAM at
+  the right edge. Both are ST7796 and the FNK0104S wires no MISO, so
+  the panel cannot be detected. *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_FREENOVE_FNK0104N** -- Freenove FNK0104N: 3.5"
   320x480 ST77922 QSPI color LCD (`display_st77922.cpp`), rendered
   landscape at 480x320 via a 90-degree base rotation. MicroSD on
@@ -5105,7 +5113,7 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2, MicroJournal Rev.8 |
 | DRAFTLING_RLCD_PANEL_YDP420       | `display_rlcd.cpp` uses the Osptek YDP420H001-V3 init sequence instead of the Waveshare panel's | MicroJournal Rev.8 |
 | DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8 |
-| DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), WKS ESP32-S31 CB (4 types, default 1) |
+| DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), WKS ESP32-S31 CB (4 types, default 1), Freenove FNK0104S (2 types: Freenove, Hosyond ES3C40P; default 1; not the online demo) |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono |
 | DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
