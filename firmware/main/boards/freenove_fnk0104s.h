@@ -12,6 +12,10 @@
  * bundled with the board.
  * See https://github.com/Freenove/Freenove_ESP32_S3_Display
  *
+ * The same build runs the Hosyond ES3C40P, a copy of this board with
+ * another ST7796S panel (same pins; its LCD MISO on GPIO13 is not
+ * used); display_ili9341.cpp's ST7796 sequence suits both panels.
+ *
  * Included by main/app_config.h when
  * CONFIG_DRAFTLING_MODEL_FREENOVE_FNK0104S is selected.
  */

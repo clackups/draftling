@@ -11,7 +11,9 @@
  * SPI protocol (8-bit command + 8-bit parameter bytes, one CS pulse
  * per command/data-burst) and the same RGB565 pixel format, so one
  * file serves both, selecting the vendor init table with #if
- * CONFIG_DRAFTLING_DISPLAY_ST7796.
+ * CONFIG_DRAFTLING_DISPLAY_ST7796. The ST7796 sequence serves the
+ * Freenove FNK0104S and the Hosyond ES3C40P, a copy of that board with
+ * another ST7796S panel.
  *
  * The panel wiring (SPI pins, optional hardware RST, backlight,
  * interface-mode straps, SPI clock and backlight PWM frequency) is
@@ -638,31 +640,42 @@ static void st7789_init_sequence(void)
 #endif
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_ST7796)
+/* Freenove FNK0104S and Hosyond ES3C40P (a copy of the FNK0104S with
+ * another 320x480 ST7796S IPS panel). The sequence is the ES3C40P
+ * vendor's (lcdwiki.com, ES3C40P ST7796_Init.txt), in its order, with
+ * the landscape MADCTL in place of the vendor's portrait 0x48. It
+ * replaced the sequence from Freenove's TFT_eSPI setup, with which the
+ * ES3C40P's picture sat shifted to the right with uninitialised RAM at
+ * the right edge; this one shows a correct picture on both panels
+ * (seen on hardware). The likely difference is the vendor's 0xE4 0x31,
+ * a command the ST7796S datasheet does not document. */
 static void st7796_init_sequence(void)
 {
     panel_hw_reset();
     send_command(0x01); /* SWRESET */
     vTaskDelay(pdMS_TO_TICKS(150));
-    send_command(0x11); /* SLPOUT */
-    vTaskDelay(pdMS_TO_TICKS(150));
 
     static const uint8_t cmd_lock_en1[]  = {0xC3};
     static const uint8_t cmd_lock_en2[]  = {0x96};
     static const uint8_t madctl[]        = {FNK_MADCTL_LANDSCAPE};
-    static const uint8_t colmod[]        = {0x55};
-    static const uint8_t b4[]            = {0x01};
-    static const uint8_t b6[]            = {0x80, 0x02, 0x3B};
+    static const uint8_t colmod[]        = {0x05};
+    static const uint8_t b0[]            = {0x80};
+    static const uint8_t b6[]            = {0x00, 0x02};
+    static const uint8_t b5[]            = {0x02, 0x03, 0x00, 0x04};
+    static const uint8_t b1[]            = {0x80, 0x10};
+    static const uint8_t b4[]            = {0x00};
+    static const uint8_t b7[]            = {0xC6};
+    static const uint8_t c5[]            = {0x1C};
+    static const uint8_t e4[]            = {0x31};
     static const uint8_t e8[]            = {0x40, 0x8A, 0x00, 0x00, 0x29,
                                             0x19, 0xA5, 0x33};
-    static const uint8_t c1[]            = {0x06};
     static const uint8_t c2[]            = {0xA7};
-    static const uint8_t c5[]            = {0x18};
-    static const uint8_t e0[]            = {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15,
-                                            0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14,
-                                            0x18, 0x1B};
-    static const uint8_t e1[]            = {0xE0, 0x09, 0x0B, 0x06, 0x04, 0x03,
-                                            0x2B, 0x43, 0x42, 0x3B, 0x16, 0x14,
-                                            0x17, 0x1B};
+    static const uint8_t e0[]            = {0xF0, 0x09, 0x13, 0x12, 0x12, 0x2B,
+                                            0x3C, 0x44, 0x4B, 0x1B, 0x18, 0x17,
+                                            0x1D, 0x21};
+    static const uint8_t e1[]            = {0xF0, 0x09, 0x13, 0x0C, 0x0D, 0x27,
+                                            0x3B, 0x44, 0x4D, 0x0B, 0x17, 0x17,
+                                            0x1D, 0x21};
     static const uint8_t cmd_lock_dis1[] = {0x3C};
     static const uint8_t cmd_lock_dis2[] = {0x69};
 
@@ -670,22 +683,24 @@ static void st7796_init_sequence(void)
     send_cmd_data(0xF0, cmd_lock_en2, sizeof(cmd_lock_en2));
     send_cmd_data(0x36, madctl, sizeof(madctl));
     send_cmd_data(0x3A, colmod, sizeof(colmod));
-    send_cmd_data(0xB4, b4, sizeof(b4));
+    send_cmd_data(0xB0, b0, sizeof(b0));
     send_cmd_data(0xB6, b6, sizeof(b6));
-    send_cmd_data(0xE8, e8, sizeof(e8));
-    send_cmd_data(0xC1, c1, sizeof(c1));
-    send_cmd_data(0xC2, c2, sizeof(c2));
+    send_cmd_data(0xB5, b5, sizeof(b5));
+    send_cmd_data(0xB1, b1, sizeof(b1));
+    send_cmd_data(0xB4, b4, sizeof(b4));
+    send_cmd_data(0xB7, b7, sizeof(b7));
     send_cmd_data(0xC5, c5, sizeof(c5));
+    send_cmd_data(0xE4, e4, sizeof(e4));
+    send_cmd_data(0xE8, e8, sizeof(e8));
+    send_cmd_data(0xC2, c2, sizeof(c2));
     send_cmd_data(0xE0, e0, sizeof(e0));
     send_cmd_data(0xE1, e1, sizeof(e1));
+    send_command(0x21); /* INVON */
     send_cmd_data(0xF0, cmd_lock_dis1, sizeof(cmd_lock_dis1));
     send_cmd_data(0xF0, cmd_lock_dis2, sizeof(cmd_lock_dis2));
-
-    /* Freenove's TFT_eSPI setup header for this panel defines
-     * TFT_INVERSION_ON -- send INVON (0x21) so colors match the
-     * vendor reference firmware. */
-    send_command(0x21);
-
+    send_command(0x13); /* NORON */
+    send_command(0x11); /* SLPOUT */
+    vTaskDelay(pdMS_TO_TICKS(150));
     send_command(0x29); /* DISPON */
 }
 #endif

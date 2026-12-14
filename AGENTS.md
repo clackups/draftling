@@ -115,7 +115,7 @@ card).
 | Freenove FNK0104A | 2.8-inch ILI9341 color LCD, 320x240, no touch |
 | Freenove FNK0104B | 2.8-inch ILI9341 color LCD, 320x240, FT6336U touch |
 | Freenove FNK0104N | 3.5-inch ST77922 QSPI color LCD, 480x320, ST77922 built-in touch |
-| Freenove FNK0104S | 4.0-inch ST7796 color LCD, 480x320, FT6336U touch |
+| Freenove FNK0104S / Hosyond ES3C40P | 4.0-inch ST7796 color LCD, 480x320, FT6336U touch; the ES3C40P is a copy with another ST7796S panel, same image |
 | MicroJournal Rev 5.0 / 5.1 | ILI9341 (5.0) or ST7789 (5.1) color LCD, auto-detected, 320x240, shared-SPI MicroSD, USB host |
 | MicroJournal Rev.6 | the Rev 5 display and MicroSD wiring (ILI9341 or ST7789, auto-detected, 320x240), built-in 48-key keyboard matrix on GPIO pins, no Bluetooth |
 | MicroJournal Rev.8 | 4.2-inch ST7306 reflective LCD (YDP420H001, "type 2"; or the older "type 1" module, Ctrl+Alt+D), 400x300, built-in key-matrix keyboard, documents in internal flash (16 MB), no Bluetooth |
@@ -1343,8 +1343,8 @@ Per-board display backends behind a single C API:
   orientation" and "Display upside down" sections further down.
 - **display_type.cpp** -- the display type of boards that come with
   one of several display modules the firmware cannot tell apart
-  (`CONFIG_DRAFTLING_DISPLAY_SWITCHABLE`, currently the MicroJournal
-  Rev.8): types 1 .. `CONFIG_DRAFTLING_DISPLAY_TYPES`, as the board's
+  (`CONFIG_DRAFTLING_DISPLAY_SWITCHABLE`: the MicroJournal Rev.8 and
+  the WKS ESP32-S31 CB): types 1 .. `CONFIG_DRAFTLING_DISPLAY_TYPES`, as the board's
   backend numbers them, the first boot's from
   `CONFIG_DRAFTLING_DISPLAY_TYPE_DEFAULT`; NVS namespace `disptype`,
   key `type` (u8). Frozen like the flip setting: main.cpp calls
@@ -4514,7 +4514,15 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   capacitive touch controller. *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_FREENOVE_FNK0104S** -- Freenove FNK0104S: 4.0"
   ST7796 color SPI LCD, 480x320, with an on-board FT6336U I2C touch
-  controller. *Requires ESP32-S3.*
+  controller. The same build runs the Hosyond ES3C40P (lcdwiki.com
+  "4.0inch ESP32-S3 Display"), a copy of the board with another
+  ST7796S IPS panel. `st7796_init_sequence()` in `display_ili9341.cpp`
+  is the ES3C40P vendor's sequence (with a landscape MADCTL), which
+  shows a correct picture on both panels; with the earlier sequence
+  from Freenove's TFT_eSPI setup the ES3C40P's picture sat shifted
+  right, with uninitialised RAM at the right edge (probably the
+  vendor's 0xE4 0x31, a command the ST7796S datasheet does not
+  document, makes the difference). *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_FREENOVE_FNK0104N** -- Freenove FNK0104N: 3.5"
   320x480 ST77922 QSPI color LCD (`display_st77922.cpp`), rendered
   landscape at 480x320 via a 90-degree base rotation. MicroSD on

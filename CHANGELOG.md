@@ -6,6 +6,13 @@ in the git log.
 
 ## [Unreleased]
 
+### Added
+
+- **Hosyond ES3C40P.** This copy of the Freenove FNK0104S 4" board has
+  another display panel and now works with the FNK0104S firmware. Its
+  picture used to come up shifted to the right; the firmware now sets
+  up the display in a way that suits both boards.
+
 ### Fixed
 
 - **Linux: no more crash when a maximized or fullscreen window is
