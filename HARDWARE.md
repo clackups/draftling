@@ -595,14 +595,7 @@ kits: small, inexpensive color-LCD boards.
 
 The Hosyond ES3C40P ([LCDWIKI](https://www.lcdwiki.com/4.0inch_ESP32-S3_Display))
 is a copy of the FNK0104S with another 4.0" IPS panel (ST7796S) and
-uses the FNK0104S firmware. The firmware cannot tell the two panels
-apart and starts with the Freenove one: on an ES3C40P the picture is
-shifted to the right, with noise at the right edge. Connect a keyboard
-and press Ctrl+Alt+D: it saves your documents, switches to the ES3C40P
-panel (display type 2) and restarts. The choice is kept for later
-starts; pressing Ctrl+Alt+D again goes back to the Freenove panel.
-F1 -> System & Storage -> Hardware information shows which one is in
-use.
+uses the FNK0104S firmware unchanged.
 
 
 ## Viewe UEDX24320028E-WB-A with UEED035HV-RX40-L001 display

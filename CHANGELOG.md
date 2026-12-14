@@ -9,11 +9,9 @@ in the git log.
 ### Added
 
 - **Hosyond ES3C40P.** This copy of the Freenove FNK0104S 4" board has
-  another display panel and now works with the FNK0104S firmware. On
-  an ES3C40P the picture first comes up shifted to the right: connect
-  a keyboard and press Ctrl+Alt+D once. The device saves your
-  documents, switches to the ES3C40P display and restarts, and keeps
-  that choice for later starts.
+  another display panel and now works with the FNK0104S firmware. Its
+  picture used to come up shifted to the right; the firmware now sets
+  up the display in a way that suits both boards.
 
 ### Fixed
 

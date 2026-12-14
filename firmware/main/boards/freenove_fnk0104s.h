@@ -14,8 +14,7 @@
  *
  * The same build runs the Hosyond ES3C40P, a copy of this board with
  * another ST7796S panel (same pins; its LCD MISO on GPIO13 is not
- * used): display type 2, selected with Ctrl+Alt+D, which picks that
- * panel's own init sequence in display_ili9341.cpp.
+ * used); display_ili9341.cpp's ST7796 sequence suits both panels.
  *
  * Included by main/app_config.h when
  * CONFIG_DRAFTLING_MODEL_FREENOVE_FNK0104S is selected.
