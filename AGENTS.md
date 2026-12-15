@@ -2192,7 +2192,8 @@ Editor...     Base font size, Append-only editing, Suggest character
               is open), Hide status bars while typing, Show status
               bars after idle (15 / 30 / 60 / 120 s, only while hiding)
 Display...    Backlight, Color theme, Anti-aliased text (color
-              builds, NVS `fontaa`, on by default, applied at once:
+              builds, NVS `fontaa`, on by default on HIDPI builds, off
+              on the others, applied at once:
               `glyph_aa_set_enabled()`), Orientation, Rotate 180
               (with DRAFTLING_DISPLAY_HOST_ROTATE: as the screen /
               landscape / portrait and Rotate 180, applied at once by

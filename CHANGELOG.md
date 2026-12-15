@@ -13,6 +13,16 @@ in the git log.
   picture used to come up shifted to the right; the firmware now sets
   up the display in a way that suits both boards.
 
+### Changed
+
+- **Anti-aliased text is off by default on low-resolution color
+  screens.** On boards with a small, low-resolution color LCD (such as
+  the Freenove boards, the MicroJournal Rev 5 / Rev.6 or the Guition
+  JC4827W543C) the smoothed letters looked blurred, so the setting now
+  starts off there. High-resolution screens keep it on. A choice you
+  already made in F1 -> Settings -> Display -> "Anti-aliased text" is
+  kept.
+
 ### Fixed
 
 - **Linux: no more crash when a maximized or fullscreen window is

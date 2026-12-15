@@ -193,8 +193,9 @@ load the firmware quickly without having to compile it.
   runtime-selectable color theme (F1 -> Settings -> Display -> Color theme):
   green on black (default), amber on dark red, amber on black,
   white on black, or black on beige. F1 -> Settings -> Display ->
-  "Anti-aliased text" (on by default) gives the letters smooth edges
-  on these screens.
+  "Anti-aliased text" gives the letters smooth edges on these screens
+  (on by default on high-resolution screens, off on low-resolution
+  ones).
 
 - **Sync via browser** F1 -> Sync -> "Sync via browser..." -> Start turns the
   serial console into a Kermit file server and asks you to open

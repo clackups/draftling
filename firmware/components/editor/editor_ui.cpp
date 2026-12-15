@@ -862,18 +862,25 @@ static void save_invert_to_nvs(void)
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 /* ---- Anti-aliased text ----
- * Toggled from F1 -> Settings -> Display and persisted in NVS, on by
- * default. Color screens only: the 1-bpp glyphs are smoothed into grey
- * levels as LVGL draws them (glyph_aa.h, lv_glyph_aa.c); a 1-bpp panel
- * would threshold the grey edges away again. */
+ * Toggled from F1 -> Settings -> Display and persisted in NVS. On by
+ * default on high-density screens (Hack fonts), off on low-resolution
+ * ones, where the smoothed Greybeard pixel font looks blurred. Color
+ * screens only: the 1-bpp glyphs are smoothed into grey levels as LVGL
+ * draws them (glyph_aa.h, lv_glyph_aa.c); a 1-bpp panel would threshold
+ * the grey edges away again. */
 #define NVS_KEY_FONT_AA "fontaa"
-static bool s_font_aa = true;
+#if defined(CONFIG_DRAFTLING_DISPLAY_HIDPI)
+#define FONT_AA_DEFAULT true
+#else
+#define FONT_AA_DEFAULT false
+#endif
+static bool s_font_aa = FONT_AA_DEFAULT;
 
 static void load_font_aa_from_nvs(void)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
-        uint8_t v = 1;
+        uint8_t v = FONT_AA_DEFAULT ? 1 : 0;
         if (nvs_get_u8(h, NVS_KEY_FONT_AA, &v) == ESP_OK) {
             s_font_aa = (v != 0);
         }
