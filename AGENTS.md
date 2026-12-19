@@ -6,7 +6,8 @@ document -- `main/...`, `components/...`, `CMakeLists.txt`,
 `CMakePresets.json`, `sdkconfig.defaults*`, `partitions*.csv`,
 `build/<board>` -- is relative to `firmware/` unless stated otherwise.
 The repository root also has `docs/`, `images/`, `3D_Prints/`, `misc/`
-(separate ESP-IDF projects, see "M5Stack Tab5 and ESP-Hosted" below),
+(separate ESP-IDF projects, see "M5Stack Tab5 and ESP-Hosted" and
+"Factory reset image" below),
 `online_demo/` (the WebAssembly demo, see "Online demo" below),
 `linux/` (the native Linux program, see "Linux application" below),
 `web_client/` (the browser application, see "Web client" below), and
@@ -170,6 +171,17 @@ C61: Bluedroid otherwise reconnects with LE Extended Create Connection,
 which the controller refuses after legacy scanning, reason 0x100),
 and IDF's C5 `BT_CONTROLLER_INIT_CONFIG_DEFAULT()` needs
 `-Wno-missing-field-initializers` in `components/ble_keyboard`.
+
+## Factory reset image
+
+`misc/s3_factory_reset/` is a separate ESP-IDF project (ESP32-S3, 4 MB
+flash, `idf.py build`, user docs in its `README.md`): an image that
+erases 0x9000 .. 0xEFFF, the NVS partition of every Draftling
+partition table (all settings, WiFi and Bluetooth bonds; also the
+`otadata` of the 16 KB-NVS tables), checks it reads back blank and
+prints the result every 5 s on the console. Documents are not
+touched. If a partition table moves NVS or makes it larger than
+0x6000, update its `partitions.csv` too.
 
 ## M5Stack Tab5 and ESP-Hosted
 
