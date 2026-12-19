@@ -309,7 +309,7 @@
         },
         {
             "name": "draftek_exp002",
-            "displayName": "Draftek experiment #002 (LOLIN S3 Pro + 5.83in black/white/red e-paper, UC8179)",
+            "displayName": "Draftek experiment #002 (LOLIN S3 Pro + 5.83in e-paper, UC8179)",
             "binaryDir": "build/draftek_exp002",
             "cacheVariables": {
                 "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.draftek_exp002",

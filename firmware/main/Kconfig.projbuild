@@ -481,15 +481,14 @@ config DRAFTLING_MODEL_DRAFTEK_EXP001
         wakes the device. USB-C is the native USB.
 
 config DRAFTLING_MODEL_DRAFTEK_EXP002
-    bool "Draftek experiment #002 (LOLIN S3 Pro + 5.83\" black/white/red e-paper, UC8179, 648x480)"
+    bool "Draftek experiment #002 (LOLIN S3 Pro + 5.83\" e-paper, UC8179, 648x480)"
     depends on IDF_TARGET_ESP32S3
     help
         Draftek experiment #002 (github.com/clackups/draftek,
         experimental/002): a WEMOS LOLIN S3 Pro wired to a 5.83"
-        648x480 black / white / red SPI e-paper module with a UC8179
-        controller, driven by components/display/display_seeed_e1001.cpp
-        in its black / white / red mode (red is never drawn) with this
-        board's pins (main/boards/draftek_exp002.h: SCL 4, SDA 5, RES 6,
+        648x480 SPI e-paper module with a UC8179 controller, driven by
+        components/display/display_seeed_e1001.cpp with this board's
+        pins (main/boards/draftek_exp002.h: SCL 4, SDA 5, RES 6,
         DC 7, CS 15, BUSY 16). MicroSD on the LOLIN's own SPI slot
         (CS 46), battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0)
         wakes the device. USB-C is the native USB.

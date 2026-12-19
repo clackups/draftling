@@ -68,7 +68,7 @@ load the firmware quickly without having to compile it.
   * [WKS ESP32-S31 CB](HARDWARE.md#wks-esp32-s31-cb) (ESP32-S31, 4.3", 5" or 7" color LCD with capacitive touch, USB keyboard port)
   * [Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html) (7.5" e-paper, no MicroSD slot: documents in the internal flash)
   * [Draftek experiment #001](HARDWARE.md#draftek-experiment-001): a WEMOS LOLIN S3 Pro with a Waveshare 7.5" e-Paper HAT (V2)
-  * [Draftek experiment #002](HARDWARE.md#draftek-experiment-002): a WEMOS LOLIN S3 Pro with a 5.83" black / white / red e-paper module
+  * [Draftek experiment #002](HARDWARE.md#draftek-experiment-002): a WEMOS LOLIN S3 Pro with a 5.83" e-paper module
 
 
 ## Features

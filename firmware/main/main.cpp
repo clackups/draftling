@@ -3393,8 +3393,8 @@ extern "C" void app_main(void)
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SEEED_E1001)
     /* 7.5" 800x480 UC8179 e-paper: Seeed Studio reTerminal E1001,
      * TRMNL 7.5" (OG) DIY Kit and the Draftek experiments (#001: the
-     * Waveshare 7.5" e-Paper HAT V2; #002: a 5.83" 648x480 black /
-     * white / red panel), pins, size and colours from the board header. */
+     * Waveshare 7.5" e-Paper HAT V2; #002: a 5.83" 648x480 panel), pins
+     * and size from the board header. */
     {
         display_uc8179_config_t uc = {};
         uc.sclk     = EPD_SCK_PIN;
@@ -3414,9 +3414,6 @@ extern "C" void app_main(void)
 #if defined(EPD_PANEL_WIDTH)
         uc.width    = EPD_PANEL_WIDTH;
         uc.height   = EPD_PANEL_HEIGHT;
-#endif
-#if defined(EPD_TRICOLOR)
-        uc.tricolor = EPD_TRICOLOR;
 #endif
         display_uc8179_config(&uc);
     }

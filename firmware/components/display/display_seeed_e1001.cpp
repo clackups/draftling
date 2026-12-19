@@ -7,7 +7,9 @@
  *
  * 7.5-inch 800x480 monochrome e-paper display driven over SPI by the
  * UltraChip UC8179 controller (Good Display GDEY075T7 panel), or
- * another UC8179 panel of the size display_uc8179_config_t gives.
+ * another monochrome UC8179 panel of the size display_uc8179_config_t
+ * gives (the 5.83" 648x480 GDEQ0583T31 class, which GxEPD2 drives with
+ * the same sequences).
  *
  * The pins come from the board header through display_uc8179_config()
  * (display_uc8179_config_t), called by main.cpp before display_init().
@@ -21,15 +23,6 @@
  * (GxEPD2_750_GDEY075T7):
  *   - Full refresh: OTP LUT with TSSET 0x5A (~1.2 s)
  *   - Fast partial update: OTP fast waveform with TSSET 0x6E (~450 ms)
- *
- * Black / white / red panels (display_uc8179_config_t::tricolor, the
- * 5.83" 648x480 GDEW0583Z83 class) have only the KWR waveform in OTP:
- * every OTP refresh, full or windowed, takes about 23 s and flashes
- * red (GxEPD2_583c_Z83: PANEL_SETTING 0x0F, VCOM_DATA_INTERVAL 0x11,
- * DTM1 = black / white, DTM2 = red, 0 = no red). Red is never drawn.
- * The fast method drives them in KW mode with the engine's custom LUTs
- * (PANEL_SETTING 0x3F), as the u8g2 issue #1393 notes do on UC8151D
- * three-colour panels, and never uses the OTP partial waveform.
  */
 
 #include <algorithm>
@@ -62,19 +55,8 @@ static int s_panel_h = 480;
 
 /* ---- Hardware pins (display_uc8179_config()) ---- */
 static display_uc8179_config_t s_pins = {
-    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 0, false,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 0,
 };
-#define TRICOLOR            (s_pins.tricolor)
-/* Settings -> Display -> Ink: red (display_ink_red()), read at init */
-static bool s_red_ink = false;
-/* An OTP refresh of a black / white / red panel: about 23 s */
-#define TRICOLOR_BUSY_MS    40000
-/* The fast method's typing and settle frames (about 5 ms each) on such
- * a panel: its black and white particles are much slower, and with the
- * monochrome panels' 12 / 16 typed letters faded away within seconds
- * (Draftek experiment #002). */
-#define TRICOLOR_QUICK_FRAMES   40
-#define TRICOLOR_SETTLE_FRAMES  120
 #define EPD_SCLK_PIN        (s_pins.sclk)
 #define EPD_MISO_PIN        (s_pins.miso)
 #define EPD_MOSI_PIN        (s_pins.mosi)
@@ -111,7 +93,6 @@ static epd_fb_t s_epdfb = EPD_FB_INIT(800, 480);
 #define s_dirty_y1        (s_epdfb.y1)
 #define s_dirty_area_sum  (s_epdfb.area)
 static uint8_t *s_scratch = NULL;
-static uint8_t *s_zero = NULL;    /* black / white / red: no red */
 static bool     s_initialized = false;
 static bool     s_needs_initial_full = true;
 static bool     s_force_full = true;
@@ -209,47 +190,8 @@ static void uc8179_set_partial_ram_area(uint16_t x, uint16_t y, uint16_t w, uint
     epd_data1(0x01);
 }
 
-/* Black / white / red panel, KWR mode with the OTP waveform
- * (GxEPD2_583c_Z83::_InitDisplay()). */
-static void uc8179_init_tricolor(void)
-{
-    epd_cmd(0x01); /* POWER_SETTING */
-    epd_data1(0x07);
-    epd_data1(0x07); /* VGH=20V, VGL=-20V */
-    epd_data1(0x3F); /* VDH=15V */
-    epd_data1(0x3F); /* VDL=-15V */
-
-    epd_cmd(0x00); /* PANEL_SETTING */
-    epd_data1(0x0F); /* KWR, LUT from OTP */
-
-    epd_cmd(0x61); /* TRES */
-    epd_data1((uint8_t)(PANEL_WIDTH / 256));
-    epd_data1((uint8_t)(PANEL_WIDTH % 256));
-    epd_data1((uint8_t)(PANEL_HEIGHT / 256));
-    epd_data1((uint8_t)(PANEL_HEIGHT % 256));
-
-    epd_cmd(0x15); /* DUSPI */
-    epd_data1(0x00);
-
-    epd_cmd(0x50); /* VCOM AND DATA INTERVAL SETTING */
-    epd_data1(0x11);
-    epd_data1(0x07);
-
-    epd_cmd(0x60); /* TCON SETTING */
-    epd_data1(0x22);
-
-    /* The fast method fixes the temperature (CCSET TSFIX, TSSET 90),
-     * which would select another OTP waveform: the sensor again. */
-    epd_cmd(0xE0); /* CCSET */
-    epd_data1(0x00);
-}
-
 static void uc8179_init_display(void)
 {
-    if (TRICOLOR) {
-        uc8179_init_tricolor();
-        return;
-    }
     epd_cmd(0x00); /* PANEL_SETTING */
     epd_data1(0x1F); /* KW: 3f, KWR: 2F, BWROTP: 0f, BWOTP: 1f */
 
@@ -266,7 +208,7 @@ static void uc8179_init_display(void)
     epd_data1(0x28);
     epd_data1(0x17);
 
-    epd_cmd(0x61); /* TRES (Resolution Setting: 800 x 480) */
+    epd_cmd(0x61); /* TRES (Resolution Setting) */
     epd_data1((uint8_t)(PANEL_WIDTH / 256));
     epd_data1((uint8_t)(PANEL_WIDTH % 256));
     epd_data1((uint8_t)(PANEL_HEIGHT / 256));
@@ -290,7 +232,7 @@ static void uc8179_init_full(void)
 {
     uc8179_init_display();
     epd_cmd(0x00);   /* PANEL_SETTING */
-    epd_data1(TRICOLOR ? 0x0F : 0x1F); /* full update LUT from OTP */
+    epd_data1(0x1F); /* full update LUT from OTP */
     uc8179_power_on();
     s_using_partial_mode = false;
 }
@@ -306,68 +248,9 @@ static void uc8179_init_part(void)
     s_using_partial_mode = true;
 }
 
-/* Black / white / red panel: the KWR waveform over a window, or the
- * whole panel outside partial mode for a full refresh (as GxEPD2's
- * refresh(false); started inside a whole-panel window, the refresh
- * left the screen dirty), DTM1 = the frame, DTM2 = no red. Both planes
- * hold the frame afterwards, as the fast method expects. */
-static void uc8179_display_tricolor(const uint8_t *fb, int x, int y, int w, int h)
-{
-    const bool whole = x == 0 && y == 0 && w == PANEL_WIDTH && h == PANEL_HEIGHT;
-    if (whole) {
-        /* A full refresh starts from a reset controller, so no PLL,
-         * temperature or LUT setting the fast method left behind can
-         * change the OTP waveform. The RAM is rewritten below. */
-        epd_reset_pulse();
-        s_power_on = false;
-    }
-    uc8179_init_full();
-
-    int x_start = x & ~7;
-    int x_end   = (x + w - 1) | 7;
-    int cols    = (x_end - x_start + 1) / 8;
-    int rows    = h;
-    size_t n    = (size_t)cols * rows;
-
-    /* Black ink: DTM1 = the frame (0 = black), DTM2 = no red. Red ink:
-     * DTM1 = white (s_zero holds 0xFF then), DTM2 = 1 where the frame
-     * is black. */
-    uint8_t *dst = s_scratch;
-    for (int r = 0; r < rows; r++) {
-        const uint8_t *src = fb + (size_t)(y + r) * PANEL_WIDTH_BYTES + (size_t)(x_start / 8);
-        if (s_red_ink) {
-            for (int c = 0; c < cols; c++) dst[c] = (uint8_t)~src[c];
-        } else {
-            memcpy(dst, src, (size_t)cols);
-        }
-        dst += cols;
-    }
-
-    if (!whole) {
-        epd_cmd(0x91); /* PARTIAL_IN */
-        uc8179_set_partial_ram_area((uint16_t)x_start, (uint16_t)y, (uint16_t)(cols * 8), (uint16_t)rows);
-    }
-    epd_cmd(0x10); /* DTM1: black / white */
-    epd_data(s_red_ink ? s_zero : s_scratch, n);
-    epd_cmd(0x13); /* DTM2: red */
-    epd_data(s_red_ink ? s_scratch : s_zero, n);
-    epd_cmd(0x12); /* DISPLAY_REFRESH */
-    epd_wait_busy(TRICOLOR_BUSY_MS);
-    if (!s_red_ink) {
-        epd_cmd(0x13); /* DTM2 = the frame for the KW-mode fast method */
-        epd_data(s_scratch, n);
-    }
-    if (!whole) epd_cmd(0x92); /* PARTIAL_OUT */
-    ESP_LOGI(TAG, "Black / white / red refresh finished (%dx%d)", cols * 8, rows);
-}
-
 static void uc8179_display_full(const uint8_t *fb)
 {
-    if (TRICOLOR) {
-        uc8179_display_tricolor(fb, 0, 0, PANEL_WIDTH, PANEL_HEIGHT);
-        return;
-    }
-    ESP_LOGI(TAG, "Executing full e-paper refresh (800x480)...");
+    ESP_LOGI(TAG, "Executing full e-paper refresh (%dx%d)...", PANEL_WIDTH, PANEL_HEIGHT);
     uc8179_init_full();
 
     /* Write DTM2 (0x13): new frame */
@@ -410,10 +293,6 @@ static void uc8179_display_full(const uint8_t *fb)
 
 static void uc8179_display_fast(const uint8_t *fb, int x, int y, int w, int h)
 {
-    if (TRICOLOR) {
-        uc8179_display_tricolor(fb, x, y, w, h);
-        return;
-    }
     if (!s_using_partial_mode) {
         uc8179_init_part();
     }
@@ -520,16 +399,6 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
                                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_scratch = (uint8_t *)heap_caps_aligned_alloc(64, FRAMEBUFFER_BYTES,
                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (TRICOLOR) {
-#if defined(CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION)
-        s_red_ink = display_ink_red();
-#endif
-        s_zero = (uint8_t *)heap_caps_aligned_calloc(64, 1, FRAMEBUFFER_BYTES,
-                                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        assert(s_zero);
-        /* Red ink: DTM1 all white instead of DTM2 all "no red" */
-        if (s_red_ink) memset(s_zero, 0xFF, FRAMEBUFFER_BYTES);
-    }
     assert(s_fb && s_scratch);
     memset(s_fb, 0xFF, FRAMEBUFFER_BYTES); /* default white */
 
@@ -621,8 +490,7 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     s_initialized = true;
 
 #if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
-    /* Red ink needs the panel's own three-colour refresh every time. */
-    if (display_refresh_fast() && !s_red_ink) {
+    if (display_refresh_fast()) {
         epd_uc8179_quick_cfg_t qc = {};
         qc.param = quick_param;
         qc.cmd = epd_cmd;
@@ -632,27 +500,21 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
         qc.height = PANEL_HEIGHT;
         qc.rows_bottom_first = false;
         qc.psr_custom[0] = 0x3F; /* KW, custom LUT */
-        qc.psr_otp[0] = TRICOLOR ? 0x0F : 0x1F;
+        qc.psr_otp[0] = 0x1F;
         qc.psr_len = 1;
-        /* as uc8179_init_display() */
-        qc.cdi_idle[0] = TRICOLOR ? 0x11 : 0x29; qc.cdi_idle[1] = 0x07;
+        qc.cdi_idle[0] = 0x29; qc.cdi_idle[1] = 0x07; /* as uc8179_init_display() */
         qc.pfs = -1;       /* neither is set by uc8179_init_display() */
         qc.gate_scan = -1;
-        qc.frames = TRICOLOR ? TRICOLOR_QUICK_FRAMES
-                             : CONFIG_DRAFTLING_EPD_UC8179_QUICK_FRAMES;
-        qc.settle_frames = TRICOLOR ? TRICOLOR_SETTLE_FRAMES : 0;
+        qc.frames = CONFIG_DRAFTLING_EPD_UC8179_QUICK_FRAMES;
         qc.power_on = &s_power_on;
         qc.clean = quick_clean;
-        /* No OTP partial waveform on a black / white / red panel: the
-         * engine drives large windows with its own LUT. */
-        qc.otp_partial = TRICOLOR ? NULL : quick_otp_partial;
+        qc.otp_partial = quick_otp_partial;
         s_quick = epd_uc8179_quick_init(&qc);
     }
 #endif
 
-    ESP_LOGI(TAG, "UC8179 e-paper initialized (%dx%d%s, 2 MHz; CS=%d DC=%d "
-                  "RST=%d BUSY=%d)", s_width, s_height,
-             TRICOLOR ? ", black / white / red" : "", EPD_CS_PIN,
+    ESP_LOGI(TAG, "UC8179 e-paper initialized (%dx%d, 2 MHz; CS=%d DC=%d "
+                  "RST=%d BUSY=%d)", s_width, s_height, EPD_CS_PIN,
              EPD_DC_PIN, EPD_RST_PIN, EPD_BUSY_PIN);
 }
 
@@ -805,10 +667,5 @@ extern "C" bool display_fast_refresh_supported(void)
     return true;
 }
 #endif
-
-extern "C" bool display_red_ink_supported(void)
-{
-    return TRICOLOR;
-}
 
 #endif /* CONFIG_DRAFTLING_DISPLAY_SEEED_E1001 */

@@ -4,11 +4,9 @@
  * Board configuration: Draftek experiment #002
  * (github.com/clackups/draftek, experimental/002)
  *
- * A WEMOS LOLIN S3 Pro wired to a 5.83-inch 648x480 black / white /
- * red SPI e-paper module with a UC8179 controller (the GDEW0583Z83
- * class), driven by display_seeed_e1001.cpp in its black / white / red
- * mode (EPD_TRICOLOR): red is never drawn, and its OTP refresh takes
- * about 23 s, so typing uses the fast method's custom LUTs.
+ * A WEMOS LOLIN S3 Pro wired to a 5.83-inch 648x480 black and white
+ * SPI e-paper module with a UC8179 controller (the GDEQ0583T31 class),
+ * driven by display_seeed_e1001.cpp with the panel size and pins below.
  *
  *   - MCU: ESP32-S3-WROOM-1, 16 MB quad flash, 8 MB octal PSRAM
  *   - E-paper SPI (SPI2_HOST, write only), the module's pin names:
@@ -28,9 +26,9 @@
  *   - USB-C: the ESP32-S3's native USB
  */
 
-#define BOARD_NAME          "Draftek experiment #002 (LOLIN S3 Pro + 5.83\" black/white/red e-paper)"
+#define BOARD_NAME          "Draftek experiment #002 (LOLIN S3 Pro + 5.83\" e-paper)"
 
-/* E-paper display (UC8179, 648x480, black / white / red) - SPI */
+/* E-paper display (UC8179, 648x480) - SPI */
 #define EPD_MOSI_PIN        5
 #define EPD_MISO_PIN        -1
 #define EPD_SCK_PIN         4
@@ -41,7 +39,6 @@
 #define EPD_POWER_EN_PIN    -1
 #define EPD_PANEL_WIDTH     648
 #define EPD_PANEL_HEIGHT    480
-#define EPD_TRICOLOR        1
 
 /* MicroSD card - SPI interface, its own bus */
 #define SD_SPI_MOSI_PIN     11

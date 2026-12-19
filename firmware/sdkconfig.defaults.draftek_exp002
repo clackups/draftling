@@ -1,5 +1,5 @@
 # CMakePresets.json board defaults: Draftek experiment #002
-# (WEMOS LOLIN S3 Pro + 5.83" 648x480 black/white/red UC8179 e-paper).
+# (WEMOS LOLIN S3 Pro + 5.83" 648x480 UC8179 e-paper).
 # Sets the hardware model and IDF target used by the "draftek_exp002"
 # preset.
 

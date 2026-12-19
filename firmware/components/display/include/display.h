@@ -129,8 +129,6 @@ void display_ssd1677_spi_config(const display_ssd1677_spi_config_t *cfg);
  * sd_cs / sd_en belong to a MicroSD card sharing the bus, which is
  * powered and deselected before the panel is touched. width / height
  * are the panel's size (0: 800 x 480; width a multiple of 8).
- * tricolor: a black / white / red panel, whose OTP has only the KWR
- * waveform (no fast partial refresh); red is never drawn.
  */
 typedef struct {
     int sclk, mosi, miso;
@@ -138,7 +136,6 @@ typedef struct {
     int power_en;
     int sd_cs, sd_en;
     int width, height;
-    bool tricolor;
 } display_uc8179_config_t;
 
 /* Only implemented by display_seeed_e1001.cpp. Must be called before

@@ -15,14 +15,9 @@ in the git log.
   HARDWARE.md for the wiring.
 
 - **Draftek experiment #002.** A WEMOS LOLIN S3 Pro wired to a 5.83"
-  648x480 black / white / red e-paper module (`draftek_exp002`).
-  Typing uses a fast black-and-white refresh; the panel's own
-  three-colour refresh (about 23 s) is used only for the first picture,
-  Ctrl+R and occasional clean-ups, or for every update with "Refresh:
-  standard". F1 -> Settings -> Display -> "Ink: red" draws the text in
-  red, with the slow refresh for every update. MicroSD, battery level,
-  SD card via USB and Sync via browser. See HARDWARE.md for the
-  wiring.
+  648x480 e-paper module (`draftek_exp002`), with the fast refresh of
+  the 7.5" boards, MicroSD, battery level, SD card via USB and Sync via
+  browser. See HARDWARE.md for the wiring.
 
 - **Hosyond ES3C40P.** This copy of the Freenove FNK0104S 4" board has
   another display panel and now works with the FNK0104S firmware. Its
