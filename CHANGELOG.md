@@ -8,6 +8,12 @@ in the git log.
 
 ### Added
 
+- **Factory reset image for ESP32-S3 boards.** `misc/s3_factory_reset`
+  builds a small firmware that erases every Draftling setting (WiFi
+  and Bluetooth pairings included) without touching documents, for
+  when a setting keeps Draftling from starting. Flash Draftling again
+  afterwards. See its README.md.
+
 - **Hosyond ES3C40P.** This copy of the Freenove FNK0104S 4" board has
   another display panel and now works with the FNK0104S firmware. Its
   picture used to come up shifted to the right; the firmware now sets

@@ -1,0 +1,11 @@
+CONFIG_IDF_TARGET="esp32s3"
+
+# Runs from any ESP32-S3 module: the smallest flash, no PSRAM needed.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Console on UART0 and on the native USB (USB-Serial/JTAG), whichever
+# the board's USB port is wired to.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
