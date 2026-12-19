@@ -1197,6 +1197,22 @@ static void pre_sleep_seeed_trmnl_75_og_diy_deinit(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY */
 
+#if defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001)
+static void pre_sleep_draftek_exp001_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: Draftek experiment #001 teardown");
+
+    pre_sleep_autosave();
+    (void)sd_card_deinit();
+    /* Deep-sleep command, then the HAT's panel supply (PWR, GPIO17)
+     * off and held (display_deep_sleep_prepare()); the chip-wide
+     * digital-pad hold keeps it and the RGB LED line low through deep
+     * sleep. app_main() releases it. */
+    display_deep_sleep_prepare();
+    gpio_deep_sleep_hold_en();
+}
+#endif /* CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001 */
+
 #if defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
 static void pre_sleep_crowpanel_50_deinit(void)
 {
@@ -2567,7 +2583,8 @@ static void pre_sleep_tab5_deinit(void)
 
 extern "C" void app_main(void)
 {
-#if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
+#if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001)
     /* The pre-sleep hook armed the chip-wide digital-pad hold to keep
      * the panel supply (GPIO43) off; on the ESP32-S3 it survives the
      * wake reset and would freeze the panel pins. display_init()
@@ -3372,8 +3389,9 @@ extern "C" void app_main(void)
     gpio_set_drive_capability((gpio_num_t)EPD_MOSI_PIN, GPIO_DRIVE_CAP_1);
 #endif
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SEEED_E1001)
-    /* 7.5" 800x480 UC8179 e-paper: Seeed Studio reTerminal E1001 and
-     * TRMNL 7.5" (OG) DIY Kit, pins from the board header. */
+    /* 7.5" 800x480 UC8179 e-paper: Seeed Studio reTerminal E1001,
+     * TRMNL 7.5" (OG) DIY Kit and Draftek experiment #001 (Waveshare
+     * 7.5" e-Paper HAT V2), pins from the board header. */
     {
         display_uc8179_config_t uc = {};
         uc.sclk     = EPD_SCK_PIN;
@@ -4321,6 +4339,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_seeed_reterminal_e1001_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
     standby_set_pre_sleep_cb(pre_sleep_seeed_trmnl_75_og_diy_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001)
+    standby_set_pre_sleep_cb(pre_sleep_draftek_exp001_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     standby_set_pre_sleep_cb(pre_sleep_reterminal_sticky_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)

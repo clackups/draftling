@@ -299,6 +299,15 @@
             }
         },
         {
+            "name": "draftek_exp001",
+            "displayName": "Draftek experiment #001 (LOLIN S3 Pro + Waveshare 7.5in e-Paper HAT V2, UC8179)",
+            "binaryDir": "build/draftek_exp001",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.draftek_exp001",
+                "SDKCONFIG": "build/draftek_exp001/sdkconfig"
+            }
+        },
+        {
             "name": "seeed_reterminal_sticky",
             "displayName": "Seeed reTerminal Sticky (SSD1677, 3.97in e-paper, touch)",
             "binaryDir": "build/seeed_reterminal_sticky",

@@ -45,6 +45,7 @@ Features used in the table:
 | [Seeed reTerminal Sticky](#seeed-reterminal-sticky) | `seeed_reterminal_sticky` | 3.97" 800x480 e-paper | yes | - | yes | - |
 | [Seeed Studio reTerminal E1001](#seeed-studio-reterminal-e1001) | `seeed_reterminal_e1001` | 7.5" 800x480 e-paper | - | - | yes | - |
 | [Seeed Studio TRMNL 7.5" (OG) DIY Kit](#seeed-studio-trmnl-75-og-diy-kit) | `seeed_trmnl_75_og_diy` | 7.5" 800x480 e-paper | - | - | yes | - |
+| [Draftek experiment #001](#draftek-experiment-001) | `draftek_exp001` | 7.5" 800x480 e-paper | - | - | yes | yes |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
 | [Waveshare ESP32-S3-Touch-LCD-3.49](#waveshare-esp32-s3-touch-lcd-349) | `waveshare_touch_lcd_349` | 3.49" 640x172 IPS | yes | yes | yes | yes |
@@ -370,6 +371,31 @@ MicroSD slot" below): 8 MB of document storage.
 - The console log is on the XIAO's USB-C port.
 - F1 -> System & Storage -> "Format internal storage..." erases the
   documents; there is no SD card via USB or Sync via browser.
+
+
+## Draftek experiment #001
+
+[Draftek experiment #001](https://github.com/clackups/draftek/tree/main/experimental/001):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+(ESP32-S3, 16 MB flash, 8 MB PSRAM) wired to a
+[Waveshare 7.5inch e-Paper HAT (V2)](https://www.waveshare.com/wiki/7.5inch_e-Paper_HAT_Manual).
+
+- 7.5" 800x480 e-paper (UC8179), with the reTerminal E1001's two
+  refresh methods (fast by default).
+- No touch, no front-light.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the HAT's header to the LOLIN S3 Pro (VCC to 3.3V, GND to
+GND):
+
+| HAT | DIN | CLK | CS | DC | RST | BUSY | PWR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GPIO | 4 | 5 | 6 | 7 | 15 | 16 | 17 |
 
 
 ## Boards without a MicroSD slot

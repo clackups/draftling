@@ -8,6 +8,12 @@ in the git log.
 
 ### Added
 
+- **Draftek experiment #001.** A WEMOS LOLIN S3 Pro wired to a
+  Waveshare 7.5" e-Paper HAT (V2) (`draftek_exp001`): the 7.5"
+  800x480 e-paper with the fast refresh of the other 7.5" boards,
+  MicroSD, battery level, SD card via USB and Sync via browser. See
+  HARDWARE.md for the wiring.
+
 - **Hosyond ES3C40P.** This copy of the Freenove FNK0104S 4" board has
   another display panel and now works with the FNK0104S firmware. Its
   picture used to come up shifted to the right; the firmware now sets
