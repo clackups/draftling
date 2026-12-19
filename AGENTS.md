@@ -1175,7 +1175,10 @@ Per-board display backends behind a single C API:
   and gets no `otp_partial` callback. Its full refresh starts from a
   hardware reset and runs outside partial mode, as GxEPD2's
   `refresh(false)`: started inside a whole-panel PTL window it left
-  the screen dirty on hardware.
+  the screen dirty on hardware. With Settings -> Display -> "Ink: red"
+  (`display_ink_red()`, read in `display_uc8179_config()`) DTM1 is all
+  white and DTM2 the inverse of the frame (red where it is black),
+  every update is that KWR refresh and the fast method is not started.
 - **display_reterminal_sticky.cpp** -- from-scratch SPI e-paper
   backend for the Seeed reTerminal Sticky, gated on
   `CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY`. Sticky units carry
@@ -2225,7 +2228,10 @@ Display...    Backlight, Color theme, Anti-aliased text (color
               corners (at once on color builds, else restart to
               apply), Refresh (standard / fast, restart to apply,
               DRAFTLING_DISPLAY_FAST_REFRESH_OPTION boards whose
-              panel has it, `display_fast_refresh_supported()`),
+              panel has it, `display_fast_refresh_supported()`), Ink
+              (black / red, restart to apply, black / white / red
+              panels: `display_red_ink_supported()`, weak false;
+              `display_ink_red()`, NVS `epdrefresh` / `redink`),
               Screen margins... (Left, Right, Top, Bottom)
 Keyboard...   Active layouts
 System...     Standby timeout, Factory reset

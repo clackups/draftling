@@ -405,8 +405,11 @@ a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
 wired to a 5.83" 648x480 black / white / red SPI e-paper module with a
 UC8179 controller.
 
-- 5.83" 648x480 e-paper, shown in black and white: Draftling never
-  draws red.
+- 5.83" 648x480 e-paper. Ink is black, or red with F1 -> Settings ->
+  Display -> "Ink: red" (restart to apply). Red particles only move with
+  the panel's own slow refresh, so with red ink every screen update
+  takes about 23 seconds and the fast refresh is off: good for reading
+  a page, too slow for typing.
 - Two refresh methods (F1 -> Settings -> Display -> Refresh): fast, the
   default, drives the panel in black and white with its own short
   waveform. Standard uses the panel's built-in black / white / red

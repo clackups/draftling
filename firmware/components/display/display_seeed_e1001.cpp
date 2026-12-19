@@ -65,6 +65,8 @@ static display_uc8179_config_t s_pins = {
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 0, false,
 };
 #define TRICOLOR            (s_pins.tricolor)
+/* Settings -> Display -> Ink: red (display_ink_red()), read at init */
+static bool s_red_ink = false;
 /* An OTP refresh of a black / white / red panel: about 23 s */
 #define TRICOLOR_BUSY_MS    40000
 /* The fast method's typing and settle frames (about 5 ms each) on such
@@ -327,10 +329,17 @@ static void uc8179_display_tricolor(const uint8_t *fb, int x, int y, int w, int 
     int rows    = h;
     size_t n    = (size_t)cols * rows;
 
+    /* Black ink: DTM1 = the frame (0 = black), DTM2 = no red. Red ink:
+     * DTM1 = white (s_zero holds 0xFF then), DTM2 = 1 where the frame
+     * is black. */
     uint8_t *dst = s_scratch;
     for (int r = 0; r < rows; r++) {
-        memcpy(dst, fb + (size_t)(y + r) * PANEL_WIDTH_BYTES + (size_t)(x_start / 8),
-               (size_t)cols);
+        const uint8_t *src = fb + (size_t)(y + r) * PANEL_WIDTH_BYTES + (size_t)(x_start / 8);
+        if (s_red_ink) {
+            for (int c = 0; c < cols; c++) dst[c] = (uint8_t)~src[c];
+        } else {
+            memcpy(dst, src, (size_t)cols);
+        }
         dst += cols;
     }
 
@@ -339,13 +348,15 @@ static void uc8179_display_tricolor(const uint8_t *fb, int x, int y, int w, int 
         uc8179_set_partial_ram_area((uint16_t)x_start, (uint16_t)y, (uint16_t)(cols * 8), (uint16_t)rows);
     }
     epd_cmd(0x10); /* DTM1: black / white */
-    epd_data(s_scratch, n);
-    epd_cmd(0x13); /* DTM2: red, none */
-    epd_data(s_zero, n);
+    epd_data(s_red_ink ? s_zero : s_scratch, n);
+    epd_cmd(0x13); /* DTM2: red */
+    epd_data(s_red_ink ? s_scratch : s_zero, n);
     epd_cmd(0x12); /* DISPLAY_REFRESH */
     epd_wait_busy(TRICOLOR_BUSY_MS);
-    epd_cmd(0x13); /* DTM2 = the frame for the KW-mode fast method */
-    epd_data(s_scratch, n);
+    if (!s_red_ink) {
+        epd_cmd(0x13); /* DTM2 = the frame for the KW-mode fast method */
+        epd_data(s_scratch, n);
+    }
     if (!whole) epd_cmd(0x92); /* PARTIAL_OUT */
     ESP_LOGI(TAG, "Black / white / red refresh finished (%dx%d)", cols * 8, rows);
 }
@@ -510,9 +521,14 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     s_scratch = (uint8_t *)heap_caps_aligned_alloc(64, FRAMEBUFFER_BYTES,
                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (TRICOLOR) {
+#if defined(CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION)
+        s_red_ink = display_ink_red();
+#endif
         s_zero = (uint8_t *)heap_caps_aligned_calloc(64, 1, FRAMEBUFFER_BYTES,
                                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         assert(s_zero);
+        /* Red ink: DTM1 all white instead of DTM2 all "no red" */
+        if (s_red_ink) memset(s_zero, 0xFF, FRAMEBUFFER_BYTES);
     }
     assert(s_fb && s_scratch);
     memset(s_fb, 0xFF, FRAMEBUFFER_BYTES); /* default white */
@@ -605,7 +621,8 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     s_initialized = true;
 
 #if defined(CONFIG_DRAFTLING_EPD_UC8179_QUICK)
-    if (display_refresh_fast()) {
+    /* Red ink needs the panel's own three-colour refresh every time. */
+    if (display_refresh_fast() && !s_red_ink) {
         epd_uc8179_quick_cfg_t qc = {};
         qc.param = quick_param;
         qc.cmd = epd_cmd;
@@ -788,5 +805,10 @@ extern "C" bool display_fast_refresh_supported(void)
     return true;
 }
 #endif
+
+extern "C" bool display_red_ink_supported(void)
+{
+    return TRICOLOR;
+}
 
 #endif /* CONFIG_DRAFTLING_DISPLAY_SEEED_E1001 */

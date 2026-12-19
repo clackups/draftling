@@ -1248,6 +1248,9 @@ static bool s_pending_scale2x = false;
 /* Pending e-paper refresh method (Settings -> Display -> Refresh),
  * frozen for the session like the 2x scale (display_refresh_mode.h). */
 static bool s_pending_fast_refresh = false;
+/* Pending ink colour of black / white / red panels (Settings ->
+ * Display -> Ink), also frozen for the session. */
+static bool s_pending_red_ink = false;
 #endif
 
 /* Set whenever a restart-only display setting -- a margin, the
@@ -7686,6 +7689,7 @@ enum settings_item_t {
     SET_ITEM_INVERT,         /* DISPLAY_CAN_INVERT */
     SET_ITEM_SCALE2X,
     SET_ITEM_EPD_REFRESH,    /* DISPLAY_FAST_REFRESH_OPTION */
+    SET_ITEM_EPD_INK,        /* ... and display_red_ink_supported() */
     SET_ITEM_CORNERS,        /* DISPLAY_ROUND_CORNERS */
     SET_ITEM_HOST_ORIENT,    /* DISPLAY_HOST_ROTATE: the host turns the screen */
     SET_ITEM_HOST_ROTATE,
@@ -7878,6 +7882,12 @@ static void refresh_settings_items(void)
             snprintf(buf, sizeof(buf), "Refresh: %s (restart to apply)",
                      s_pending_fast_refresh ? "fast" : "standard");
             settings_add(SET_ITEM_EPD_REFRESH, buf);
+        }
+        /* Black / white / red panels: red ink, slow refreshes only. */
+        if (display_red_ink_supported()) {
+            snprintf(buf, sizeof(buf), "Ink: %s (restart to apply)",
+                     s_pending_red_ink ? "red, slow refresh" : "black");
+            settings_add(SET_ITEM_EPD_INK, buf);
         }
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_ROUND_CORNERS)
@@ -8452,6 +8462,13 @@ static bool settings_cycle_item(int row, int dir)
          * (display_refresh_mode.h), offered by settings_go_back(). */
         s_pending_fast_refresh = !s_pending_fast_refresh;
         display_refresh_set_fast(s_pending_fast_refresh);
+        s_restart_needed = true;
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_EPD_INK) {
+        /* Black or red; applies on a restart, like the refresh method. */
+        s_pending_red_ink = !s_pending_red_ink;
+        display_ink_set_red(s_pending_red_ink);
         s_restart_needed = true;
         refresh_settings_items();
         return true;
@@ -20745,6 +20762,7 @@ extern "C" void editor_ui_init(void)
     s_pending_scale2x = display_scale_get_pending_2x();
 #if CONFIG_DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     s_pending_fast_refresh = display_refresh_get_pending_fast();
+    s_pending_red_ink = display_ink_get_pending_red();
 #endif
     init_styles();
 
