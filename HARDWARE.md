@@ -46,6 +46,7 @@ Features used in the table:
 | [Seeed Studio reTerminal E1001](#seeed-studio-reterminal-e1001) | `seeed_reterminal_e1001` | 7.5" 800x480 e-paper | - | - | yes | - |
 | [Seeed Studio TRMNL 7.5" (OG) DIY Kit](#seeed-studio-trmnl-75-og-diy-kit) | `seeed_trmnl_75_og_diy` | 7.5" 800x480 e-paper | - | - | yes | - |
 | [Draftek experiment #001](#draftek-experiment-001) | `draftek_exp001` | 7.5" 800x480 e-paper | - | - | yes | yes |
+| [Draftek experiment #002](#draftek-experiment-002) | `draftek_exp002` | 5.83" 648x480 e-paper (black / white / red, shown black and white) | - | - | yes | yes |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
 | [Waveshare ESP32-S3-Touch-LCD-3.49](#waveshare-esp32-s3-touch-lcd-349) | `waveshare_touch_lcd_349` | 3.49" 640x172 IPS | yes | yes | yes | yes |
@@ -396,6 +397,35 @@ GND):
 | HAT | DIN | CLK | CS | DC | RST | BUSY | PWR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | GPIO | 4 | 5 | 6 | 7 | 15 | 16 | 17 |
+
+## Draftek experiment #002
+
+[Draftek experiment #002](https://github.com/clackups/draftek/tree/main/experimental/002):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+wired to a 5.83" 648x480 black / white / red SPI e-paper module with a
+UC8179 controller.
+
+- 5.83" 648x480 e-paper, shown in black and white: Draftling never
+  draws red.
+- Two refresh methods (F1 -> Settings -> Display -> Refresh): fast, the
+  default, drives the panel in black and white with its own short
+  waveform. Standard uses the panel's built-in black / white / red
+  waveform, which takes about 23 seconds per update and flashes red,
+  too slow for typing. Fast mode also uses it for the first picture,
+  Ctrl+R and an occasional clean-up after large changes.
+- No touch, no front-light.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the module to the LOLIN S3 Pro (VCC to 3.3V, GND to GND):
+
+| Module | SCL | SDA | RES | DC | CS | BUSY |
+| --- | --- | --- | --- | --- | --- | --- |
+| GPIO | 4 | 5 | 6 | 7 | 15 | 16 |
 
 
 ## Boards without a MicroSD slot

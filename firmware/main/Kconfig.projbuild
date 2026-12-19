@@ -480,6 +480,20 @@ config DRAFTLING_MODEL_DRAFTEK_EXP001
         (CS 46), battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0)
         wakes the device. USB-C is the native USB.
 
+config DRAFTLING_MODEL_DRAFTEK_EXP002
+    bool "Draftek experiment #002 (LOLIN S3 Pro + 5.83\" black/white/red e-paper, UC8179, 648x480)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        Draftek experiment #002 (github.com/clackups/draftek,
+        experimental/002): a WEMOS LOLIN S3 Pro wired to a 5.83"
+        648x480 black / white / red SPI e-paper module with a UC8179
+        controller, driven by components/display/display_seeed_e1001.cpp
+        in its black / white / red mode (red is never drawn) with this
+        board's pins (main/boards/draftek_exp002.h: SCL 4, SDA 5, RES 6,
+        DC 7, CS 15, BUSY 16). MicroSD on the LOLIN's own SPI slot
+        (CS 46), battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0)
+        wakes the device. USB-C is the native USB.
+
 config DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     bool "Seeed reTerminal Sticky (ESP32-S3, SSD1677, 3.97\" e-paper, 800x480, touch)"
     depends on IDF_TARGET_ESP32S3
@@ -1213,6 +1227,7 @@ config DRAFTLING_DISPLAY_EPD
     default y if DRAFTLING_MODEL_ONEPAGE_C61
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP002
     default n
 
 # DRAFTLING_DISPLAY_EPDIY is set automatically when the selected
@@ -1313,6 +1328,7 @@ config DRAFTLING_DISPLAY_SEEED_E1001
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP002
 
 # DRAFTLING_DISPLAY_RETERMINAL_STICKY selects the from-scratch SPI
 # e-paper backend for the Seeed reTerminal Sticky
@@ -1669,6 +1685,7 @@ config DRAFTLING_HAS_BATTERY
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP002
 
     # Seeed reTerminal Sticky: battery is monitored via a BQ27220 fuel
     # gauge on its own, dedicated I2C bus (driver in components/battery,
@@ -1919,6 +1936,7 @@ config DRAFTLING_HAS_USB_MSC
     # With flash storage only "Sync via browser" (Kermit) uses it.
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP002
     default n
 
 # DRAFTLING_HAS_KERMIT enables F1 -> "Sync via browser", the Kermit file
@@ -2158,6 +2176,8 @@ config DRAFTLING_WAKEUP_GPIO
     default 5  if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     # Draftek experiment #001: the LOLIN S3 Pro's BOOT button.
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP001
+    # Draftek experiment #002: the same LOLIN S3 Pro BOOT button.
+    default 0  if DRAFTLING_MODEL_DRAFTEK_EXP002
 
     # Seeed reTerminal Sticky: combined Power/AI button on GPIO4
     # (active-low).
@@ -2619,6 +2639,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
     default 800 if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default 800 if DRAFTLING_MODEL_DRAFTEK_EXP001
+    default 648 if DRAFTLING_MODEL_DRAFTEK_EXP002
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 800 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     # NiceMCU-C5E-DEV_2.8IPS: native 240x320 portrait panel, rendered
@@ -2670,6 +2691,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
     default 480 if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default 480 if DRAFTLING_MODEL_DRAFTEK_EXP001
+    default 480 if DRAFTLING_MODEL_DRAFTEK_EXP002
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     default 240 if DRAFTLING_MODEL_NICEMCU_C5_28IPS
@@ -2763,6 +2785,7 @@ config DRAFTLING_DISPLAY_HIDPI
     default y if DRAFTLING_MODEL_SEEED_RETERMINAL_E1001
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP002
 
     # Seeed reTerminal Sticky: same 3.97" 800x480 panel class as the
     # Waveshare ESP32-S3-ePaper-3.97 above (~235 DPI).

@@ -1197,21 +1197,22 @@ static void pre_sleep_seeed_trmnl_75_og_diy_deinit(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY */
 
-#if defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001)
-static void pre_sleep_draftek_exp001_deinit(void)
+#if defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002)
+static void pre_sleep_draftek_deinit(void)
 {
-    ESP_LOGI(TAG, "Pre-sleep: Draftek experiment #001 teardown");
+    ESP_LOGI(TAG, "Pre-sleep: Draftek experiment teardown");
 
     pre_sleep_autosave();
     (void)sd_card_deinit();
-    /* Deep-sleep command, then the HAT's panel supply (PWR, GPIO17)
-     * off and held (display_deep_sleep_prepare()); the chip-wide
-     * digital-pad hold keeps it and the RGB LED line low through deep
-     * sleep. app_main() releases it. */
+    /* Deep-sleep command, then (experiment #001) the HAT's panel
+     * supply (PWR, GPIO17) off and held (display_deep_sleep_prepare());
+     * the chip-wide digital-pad hold keeps it and the RGB LED line low
+     * through deep sleep. app_main() releases it. */
     display_deep_sleep_prepare();
     gpio_deep_sleep_hold_en();
 }
-#endif /* CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001 */
+#endif /* CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001 || _EXP002 */
 
 #if defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
 static void pre_sleep_crowpanel_50_deinit(void)
@@ -2584,7 +2585,8 @@ static void pre_sleep_tab5_deinit(void)
 extern "C" void app_main(void)
 {
 #if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY) || \
-    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001)
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002)
     /* The pre-sleep hook armed the chip-wide digital-pad hold to keep
      * the panel supply (GPIO43) off; on the ESP32-S3 it survives the
      * wake reset and would freeze the panel pins. display_init()
@@ -3390,8 +3392,9 @@ extern "C" void app_main(void)
 #endif
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SEEED_E1001)
     /* 7.5" 800x480 UC8179 e-paper: Seeed Studio reTerminal E1001,
-     * TRMNL 7.5" (OG) DIY Kit and Draftek experiment #001 (Waveshare
-     * 7.5" e-Paper HAT V2), pins from the board header. */
+     * TRMNL 7.5" (OG) DIY Kit and the Draftek experiments (#001: the
+     * Waveshare 7.5" e-Paper HAT V2; #002: a 5.83" 648x480 black /
+     * white / red panel), pins, size and colours from the board header. */
     {
         display_uc8179_config_t uc = {};
         uc.sclk     = EPD_SCK_PIN;
@@ -3408,6 +3411,13 @@ extern "C" void app_main(void)
 #endif
         uc.sd_cs    = SD_SPI_CS_PIN;
         uc.sd_en    = SD_EN_PIN;
+#if defined(EPD_PANEL_WIDTH)
+        uc.width    = EPD_PANEL_WIDTH;
+        uc.height   = EPD_PANEL_HEIGHT;
+#endif
+#if defined(EPD_TRICOLOR)
+        uc.tricolor = EPD_TRICOLOR;
+#endif
         display_uc8179_config(&uc);
     }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
@@ -4339,8 +4349,9 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_seeed_reterminal_e1001_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
     standby_set_pre_sleep_cb(pre_sleep_seeed_trmnl_75_og_diy_deinit);
-#elif defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001)
-    standby_set_pre_sleep_cb(pre_sleep_draftek_exp001_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002)
+    standby_set_pre_sleep_cb(pre_sleep_draftek_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     standby_set_pre_sleep_cb(pre_sleep_reterminal_sticky_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)

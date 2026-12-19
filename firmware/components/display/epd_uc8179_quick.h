@@ -44,7 +44,8 @@ typedef struct {
      * engine's LUT registers and PANEL_SETTING may be changed. */
     void (*clean)(const uint8_t *fb);
     /* Whole-frame OTP partial refresh (OLD holds the shown frame),
-     * both planes = fb afterwards. */
+     * both planes = fb afterwards. NULL: none (black / white / red
+     * panels); windows over 8192 bytes get the custom TypeHold LUT. */
     void (*otp_partial)(const uint8_t *fb);
 } epd_uc8179_quick_cfg_t;
 

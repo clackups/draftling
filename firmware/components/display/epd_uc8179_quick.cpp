@@ -11,7 +11,8 @@
  * drives only the changing pixels, every 16th update and every window
  * over 4096 bytes "TypeHold" also holds the unchanged ones, and a
  * "Settle" pass over the panel follows 600 ms after typing stops.
- * Windows over 8192 bytes use the backend's OTP partial refresh, and
+ * Windows over 8192 bytes use the backend's OTP partial refresh (or,
+ * without one, TypeHold as well: black / white / red panels), and
  * the first update, Ctrl+R, a repaint after display_clear() and the
  * next large change after 250 updates its clean refresh. Rails off
  * (POWER_OFF) after 1.5 s idle. The update waits for BUSY (about
@@ -52,7 +53,8 @@ static bool        s_ready = false;
 static int         s_stride = 0;
 static size_t      s_bytes = 0;
 static uint8_t    *s_shown = NULL;
-static uint8_t    *s_win = NULL;     /* LARGE_BYTES: a window to send */
+static uint8_t    *s_win = NULL;     /* a window to send: LARGE_BYTES, the
+                                      * frame without otp_partial */
 static lut_t       s_lut = LUT_NONE;
 static bool        s_clean_done = false;
 static bool        s_settle_pending = false;
@@ -264,6 +266,7 @@ extern "C" void epd_uc8179_quick_show(const uint8_t *fb, bool full)
     const bool changed = find_window(fb, &col0, &row0, &cols, &rows);
     const size_t bytes = changed ? (size_t)cols * rows : 0;
     const bool large = bytes > LARGE_BYTES;
+    const bool otp = large && s_cfg.otp_partial;
     if (full || !s_clean_done || (large && s_count >= BEFORE_CLEAN)) {
         clean(fb);
         return;
@@ -271,7 +274,7 @@ extern "C" void epd_uc8179_quick_show(const uint8_t *fb, bool full)
     if (!changed) return;
     ++s_count;
     bool ok = true;
-    if (large) {
+    if (otp) {
         s_cfg.otp_partial(fb);
         memcpy(s_shown, fb, s_bytes);
         s_lut = LUT_NONE;
@@ -295,7 +298,7 @@ extern "C" void epd_uc8179_quick_show(const uint8_t *fb, bool full)
 extern "C" bool epd_uc8179_quick_init(const epd_uc8179_quick_cfg_t *cfg)
 {
     if (!cfg || !cfg->param || !cfg->cmd || !cfg->data || !cfg->power_on ||
-        !cfg->clean || !cfg->otp_partial || cfg->width % 8 ||
+        !cfg->clean || cfg->width % 8 ||
         cfg->psr_len < 1 || cfg->psr_len > 2) {
         return false;
     }
@@ -303,7 +306,8 @@ extern "C" bool epd_uc8179_quick_init(const epd_uc8179_quick_cfg_t *cfg)
     s_stride = cfg->width / 8;
     s_bytes = (size_t)s_stride * cfg->height;
     if (!s_shown) s_shown = (uint8_t *)heap_caps_malloc(s_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_win) s_win = (uint8_t *)heap_caps_malloc(LARGE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const size_t win = cfg->otp_partial ? LARGE_BYTES : s_bytes;
+    if (!s_win) s_win = (uint8_t *)heap_caps_malloc(win, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_shown || !s_win) {
         ESP_LOGE(TAG, "no memory for the quick refresh");
         return false;
