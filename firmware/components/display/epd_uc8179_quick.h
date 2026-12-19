@@ -39,6 +39,7 @@ typedef struct {
     int pfs;
     int gate_scan;
     int frames;                  /* typing waveform frames at PLL 0x0F */
+    int settle_frames;           /* the settle pass's; 0: 16 */
     bool *power_on;              /* the backend's POWER_ON state */
     /* Clean refresh: every pixel re-driven, both RAM planes = fb, the
      * engine's LUT registers and PANEL_SETTING may be changed. */

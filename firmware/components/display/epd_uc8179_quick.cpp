@@ -102,7 +102,7 @@ static void rails_off(void)
 static void load_lut(lut_t which)
 {
     if (s_lut == which) return;
-    const int frames = std::clamp(s_cfg.frames, FRAME_SCALE + 1, 60);
+    const int frames = std::clamp(s_cfg.frames, FRAME_SCALE + 1, 255);
     uint8_t sel[5] = {}; /* VCOM, WW, KW (black -> white), WK, KK */
     uint8_t p0 = (uint8_t)frames, p1 = 0;
     if (which == LUT_TYPE) {
@@ -116,7 +116,8 @@ static void load_lut(lut_t which)
         sel[3] = 0x50; /* white -> black (phases 0, 1) */
         sel[4] = 0x40; /* black holds black (phase 0) */
     } else {
-        p0 = 4 * FRAME_SCALE;
+        p0 = (uint8_t)std::clamp(s_cfg.settle_frames > 0 ? s_cfg.settle_frames
+                                                         : 4 * FRAME_SCALE, 1, 255);
         sel[1] = 0x80;
         sel[4] = 0x40;
     }
