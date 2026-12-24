@@ -124,6 +124,8 @@
 #include "boards/seeed_reterminal_e1001.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
 #include "boards/seeed_trmnl_75_og_diy.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
+#include "boards/zectrix_note4.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
 #include "boards/seeed_reterminal_sticky.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)

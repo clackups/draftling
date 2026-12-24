@@ -8,6 +8,13 @@ in the git log.
 
 ### Added
 
+- **ZECTRIX NOTE4 Developer Kit (monochrome).** Write on the 4.2"
+  e-paper screen with a Bluetooth keyboard and save documents in
+  internal flash. Fast refresh keeps the keyboard responsive while
+  the screen updates. Press Ctrl+R to clear ghosting. The macOS
+  installer reuses a verified backup for the same device and flashes
+  without a confirmation prompt.
+
 - **Factory reset image for ESP32-S3 boards.** `misc/s3_factory_reset`
   builds a small firmware that erases every Draftling setting (WiFi
   and Bluetooth pairings included) without touching documents, for
