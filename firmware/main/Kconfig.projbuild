@@ -908,8 +908,8 @@ config DRAFTLING_DISPLAY_ST7586
 
 # DRAFTLING_DISPLAY_GRAY is set when the panel is an LCD without colour
 # that shows grey levels: the black-on-white look of the monochrome
-# boards (no color themes), but with the "Anti-aliased text" setting of
-# the color boards, on by default.
+# boards (no color themes, no anti-aliased text), rendered in PARTIAL
+# mode like the color LCDs.
 config DRAFTLING_DISPLAY_GRAY
     bool
     default y if DRAFTLING_DISPLAY_ST7586
@@ -1636,6 +1636,9 @@ config DRAFTLING_BACKLIGHT_MIN_PCT
     # Viewe UEDX24320028E-WB-A + UEED035HV: transflective LCD,
     # readable in ambient light with the backlight fully off.
     default 0 if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
+    # Draftek experiment #003: the grey LCD is readable without the
+    # backlight.
+    default 0 if DRAFTLING_MODEL_DRAFTEK_EXP003
     # Waveshare ESP32-S3-LCD-3.16: transmissive IPS panel that is too
     # dark to read at 10 %.
     default 25 if DRAFTLING_MODEL_WAVESHARE_LCD_316

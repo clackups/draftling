@@ -198,8 +198,7 @@ load the firmware quickly without having to compile it.
   white on black, or black on beige. F1 -> Settings -> Display ->
   "Anti-aliased text" gives the letters smooth edges on these screens
   (on by default on high-resolution screens, off on low-resolution
-  ones). Grey LCDs (Draftek experiment #003) have that setting too, on
-  by default, but no themes.
+  ones).
 
 - **Sync via browser** F1 -> Sync -> "Sync via browser..." -> Start turns the
   serial console into a Kermit file server and asks you to open

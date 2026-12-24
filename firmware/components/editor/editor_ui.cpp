@@ -861,18 +861,16 @@ static void save_invert_to_nvs(void)
 }
 #endif  /* CONFIG_DRAFTLING_DISPLAY_CAN_INVERT */
 
-#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR) || defined(CONFIG_DRAFTLING_DISPLAY_GRAY)
-#define DRAFTLING_FONT_AA 1
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 /* ---- Anti-aliased text ----
  * Toggled from F1 -> Settings -> Display and persisted in NVS. On by
- * default on high-density screens (Hack fonts) and on grey LCDs, off on
- * low-resolution color ones, where the smoothed Greybeard pixel font
- * looks blurred. Color and grey screens only: the 1-bpp glyphs are
- * smoothed into grey levels as LVGL
+ * default on high-density screens (Hack fonts), off on low-resolution
+ * ones, where the smoothed Greybeard pixel font looks blurred. Color
+ * screens only: the 1-bpp glyphs are smoothed into grey levels as LVGL
  * draws them (glyph_aa.h, lv_glyph_aa.c); a 1-bpp panel would threshold
  * the grey edges away again. */
 #define NVS_KEY_FONT_AA "fontaa"
-#if defined(CONFIG_DRAFTLING_DISPLAY_HIDPI) || defined(CONFIG_DRAFTLING_DISPLAY_GRAY)
+#if defined(CONFIG_DRAFTLING_DISPLAY_HIDPI)
 #define FONT_AA_DEFAULT true
 #else
 #define FONT_AA_DEFAULT false
@@ -900,7 +898,7 @@ static void save_font_aa_to_nvs(void)
         nvs_close(h);
     }
 }
-#endif  /* CONFIG_DRAFTLING_DISPLAY_COLOR || _GRAY */
+#endif  /* CONFIG_DRAFTLING_DISPLAY_COLOR */
 
 /* ---- Append-only editing ----
  * Toggled from the F1 -> Settings menu and persisted in NVS. When
@@ -7682,7 +7680,7 @@ enum settings_item_t {
     /* Display */
     SET_ITEM_BACKLIGHT,      /* HAS_BACKLIGHT && !BACKLIGHT_BINARY */
     SET_ITEM_THEME,          /* DISPLAY_COLOR */
-    SET_ITEM_FONT_AA,        /* DISPLAY_COLOR, DISPLAY_GRAY */
+    SET_ITEM_FONT_AA,        /* DISPLAY_COLOR */
     SET_ITEM_ORIENTATION,
     SET_ITEM_ROTATE,         /* DISPLAY_CAN_ROTATE: live 180-degree flip */
     SET_ITEM_UPSIDE_DOWN,    /* otherwise: the same turn, after a restart */
@@ -7828,8 +7826,6 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Color theme: %s",
                  COLOR_THEMES[s_theme_idx].name);
         settings_add(SET_ITEM_THEME, buf);
-#endif
-#if defined(DRAFTLING_FONT_AA)
         /* Anti-aliased text, applied at once */
         snprintf(buf, sizeof(buf), "Anti-aliased text: %s",
                  s_font_aa ? "on" : "off");
@@ -8315,7 +8311,7 @@ static bool settings_cycle_item(int row, int dir)
         refresh_settings_items();
         return true;
 #endif
-#if defined(DRAFTLING_FONT_AA)
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
     } else if (idx == SET_ITEM_FONT_AA) {
         /* Only two states, so either direction toggles it. Glyph
          * bitmaps are made afresh on every draw (or taken from the
@@ -20787,7 +20783,7 @@ extern "C" void editor_ui_init(void)
      * not destroy the timer that owns the rebuild's own call stack. */
     s_key_drain_timer = lv_timer_create(key_drain_cb, KEY_DRAIN_PERIOD_MS, NULL);
 
-#if defined(DRAFTLING_FONT_AA)
+#if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
     /* Anti-aliased text (on unless turned off), before the first frame. */
     load_font_aa_from_nvs();
     glyph_aa_set_enabled(s_font_aa);

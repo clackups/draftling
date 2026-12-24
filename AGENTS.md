@@ -1468,8 +1468,8 @@ as a byte scan for the UTF-8 forms of LVGL's right-to-left set
 and online-demo makefiles) smooths each A1 glyph LVGL's software
 renderer fetches into its A8 draw buffer, while `glyph_aa_enabled()`
 (`include/glyph_aa.h`; the editor turns it on from its setting on
-`DRAFTLING_DISPLAY_COLOR` and `DRAFTLING_DISPLAY_GRAY` builds only, a
-1-bpp panel would threshold the grey away): a 4x enlargement by a Scale2x rule applied twice, then
+`DRAFTLING_DISPLAY_COLOR` builds only, a 1-bpp panel would threshold
+the grey away): a 4x enlargement by a Scale2x rule applied twice, then
 4 x 4 averaging (17 levels). The rule differs from Scale2x in leaving
 square corners and the inside corners of L-shapes alone, so straight
 glyphs keep their exact pixels; it never adds ink outside the glyph's
@@ -2219,8 +2219,8 @@ Editor...     Base font size, Append-only editing, Suggest character
               is open), Hide status bars while typing, Show status
               bars after idle (15 / 30 / 60 / 120 s, only while hiding)
 Display...    Backlight, Color theme, Anti-aliased text (color
-              and grey builds, NVS `fontaa`, on by default on HIDPI
-              and grey builds, off on the others, applied at once:
+              builds, NVS `fontaa`, on by default on HIDPI builds, off
+              on the others, applied at once:
               `glyph_aa_set_enabled()`), Orientation, Rotate 180
               (with DRAFTLING_DISPLAY_HOST_ROTATE: as the screen /
               landscape / portrait and Rotate 180, applied at once by
@@ -4777,8 +4777,9 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   (ST7586S), driven by `display_st7586.cpp`: SCL=5, SDA=16, CS=7,
   RS (D/C)=15, RST=6, backlight anode LEDA=4 (PWM, active high; the
   module's LEDs take 64-120 mA, so it needs a transistor switch).
-  Greybeard fonts, black on white, anti-aliased text
-  (`DRAFTLING_DISPLAY_GRAY`). At 160 px high it is the lowest screen:
+  Greybeard fonts, black on white, no anti-aliased text
+  (`DRAFTLING_DISPLAY_GRAY`), backlight down to 0 %
+  (`DRAFTLING_BACKLIGHT_MIN_PCT`). At 160 px high it is the lowest screen:
   the web file server screen and the "Files outside projects" pop-up
   have a compact form below 200 px. MicroSD, battery, BOOT, WS2812,
   USB and the pre-sleep hook as on #001. *Requires ESP32-S3.*
@@ -5206,7 +5207,7 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_ST77922         | Selects `display_st77922.cpp` (ST77922 QSPI panel, native portrait, LVGL port rotates) | Freenove FNK0104N |
 | DRAFTLING_DISPLAY_NV3041A         | Selects `display_nv3041a.cpp` (NV3041A QSPI panel, native landscape; pins from the board header via `display_nv3041a_config()`) | Guition JC4827W543C |
 | DRAFTLING_DISPLAY_ST7586          | Selects `display_st7586.cpp` (ST7586S grey LCD over SPI; pins, voltages and backlight from the board header via `display_st7586_config()`) | Draftek experiment #003 |
-| DRAFTLING_DISPLAY_GRAY            | An LCD without colour that shows grey levels: PARTIAL render mode, no color themes, but the "Anti-aliased text" setting, on by default | Draftek experiment #003 |
+| DRAFTLING_DISPLAY_GRAY            | An LCD without colour that shows grey levels: PARTIAL render mode, no color themes and no anti-aliased text | Draftek experiment #003 |
 | DRAFTLING_DISPLAY_ST7365          | Selects `display_ili9341.cpp` with Viewe's ST7365 init table (pins, incl. RST and the IM0/IM1 interface-mode straps, come from the board header) | Viewe UEDX24320028E-WB-A + UEED035HV |
 | DRAFTLING_DISPLAY_ST7789          | Selects `display_ili9341.cpp` with an ST7789 init sequence: Adafruit_ST7789's with RGB-order landscape MADCTL 0xA0 by default | NiceMCU-C5E-DEV_2.8IPS, MicroJournal Rev 5 / Rev.6 |
 | DRAFTLING_ST7789_INIT_TFT_ESPI    | Switches the ST7789 to TFT_eSPI's init table (inversion off, landscape MADCTL 0x68 = MX \| MV \| BGR), as in the upstream Micro Journal `rev_5_st7789` build | MicroJournal Rev 5 / Rev.6 |

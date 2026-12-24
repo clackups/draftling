@@ -430,10 +430,9 @@ a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
 wired to a JLX384160G-9805-PN module, a 5.1" 384x160 graphic LCD with
 an ST7586S controller.
 
-- 5.1" 384x160 LCD with four grey levels, used for anti-aliased text
-  (F1 -> Settings -> Display).
+- 5.1" 384x160 LCD with four grey levels.
 - No touch.
-- Backlight with adjustable brightness (Ctrl+B).
+- Backlight with adjustable brightness (Ctrl+B), down to off.
 - MicroSD in the LOLIN S3 Pro's own slot.
 - Battery level, once the "VBAT" solder jumper on the back of the
   LOLIN S3 Pro is closed (it connects the battery to GPIO3).
