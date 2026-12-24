@@ -52,6 +52,11 @@ in the git log.
   saving". A file open in both panes is now closed in the focused one
   only, without a question, and stays open in the other.
 
+- **No more crash when the device goes to sleep by itself.** Going to
+  sleep after the standby timeout, without a keyboard or by holding a
+  sleep button could restart the device instead, before the open
+  documents were saved.
+
 - **Bluetooth typing on the ZSA Wireless Voyager.** Draftling finds
   the keyboard input even when a device offers more than ten Bluetooth
   services. It reuses the saved pairing when reconnecting.
