@@ -60,6 +60,14 @@ idf_component_register(
 
 if(CONFIG_BT_BLUEDROID_ENABLED AND NOT CONFIG_DRAFTLING_NO_BLUETOOTH)
     idf_component_optional_requires(PRIVATE bt esp_hid)
+    # Only redirect the HID host's fixed-size discovery queries. Leave
+    # the GATT API and all other clients unchanged.
+    idf_component_get_property(hid_lib esp_hid COMPONENT_LIB)
+    target_sources(${hid_lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hid_discovery.c")
+    target_compile_definitions(${hid_lib} PRIVATE
+        esp_ble_gattc_get_service=draftling_hid_get_service
+        esp_ble_gattc_get_all_char=draftling_hid_get_all_char
+        esp_ble_gattc_get_all_descr=draftling_hid_get_all_descr)
     if(CONFIG_BT_CONTROLLER_DISABLED)
         idf_component_optional_requires(PRIVATE espressif__esp_hosted)
     endif()
