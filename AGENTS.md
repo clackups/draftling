@@ -3390,6 +3390,12 @@ GPIO0 / strapping pin) already have external pull-ups, so this is
 harmless: the two pull-ups simply parallel. The internal pull-up is
 always enabled so the behaviour is consistent across boards.
 
+`standby_enter_sleep()` called on the `esp_timer` task (both timers,
+the button pollers) hands the work to a "sleep" task with an 8 KB
+internal stack and returns: the pre-sleep hook's saves overflowed the
+`esp_timer` task's 3.5 KB. Other tasks (Ctrl+P, "Sleep now" on the
+LVGL task) run it in place.
+
 In addition to the inactivity timer, `standby_init()` also arms a
 "no keyboard connected" countdown of `CONFIG_DRAFTLING_NO_KEYBOARD_SLEEP_SEC`
 seconds (default 180, 0 = disabled). When the timer fires it polls

@@ -59,6 +59,8 @@ void standby_set_idle_inhibit(bool inhibit);
  * Enter deep sleep immediately (unless inhibited, see above).
  * On Waveshare RLCD: wakes on GPIO18 low.
  * If a pre-sleep callback is registered it is invoked first.
+ * Called on the esp_timer task (timers, button pollers) it returns at
+ * once and a task of its own does the work: that stack is too small.
  */
 void standby_enter_sleep(void);
 

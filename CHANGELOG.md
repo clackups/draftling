@@ -41,6 +41,11 @@ in the git log.
 
 ### Fixed
 
+- **No more crash when the device goes to sleep by itself.** Going to
+  sleep after the standby timeout, without a keyboard or by holding a
+  sleep button could restart the device instead, before the open
+  documents were saved.
+
 - **Linux: no more crash when a maximized or fullscreen window is
   resized under Wayland.** Draftling kept drawing at the old size for a
   moment after the window changed size, which some compositors (such as
