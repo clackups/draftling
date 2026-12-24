@@ -4,7 +4,7 @@
  * Translates HID keycodes + modifier flags into UTF-8 strings
  * for US-English, Ukrainian, German, French, Hebrew, Swiss German,
  * Swiss French, Italian, Portuguese (Portugal and Brazil), Spanish, United Kingdom and the
- * other European layouts, Dvorak, French BEPO, and the Korean, Tamil InScript, Devanagari,
+ * other European layouts, Dvorak, Colemak, French BEPO, and the Korean, Tamil InScript, Devanagari,
  * Bengali and Telugu layouts. Vietnamese, Japanese, Chinese and the other
  * Tamil layouts (Tamil 99, Typewriter, Taravinyas) type on the US
  * layout and are composed by an input method (components/ime/), and
@@ -4055,6 +4055,27 @@ static const char *const DVORAK_SHIFT[] = {
 };
 #endif /* CONFIG_KB_LAYOUT_ENABLE_DVORAK */
 
+#ifdef CONFIG_KB_LAYOUT_ENABLE_COLEMAK
+/* Standard US Colemak (colemak.com), base and Shift layers. The US
+ * P key types semicolon and the US semicolon key types O. */
+static const char *const COLEMAK_NORMAL[] = {
+    /* 04-0F */ "a","b","c","s","f","t","d","h","u","n","e","i",
+    /* 10-1B */ "m","k","y",";","q","p","r","g","l","v","w","x",
+    /* 1C-1D */ "j","z",
+    DIGITS, CTRL_KEYS,
+    /* 2D-38 */ "-","=","[","]","\\",NULL,"o","'","\x60",",",".","/",
+};
+
+static const char *const COLEMAK_SHIFT[] = {
+    /* 04-0F */ "A","B","C","S","F","T","D","H","U","N","E","I",
+    /* 10-1B */ "M","K","Y",":","Q","P","R","G","L","V","W","X",
+    /* 1C-1D */ "J","Z",
+    "!","@","#","$","%","^","&","*","(",")",
+    CTRL_KEYS,
+    /* 2D-38 */ "_","+","{","}","|",NULL,"O","\x22","~","<",">","?",
+};
+#endif /* CONFIG_KB_LAYOUT_ENABLE_COLEMAK */
+
 #ifdef CONFIG_KB_LAYOUT_ENABLE_BEPO
 /* ------------------------------------------------------------------ */
 /* French (BEPO)                                                      */
@@ -4996,6 +5017,9 @@ CHECK_TABLE(FR_LX_NORMAL); CHECK_TABLE(FR_LX_SHIFT);
 #ifdef CONFIG_KB_LAYOUT_ENABLE_BE
 CHECK_TABLE(BE_NORMAL); CHECK_TABLE(BE_SHIFT);
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_COLEMAK
+CHECK_TABLE(COLEMAK_NORMAL); CHECK_TABLE(COLEMAK_SHIFT);
+#endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_KO
 CHECK_TABLE(KO_NORMAL); CHECK_TABLE(KO_SHIFT);
 #endif
@@ -5184,6 +5208,9 @@ static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_BE
     [KB_LAYOUT_BE] = { BE_NORMAL, BE_SHIFT, BE_EXTRA, "BE", "French (Belgium)", KB_IME_NONE, true },
+#endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_COLEMAK
+    [KB_LAYOUT_COLEMAK] = { COLEMAK_NORMAL, COLEMAK_SHIFT, NULL, "CM", "English (Colemak)", KB_IME_NONE, true },
 #endif
 };
 

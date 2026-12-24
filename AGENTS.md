@@ -2851,7 +2851,8 @@ superscript 3, every AltGr / AltGr + Shift character and dead key of
 XKB, and L_CAPS for the accented letters as libxkbcommon capitalises
 them; the arrows, dot operator and division slash are left out, not in
 the fonts), Belgian AZERTY (`BE`, the Windows layout, after `FR-LX`:
-L_CAPS on the number row and punctuation keys) and
+L_CAPS on the number row and punctuation keys), US Colemak
+(`CM`, appended after `BE`, normal and Shift layers) and
 the US-based Vietnamese, Japanese, Chinese, Tamil 99 / Tamil
 Typewriter / Taravinyas (`TA99`, `TA-TW`, `TA-TV`) and Telugu RTS /
 Pothana / Apple (`TE-RT`, `TE-PO`, `TE-AP`; the last two with an
@@ -5310,6 +5311,7 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_JKV`,
 | KB_LAYOUT_ENABLE_FR_AFNOR | French (AZERTY, AFNOR) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR_LINUX | French (AZERTY, Linux) | y in the default pack |
 | KB_LAYOUT_ENABLE_BE | French (Belgium) | y in the default pack |
+| KB_LAYOUT_ENABLE_COLEMAK | English (Colemak) | y in the default pack |
 
 Derived: `DRAFTLING_HAS_LATIN_EXT_A` (PL, CZ, SK, HU, RO, HR, TR,
 CRH, CRH-B, BEPO, FR-AF or FR-LX enabled) compiles the Latin Extended-A font subset;

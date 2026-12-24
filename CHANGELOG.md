@@ -19,6 +19,10 @@ in the git log.
   picture used to come up shifted to the right; the firmware now sets
   up the display in a way that suits both boards.
 
+- **English (Colemak) keyboard layout.** Open Settings -> Keyboard ->
+  Active layouts to enable Colemak (CM). Ctrl and Alt shortcuts follow
+  the Colemak letters. Caps Lock still toggles capitals.
+
 ### Changed
 
 - **Anti-aliased text is off by default on low-resolution color
