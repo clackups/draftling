@@ -493,6 +493,20 @@ config DRAFTLING_MODEL_DRAFTEK_EXP002
         (CS 46), battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0)
         wakes the device. USB-C is the native USB.
 
+config DRAFTLING_MODEL_DRAFTEK_EXP003
+    bool "Draftek experiment #003 (LOLIN S3 Pro + JLX384160G-9805-PN 5.1\" LCD, ST7586S, 384x160)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        Draftek experiment #003 (github.com/clackups/draftek,
+        experimental/003): a WEMOS LOLIN S3 Pro wired to a
+        JLX384160G-9805-PN module, a 5.1" 384x160 LCD with 4 grey
+        levels and a backlight (ST7586S controller), driven by
+        components/display/display_st7586.cpp with this board's pins
+        (main/boards/draftek_exp003.h: LEDA 4, SCL 5, RST 6, CS 7,
+        RS 15, SDA 16). MicroSD on the LOLIN's own SPI slot (CS 46),
+        battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0) wakes the
+        device. USB-C is the native USB.
+
 config DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     bool "Seeed reTerminal Sticky (ESP32-S3, SSD1677, 3.97\" e-paper, 800x480, touch)"
     depends on IDF_TARGET_ESP32S3
@@ -884,6 +898,23 @@ config DRAFTLING_DISPLAY_RLCD
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
 
+# DRAFTLING_DISPLAY_ST7586 selects components/display/display_st7586.cpp,
+# the SPI backend of ST7586S grey LCD modules (pins, voltages and
+# backlight from the board header).
+config DRAFTLING_DISPLAY_ST7586
+    bool
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default n
+
+# DRAFTLING_DISPLAY_GRAY is set when the panel is an LCD without colour
+# that shows grey levels: the black-on-white look of the monochrome
+# boards (no color themes), but with the "Anti-aliased text" setting of
+# the color boards, on by default.
+config DRAFTLING_DISPLAY_GRAY
+    bool
+    default y if DRAFTLING_DISPLAY_ST7586
+    default n
+
 # DRAFTLING_RLCD_PANEL_YDP420 makes display_rlcd.cpp use the init
 # sequence of the Osptek YDP420H001-V3 module (MicroJournal Rev.8
 # "type 2") instead of the Waveshare RLCD-4.2 panel's. Same controller
@@ -1202,6 +1233,7 @@ config DRAFTLING_DISPLAY_CAN_ROTATE
 config DRAFTLING_DISPLAY_CAN_INVERT
     bool
     default y if DRAFTLING_DISPLAY_RLCD
+    default y if DRAFTLING_DISPLAY_ST7586
     default n
 
 # DRAFTLING_DISPLAY_EPD is set automatically when the selected
@@ -1501,6 +1533,7 @@ config DRAFTLING_DISPLAY_HAS_BACKLIGHT
     default y if DRAFTLING_DISPLAY_ST7789 && !DRAFTLING_MODEL_MICROJOURNAL_REV5 && !DRAFTLING_MODEL_MICROJOURNAL_REV6
     default y if DRAFTLING_DISPLAY_ST77922
     default y if DRAFTLING_DISPLAY_NV3041A
+    default y if DRAFTLING_DISPLAY_ST7586
     # LilyGO T5 E-Paper S3 Pro / Pro Lite carry a controllable white
     # front-light edge-lit LED on GPIO 11 (BOARD_BL_EN in the LilyGO
     # factory firmware). The EPDIY display backend drives it with
@@ -1685,6 +1718,7 @@ config DRAFTLING_HAS_BATTERY
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP003
 
     # Seeed reTerminal Sticky: battery is monitored via a BQ27220 fuel
     # gauge on its own, dedicated I2C bus (driver in components/battery,
@@ -1936,6 +1970,7 @@ config DRAFTLING_HAS_USB_MSC
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP003
     default n
 
 # DRAFTLING_HAS_KERMIT enables F1 -> "Sync via browser", the Kermit file
@@ -2177,6 +2212,8 @@ config DRAFTLING_WAKEUP_GPIO
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP001
     # Draftek experiment #002: the same LOLIN S3 Pro BOOT button.
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP002
+    # Draftek experiment #003: the same LOLIN S3 Pro BOOT button.
+    default 0  if DRAFTLING_MODEL_DRAFTEK_EXP003
 
     # Seeed reTerminal Sticky: combined Power/AI button on GPIO4
     # (active-low).
@@ -2639,6 +2676,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 800 if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default 800 if DRAFTLING_MODEL_DRAFTEK_EXP001
     default 648 if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default 384 if DRAFTLING_MODEL_DRAFTEK_EXP003
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 800 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     # NiceMCU-C5E-DEV_2.8IPS: native 240x320 portrait panel, rendered
@@ -2691,6 +2729,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default 480 if DRAFTLING_MODEL_DRAFTEK_EXP001
     default 480 if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default 160 if DRAFTLING_MODEL_DRAFTEK_EXP003
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     default 240 if DRAFTLING_MODEL_NICEMCU_C5_28IPS

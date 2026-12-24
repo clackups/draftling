@@ -142,6 +142,24 @@ typedef struct {
  * display_init(); the structure is copied. */
 void display_uc8179_config(const display_uc8179_config_t *cfg);
 
+/*
+ * Board wiring and panel voltages for the ST7586S grey LCD backend
+ * (display_st7586.cpp).
+ */
+typedef struct {
+    int sclk, mosi;
+    int cs, dc, rst;
+    int bl;            /* active-high PWM backlight, -1 if none */
+    int spi_clock_hz;
+    int bl_pwm_hz;
+    int vop;           /* LCD voltage, 9 bits (command 0xC0): contrast */
+    int bias;          /* bias ratio code (command 0xC3) */
+} display_st7586_config_t;
+
+/* Only implemented by display_st7586.cpp. Must be called before
+ * display_init(); the structure is copied. */
+void display_st7586_config(const display_st7586_config_t *cfg);
+
 void display_clear(uint8_t color);
 void display_set_pixel(uint16_t x, uint16_t y, uint8_t color);
 
@@ -408,7 +426,7 @@ int display_get_backlight(void);
  * (it triggers its own display_flush()), so the caller does not need
  * to flush separately.
  *
- * Implemented by display_rlcd.cpp (Waveshare ESP32-S3-RLCD-4.2); gated
+ * Implemented by display_rlcd.cpp and display_st7586.cpp; gated
  * behind CONFIG_DRAFTLING_DISPLAY_CAN_INVERT in the editor's F1 ->
  * Settings menu. Not implemented (and never called) on other
  * backends.

@@ -47,6 +47,7 @@ Features used in the table:
 | [Seeed Studio TRMNL 7.5" (OG) DIY Kit](#seeed-studio-trmnl-75-og-diy-kit) | `seeed_trmnl_75_og_diy` | 7.5" 800x480 e-paper | - | - | yes | - |
 | [Draftek experiment #001](#draftek-experiment-001) | `draftek_exp001` | 7.5" 800x480 e-paper | - | - | yes | yes |
 | [Draftek experiment #002](#draftek-experiment-002) | `draftek_exp002` | 5.83" 648x480 e-paper | - | - | yes | yes |
+| [Draftek experiment #003](#draftek-experiment-003) | `draftek_exp003` | 5.1" 384x160 grey LCD | - | backlight | yes | yes |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
 | [Waveshare ESP32-S3-Touch-LCD-3.49](#waveshare-esp32-s3-touch-lcd-349) | `waveshare_touch_lcd_349` | 3.49" 640x172 IPS | yes | yes | yes | yes |
@@ -420,6 +421,40 @@ Wiring from the module to the LOLIN S3 Pro (VCC to 3.3V, GND to GND):
 | Module | SCL | SDA | RES | DC | CS | BUSY |
 | --- | --- | --- | --- | --- | --- | --- |
 | GPIO | 4 | 5 | 6 | 7 | 15 | 16 |
+
+
+## Draftek experiment #003
+
+[Draftek experiment #003](https://github.com/clackups/draftek/tree/main/experimental/003):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+wired to a JLX384160G-9805-PN module, a 5.1" 384x160 graphic LCD with
+an ST7586S controller.
+
+- 5.1" 384x160 LCD with four grey levels, used for anti-aliased text
+  (F1 -> Settings -> Display).
+- No touch.
+- Backlight with adjustable brightness (Ctrl+B).
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the module to the LOLIN S3 Pro (supply pins to 3.3V and
+GND):
+
+| Module pin | 5 (LEDA) | 8 (SCL) | 9 (RST) | 10 (CS) | 17 (RS, D1) | 18 (SDA, D0) |
+| --- | --- | --- | --- | --- | --- | --- |
+| GPIO | 4 | 5 | 6 | 7 | 15 | 16 |
+
+The module's backlight is specified for 64 to 120 mA, more than a GPIO
+pin of the ESP32-S3 may deliver (40 mA). Drive LEDA through a
+high-side transistor switch that turns on while GPIO4 is HIGH; wired
+straight to the pin, the pin is overloaded and the light stays dim.
+
+The contrast is set by `LCD_VOP` in
+`firmware/main/boards/draftek_exp003.h`.
 
 
 ## Boards without a MicroSD slot

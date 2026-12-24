@@ -69,6 +69,7 @@ load the firmware quickly without having to compile it.
   * [Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html) (7.5" e-paper, no MicroSD slot: documents in the internal flash)
   * [Draftek experiment #001](HARDWARE.md#draftek-experiment-001): a WEMOS LOLIN S3 Pro with a Waveshare 7.5" e-Paper HAT (V2)
   * [Draftek experiment #002](HARDWARE.md#draftek-experiment-002): a WEMOS LOLIN S3 Pro with a 5.83" e-paper module
+  * [Draftek experiment #003](HARDWARE.md#draftek-experiment-003): a WEMOS LOLIN S3 Pro with a 5.1" 384x160 grey LCD
 
 
 ## Features
@@ -197,7 +198,8 @@ load the firmware quickly without having to compile it.
   white on black, or black on beige. F1 -> Settings -> Display ->
   "Anti-aliased text" gives the letters smooth edges on these screens
   (on by default on high-resolution screens, off on low-resolution
-  ones).
+  ones). Grey LCDs (Draftek experiment #003) have that setting too, on
+  by default, but no themes.
 
 - **Sync via browser** F1 -> Sync -> "Sync via browser..." -> Start turns the
   serial console into a Kermit file server and asks you to open

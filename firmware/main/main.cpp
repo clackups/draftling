@@ -1198,21 +1198,23 @@ static void pre_sleep_seeed_trmnl_75_og_diy_deinit(void)
 #endif /* CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY */
 
 #if defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
-    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002)
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003)
 static void pre_sleep_draftek_deinit(void)
 {
     ESP_LOGI(TAG, "Pre-sleep: Draftek experiment teardown");
 
     pre_sleep_autosave();
     (void)sd_card_deinit();
-    /* Deep-sleep command, then (experiment #001) the HAT's panel
-     * supply (PWR, GPIO17) off and held (display_deep_sleep_prepare());
-     * the chip-wide digital-pad hold keeps it and the RGB LED line low
+    /* Deep-sleep command, then the HAT's panel supply (experiment
+     * #001: PWR, GPIO17) or the backlight (#003) off and held
+     * (display_deep_sleep_prepare()); the chip-wide digital-pad hold
+     * keeps them and the RGB LED line low
      * through deep sleep. app_main() releases it. */
     display_deep_sleep_prepare();
     gpio_deep_sleep_hold_en();
 }
-#endif /* CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001 || _EXP002 */
+#endif /* CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001 || _EXP002 || _EXP003 */
 
 #if defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
 static void pre_sleep_crowpanel_50_deinit(void)
@@ -2586,7 +2588,8 @@ extern "C" void app_main(void)
 {
 #if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY) || \
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
-    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002)
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003)
     /* The pre-sleep hook armed the chip-wide digital-pad hold to keep
      * the panel supply (GPIO43) off; on the ESP32-S3 it survives the
      * wake reset and would freeze the panel pins. display_init()
@@ -3416,6 +3419,24 @@ extern "C" void app_main(void)
         uc.height   = EPD_PANEL_HEIGHT;
 #endif
         display_uc8179_config(&uc);
+    }
+    display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+#elif defined(CONFIG_DRAFTLING_DISPLAY_ST7586)
+    /* ST7586S grey LCD (Draftek experiment #003), pins and voltages
+     * from the board header. */
+    {
+        display_st7586_config_t lcd = {};
+        lcd.sclk         = LCD_SCK_PIN;
+        lcd.mosi         = LCD_MOSI_PIN;
+        lcd.cs           = LCD_CS_PIN;
+        lcd.dc           = LCD_DC_PIN;
+        lcd.rst          = LCD_RST_PIN;
+        lcd.bl           = LCD_BL_PIN;
+        lcd.spi_clock_hz = LCD_SPI_CLOCK_HZ;
+        lcd.bl_pwm_hz    = LCD_BL_PWM_HZ;
+        lcd.vop          = LCD_VOP;
+        lcd.bias         = LCD_BIAS;
+        display_st7586_config(&lcd);
     }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
@@ -4347,7 +4368,8 @@ extern "C" void app_main(void)
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY)
     standby_set_pre_sleep_cb(pre_sleep_seeed_trmnl_75_og_diy_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
-    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002)
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003)
     standby_set_pre_sleep_cb(pre_sleep_draftek_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     standby_set_pre_sleep_cb(pre_sleep_reterminal_sticky_deinit);

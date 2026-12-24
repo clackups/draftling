@@ -19,6 +19,11 @@ in the git log.
   the 7.5" boards, MicroSD, battery level, SD card via USB and Sync via
   browser. See HARDWARE.md for the wiring.
 
+- **Draftek experiment #003.** A WEMOS LOLIN S3 Pro wired to a 5.1"
+  384x160 LCD with four grey levels and a backlight
+  (`draftek_exp003`), with anti-aliased text, MicroSD, battery level,
+  SD card via USB and Sync via browser. See HARDWARE.md for the wiring.
+
 - **Hosyond ES3C40P.** This copy of the Freenove FNK0104S 4" board has
   another display panel and now works with the FNK0104S firmware. Its
   picture used to come up shifted to the right; the firmware now sets
