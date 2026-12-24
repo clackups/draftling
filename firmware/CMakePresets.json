@@ -236,6 +236,15 @@
             }
         },
         {
+            "name": "zerowriter_ink",
+            "displayName": "Zerowriter Ink+ (ESP32, Soldered Inkplate 5 Gen2, 5.2in ED052TC4 e-paper, built-in keyboard)",
+            "binaryDir": "build/zerowriter_ink",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.zerowriter_ink",
+                "SDKCONFIG": "build/zerowriter_ink/sdkconfig"
+            }
+        },
+        {
             "name": "viewe_uedx24320028_ueed035hv",
             "displayName": "Viewe UEDX24320028E-WB-A + UEED035HV (3.5in ST7365 transflective, touch)",
             "binaryDir": "build/viewe_uedx24320028_ueed035hv",

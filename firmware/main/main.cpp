@@ -1128,6 +1128,67 @@ static void pre_sleep_rev8_deinit(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8 */
 
+#if defined(CONFIG_DRAFTLING_MODEL_ZEROWRITER_INK)
+/* Zerowriter Ink+: PCAL6416A port 1 (port 0 is the e-paper control,
+ * epd_board_inkplate5v2.c). Only the port-1 output (0x03) and direction
+ * (0x07) registers are written here, so the two never share a register.
+ * Outputs: IOEXP_BATT_EN_BIT (battery divider) and IOEXP_SD_PWR_BIT (SD
+ * supply, active LOW); every other port-1 pin stays an input. */
+static i2c_master_dev_handle_t s_zw_ioexp;
+
+static void zw_ioexp_port1(bool on)
+{
+    if (!s_zw_ioexp) return;
+    uint8_t out = on ? (uint8_t)(1u << IOEXP_BATT_EN_BIT)
+                     : (uint8_t)(1u << IOEXP_SD_PWR_BIT);
+    uint8_t dir = (uint8_t)~((1u << IOEXP_BATT_EN_BIT) | (1u << IOEXP_SD_PWR_BIT));
+    uint8_t w_out[2] = { 0x03, out };
+    uint8_t w_dir[2] = { 0x07, dir };
+    esp_err_t err = i2c_master_transmit(s_zw_ioexp, w_out, 2, 100);
+    if (err == ESP_OK) err = i2c_master_transmit(s_zw_ioexp, w_dir, 2, 100);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "IO expander port 1: %s", esp_err_to_name(err));
+    }
+}
+
+static void zw_ioexp_init(i2c_master_bus_handle_t bus)
+{
+    if (!bus) return;
+    i2c_device_config_t dc = {};
+    dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dc.device_address  = IOEXP_I2C_ADDR;
+    dc.scl_speed_hz    = 400000;
+    if (i2c_master_bus_add_device(bus, &dc, &s_zw_ioexp) != ESP_OK) {
+        s_zw_ioexp = NULL;
+        ESP_LOGW(TAG, "IO expander not added: no SD power, no battery reading");
+        return;
+    }
+    /* SD supply on, battery divider connected; the card gets a moment
+     * to power up before sd_card_init_spi(). */
+    zw_ioexp_port1(true);
+    vTaskDelay(pdMS_TO_TICKS(10));
+}
+
+static void pre_sleep_zerowriter_deinit(void)
+{
+    ESP_LOGI(TAG, "Pre-sleep: Zerowriter Ink+ teardown");
+
+    pre_sleep_autosave();
+    (void)sd_card_deinit();
+
+    /* Panel power IC asleep, epdiy released (display_epdiy.cpp). */
+    bool locked = draftling_lvgl_port_lock(5000);
+    display_deep_sleep_prepare();
+    if (locked) draftling_lvgl_port_unlock();
+
+    /* The keyboard cannot wake the chip: WAKE (GPIO36) does. */
+    (void)matrix_kbd_prepare_sleep();
+    /* SD supply and battery divider off; the expander keeps its
+     * outputs through deep sleep. */
+    zw_ioexp_port1(false);
+}
+#endif /* CONFIG_DRAFTLING_MODEL_ZEROWRITER_INK */
+
 #if defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_EPAPER_397)
 static void pre_sleep_ws_epaper397_deinit(void)
 {
@@ -2958,6 +3019,9 @@ extern "C" void app_main(void)
         }
     }
     display_set_shared_i2c_bus(shared_i2c_bus);
+#if defined(CONFIG_DRAFTLING_MODEL_ZEROWRITER_INK)
+    zw_ioexp_init(shared_i2c_bus);
+#endif
 #if defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
     /* M5Stack PaperMono: the M5PM1 power-management chip must be
      * awake (I2C idle sleep and watchdog off, rails on) before
@@ -3228,7 +3292,8 @@ extern "C" void app_main(void)
     /* vroland/epdiy backend. Owns all panel GPIOs via its board
      * definition (epdiy's built-in epd_board_v7 on the LilyGO T5
      * E-Paper S3 Pro / Pro Lite, the in-tree epd_board_papers3 on
-     * the M5Stack PaperS3). Pin parameters are ignored. */
+     * the M5Stack PaperS3, epd_board_inkplate5v2 on the Zerowriter
+     * Ink+). Pin parameters are ignored. */
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD) || defined(CONFIG_DRAFTLING_DISPLAY_T5_47_EPD)
     /* Shift-register EPD47 backend (original LilyGO H752, LilyGO T5
@@ -4087,19 +4152,34 @@ extern "C" void app_main(void)
      * up but idle); the USB disconnect handler in usb_kbd.cpp or F1 ->
      * Connectivity -> Bluetooth -> "Scan for keyboard" calls
      * ble_keyboard_enable(), which starts them and scans. */
-    /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6, Rev.8):
-     * pins and keymap from the board header. Like the Tab5 keyboard it
+    /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6, Rev.8)
+     * or a keyboard controller on a UART (Zerowriter Ink+): pins and
+     * keymap from the board header. Like the Tab5 keyboard it
      * is always there, so the file browser comes up at once (both
      * MicroJournal boards build without Bluetooth). */
     bool matrix_kbd_present = false;
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
     {
+#if defined(KBD_UART_RX_PIN)
+        /* A keyboard controller on a UART (Zerowriter Ink+). */
+        static const matrix_kbd_uart_t kuart = {
+            KBD_UART_NUM, KBD_UART_RX_PIN, KBD_UART_BAUD,
+            { KBD_KEY_SHIFT, KBD_KEY_CTRL, KBD_KEY_ALT, KBD_KEY_META },
+        };
+        static const matrix_kbd_config_t kcfg = {
+            NULL, NULL, KBD_ROWS, KBD_COLS,
+            &KBD_LAYERS[0][0],
+            (uint8_t)(sizeof(KBD_LAYERS) / sizeof(KBD_LAYERS[0])),
+            KBD_SHIFT_LAYER, &kuart,
+        };
+#else
         static const matrix_kbd_config_t kcfg = {
             KBD_ROW_PINS, KBD_COL_PINS, KBD_ROWS, KBD_COLS,
             &KBD_LAYERS[0][0],
             (uint8_t)(sizeof(KBD_LAYERS) / sizeof(KBD_LAYERS[0])),
-            KBD_SHIFT_LAYER,
+            KBD_SHIFT_LAYER, NULL,
         };
+#endif
         matrix_kbd_present = matrix_kbd_init(&kcfg) == 0;
         /* The user's keymap (keyboard.json), when chosen in Settings. */
         if (matrix_kbd_present && draftling_lvgl_port_lock(-1)) {
@@ -4331,6 +4411,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_rlcd42_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8)
     standby_set_pre_sleep_cb(pre_sleep_rev8_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_ZEROWRITER_INK)
+    standby_set_pre_sleep_cb(pre_sleep_zerowriter_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
     standby_set_pre_sleep_cb(pre_sleep_crowpanel_50_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX80480043)

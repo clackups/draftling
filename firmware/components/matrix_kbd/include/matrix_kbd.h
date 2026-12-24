@@ -1,7 +1,9 @@
 #pragma once
 
 /*
- * Keyboard matrix wired straight to GPIO pins (MicroJournal Rev.6).
+ * Keyboard matrix wired straight to GPIO pins (MicroJournal Rev.6,
+ * Rev.8), or a keyboard controller that sends key numbers over a UART
+ * (Zerowriter Ink+, see matrix_kbd_uart_t below).
  *
  * The columns are driven low one at a time (open-drain outputs) and
  * the rows read with pull-ups; each key has a diode from its row to its
@@ -48,6 +50,19 @@ extern "C" {
 #define MATRIX_KBD_MAX_ROWS 8
 #define MATRIX_KBD_MAX_COLS 16
 
+/* UART source instead of a GPIO scan: a keyboard controller that sends
+ * one byte per key. A byte below nrows * ncols is a tap of that key
+ * number (press and release at once; the controller repeats a held key
+ * itself); bytes 240..247 are Shift, Ctrl, Alt, Meta down / up (even /
+ * odd), a press / release of the key number in mod_key[] (the
+ * Zerowriter keyboard protocol). Other bytes are ignored. */
+typedef struct {
+    int             uart_num;      /* UART port, not the console's */
+    int             rx_pin;        /* GPIO */
+    uint32_t        baud;
+    uint8_t         mod_key[4];    /* key numbers of Shift, Ctrl, Alt, Meta */
+} matrix_kbd_uart_t;
+
 typedef struct {
     const int8_t   *row_pins;      /* nrows GPIOs, read with pull-ups */
     const int8_t   *col_pins;      /* ncols GPIOs, driven low in turn */
@@ -56,6 +71,7 @@ typedef struct {
     const uint16_t *layers;        /* nlayers tables of nrows * ncols actions */
     uint8_t         nlayers;
     const uint16_t *shift_layer;   /* nrows * ncols actions, or NULL */
+    const matrix_kbd_uart_t *uart; /* NULL: scan row_pins / col_pins */
 } matrix_kbd_config_t;
 
 /* Configure the pins and start the scan task. The config and its tables
@@ -89,7 +105,8 @@ bool matrix_kbd_is_present(void);
 /* Receives every key event (from the scan task). */
 void matrix_kbd_set_callback(kb_event_callback_t cb);
 
-/* Before deep sleep: stop scanning, wait (up to 3 s) until no key is
+/* Before deep sleep: stop scanning (UART source: stop reading and
+ * return 0), wait (up to 3 s) until no key is
  * held, drive every column low and hold it through sleep, and enable
  * the RTC pull-ups of the rows. Returns the bit mask of the row GPIOs
  * for an EXT1 any-low wake (a key press pulls its row low), or 0 when

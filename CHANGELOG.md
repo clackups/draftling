@@ -8,6 +8,14 @@ in the git log.
 
 ### Added
 
+- **Zerowriter Ink+.** Draftling now runs on the Zerowriter Ink+
+  writerdeck (a Soldered Inkplate 5 Gen2 with the Zerowriter keyboard):
+  the 5.2" e-paper screen, the built-in keyboard (Meta gives Esc, F1 -
+  F12, Delete, Home / End and Page Up / Down), the MicroSD card, the
+  battery level and the WAKE button. Only the default language pack
+  fits its 4 MB flash. How to install it and how to go back to the
+  stock firmware: docs/zerowriter.md.
+
 - **Factory reset image for ESP32-S3 boards.** `misc/s3_factory_reset`
   builds a small firmware that erases every Draftling setting (WiFi
   and Bluetooth pairings included) without touching documents, for

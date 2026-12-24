@@ -90,8 +90,8 @@ they differ. Never commit under any other identity.
 ## Project Overview
 
 Draftling is a distraction-free Markdown text editor for ESP32-S3-based
-development boards with reflective LCD displays (plus one ESP32-P4, one
-ESP32-C5, one ESP32-C61 and one ESP32-S31 board). It is built with the
+development boards with reflective LCD displays (plus one ESP32, one ESP32-P4,
+one ESP32-C5, one ESP32-C61 and one ESP32-S31 board). It is built with the
 ESP-IDF framework (v6.1+) and uses LVGL v9 for the graphical
 interface.
 
@@ -120,6 +120,7 @@ card).
 | MicroJournal Rev 5.0 / 5.1 | ILI9341 (5.0) or ST7789 (5.1) color LCD, auto-detected, 320x240, shared-SPI MicroSD, USB host |
 | MicroJournal Rev.6 | the Rev 5 display and MicroSD wiring (ILI9341 or ST7789, auto-detected, 320x240), built-in 48-key keyboard matrix on GPIO pins, no Bluetooth |
 | MicroJournal Rev.8 | 4.2-inch ST7306 reflective LCD (YDP420H001, "type 2"; or the older "type 1" module, Ctrl+Alt+D), 400x300, built-in key-matrix keyboard, documents in internal flash (16 MB), no Bluetooth |
+| Zerowriter Ink+ (ESP32) | Soldered Inkplate 5 Gen2: 5.2-inch ED052TC4 e-paper (epdiy, I2S), 1280x720, Zerowriter keyboard on a UART, MicroSD on SPI, 4 MB flash, no Bluetooth |
 | Viewe UEDX24320028E-WB-A + UEED035HV-RX40-L001 | 3.5-inch ST7365 transflective color LCD (separately sold display on the board's connector), 480x320, CHSC6540-compatible touch |
 | Xteink X4 Pro | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, GT911 touch |
 | Xteink X4 Classic (X4 v2) | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, no touch, no front-light |
@@ -532,7 +533,7 @@ partitions.csv              Custom partition table (16 MB flash, single
 partitions_8mb.csv          8 MB-flash variant (Elecrow CrowPanel 5.79",
                             MicroJournal Rev.6 N8R2)
 partitions_4mb.csv          4 MB-flash variant (Elecrow CrowPanel 5.0",
-                            Guition JC4827W543C)
+                            Guition JC4827W543C, Zerowriter Ink+)
 partitions_xteink_x4_pro.csv Dual-OTA layout (otadata + ota_0/ota_1) so
                             the Xteink X4 Pro can be re-flashed with the
                             stock or Crosspoint firmware afterwards
@@ -555,6 +556,8 @@ sdkconfig.defaults.storage_flash_{4,8,16}mb  Turn on flash document
 sdkconfig.defaults          Common Kconfig defaults for all targets
 sdkconfig.defaults.esp32s3  ESP32-S3-specific defaults (PSRAM, WiFi)
 sdkconfig.defaults.esp32c5  ESP32-C5-specific defaults (quad PSRAM, WiFi)
+sdkconfig.defaults.esp32    ESP32-specific defaults (quad PSRAM, WiFi;
+                            the Zerowriter Ink+)
 sdkconfig.defaults.bluetooth  BLE keyboard host (Bluedroid) defaults, in
                             every preset except boards without Bluetooth
                             (MicroJournal Rev 5); .bluetooth.esp32s3 /
@@ -626,7 +629,8 @@ components/                 Reusable IDF components
                             flash document storage, file operations
   standby/                  Deep-sleep / standby inactivity timer
   matrix_kbd/               Keyboard matrix on GPIO pins (MicroJournal
-                            Rev.6, Rev.8)
+                            Rev.6, Rev.8) or a keyboard controller on a
+                            UART (Zerowriter Ink+)
   tab5_kbd/                 M5Stack Tab5 attachable keyboard (I2C + INT)
   touchscreen/              Touch controllers (GT911 / GT1151, FT6336U /
                             FT5446, ST77922, ...) as an LVGL input device
@@ -3456,7 +3460,7 @@ Public API: `power_init()`, `power_set_long_press_cb()`, `power_off()`.
 
 Keyboard matrix wired straight to GPIO pins, built only with the
 derived `CONFIG_DRAFTLING_HAS_MATRIX_KBD` (MicroJournal Rev.6 and
-Rev.8) and an
+Rev.8; the Zerowriter Ink+ through the UART source below) and an
 empty component otherwise; main, editor and standby pull it in with
 `idf_component_optional_requires()`, and its own dependencies are
 optional requirements too (see usb_kbd). Board-agnostic: the board
@@ -3498,6 +3502,20 @@ Micro Journal user guides), the Rev.6 example of `docs/microjournal.md`
 The scan task's stack is in internal RAM (`xTaskCreate()`), so it
 keeps running while flash writes have the cache, and PSRAM, off
 (the Rev.8 keeps its documents in flash).
+
+**UART source** (`matrix_kbd_config_t::uart`, a `matrix_kbd_uart_t`;
+NULL for a matrix, whose pins are then NULL): a keyboard controller
+that sends one byte per key (the Zerowriter keyboard). `uart_task()`
+reads UART `uart_num` (RX `rx_pin`, `baud`, 8N1; the driver from
+`esp_driver_uart`): a byte below `matrix_kbd_key_count()` is a key
+press -- sent as press + release, since the keyboard repeats held keys
+itself and sends no releases -- and 240 .. 247 put the keys
+`mod_key[]` (Shift, Ctrl, Alt, Meta) down (even byte) or up (odd);
+other bytes are ignored. Keymaps, layers and keyboard.json work as for
+a matrix, the key number being the byte. `matrix_kbd_prepare_sleep()`
+stops the task and returns 0 (no keyboard wake). Host test:
+`test/host/test_zerowriter.cpp` (the Zerowriter keymap, every key,
+modifiers and the Meta layer), run by the same `run.sh`.
 
 **keyboard.json** (`matrix_kbd_json.cpp`, `include/matrix_kbd_json.h`;
 user docs: the keyboard.json section of `docs/microjournal.md`, issue #146): the user's keymap in
@@ -4614,6 +4632,41 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   DevKitC-1's "USB" port is the native USB (`DRAFTLING_HAS_USB_MSC`,
   so Sync via browser; "SD card via USB" is off with flash storage),
   its "UART" port the console. *Requires ESP32-S3.*
+- **DRAFTLING_MODEL_ZEROWRITER_INK** -- Zerowriter Ink+
+  (github.com/zerowriter/zerowriter_ink, `main/boards/zerowriter_ink.h`,
+  user docs `docs/zerowriter.md`, which is meant to grow a section per
+  Zerowriter model): a Soldered Inkplate 5 Gen2 (board v1.2.0),
+  ESP32-WROVER (the only classic ESP32 board; 4 MB flash,
+  `partitions_4mb.csv`, so the default pack only; 8 MB quad PSRAM, 4 MB
+  mapped; `sdkconfig.defaults.esp32`). 5.2" 1280x720 ED052TC4 on
+  epdiy's I2S output path through the in-tree
+  `components/display/epd_board_inkplate5v2.c`
+  (`DRAFTLING_EPDIY_BOARD_INKPLATE5V2`; D0-D7 = 4, 5, 18, 19, 23, 25,
+  26, 27, CL = GPIO0 (buffered), LE = 2, CKV = 32, SPH = 33; TPS65186
+  at 0x48 through epdiy's TPS65185 helpers, VCOM left in its EEPROM;
+  PCAL6416A at 0x20 through the PCA9555 helpers, port 0: OE, GMODE,
+  SPV, WAKEUP, PWRUP, VCOM_CTRL, nINT, PWR_GOOD; epdiy options
+  `EPD_LUT_64K | EPD_FEED_QUEUE_8`: the I2S path has no 1K LUT). Port 1
+  of the expander is main.cpp's (`zw_ioexp_port1()`, only registers
+  0x03 / 0x07): P1_1 battery divider on, P1_2 MicroSD supply (LOW =
+  on), both switched off by `pre_sleep_zerowriter_deinit()`. Pins from
+  the KiCad PCB's pad nets. I2C SDA = 21 / SCL = 22 (the shared bus,
+  passed to epdiy). MicroSD on SPI2 (SCK 14, MISO 12, MOSI 13, CS 15).
+  Battery on GPIO35, 1:2 divider. WAKE (GPIO36, external pull-up)
+  wakes through EXT0. Keyboard: a separate ESP32 (the Zerowriter
+  keyboard) sends one byte per key at 921600 baud into RXD0 (GPIO3)
+  through the keyboard connector; `components/matrix_kbd`'s UART source
+  (`matrix_kbd_uart_t`, UART1 RX on GPIO3 through the GPIO matrix, so
+  the console keeps UART0 TX at 115200) turns bytes 0 .. 60 (presses,
+  repeated by the keyboard, no releases) into press + release and 240 ..
+  247 into Shift / Ctrl / Alt / Meta down / up on keys 41 / 53 / 54 /
+  55. Keymap `KBD_LAYERS[2]` (64 keys, the Zerowriter's own key
+  numbers): base = the keycaps, Meta = `MKBD_LAYER(1)` with Esc on `` ` ``,
+  F1 - F12 on the number row, Delete on Backspace, Home / PgUp / PgDn /
+  End on the arrows (keep `docs/zerowriter.md` in step). The keyboard
+  shares RXD0 with the CH340C USB-UART, so flashing needs the keyboard
+  cable unplugged (as for the stock firmware). No Bluetooth
+  (`CONFIG_BT_ENABLED=n`), no USB MSC / Kermit. *Requires ESP32.*
 - **DRAFTLING_MODEL_LILYGO_T5_47_S3** -- LilyGO T5 4.7" e-paper, ESP32-S3
   version (V2.3; `main/boards/lilygo_t5_47_s3.h`), not the T5 E-Paper
   S3 Pro: 960x540 ED047TC1 whose output enable, mode, STV, panel
@@ -4935,7 +4988,8 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 792 (Elecrow CrowPanel 5.79"),
   480 (Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 1024
-  (Waveshare Touch-LCD-7B; Linux and web, initial window). On boards with display modules of
+  (Waveshare Touch-LCD-7B; Linux and web, initial window), 1280
+  (Zerowriter Ink+). On boards with display modules of
   different sizes main.cpp replaces it at boot with
   `display_panel_set_size()` (`display_panel.h`), which
   `app_config.h`'s `DISPLAY_WIDTH` / `DISPLAY_HEIGHT` read.
@@ -4945,7 +4999,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 272 (Elecrow CrowPanel 5.79",
   Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 600 (Waveshare
-  Touch-LCD-7B), 640 (Linux and web, initial window).
+  Touch-LCD-7B), 640 (Linux and web, initial window), 720 (Zerowriter Ink+).
 
 ### Screen margins (user-adjustable, not a Kconfig setting)
 
@@ -5128,10 +5182,11 @@ in C / C++ code:
 | DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8 |
 | DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), WKS ESP32-S31 CB (4 types, default 1) |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
-| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono |
-| DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
+| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Zerowriter Ink+ |
+| DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5, the in-tree `epd_board_papers3` for PaperS3 or `epd_board_inkplate5v2` for the Zerowriter Ink+) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, Zerowriter Ink+ |
 | DRAFTLING_DISPLAY_T5_47_EPD       | Compiles `display_h752.cpp` (FastEPD shift-register backend, shared with the original H752) for FastEPD panel `BB_PANEL_LILYGO_T5_47_S3`, without the H752's front-light (GPIO40 is STH here) | LilyGO T5 4.7" S3 |
 | DRAFTLING_EPDIY_BOARD_PAPERS3     | Switches `display_epdiy.cpp` to the PaperS3 board definition (no VCOM, no shared I2C) | PaperS3 |
+| DRAFTLING_EPDIY_BOARD_INKPLATE5V2 | Switches `display_epdiy.cpp` to the in-tree `epd_board_inkplate5v2.c` (ESP32 I2S path, TPS65186 + PCAL6416A on the shared I2C bus, VCOM not written), the ED052TC4 panel and `EPD_LUT_64K \| EPD_FEED_QUEUE_8` | Zerowriter Ink+ |
 | DRAFTLING_DISPLAY_XTEINK_EPD      | Selects `display_xteink_epd.cpp` (plain SPI, auto-detects SSD1677/UC8179/UC8279 at boot) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_SSD1683         | Selects `display_ssd1683.cpp` (dual-controller plain-SPI e-paper backend) | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
@@ -5177,8 +5232,8 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_TRANSFLECTIVE   | Selects the separate transflective-panel copy of `COLOR_THEMES` in `editor_ui.cpp` (these panels render colors differently) | Viewe UEDX24320028E-WB-A + UEED035HV |
 | DRAFTLING_DISPLAY_HAS_BACKLIGHT   | Adds the "Backlight: NN%" entry to F1 -> Settings -> Display, enables the Ctrl+B cycle shortcut, and calls `display_set_backlight()` at boot from NVS (with no saved level: `display_get_backlight()` if it reports one, else `DRAFTLING_BACKLIGHT_DEFAULT_PCT`, 50 / Linux and web 100) -- unless DRAFTLING_DISPLAY_BACKLIGHT_BINARY is also set (see below). The web client calls it "Brightness" (`BACKLIGHT_LABEL`) | AXS15231B boards, Tab5, LilyGO T5 E-Paper S3 Pro / Pro Lite, RGB boards, Freenove FNK0104 family, Xteink X4 Pro, M5Stack PaperMono, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
 | DRAFTLING_DISPLAY_BACKLIGHT_BINARY | Suppresses the entire backlight Settings entry / Ctrl+B feature (no PWM dimming is physically possible, so a brightness control would be misleading); the backlight is left at the display backend's own default (on) | Waveshare Touch-LCD-7 (any CH422G board) |
-| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
-| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, Waveshare Touch-LCD-7B |
+| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B, Zerowriter Ink+ |
+| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, Waveshare Touch-LCD-7B, Zerowriter Ink+ |
 | DRAFTLING_BATTERY_BQ27220         | Selects the BQ27220 fuel-gauge backend (`battery_init_bq27220(bus)`) instead of the GPIO ADC backend. On the Seeed reTerminal Sticky the bus passed in is a second, dedicated one main.cpp creates just for the gauge, not `shared_i2c_bus` | T5 E-Paper S3 Pro / Pro Lite, Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_BQ27220_GAUGE_SOC | BQ27220 percentage comes from the gauge's StateOfCharge (0x2C) instead of the voltage LUT; only for gauges whose Data Memory is programmed for the pack | Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
@@ -5191,7 +5246,7 @@ in C / C++ code:
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |
 | DRAFTLING_USB_HOST_NATIVE         | Prompted, every ESP32-S3 board except those with `DRAFTLING_NATIVE_USB_PINS_TAKEN`: the native USB port (GPIO19 / GPIO20) is a USB keyboard host instead of a device -- sets DRAFTLING_HAS_USB_HOST, turns off DRAFTLING_HAS_USB_MSC (and so Kermit), selects ESP-IDF's `USB_HOST_HUBS_SUPPORTED` (the `usb` component, only in the build while usb_host_hid is), sets DRAFTLING_NO_BLUETOOTH to save battery: `ble_keyboard.cpp` compiles to its no-op stubs and main.cpp never calls `ble_keyboard_init()`, even with `CONFIG_BT_ENABLED` still on in the board's sdkconfig (the controller is never started; `CONFIG_BT_ENABLED=n`, as in the microjournal presets, only saves flash) | default y on MicroJournal Rev 5; set by the `microjournal_rev7` preset |
 | DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C, Rev.6 keyboard columns), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001, MicroJournal Rev.6 |
-| DRAFTLING_HAS_MATRIX_KBD          | Builds `components/matrix_kbd` (keyboard matrix on GPIO pins, pins and keymap from the board header); main.cpp starts it and counts it as a wired keyboard | MicroJournal Rev.6, Rev.8 |
+| DRAFTLING_HAS_MATRIX_KBD          | Builds `components/matrix_kbd` (keyboard matrix on GPIO pins, or a keyboard controller on a UART when the board header defines `KBD_UART_RX_PIN`; pins and keymap from the board header); main.cpp starts it and counts it as a wired keyboard | MicroJournal Rev.6, Rev.8, Zerowriter Ink+ |
 | DRAFTLING_HAS_USB_HOST            | Enables the `usb_kbd` USB HID keyboard host (boot-time probe; BLE stays idle while a USB keyboard is present) | M5Stack Tab5, any S3 board with DRAFTLING_USB_HOST_NATIVE (MicroJournal Rev 5 / Rev.7), WKS ESP32-S31 CB |
 | DRAFTLING_USB_HOST_BSP_MANAGED    | USB PHY, VBUS and the USB Host library task are owned by the board BSP (`bsp_usb_host_start()`); otherwise `usb_kbd_init()` installs the host library and its task itself (ESP32-S3 native USB-OTG) | M5Stack Tab5 |
 | DRAFTLING_USB_HOST_DEP            | `int` mirror (0/1) of DRAFTLING_HAS_USB_HOST, tested by the `espressif/usb_host_hid` rule in `components/usb_kbd/idf_component.yml` (the component manager reads `sdkconfig.json`, which omits hidden bool symbols that are n); `components/usb_kbd/` registers as an empty component when DRAFTLING_HAS_USB_HOST is unset, so neither it nor `usb_host_hid` is compiled on other boards | M5Stack Tab5, MicroJournal Rev 5 |
@@ -5403,7 +5458,7 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `waveshare_touch_lcd_7`, `waveshare_touch_lcd_7b`, `elecrow_crowpanel_50`, `viewe_uedx80480043`, `guition_jc4827w543c`, `waveshare_lcd_316`, `freenove_fnk0104a`, `freenove_fnk0104b`,
 `freenove_fnk0104s`, `freenove_fnk0104n`, `microjournal_rev5`,
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8`,
-`viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
+`zerowriter_ink`, `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
 `seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `nicemcu_c5_28ips`, `onepage_c61`, `wks_s31_cb` --
@@ -5475,7 +5530,7 @@ every board of the "Ready-made consumer grade hardware" list in
 `microjournal_rev8` -- plus the DIY
 boards it already offered: `waveshare_rlcd42`, `waveshare_epaper_397`,
 `seeed_trmnl_75_og_diy`, `freenove_fnk0104a`, `freenove_fnk0104s`,
-`elecrow_crowpanel_579`, `waveshare_touch_lcd_7b`
+`elecrow_crowpanel_579`, `waveshare_touch_lcd_7b`, `zerowriter_ink`
 (`DEP_GROUPS` in `firmware/build_release.sh`; when a board joins the
 "Ready-made" list, add it there and to the flasher). Every board gets
 every supported language pack (`default`, `jkv`, `chinese`, `indic`)
@@ -5521,7 +5576,8 @@ app version of both the C6 image and the P4 tool. Build it with
 `misc/p4_upgrade_cp/build.sh m5stack_tab5` (files from
 `misc/p4_upgrade_cp/p4/build/m5stack_tab5/`); it only needs a new
 release when that pin changes. ESP32-P4 images put the
-bootloader at `0x2000`, not `0x0`: take the offsets from each build's
+bootloader at `0x2000` and ESP32 images (Zerowriter Ink+) at `0x1000`,
+not `0x0`: take the offsets from each build's
 `flasher_args.json`. Extend the list
 there as more boards get a web-flasher entry. A release does not need to
 cover every board with prebuilt binaries -- the flasher's manifest
@@ -5559,7 +5615,7 @@ folder (`../draftling-flasher/firmware/`, its binaries), not the
    the CMake step (`idf.py reconfigure`) for one build at a time and
    only the compile / link step (`idf.py build`) in parallel, and only
    for boards with the same dependency set: `DEP_GROUPS` lists one
-   group per set (plain ESP32-S3; USB-host ESP32-S3; ESP32-P4) and the
+   group per set (plain ESP32-S3; USB-host ESP32-S3; ESP32-P4; ESP32) and the
    groups run one after the other. When a board joins the web flasher,
    add it to the group matching its dependencies (a new group if none
    matches), then sanity-check the output.

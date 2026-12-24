@@ -138,7 +138,7 @@ int main()
     static const matrix_kbd_config_t cfg = {
         KBD_ROW_PINS, KBD_COL_PINS, KBD_ROWS, KBD_COLS,
         &KBD_LAYERS[0][0], (uint8_t)(sizeof(KBD_LAYERS) / sizeof(KBD_LAYERS[0])),
-        KBD_SHIFT_LAYER,
+        KBD_SHIFT_LAYER, NULL,
     };
     if (matrix_kbd_init(&cfg) != 0) { printf("FAIL: init\n"); return 1; }
     matrix_kbd_set_callback(on_event);

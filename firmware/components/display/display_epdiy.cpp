@@ -72,7 +72,20 @@
 #include "display_margins.h"
 #include "lvgl_port.h"
 
-#if defined(CONFIG_DRAFTLING_EPDIY_BOARD_PAPERS3)
+#if defined(CONFIG_DRAFTLING_EPDIY_BOARD_INKPLATE5V2)
+/* Soldered Inkplate 5 Gen2 (Zerowriter Ink+), ESP32: epdiy's I2S path,
+ * a TPS65186 + PCAL6416A on the I2C bus main.cpp shares with us, the
+ * 5.2" ED052TC4. VCOM is in the TPS65186's EEPROM: not written. The
+ * I2S render path's difference packing needs the 64K LUT (the 1K one
+ * is the S3 vector path only); the shorter line queue saves 60 KB of
+ * internal RAM. */
+extern "C" const EpdBoardDefinition epd_board_inkplate5v2;
+#define EPDIY_BOARD       (&epd_board_inkplate5v2)
+#define EPDIY_HAS_VCOM    0
+#define EPDIY_USES_I2C    1
+#define EPDIY_PANEL       ED052TC4
+#define EPDIY_OPTIONS     (EPD_LUT_64K | EPD_FEED_QUEUE_8)
+#elif defined(CONFIG_DRAFTLING_EPDIY_BOARD_PAPERS3)
 extern "C" const EpdBoardDefinition epd_board_papers3;
 #define EPDIY_BOARD       (&epd_board_papers3)
 /* Boards without a TPS65185 / VCOM register skip the per-board
@@ -86,6 +99,10 @@ extern "C" const EpdBoardDefinition epd_board_papers3;
 #define EPDIY_BOARD       (&epd_board_v7)
 #define EPDIY_HAS_VCOM    1
 #define EPDIY_USES_I2C    1
+#endif
+#ifndef EPDIY_PANEL
+#define EPDIY_PANEL       ED047TC1
+#define EPDIY_OPTIONS     EPD_LUT_1K
 #endif
 
 static const char *TAG = "DisplayEPDIY";
@@ -333,9 +350,9 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
         i2c_cfg.bus_handle    = s_shared_i2c_bus;
         EpdInitConfig cfg     = {};
         cfg.i2c               = &i2c_cfg;
-        epd_init_with_config(EPDIY_BOARD, &ED047TC1, EPD_LUT_1K, &cfg);
+        epd_init_with_config(EPDIY_BOARD, &EPDIY_PANEL, (enum EpdInitOptions)(EPDIY_OPTIONS), &cfg);
     } else {
-        epd_init(EPDIY_BOARD, &ED047TC1, EPD_LUT_1K);
+        epd_init(EPDIY_BOARD, &EPDIY_PANEL, (enum EpdInitOptions)(EPDIY_OPTIONS));
     }
 
 #if EPDIY_HAS_VCOM
@@ -642,7 +659,9 @@ extern "C" void display_deep_sleep_prepare(void)
 
 const char *display_controller_name(void)
 {
-#if defined(CONFIG_DRAFTLING_EPDIY_BOARD_PAPERS3)
+#if defined(CONFIG_DRAFTLING_EPDIY_BOARD_INKPLATE5V2)
+    return "ED052TC4 (epdiy)";
+#elif defined(CONFIG_DRAFTLING_EPDIY_BOARD_PAPERS3)
     return "ED047TC1 (epdiy)";
 #else
     return "ED047TC2 (epdiy)";
