@@ -3,7 +3,7 @@
 /*
  * Keyboard matrix wired straight to GPIO pins (MicroJournal Rev.6,
  * Rev.8), or a keyboard controller that sends key numbers over a UART
- * (Zerowriter Ink+, see matrix_kbd_uart_t below).
+ * (Zerowriter Ink, see matrix_kbd_uart_t below).
  *
  * The columns are driven low one at a time (open-drain outputs) and
  * the rows read with pull-ups; each key has a diode from its row to its

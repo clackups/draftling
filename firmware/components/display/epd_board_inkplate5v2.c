@@ -1,6 +1,6 @@
 /*
  * epdiy board definition for the Soldered Inkplate 5 Gen2 made for
- * Zerowriter (the Zerowriter Ink+): ESP32-WROVER, 5.2" 1280x720
+ * Zerowriter (the Zerowriter Ink): ESP32-WROVER, 5.2" 1280x720
  * ED052TC4 e-paper on epdiy's I2S output path.
  *
  * Pins from the board's KiCad PCB (github.com/zerowriter/zerowriter_ink,

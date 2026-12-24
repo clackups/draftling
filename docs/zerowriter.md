@@ -8,9 +8,12 @@ to install it and how to go back.
 
 | Model | What it is | Draftling | Keyboard | Documents |
 | --- | --- | --- | --- | --- |
-| [Zerowriter Ink+](#zerowriter-ink) | Soldered Inkplate 5 Gen2 (ESP32) with a 5.2" 1280x720 e-paper screen | firmware `zerowriter_ink` | built-in | MicroSD card |
+| [Zerowriter Ink](#zerowriter-ink) | Soldered Inkplate 5 Gen2 (ESP32) with a 5.2" 1280x720 e-paper screen | firmware `zerowriter_ink` | built-in | MicroSD card |
 
 More Zerowriter models will be added here as they become available.
+The Zerowriter Ink+ is a different machine (an ESP32-S3 with another
+screen and 16 MB of flash): Draftling does not run on it yet, and the
+`zerowriter_ink` firmware must not be flashed onto it.
 
 ## What changes compared with the stock firmware
 
@@ -36,9 +39,9 @@ Draftling keeps its documents as plain files on the MicroSD card, one
 folder per project. Files the stock firmware left on the card are
 offered for moving into a project the first time Draftling starts.
 
-## Zerowriter Ink+
+## Zerowriter Ink
 
-The [Zerowriter Ink+](https://github.com/zerowriter/zerowriter_ink) is a
+The [Zerowriter Ink](https://github.com/zerowriter/zerowriter_ink) is a
 Soldered Inkplate 5 Gen2 made for Zerowriter (board version 1.2.0) with
 the Zerowriter keyboard attached.
 
@@ -151,7 +154,7 @@ So, as for the stock firmware's own command-line update:
    the display board, carefully rocking the plug out.
 2. Turn the device on and connect it to the computer with a USB cable.
 3. Open the web flasher, https://flasher.draftling.art/, in Chrome or
-   Edge, pick "Zerowriter Ink+" and flash. (Or build it yourself:
+   Edge, pick "Zerowriter Ink" and flash. (Or build it yourself:
    `idf.py --preset zerowriter_ink build flash` in `firmware/`, see
    [BUILDING.md](../BUILDING.md).)
 4. Unplug the USB cable, plug the keyboard cable back in and close the
@@ -163,21 +166,68 @@ fonts, menu choices). The documents on the SD card stay.
 The stock firmware's SD card updater (a `firmware.bin` in the card's
 top folder) cannot install Draftling: the stock firmware's flash
 layout has room for programs of 1.25 MB, and Draftling is larger.
-Draftling's own firmware updates go through the web flasher as above.
+Flash it once with the web flasher as above; after that Draftling
+updates itself (next section).
+
+### Updating Draftling
+
+Once Draftling is on the device, the keyboard can stay connected for
+every later update. F1 -> System & Storage has:
+
+- "Update firmware over WiFi...": asks the web flasher for the newest
+  Draftling release for this device, shows its version and, after
+  "Install and restart", downloads it to the SD card;
+- "Update firmware from SD card...": installs a
+  `draftling-zerowriter_ink.bin` from the top folder of the card,
+  downloaded from the web flasher's `firmware/` folder.
+
+The 4 MB flash has room for one copy of Draftling only, so it cannot
+write the new version while it runs. Instead it checks the image in
+full, then restarts into a small updater (a separate program in its
+own part of the flash, installed by Draftling itself). The updater
+checks the image again, writes it and starts the new Draftling. The
+screen keeps showing Draftling's last message while it works, about a
+minute; then Draftling starts and says it was updated. Keep the SD
+card in and the power on. If the power fails, the updater starts again
+at the next power-on and finishes the job. If the image cannot be
+installed, the old Draftling starts and says why.
+
+The SD card needs about 3 MB free; the downloaded copy is deleted
+afterwards, and a file you copied yourself is renamed
+`draftling-zerowriter_ink.bin.done`. More in
+[docs/firmware-update.md](firmware-update.md).
 
 ### Going back to the stock firmware
 
-Unplug the keyboard as above, then write Zerowriter's full image, the
-`zw_latest.merged.bin` file of
+F1 -> System & Storage -> "Install the original Zerowriter firmware..."
+puts Zerowriter's own firmware back, without a computer:
+
+1. WiFi is connected first if it is off.
+2. Draftling reads Zerowriter's download page,
+   https://zerowriter.ink/pages/optional-updates-tools, and finds the
+   newest firmware of the Zerowriter Ink there (a `zw-ink-<version>.zip`;
+   not the Ink+ one). It shows the file name and asks for confirmation.
+3. "Install and restart" downloads the archive to the SD card, takes
+   `firmware.bin` out of it and checks that it is a firmware for this
+   device. Then the device restarts into the updater, which writes
+   Zerowriter's flash layout and firmware. After about a minute the
+   Zerowriter firmware starts.
+
+The documents stay on the SD card. Draftling's settings (WiFi
+networks, Git tokens kept on the device, preferences) are erased with
+it, and the Zerowriter firmware starts with its own defaults. Its own
+SD card updater works again afterwards. To come back to Draftling,
+flash it with the web flasher as in "Installing Draftling".
+
+Without WiFi, or to install a particular release, the same can be done
+with a computer: unplug the keyboard as above, then write Zerowriter's
+full image, the `zw_latest.merged.bin` file of
 [firmware_releases/command line](https://github.com/zerowriter/zerowriter_ink/tree/main/firmware_releases/command%20line),
 from the start of the flash:
 
 ```
 esptool.py --chip esp32 -p <port> write_flash 0x0 zw_latest.merged.bin
 ```
-
-This restores the stock flash layout, after which the stock SD card
-updater works again.
 
 ### Hardware notes
 
@@ -195,6 +245,12 @@ For developers; pins as in `firmware/main/boards/zerowriter_ink.h`.
 - MicroSD on SPI: SCK GPIO14, MISO GPIO12, MOSI GPIO13, CS GPIO15.
 - Battery through a 1:2 divider on GPIO35.
 - WAKE button on GPIO36 (wake from deep sleep).
+- Flash layout (`firmware/partitions_zerowriter_ink.csv`): NVS at
+  0x9000, otadata at 0xF000, the SD card updater
+  (`misc/sd_updater`) at 0x20000 (448 KB), Draftling at 0x90000
+  (3.4 MB). The updater lies inside the Zerowriter layout's first app
+  slot (0x10000, 1.25 MB), so installing the Zerowriter firmware into
+  its second slot (0x150000) never overwrites the program doing it.
 - Keyboard: the keyboard's controller sends one byte per key at 921600
   baud into GPIO3 (the ESP32's console receive line, through the
   keyboard connector), read by UART1; the console still prints on

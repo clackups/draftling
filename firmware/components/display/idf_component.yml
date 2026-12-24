@@ -6,7 +6,7 @@
 ## the built-in epd_board_v7, M5Stack PaperS3 via the in-tree
 ## epd_board_papers3.c) depend on the vroland/epdiy managed
 ## component, gated on the Xtensa targets (ESP32-S3, and the ESP32 of
-## the Zerowriter Ink+, via the in-tree epd_board_inkplate5v2.c)
+## the Zerowriter Ink, via the in-tree epd_board_inkplate5v2.c)
 ## because epdiy ships Xtensa-only LX6/LX7 board headers.
 ##
 ## See:
@@ -51,7 +51,7 @@ dependencies:
     git: "https://github.com/vroland/epdiy.git"
     version: "7c3078092479d9eabcf1dadcd928b5f3e446284e"
     rules:
-      ## ESP32: the Zerowriter Ink+ (Soldered Inkplate 5 Gen2), on
+      ## ESP32: the Zerowriter Ink (Soldered Inkplate 5 Gen2), on
       ## epdiy's I2S output path.
       - if: "target in [esp32s3, esp32]"
     require: public

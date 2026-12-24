@@ -6,8 +6,8 @@ document -- `main/...`, `components/...`, `CMakeLists.txt`,
 `CMakePresets.json`, `sdkconfig.defaults*`, `partitions*.csv`,
 `build/<board>` -- is relative to `firmware/` unless stated otherwise.
 The repository root also has `docs/`, `images/`, `3D_Prints/`, `misc/`
-(separate ESP-IDF projects, see "M5Stack Tab5 and ESP-Hosted" and
-"Factory reset image" below),
+(separate ESP-IDF projects, see "M5Stack Tab5 and ESP-Hosted",
+"Factory reset image" and "SD card updater" below),
 `online_demo/` (the WebAssembly demo, see "Online demo" below),
 `linux/` (the native Linux program, see "Linux application" below),
 `web_client/` (the browser application, see "Web client" below), and
@@ -120,7 +120,7 @@ card).
 | MicroJournal Rev 5.0 / 5.1 | ILI9341 (5.0) or ST7789 (5.1) color LCD, auto-detected, 320x240, shared-SPI MicroSD, USB host |
 | MicroJournal Rev.6 | the Rev 5 display and MicroSD wiring (ILI9341 or ST7789, auto-detected, 320x240), built-in 48-key keyboard matrix on GPIO pins, no Bluetooth |
 | MicroJournal Rev.8 | 4.2-inch ST7306 reflective LCD (YDP420H001, "type 2"; or the older "type 1" module, Ctrl+Alt+D), 400x300, built-in key-matrix keyboard, documents in internal flash (16 MB), no Bluetooth |
-| Zerowriter Ink+ (ESP32) | Soldered Inkplate 5 Gen2: 5.2-inch ED052TC4 e-paper (epdiy, I2S), 1280x720, Zerowriter keyboard on a UART, MicroSD on SPI, 4 MB flash, no Bluetooth |
+| Zerowriter Ink (ESP32) | Soldered Inkplate 5 Gen2: 5.2-inch ED052TC4 e-paper (epdiy, I2S), 1280x720, Zerowriter keyboard on a UART, MicroSD on SPI, 4 MB flash, no Bluetooth |
 | Viewe UEDX24320028E-WB-A + UEED035HV-RX40-L001 | 3.5-inch ST7365 transflective color LCD (separately sold display on the board's connector), 480x320, CHSC6540-compatible touch |
 | Xteink X4 Pro | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, GT911 touch |
 | Xteink X4 Classic (X4 v2) | 4.26-inch e-paper (SSD1677/UC8179/UC8279, auto-detected), 800x480, no touch, no front-light |
@@ -183,6 +183,39 @@ partition table (all settings, WiFi and Bluetooth bonds; also the
 prints the result every 5 s on the console. Documents are not
 touched. If a partition table moves NVS or makes it larger than
 0x6000, update its `partitions.csv` too.
+
+## SD card updater
+
+`misc/sd_updater/` is a separate ESP-IDF project (user docs: its
+`README.md`, `docs/zerowriter.md`): the updater of boards whose flash
+holds one Draftling slot only (`CONFIG_DRAFTLING_FW_UPDATE_STAGED`, the
+Zerowriter Ink). It is not built on its own: `components/fw_update/
+CMakeLists.txt` builds it with `externalproject_add()` (as ESP-IDF
+builds the bootloader) into `build/<board>/sd_updater/`, passing
+`-DSDUP_BOARD=<preset name>`, which selects `sdkconfig.defaults.<board>`
+there (board choice `SDUP_BOARD_*`, header `main/boards/<board>.h`: SD
+pins and power, the maker's layout), and embeds `sd_updater.bin` in
+Draftling; `ensure_updater()` in `fw_update.c` writes it into the
+`CONFIG_DRAFTLING_FW_UPDATE_UPDATER_LABEL` slot whenever that slot's
+image SHA-256 differs, before every staged update, so the web flasher
+only flashes Draftling. The updater mounts the card, reads
+`FW_UPDATE_STAGE_FILE` (`/sdcard/.fwupdate/stage`, one line
+`app|stock <path>`; keep `sd_updater.c` and `fw_update.h` in step),
+checks the image (header, chip, size, SHA-256) before anything is
+erased, then either writes it into ota_0 with `esp_ota_*` and makes
+that the boot slot, or (stock) writes the maker's app into the maker's
+second app slot with raw `esp_flash_*` writes and read-back, erases the
+maker's nvs / otadata / spiffs / coredump, writes the maker's otadata
+entry and last the maker's partition table (`main/boards/<board>_stock.csv`,
+made into a binary by `gen_esp32part.py` at build time;
+`CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED`). Until it has finished,
+otadata still selects the updater, so a power cut restarts the job;
+at most 3 attempts (NVS `fwupdate` / `tries`). A check that fails
+before anything is erased stores the reason in NVS `fwupdate` / `fail`,
+erases `prev` / `new` and starts ota_0; Draftling reports it
+(`FW_UPDATE_BOOT_FAILED`, `editor_ui_firmware_update_failed()`).
+Without a stage file it starts ota_0 at once. It has no display code:
+the e-paper keeps Draftling's last message.
 
 ## M5Stack Tab5 and ESP-Hosted
 
@@ -533,7 +566,11 @@ partitions.csv              Custom partition table (16 MB flash, single
 partitions_8mb.csv          8 MB-flash variant (Elecrow CrowPanel 5.79",
                             MicroJournal Rev.6 N8R2)
 partitions_4mb.csv          4 MB-flash variant (Elecrow CrowPanel 5.0",
-                            Guition JC4827W543C, Zerowriter Ink+)
+                            Guition JC4827W543C)
+partitions_zerowriter_ink.csv  Zerowriter Ink (4 MB): one Draftling slot
+                            (ota_0 at 0x90000) and the SD card updater
+                            (ota_1 "updater" at 0x20000, inside the
+                            Zerowriter layout's app0), otadata at 0xf000
 partitions_xteink_x4_pro.csv Dual-OTA layout (otadata + ota_0/ota_1) so
                             the Xteink X4 Pro can be re-flashed with the
                             stock or Crosspoint firmware afterwards
@@ -557,7 +594,7 @@ sdkconfig.defaults          Common Kconfig defaults for all targets
 sdkconfig.defaults.esp32s3  ESP32-S3-specific defaults (PSRAM, WiFi)
 sdkconfig.defaults.esp32c5  ESP32-C5-specific defaults (quad PSRAM, WiFi)
 sdkconfig.defaults.esp32    ESP32-specific defaults (quad PSRAM, WiFi;
-                            the Zerowriter Ink+)
+                            the Zerowriter Ink)
 sdkconfig.defaults.bluetooth  BLE keyboard host (Bluedroid) defaults, in
                             every preset except boards without Bluetooth
                             (MicroJournal Rev 5); .bluetooth.esp32s3 /
@@ -630,7 +667,7 @@ components/                 Reusable IDF components
   standby/                  Deep-sleep / standby inactivity timer
   matrix_kbd/               Keyboard matrix on GPIO pins (MicroJournal
                             Rev.6, Rev.8) or a keyboard controller on a
-                            UART (Zerowriter Ink+)
+                            UART (Zerowriter Ink)
   tab5_kbd/                 M5Stack Tab5 attachable keyboard (I2C + INT)
   touchscreen/              Touch controllers (GT911 / GT1151, FT6336U /
                             FT5446, ST77922, ...) as an LVGL input device
@@ -3118,11 +3155,43 @@ its source is left out without the flag.
   newer image.
 - `fw_update_supported()`: `esp_ota_get_next_update_partition()` finds
   a spare slot, i.e. the partition table has otadata + ota_0 / ota_1
-  (Rev.7, reTerminal Sticky, X4 Pro, X4 Classic). The menu rows need it
+  (Rev.7, reTerminal Sticky, X4 Pro, X4 Classic), or with
+  `CONFIG_DRAFTLING_FW_UPDATE_STAGED` the updater's slot is there. The
+  menu rows need it
   and the prompted `CONFIG_DRAFTLING_FW_UPDATE_OFFER` (default n, set by
-  `sdkconfig.defaults.microjournal_rev7` only): the Sticky and the X4
+  `sdkconfig.defaults.microjournal_rev7` and
+  `sdkconfig.defaults.zerowriter_ink`): the Sticky and the X4
   boards keep their second slot for Crosspoint (dual boot), which an
   update would overwrite, so they get neither the rows nor rollback.
+- Staged updates (`CONFIG_DRAFTLING_FW_UPDATE_STAGED`, derived: the
+  Zerowriter Ink, one Draftling slot in 4 MB): the target size is the
+  running slot's, an image must carry its SHA-256
+  (`hash_appended`), and `fw_update_install()` /
+  `fw_update_net_install()` call `stage_from()` instead of
+  `install_from()`: `read_and_check()` reads the whole image (the SD
+  file in place, or the download into `/sdcard/.fwupdate/draftling.bin`),
+  checks the first chunk again and the SHA-256, then `stage()`:
+  `ensure_updater()`, the stage file, NVS `prev` / `new`, and
+  `esp_ota_set_boot_partition()` on the updater (see "SD card
+  updater"). The SD card is needed for both sources
+  (`fwu_blocked_reason()`). `fw_update_boot_done()` reports the
+  updater's `fail` first and deletes leftover scratch files when no
+  stage file is pending.
+- The maker's firmware (`CONFIG_DRAFTLING_FW_STOCK`, with
+  `DRAFTLING_FW_STOCK_NAME`, `_PAGE_URL`, `_ZIP_PREFIX`, `_ZIP_URL`,
+  `_APP_MAX` per board; the Zerowriter Ink): F1 -> System & Storage ->
+  "Install the original <name> firmware..." (`MENU_ITEM_FW_STOCK`,
+  letter `R`; `open_fwu_net(true)`, `s_fwu_stock`: the WiFi and
+  check steps and the picker of the WiFi update). `fw_update_stock_find()`
+  reads the maker's download page and takes the first link whose file
+  name starts with the prefix and ends in `.zip` (`page_find_zip()`;
+  Zerowriter: `zw-ink-`, which `zw-inkplus-` does not match), else the
+  build-time `_ZIP_URL`. `fw_update_stock_install()` downloads it to
+  `/sdcard/.fwupdate/stock.zip`, takes `firmware.bin` (any folder) out
+  of it (`zip_extract_firmware()`: central directory, stored or raw
+  deflate with the ROM's `tinfl`, CRC-32 checked), checks it
+  (`check_stock_file()`: an app image for this chip, at most
+  `_APP_MAX`, SHA-256) and stages it as `stock`.
 - `fw_update_find(dir)`: the `draftling*.bin` files in the card's root;
   the first one that passes `check_file()` (image magic, chip id,
   `esp_app_desc_t` magic and project name, Draftling description and
@@ -3460,7 +3529,7 @@ Public API: `power_init()`, `power_set_long_press_cb()`, `power_off()`.
 
 Keyboard matrix wired straight to GPIO pins, built only with the
 derived `CONFIG_DRAFTLING_HAS_MATRIX_KBD` (MicroJournal Rev.6 and
-Rev.8; the Zerowriter Ink+ through the UART source below) and an
+Rev.8; the Zerowriter Ink through the UART source below) and an
 empty component otherwise; main, editor and standby pull it in with
 `idf_component_optional_requires()`, and its own dependencies are
 optional requirements too (see usb_kbd). Board-agnostic: the board
@@ -3525,7 +3594,7 @@ a key found in layer n (not `MKBD_TRANS` there) is sent without those
 modifiers, any other one with them (`resolve()`'s `from_layer`). The
 Zerowriter keymap.json makes the Alt and Ctrl keys such keys.
 
-**keymap.json** (Zerowriter Ink+, `DRAFTLING_KBD_KEYMAP_ZEROWRITER`;
+**keymap.json** (Zerowriter Ink, `DRAFTLING_KBD_KEYMAP_ZEROWRITER`;
 `MATRIX_KBD_JSON_ZEROWRITER`, `zw_apply()` in `matrix_kbd_json.cpp`;
 user docs: the keymap.json section of `docs/zerowriter.md`): the
 Zerowriter firmware's own key map file, `/keymap.json` (its keymap
@@ -4662,12 +4731,17 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   DevKitC-1's "USB" port is the native USB (`DRAFTLING_HAS_USB_MSC`,
   so Sync via browser; "SD card via USB" is off with flash storage),
   its "UART" port the console. *Requires ESP32-S3.*
-- **DRAFTLING_MODEL_ZEROWRITER_INK** -- Zerowriter Ink+
+- **DRAFTLING_MODEL_ZEROWRITER_INK** -- Zerowriter Ink
   (github.com/zerowriter/zerowriter_ink, `main/boards/zerowriter_ink.h`,
   user docs `docs/zerowriter.md`, which is meant to grow a section per
-  Zerowriter model): a Soldered Inkplate 5 Gen2 (board v1.2.0),
+  Zerowriter model; the Zerowriter Ink+ is an ESP32-S3 machine with
+  other hardware, not supported): a Soldered Inkplate 5 Gen2 (board
+  v1.2.0),
   ESP32-WROVER (the only classic ESP32 board; 4 MB flash,
-  `partitions_4mb.csv`, so the default pack only; 8 MB quad PSRAM, 4 MB
+  `partitions_zerowriter_ink.csv`: one Draftling slot plus the SD card
+  updater, so firmware updates are staged (`DRAFTLING_FW_UPDATE_STAGED`)
+  and F1 -> System & Storage can install the original Zerowriter
+  firmware (`DRAFTLING_FW_STOCK`); the default pack only; 8 MB quad PSRAM, 4 MB
   mapped; `sdkconfig.defaults.esp32`). 5.2" 1280x720 ED052TC4 on
   epdiy's I2S output path through the in-tree
   `components/display/epd_board_inkplate5v2.c`
@@ -5022,7 +5096,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 792 (Elecrow CrowPanel 5.79"),
   480 (Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 1024
   (Waveshare Touch-LCD-7B; Linux and web, initial window), 1280
-  (Zerowriter Ink+). On boards with display modules of
+  (Zerowriter Ink). On boards with display modules of
   different sizes main.cpp replaces it at boot with
   `display_panel_set_size()` (`display_panel.h`), which
   `app_config.h`'s `DISPLAY_WIDTH` / `DISPLAY_HEIGHT` read.
@@ -5032,7 +5106,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 272 (Elecrow CrowPanel 5.79",
   Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 600 (Waveshare
-  Touch-LCD-7B), 640 (Linux and web, initial window), 720 (Zerowriter Ink+).
+  Touch-LCD-7B), 640 (Linux and web, initial window), 720 (Zerowriter Ink).
 
 ### Screen margins (user-adjustable, not a Kconfig setting)
 
@@ -5215,11 +5289,11 @@ in C / C++ code:
 | DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8 |
 | DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), WKS ESP32-S31 CB (4 types, default 1) |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
-| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Zerowriter Ink+ |
-| DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5, the in-tree `epd_board_papers3` for PaperS3 or `epd_board_inkplate5v2` for the Zerowriter Ink+) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, Zerowriter Ink+ |
+| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Zerowriter Ink |
+| DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5, the in-tree `epd_board_papers3` for PaperS3 or `epd_board_inkplate5v2` for the Zerowriter Ink) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, Zerowriter Ink |
 | DRAFTLING_DISPLAY_T5_47_EPD       | Compiles `display_h752.cpp` (FastEPD shift-register backend, shared with the original H752) for FastEPD panel `BB_PANEL_LILYGO_T5_47_S3`, without the H752's front-light (GPIO40 is STH here) | LilyGO T5 4.7" S3 |
 | DRAFTLING_EPDIY_BOARD_PAPERS3     | Switches `display_epdiy.cpp` to the PaperS3 board definition (no VCOM, no shared I2C) | PaperS3 |
-| DRAFTLING_EPDIY_BOARD_INKPLATE5V2 | Switches `display_epdiy.cpp` to the in-tree `epd_board_inkplate5v2.c` (ESP32 I2S path, TPS65186 + PCAL6416A on the shared I2C bus, VCOM not written), the ED052TC4 panel and `EPD_LUT_64K \| EPD_FEED_QUEUE_8` | Zerowriter Ink+ |
+| DRAFTLING_EPDIY_BOARD_INKPLATE5V2 | Switches `display_epdiy.cpp` to the in-tree `epd_board_inkplate5v2.c` (ESP32 I2S path, TPS65186 + PCAL6416A on the shared I2C bus, VCOM not written), the ED052TC4 panel and `EPD_LUT_64K \| EPD_FEED_QUEUE_8` | Zerowriter Ink |
 | DRAFTLING_DISPLAY_XTEINK_EPD      | Selects `display_xteink_epd.cpp` (plain SPI, auto-detects SSD1677/UC8179/UC8279 at boot) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_SSD1683         | Selects `display_ssd1683.cpp` (dual-controller plain-SPI e-paper backend) | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
@@ -5265,8 +5339,8 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_TRANSFLECTIVE   | Selects the separate transflective-panel copy of `COLOR_THEMES` in `editor_ui.cpp` (these panels render colors differently) | Viewe UEDX24320028E-WB-A + UEED035HV |
 | DRAFTLING_DISPLAY_HAS_BACKLIGHT   | Adds the "Backlight: NN%" entry to F1 -> Settings -> Display, enables the Ctrl+B cycle shortcut, and calls `display_set_backlight()` at boot from NVS (with no saved level: `display_get_backlight()` if it reports one, else `DRAFTLING_BACKLIGHT_DEFAULT_PCT`, 50 / Linux and web 100) -- unless DRAFTLING_DISPLAY_BACKLIGHT_BINARY is also set (see below). The web client calls it "Brightness" (`BACKLIGHT_LABEL`) | AXS15231B boards, Tab5, LilyGO T5 E-Paper S3 Pro / Pro Lite, RGB boards, Freenove FNK0104 family, Xteink X4 Pro, M5Stack PaperMono, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
 | DRAFTLING_DISPLAY_BACKLIGHT_BINARY | Suppresses the entire backlight Settings entry / Ctrl+B feature (no PWM dimming is physically possible, so a brightness control would be misleading); the backlight is left at the display backend's own default (on) | Waveshare Touch-LCD-7 (any CH422G board) |
-| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B, Zerowriter Ink+ |
-| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, Waveshare Touch-LCD-7B, Zerowriter Ink+ |
+| DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B, Zerowriter Ink |
+| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, Waveshare Touch-LCD-7B, Zerowriter Ink |
 | DRAFTLING_BATTERY_BQ27220         | Selects the BQ27220 fuel-gauge backend (`battery_init_bq27220(bus)`) instead of the GPIO ADC backend. On the Seeed reTerminal Sticky the bus passed in is a second, dedicated one main.cpp creates just for the gauge, not `shared_i2c_bus` | T5 E-Paper S3 Pro / Pro Lite, Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_BQ27220_GAUGE_SOC | BQ27220 percentage comes from the gauge's StateOfCharge (0x2C) instead of the voltage LUT; only for gauges whose Data Memory is programmed for the pack | Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
@@ -5275,12 +5349,14 @@ in C / C++ code:
 | DRAFTLING_HAS_WIFI_FILE_SERVER    | Builds the web file server into the editor (F1 -> Connectivity -> Web file server, `components/wifi_file_server/`) | every device build except the ESP32-C61 (not Linux, web or the online demo) |
 | DRAFTLING_TARGET_ONLINE_DEMO      | Set by `online_demo/tools/Kconfig.demo` only: the online demo, which reuses a device board's defaults, leaves hardware-only features out | online demo |
 | DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." / "over WiFi..." show only with a spare OTA slot; `DRAFTLING_FW_UPDATE_MANIFEST_URL` names the manifest the WiFi update reads | every device build (not Linux / web) |
-| DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`) |
+| DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot or the updater's slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`), Zerowriter Ink (`sdkconfig.defaults.zerowriter_ink`) |
+| DRAFTLING_FW_UPDATE_STAGED        | One Draftling slot: updates are checked, kept on the SD card and installed by the SD card updater (`misc/sd_updater`, built and embedded by `components/fw_update`, slot `DRAFTLING_FW_UPDATE_UPDATER_LABEL`) | Zerowriter Ink |
+| DRAFTLING_FW_STOCK                | F1 -> System & Storage -> "Install the original <DRAFTLING_FW_STOCK_NAME> firmware..." from the maker's download page (`DRAFTLING_FW_STOCK_PAGE_URL`, `_ZIP_PREFIX`, `_ZIP_URL`, `_APP_MAX`), through the SD card updater | Zerowriter Ink |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |
 | DRAFTLING_USB_HOST_NATIVE         | Prompted, every ESP32-S3 board except those with `DRAFTLING_NATIVE_USB_PINS_TAKEN`: the native USB port (GPIO19 / GPIO20) is a USB keyboard host instead of a device -- sets DRAFTLING_HAS_USB_HOST, turns off DRAFTLING_HAS_USB_MSC (and so Kermit), selects ESP-IDF's `USB_HOST_HUBS_SUPPORTED` (the `usb` component, only in the build while usb_host_hid is), sets DRAFTLING_NO_BLUETOOTH to save battery: `ble_keyboard.cpp` compiles to its no-op stubs and main.cpp never calls `ble_keyboard_init()`, even with `CONFIG_BT_ENABLED` still on in the board's sdkconfig (the controller is never started; `CONFIG_BT_ENABLED=n`, as in the microjournal presets, only saves flash) | default y on MicroJournal Rev 5; set by the `microjournal_rev7` preset |
 | DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C, Rev.6 keyboard columns), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001, MicroJournal Rev.6 |
-| DRAFTLING_HAS_MATRIX_KBD          | Builds `components/matrix_kbd` (keyboard matrix on GPIO pins, or a keyboard controller on a UART when the board header defines `KBD_UART_RX_PIN`; pins and keymap from the board header); main.cpp starts it and counts it as a wired keyboard | MicroJournal Rev.6, Rev.8, Zerowriter Ink+ |
-| DRAFTLING_KBD_KEYMAP_ZEROWRITER   | The built-in keyboard's user key map is the Zerowriter firmware's `keymap.json` (F1 -> Settings -> Editor -> "Use keymap.json", `MATRIX_KBD_JSON_ZEROWRITER`) instead of the Micro Journal keyboard.json | Zerowriter Ink+ |
+| DRAFTLING_HAS_MATRIX_KBD          | Builds `components/matrix_kbd` (keyboard matrix on GPIO pins, or a keyboard controller on a UART when the board header defines `KBD_UART_RX_PIN`; pins and keymap from the board header); main.cpp starts it and counts it as a wired keyboard | MicroJournal Rev.6, Rev.8, Zerowriter Ink |
+| DRAFTLING_KBD_KEYMAP_ZEROWRITER   | The built-in keyboard's user key map is the Zerowriter firmware's `keymap.json` (F1 -> Settings -> Editor -> "Use keymap.json", `MATRIX_KBD_JSON_ZEROWRITER`) instead of the Micro Journal keyboard.json | Zerowriter Ink |
 | DRAFTLING_HAS_USB_HOST            | Enables the `usb_kbd` USB HID keyboard host (boot-time probe; BLE stays idle while a USB keyboard is present) | M5Stack Tab5, any S3 board with DRAFTLING_USB_HOST_NATIVE (MicroJournal Rev 5 / Rev.7), WKS ESP32-S31 CB |
 | DRAFTLING_USB_HOST_BSP_MANAGED    | USB PHY, VBUS and the USB Host library task are owned by the board BSP (`bsp_usb_host_start()`); otherwise `usb_kbd_init()` installs the host library and its task itself (ESP32-S3 native USB-OTG) | M5Stack Tab5 |
 | DRAFTLING_USB_HOST_DEP            | `int` mirror (0/1) of DRAFTLING_HAS_USB_HOST, tested by the `espressif/usb_host_hid` rule in `components/usb_kbd/idf_component.yml` (the component manager reads `sdkconfig.json`, which omits hidden bool symbols that are n); `components/usb_kbd/` registers as an empty component when DRAFTLING_HAS_USB_HOST is unset, so neither it nor `usb_host_hid` is compiled on other boards | M5Stack Tab5, MicroJournal Rev 5 |
@@ -5610,7 +5686,7 @@ app version of both the C6 image and the P4 tool. Build it with
 `misc/p4_upgrade_cp/build.sh m5stack_tab5` (files from
 `misc/p4_upgrade_cp/p4/build/m5stack_tab5/`); it only needs a new
 release when that pin changes. ESP32-P4 images put the
-bootloader at `0x2000` and ESP32 images (Zerowriter Ink+) at `0x1000`,
+bootloader at `0x2000` and ESP32 images (Zerowriter Ink) at `0x1000`,
 not `0x0`: take the offsets from each build's
 `flasher_args.json`. Extend the list
 there as more boards get a web-flasher entry. A release does not need to
@@ -5674,16 +5750,19 @@ folder (`../draftling-flasher/firmware/`, its binaries), not the
    `firmware/build/<board>/bootloader/bootloader.bin`,
    `firmware/build/<board>/partition_table/partition-table.bin`, and
    `firmware/build/<board>/draftling.bin`).
-   `xteink_x4_pro`, `xteink_x4_classic`, `seeed_reterminal_sticky`
-   and `microjournal_rev7` each also need a fourth image,
+   `xteink_x4_pro`, `xteink_x4_classic`, `seeed_reterminal_sticky`,
+   `microjournal_rev7` and `zerowriter_ink` each also need a fourth image,
    `draftling-<board>-otadata.bin`
    (from `firmware/build/<board>/ota_data_initial.bin`): their
    partition tables are dual-OTA (`partitions_xteink_x4_pro.csv` /
    `partitions_xteink_x4_classic.csv` /
    `partitions_seeed_reterminal_sticky.csv` /
-   `partitions_microjournal_rev7.csv`), so a clean flash must
+   `partitions_microjournal_rev7.csv`; the Zerowriter Ink's
+   `partitions_zerowriter_ink.csv` has ota_0 and the updater), so a
+   clean flash must
    also (re)initialise the `otadata` partition (`0xd000`; `0xf000` on
-   the Rev.7) -- an 8 KB
+   the Rev.7 and the Zerowriter Ink, whose stock firmware keeps its own
+   otadata at `0xe000`) -- an 8 KB
    all-`0xFF` blob that makes the bootloader pick `ota_0`. Otherwise a
    stale `otadata` left by the stock firmware could point the
    bootloader at the empty `ota_1`. `waveshare_epaper_397` uses the
@@ -5702,8 +5781,9 @@ folder (`../draftling-flasher/firmware/`, its binaries), not the
      as above, for each board included in this release (including
      `draftling-xteink_x4_pro-otadata.bin`,
      `draftling-xteink_x4_classic-otadata.bin`,
-     `draftling-seeed_reterminal_sticky-otadata.bin` and
-     `draftling-microjournal_rev7-otadata.bin` for those four
+     `draftling-seeed_reterminal_sticky-otadata.bin`,
+     `draftling-microjournal_rev7-otadata.bin` and
+     `draftling-zerowriter_ink-otadata.bin` for those five
      boards).
    - In `manifest.json`, each board has its own `releases` array
      (newest first). For each board this release covers, put a new
@@ -5720,7 +5800,10 @@ folder (`../draftling-flasher/firmware/`, its binaries), not the
      "offset": "0xd000" }` (their `draftling-<board>.bin` app part
      still sits at `0x10000`). The Rev.7 differs: otadata at `0xf000`
      and the app at `0x20000` (`partitions_microjournal_rev7.csv`);
-     take the offsets from `flasher_args.json`. The `draftling-<board>.bin`
+     take the offsets from `flasher_args.json`. The Zerowriter Ink
+     too: bootloader `0x1000`, otadata `0xf000`, app `0x90000`
+     (`partitions_zerowriter_ink.csv`; its SD card updater is inside
+     the app image, no part of its own). The `draftling-<board>.bin`
      files also serve as the images for "Update firmware from SD card"
      and the WiFi update reads the first release of each board
      (`docs/firmware-update.md`), so keep their names and put the newest

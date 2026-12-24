@@ -1028,7 +1028,7 @@ static void save_open_pos_to_nvs(void)
 /* ---- keyboard.json / keymap.json ----
  * F1 -> Settings -> Editor -> "Use keyboard.json" (the
  * built-in keyboard of the MicroJournal Rev.6 / Rev.8) or "Use
- * keymap.json" (the Zerowriter Ink+; NVS `kbdjson` either way, off by
+ * keymap.json" (the Zerowriter Ink; NVS `kbdjson` either way, off by
  * default): the keymap comes from that file in the root of the card
  * (formats: matrix_kbd_json.h). The file names the characters
  * itself, so while the setting is on the editor types with the US
@@ -1036,7 +1036,7 @@ static void save_open_pos_to_nvs(void)
  * and not saved meanwhile). A missing or broken file leaves the board's
  * keymap with the US layout, and the user is told why. */
 #if defined(CONFIG_DRAFTLING_KBD_KEYMAP_ZEROWRITER)
-/* The Zerowriter Ink+: the Zerowriter firmware's keymap.json. */
+/* The Zerowriter Ink: the Zerowriter firmware's keymap.json. */
 #define KBD_JSON_FILE    "keymap.json"
 #define KBD_JSON_FORMAT  MATRIX_KBD_JSON_ZEROWRITER
 #else
@@ -1483,6 +1483,7 @@ enum menu_item_t {
     MENU_ITEM_ROOT_DOCS,     /* only when documents lie in the root */
     MENU_ITEM_FW_UPDATE,     /* CONFIG_DRAFTLING_HAS_FW_UPDATE, spare OTA slot */
     MENU_ITEM_FW_UPDATE_NET, /* the same, over WiFi */
+    MENU_ITEM_FW_STOCK,      /* CONFIG_DRAFTLING_FW_STOCK: the maker's firmware */
     /* Every level below the top one ends with it */
     MENU_ITEM_BACK,
 };
@@ -1521,7 +1522,7 @@ static void open_fwu_picker(void);
  * (the menu shows it; Esc gives up). */
 static bool s_fwu_after_wifi = false;
 static bool s_fwu_checking = false;
-static void open_fwu_net(void);
+static void open_fwu_net(bool stock);
 /* Shown once, the next time the file browser shows (see
  * check_project_setup()): the outcome of an update before this boot. */
 static char s_fwu_notice[160];
@@ -7128,6 +7129,7 @@ static char menu_item_hotkey(menu_item_t id)
     case MENU_ITEM_ROOT_DOCS:   return 'o';  /* "Files outside projects..." */
     case MENU_ITEM_FW_UPDATE:   return 'w';  /* "Update firmware from SD card..." */
     case MENU_ITEM_FW_UPDATE_NET: return 'v'; /* "Update firmware over WiFi..." */
+    case MENU_ITEM_FW_STOCK:    return 'r';  /* "Install the original ... firmware..." */
     default:                    return 0;
     }
 }
@@ -7441,6 +7443,11 @@ static void refresh_menu_items(void)
             menu_add(MENU_ITEM_FW_UPDATE_NET, "Update firmware over WiFi...");
 #endif
         }
+#endif
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+        if (fw_update_stock_supported())
+            menu_add(MENU_ITEM_FW_STOCK,
+                     "Install the original " CONFIG_DRAFTLING_FW_STOCK_NAME " firmware...");
 #endif
         menu_add(MENU_ITEM_BACK, "Back (Esc)");
         break;
@@ -10755,6 +10762,40 @@ static void open_fmt_picker(void)
  * busy message pop-up, then restarts. */
 static fw_update_image_t s_fwu_img;
 static bool s_fwu_net = false;   /* s_fwu_img is a URL (over WiFi) */
+/* The maker's firmware (CONFIG_DRAFTLING_FW_STOCK): its zip, from the
+ * maker's download page (s_fwu_img unused). */
+static bool s_fwu_stock = false;
+static char s_fwu_stock_url[FW_UPDATE_PATH_MAX];
+static char s_fwu_stock_name[64];
+
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+/* Through the SD card and the updater: Draftling restarts into it. */
+#define FWU_KEEP_NOTE "Do not remove the " STORAGE_NAME " or switch the device off."
+#else
+#define FWU_KEEP_NOTE_SD "Do not remove the " STORAGE_NAME " or switch the device off."
+#endif
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+#define FWU_STOCK_LABEL "the original " CONFIG_DRAFTLING_FW_STOCK_NAME " firmware"
+#endif
+
+/* The second line of the progress pop-up. */
+static const char *fwu_keep_note(void)
+{
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+    return FWU_KEEP_NOTE;
+#else
+    return s_fwu_net ? "Do not switch the device off." : FWU_KEEP_NOTE_SD;
+#endif
+}
+
+/* What is being installed, for the messages. */
+static void fwu_what(char *buf, size_t n)
+{
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+    if (s_fwu_stock) { snprintf(buf, n, "%s", FWU_STOCK_LABEL); return; }
+#endif
+    snprintf(buf, n, "Draftling %s", s_fwu_img.version);
+}
 static int s_fwu_sel = 0, s_fwu_sel_prev = -1;
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
 static list_touch_ctx_t s_fwu_touch_ctx;
@@ -10763,9 +10804,18 @@ static void fwu_picker_activate(int idx);
 
 static void refresh_fwu_picker_items(void)
 {
-    char hdr[160];
+    char hdr[320];
     lv_obj_clean(s_menu_list);
     const char *own = esp_app_get_description()->version;
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+    if (s_fwu_stock)
+        snprintf(hdr, sizeof(hdr),
+                 "Replace Draftling with %s (%s)? Documents stay on the " STORAGE_NAME
+                 "; Draftling's settings are erased. To come back, flash Draftling "
+                 "again at flasher.draftling.art.",
+                 FWU_STOCK_LABEL, s_fwu_stock_name);
+    else
+#endif
     if (strcmp(s_fwu_img.version, own) == 0)
         snprintf(hdr, sizeof(hdr), "Draftling %s (%s) is installed already. Install it again?",
                  s_fwu_img.version, s_fwu_img.pack);
@@ -10797,6 +10847,9 @@ static void close_fwu_picker(void)
  * the image is on the card (not needed over WiFi). */
 static const char *fwu_blocked_reason(bool need_card)
 {
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+    need_card = true;   /* the image goes through the card */
+#endif
     const char *busy = sd_handed_off_msg();
     if (busy) return busy;
     if (need_card && !sd_card_is_mounted()) return "Update firmware: no " STORAGE_NAME;
@@ -10828,13 +10881,10 @@ static void fwu_progress_cb(int percent, void *ctx)
     if (percent / 10 == *last / 10 && percent != 100) return;
     *last = percent;
     if (!draftling_lvgl_port_lock(200)) return;
-    char text[200];
-    snprintf(text, sizeof(text),
-             "%s Draftling %s: %d%%\n%s",
-             s_fwu_net ? "Downloading and installing" : "Installing",
-             s_fwu_img.version, percent,
-             s_fwu_net ? "Do not switch the device off."
-                       : "Do not remove the " STORAGE_NAME " or switch the device off.");
+    char text[240], what[80];
+    fwu_what(what, sizeof(what));
+    snprintf(text, sizeof(text), "%s %s: %d%%\n%s",
+             s_fwu_net ? "Downloading" : "Checking", what, percent, fwu_keep_note());
     lv_label_set_text(s_msg_text_lbl, text);
     draftling_lvgl_port_unlock();
 }
@@ -10844,21 +10894,36 @@ static void fwu_task(void *arg)
     (void)arg;
     int last = -10;
     const char *why = NULL;
-    esp_err_t err = s_fwu_net
+    esp_err_t err;
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+    if (s_fwu_stock)
+        err = fw_update_stock_install(s_fwu_stock_url, fwu_progress_cb, &last, &why);
+    else
+#endif
+    err = s_fwu_net
         ? fw_update_net_install(&s_fwu_img, fwu_progress_cb, &last, &why)
         : fw_update_install(&s_fwu_img, fwu_progress_cb, &last, &why);
-    char text[200];
+    char text[320], what[80];
+    fwu_what(what, sizeof(what));
     if (err == ESP_OK) {
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+        /* The updater shows nothing: this message stays on the e-paper
+         * screen until the new firmware draws its own. */
         snprintf(text, sizeof(text),
-                 "Draftling %s is installed.\nThe device restarts now.",
-                 s_fwu_img.version);
+                 "%s is ready.\nThe device restarts to install it, which takes "
+                 "about a minute. %s",
+                 what, FWU_KEEP_NOTE);
+#else
+        snprintf(text, sizeof(text), "%s is installed.\nThe device restarts now.", what);
+#endif
     } else {
         snprintf(text, sizeof(text),
-                 "The update failed: %s.\nThe current firmware stays.",
+                 "%s failed: %s.\nThe current firmware stays.",
+                 s_fwu_stock ? "The installation" : "The update",
                  why ? why : esp_err_to_name(err));
     }
     draftling_lvgl_port_lock(-1);
-    show_msg_popup("Update firmware", text, err == ESP_OK);
+    show_msg_popup(s_fwu_stock ? "Install firmware" : "Update firmware", text, err == ESP_OK);
     if (err != ESP_OK) standby_set_inhibit(false);
     draftling_lvgl_port_unlock();
     if (err == ESP_OK) {
@@ -10890,16 +10955,14 @@ static void fwu_start(void)
         return;
     }
     standby_set_inhibit(true);
-    char text[200];
-    snprintf(text, sizeof(text), "%s Draftling %s...\n%s",
-             s_fwu_net ? "Downloading and installing" : "Installing",
-             s_fwu_img.version,
-             s_fwu_net ? "Do not switch the device off."
-                       : "Do not remove the " STORAGE_NAME " or switch the device off.");
-    show_msg_popup("Update firmware", text, true);
+    char text[240], what[80];
+    fwu_what(what, sizeof(what));
+    snprintf(text, sizeof(text), "%s %s...\n%s",
+             s_fwu_net ? "Downloading" : "Checking", what, fwu_keep_note());
+    show_msg_popup(s_fwu_stock ? "Install firmware" : "Update firmware", text, true);
     /* Default stack caps: internal RAM, as flash writes need; TLS needs
      * the larger stack over WiFi. */
-    if (xTaskCreatePinnedToCore(fwu_task, "fw_update", (s_fwu_net ? 12 : 6) * 1024, NULL, 3,
+    if (xTaskCreatePinnedToCore(fwu_task, "fw_update", (s_fwu_net ? 12 : 8) * 1024, NULL, 3,
                                 NULL, 0) != pdPASS) {
         standby_set_inhibit(false);
         show_msg_popup("Update firmware",
@@ -10941,6 +11004,7 @@ static void handle_fwu_picker_key(const kb_event_t *ev)
 static void open_fwu_picker(void)
 {
     s_fwu_net = false;
+    s_fwu_stock = false;
     const char *why = fwu_blocked_reason(true);
     if (why) {
         editor_ui_set_status(why);
@@ -10969,6 +11033,9 @@ static const char *fwu_server_name(void)
 {
     static char host[64];
     const char *u = CONFIG_DRAFTLING_FW_UPDATE_MANIFEST_URL;
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+    if (s_fwu_stock) u = CONFIG_DRAFTLING_FW_STOCK_PAGE_URL;
+#endif
     const char *p = strstr(u, "://");
     p = p ? p + 3 : u;
     size_t n = strcspn(p, "/:");
@@ -10980,16 +11047,21 @@ typedef struct {
     esp_err_t         err;
     const char       *why;
     fw_update_image_t img;
+    bool              stock;
+    char              url[FW_UPDATE_PATH_MAX];
+    char              name[64];
 } fwu_check_result_t;
 
 /* LVGL task: the update server's answer. */
 static void fwu_check_done(void *arg)
 {
     fwu_check_result_t *r = (fwu_check_result_t *)arg;
-    if (s_fwu_checking && s_menu_open) {
+    if (s_fwu_checking && s_menu_open && r->stock == s_fwu_stock) {
         s_fwu_checking = false;
         if (r->err == ESP_OK) {
             s_fwu_img = r->img;
+            snprintf(s_fwu_stock_url, sizeof(s_fwu_stock_url), "%s", r->url);
+            snprintf(s_fwu_stock_name, sizeof(s_fwu_stock_name), "%s", r->name);
             s_fwu_net = true;
             s_fwu_open = true;
             s_fwu_sel = 0;   /* Cancel */
@@ -11001,7 +11073,7 @@ static void fwu_check_done(void *arg)
                      toupper((unsigned char)why[0]), why + 1,
                      fwu_server_name(), fw_update_board_id());
             close_menu();
-            show_msg_popup("Update firmware", text, false);
+            show_msg_popup(s_fwu_stock ? "Install firmware" : "Update firmware", text, false);
         }
     }
     free(r);
@@ -11009,9 +11081,15 @@ static void fwu_check_done(void *arg)
 
 static void fwu_check_task(void *arg)
 {
-    (void)arg;
     fwu_check_result_t *r = (fwu_check_result_t *)calloc(1, sizeof(*r));
     if (r) {
+        r->stock = (bool)(intptr_t)arg;
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+        if (r->stock)
+            r->err = fw_update_stock_find(r->url, sizeof(r->url), r->name, sizeof(r->name),
+                                          &r->why);
+        else
+#endif
         r->err = fw_update_net_find(&r->img, &r->why);
         draftling_lvgl_port_lock(-1);
         lv_async_call(fwu_check_done, r);
@@ -11023,12 +11101,13 @@ static void fwu_check_task(void *arg)
 static void fwu_start_check(void)
 {
     char hdr[128];
-    snprintf(hdr, sizeof(hdr), "Update firmware: asking %s... (Esc: cancel)",
-             fwu_server_name());
+    snprintf(hdr, sizeof(hdr), "%s: asking %s... (Esc: cancel)",
+             s_fwu_stock ? "Install firmware" : "Update firmware", fwu_server_name());
     lv_label_set_text(s_lbl_menu_hdr, hdr);
     s_fwu_checking = true;
     /* Internal-RAM stack for TLS (the default caps). */
-    if (xTaskCreatePinnedToCore(fwu_check_task, "fw_check", 10 * 1024, NULL, 3,
+    if (xTaskCreatePinnedToCore(fwu_check_task, "fw_check", 10 * 1024,
+                                (void *)(intptr_t)s_fwu_stock, 3,
                                 NULL, 0) != pdPASS) {
         s_fwu_checking = false;
         lv_label_set_text(s_lbl_menu_hdr, MENU_HDR_TEXT);
@@ -11036,9 +11115,11 @@ static void fwu_start_check(void)
     }
 }
 
-/* Entry point from the F1 menu row "Update firmware over WiFi...". */
-static void open_fwu_net(void)
+/* Entry point from the F1 menu rows "Update firmware over WiFi..."
+ * and (stock) "Install the original ... firmware...". */
+static void open_fwu_net(bool stock)
 {
+    s_fwu_stock = stock;
     const char *why = fwu_blocked_reason(false);
     if (why) {
         editor_ui_set_status(why);
@@ -11079,7 +11160,15 @@ static void fwu_wifi_done(bool connected, const char *reason)
     }
     s_fwu_checking = false;
     close_menu();
-    show_msg_popup("Update firmware", reason ? reason : "WiFi did not connect.", false);
+    show_msg_popup(s_fwu_stock ? "Install firmware" : "Update firmware",
+                   reason ? reason : "WiFi did not connect.", false);
+}
+
+extern "C" void editor_ui_firmware_update_failed(const char *why)
+{
+    snprintf(s_fwu_notice, sizeof(s_fwu_notice),
+             "The update was not installed: %s. Draftling %s stays.",
+             why && why[0] ? why : "unknown error", esp_app_get_description()->version);
 }
 
 extern "C" void editor_ui_firmware_update_notice(bool rolled_back, const char *ver)
@@ -11427,8 +11516,13 @@ static void menu_activate_item(int row)
         open_fwu_picker();
         break;
     case MENU_ITEM_FW_UPDATE_NET:
-        open_fwu_net();
+        open_fwu_net(false);
         break;
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+    case MENU_ITEM_FW_STOCK:
+        open_fwu_net(true);
+        break;
+#endif
 #endif
     case MENU_ITEM_BOOKS:
         open_books_picker();

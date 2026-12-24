@@ -237,7 +237,7 @@
         },
         {
             "name": "zerowriter_ink",
-            "displayName": "Zerowriter Ink+ (ESP32, Soldered Inkplate 5 Gen2, 5.2in ED052TC4 e-paper, built-in keyboard)",
+            "displayName": "Zerowriter Ink (ESP32, Soldered Inkplate 5 Gen2, 5.2in ED052TC4 e-paper, built-in keyboard)",
             "binaryDir": "build/zerowriter_ink",
             "cacheVariables": {
                 "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.zerowriter_ink",

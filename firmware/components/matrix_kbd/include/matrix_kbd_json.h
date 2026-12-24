@@ -50,7 +50,7 @@
  */
 
 /*
- * MATRIX_KBD_JSON_ZEROWRITER: keymap.json (the Zerowriter Ink+, the
+ * MATRIX_KBD_JSON_ZEROWRITER: keymap.json (the Zerowriter Ink, the
  * format of the Zerowriter firmware and its keymap editor,
  * github.com/zerowriter/zerowriter_ink utils/):
  *

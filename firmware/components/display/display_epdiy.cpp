@@ -73,7 +73,7 @@
 #include "lvgl_port.h"
 
 #if defined(CONFIG_DRAFTLING_EPDIY_BOARD_INKPLATE5V2)
-/* Soldered Inkplate 5 Gen2 (Zerowriter Ink+), ESP32: epdiy's I2S path,
+/* Soldered Inkplate 5 Gen2 (Zerowriter Ink), ESP32: epdiy's I2S path,
  * a TPS65186 + PCAL6416A on the I2C bus main.cpp shares with us, the
  * 5.2" ED052TC4. VCOM is in the TPS65186's EEPROM: not written. The
  * I2S render path's difference packing needs the 64K LUT (the 1K one

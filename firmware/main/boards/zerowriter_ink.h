@@ -1,5 +1,5 @@
 #pragma once
-/* ----- Zerowriter Ink+ -----
+/* ----- Zerowriter Ink -----
  *
  * github.com/zerowriter/zerowriter_ink. The display unit is a Soldered
  * Inkplate 5 Gen2 made for Zerowriter (design/src/Zerowriter Inkplate 5
@@ -28,7 +28,7 @@
  * is selected.
  */
 
-#define BOARD_NAME      "Zerowriter Ink+"
+#define BOARD_NAME      "Zerowriter Ink"
 
 /* I2C: TPS65186, PCAL6416A, PCF85063A, the qwiic connector. */
 #define I2C_SDA_PIN     21

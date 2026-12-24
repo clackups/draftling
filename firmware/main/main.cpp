@@ -1129,7 +1129,7 @@ static void pre_sleep_rev8_deinit(void)
 #endif /* CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8 */
 
 #if defined(CONFIG_DRAFTLING_MODEL_ZEROWRITER_INK)
-/* Zerowriter Ink+: PCAL6416A port 1 (port 0 is the e-paper control,
+/* Zerowriter Ink: PCAL6416A port 1 (port 0 is the e-paper control,
  * epd_board_inkplate5v2.c). Only the port-1 output (0x03) and direction
  * (0x07) registers are written here, so the two never share a register.
  * Outputs: IOEXP_BATT_EN_BIT (battery divider) and IOEXP_SD_PWR_BIT (SD
@@ -1171,7 +1171,7 @@ static void zw_ioexp_init(i2c_master_bus_handle_t bus)
 
 static void pre_sleep_zerowriter_deinit(void)
 {
-    ESP_LOGI(TAG, "Pre-sleep: Zerowriter Ink+ teardown");
+    ESP_LOGI(TAG, "Pre-sleep: Zerowriter Ink teardown");
 
     pre_sleep_autosave();
     (void)sd_card_deinit();
@@ -3293,7 +3293,7 @@ extern "C" void app_main(void)
      * definition (epdiy's built-in epd_board_v7 on the LilyGO T5
      * E-Paper S3 Pro / Pro Lite, the in-tree epd_board_papers3 on
      * the M5Stack PaperS3, epd_board_inkplate5v2 on the Zerowriter
-     * Ink+). Pin parameters are ignored. */
+     * Ink). Pin parameters are ignored. */
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD) || defined(CONFIG_DRAFTLING_DISPLAY_T5_47_EPD)
     /* Shift-register EPD47 backend (original LilyGO H752, LilyGO T5
@@ -4153,7 +4153,7 @@ extern "C" void app_main(void)
      * Connectivity -> Bluetooth -> "Scan for keyboard" calls
      * ble_keyboard_enable(), which starts them and scans. */
     /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6, Rev.8)
-     * or a keyboard controller on a UART (Zerowriter Ink+): pins and
+     * or a keyboard controller on a UART (Zerowriter Ink): pins and
      * keymap from the board header. Like the Tab5 keyboard it
      * is always there, so the file browser comes up at once (both
      * MicroJournal boards build without Bluetooth). */
@@ -4161,7 +4161,7 @@ extern "C" void app_main(void)
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
     {
 #if defined(KBD_UART_RX_PIN)
-        /* A keyboard controller on a UART (Zerowriter Ink+). */
+        /* A keyboard controller on a UART (Zerowriter Ink). */
         static const matrix_kbd_uart_t kuart = {
             KBD_UART_NUM, KBD_UART_RX_PIN, KBD_UART_BAUD,
             { KBD_KEY_SHIFT, KBD_KEY_CTRL, KBD_KEY_ALT, KBD_KEY_META },
@@ -4521,9 +4521,11 @@ extern "C" void app_main(void)
      * back to the old one at the next reset), and tell the user how
      * an update before this boot went. */
     {
-        char ver[32];
+        char ver[96];   /* a version, or why the updater failed */
         fw_update_boot_t r = fw_update_boot_done(ver, sizeof(ver));
-        if (r != FW_UPDATE_BOOT_NORMAL)
+        if (r == FW_UPDATE_BOOT_FAILED)
+            editor_ui_firmware_update_failed(ver);
+        else if (r != FW_UPDATE_BOOT_NORMAL)
             editor_ui_firmware_update_notice(r == FW_UPDATE_BOOT_ROLLED_BACK, ver);
     }
 #endif

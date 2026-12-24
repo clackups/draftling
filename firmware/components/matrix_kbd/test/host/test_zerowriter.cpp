@@ -1,5 +1,5 @@
 /*
- * Host test of matrix_kbd's UART source with the Zerowriter Ink+ keymap
+ * Host test of matrix_kbd's UART source with the Zerowriter Ink keymap
  * (main/boards/zerowriter_ink.h): feeds the bytes the Zerowriter
  * keyboard sends (key numbers, modifier down / up) and checks the key
  * events and the characters kb_layout makes of them. Then the same with

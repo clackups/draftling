@@ -1,7 +1,7 @@
 # ESP32-specific defaults
 # Applied automatically when: idf.py set-target esp32
 #
-# Currently the only ESP32 board supported is the Zerowriter Ink+ (a
+# Currently the only ESP32 board supported is the Zerowriter Ink (a
 # Soldered Inkplate 5 Gen2: ESP32-WROVER, 4 MB flash, 8 MB quad PSRAM of
 # which the ESP32 maps 4 MB). The flash size and partition table are in
 # sdkconfig.defaults.zerowriter_ink.

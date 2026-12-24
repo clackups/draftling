@@ -66,7 +66,7 @@ Features used in the table:
 | [MicroJournal Rev 5.0 / 5.1](#microjournal-rev-50--51) | `microjournal_rev5` | 2.8" 320x240 LCD | - | - | - | - |
 | [MicroJournal Rev.6](#microjournal-rev6) | `microjournal_rev6`, `microjournal_rev6_n8r2` | 2.8" 320x240 LCD | - | - | - | - |
 | [MicroJournal Rev.8](#microjournal-rev8) | `microjournal_rev8` | 4.2" 400x300 reflective LCD | - | - | - | yes |
-| [Zerowriter Ink+](#zerowriter-ink) | `zerowriter_ink` | 5.2" 1280x720 e-paper | - | - | yes | - |
+| [Zerowriter Ink](#zerowriter-ink) | `zerowriter_ink` | 5.2" 1280x720 e-paper | - | - | yes | - |
 | [NiceMCU-C5E-DEV_2.8IPS](#nicemcu-c5e-dev_28ips) | `nicemcu_c5_28ips` | 2.8" 320x240 IPS | yes | yes | - | - |
 | [OnePage Reader](#onepage-reader) | `onepage_c61` | 4.26" 800x480 e-paper | - | - | yes | - |
 | [WKS ESP32-S31 CB](#wks-esp32-s31-cb) | `wks_s31_cb` | 4.3" / 5" / 7" color LCD (480x272 to 1024x600) | yes | yes | - | - |
@@ -744,9 +744,9 @@ All Micro Journal revisions, for users:
 - No battery level.
 
 
-## Zerowriter Ink+
+## Zerowriter Ink
 
-The [Zerowriter Ink+](https://github.com/zerowriter/zerowriter_ink), a
+The [Zerowriter Ink](https://github.com/zerowriter/zerowriter_ink), a
 writerdeck with a 5.2" e-paper screen and a built-in mechanical
 keyboard: a Soldered Inkplate 5 Gen2 (ESP32-WROVER) made for Zerowriter.
 The only board with a classic ESP32.
@@ -766,6 +766,9 @@ table: [docs/zerowriter.md](docs/zerowriter.md).
 - The USB port goes through a CH340 USB-to-serial chip: no SD card via
   USB or Sync via browser.
 - The WAKE button wakes the device from sleep.
+- Firmware updates over WiFi or from the SD card, through a small
+  updater program (one Draftling slot in 4 MB), and F1 -> System &
+  Storage -> "Install the original Zerowriter firmware...".
 
 
 ## NiceMCU-C5E-DEV_2.8IPS
