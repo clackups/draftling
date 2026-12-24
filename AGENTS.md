@@ -2191,8 +2191,8 @@ Editor...     Base font size, Append-only editing, Suggest character
               format's `caps_at_cursor` hook -- `ftn_caps_at_cursor()`,
               the cursor line classified with a letter inserted at the
               cursor -- says it would land in a Scene Heading), Use
-              keyboard.json (HAS_MATRIX_KBD, NVS `kbdjson`, see
-              components/matrix_kbd/), Cursor
+              keyboard.json / Use keymap.json (HAS_MATRIX_KBD, NVS
+              `kbdjson`, see components/matrix_kbd/), Cursor
               on opening (where left / where last saved /
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
@@ -3511,13 +3511,42 @@ reads UART `uart_num` (RX `rx_pin`, `baud`, 8N1; the driver from
 press -- sent as press + release, since the keyboard repeats held keys
 itself and sends no releases -- and 240 .. 247 put the keys
 `mod_key[]` (Shift, Ctrl, Alt, Meta) down (even byte) or up (odd);
-other bytes are ignored. Keymaps, layers and keyboard.json work as for
-a matrix, the key number being the byte. `matrix_kbd_prepare_sleep()`
+other bytes are ignored. Keymaps and layers work as for a matrix, the
+key number being the byte. `matrix_kbd_prepare_sleep()`
 stops the task and returns 0 (no keyboard wake). Host test:
 `test/host/test_zerowriter.cpp` (the Zerowriter keymap, every key,
-modifiers and the Meta layer), run by the same `run.sh`.
+modifiers and the Meta layer; then keymap.json: the Zerowriter
+firmware's default `zw_default_keymap.json` must give the same keys,
+and characters on the Alt / Meta / Ctrl layers), run by the same
+`run.sh`.
 
-**keyboard.json** (`matrix_kbd_json.cpp`, `include/matrix_kbd_json.h`;
+**MKBD_LAYER_MOD(n, mods)**: a held modifier that also selects layer n;
+a key found in layer n (not `MKBD_TRANS` there) is sent without those
+modifiers, any other one with them (`resolve()`'s `from_layer`). The
+Zerowriter keymap.json makes the Alt and Ctrl keys such keys.
+
+**keymap.json** (Zerowriter Ink+, `DRAFTLING_KBD_KEYMAP_ZEROWRITER`;
+`MATRIX_KBD_JSON_ZEROWRITER`, `zw_apply()` in `matrix_kbd_json.cpp`;
+user docs: the keymap.json section of `docs/zerowriter.md`): the
+Zerowriter firmware's own key map file, `/keymap.json` (its keymap
+editor in github.com/zerowriter/zerowriter_ink `utils/`; the name and
+layer names from the stock image's strings): eight lists `keymapNormal`,
+`keymapShift`, `keymapAlt`, `keymapShiftAlt`, `keymapMeta`,
+`keymapShiftMeta`, `keymapCtrl`, `keymapShiftCtrl` of 61 entries, read
+with the keyboard.json entry reader below. An empty entry means "as
+without the file": a keymap of four layers (Normal, Alt, Meta, Ctrl,
+each with its Shift table) built on the board's keymap
+(`matrix_kbd_board_action()`): empty Normal entries take the board's
+layer 0, whose Alt / Ctrl keys become `MKBD_LAYER_MOD(1 / 3)` and whose
+`MKBD_LAYER(1)` (Meta) key layer 2 (`zw_board_key()`); empty Meta
+entries the board's layer 1; empty Alt / Ctrl / Shift entries
+`MKBD_TRANS` (the key with the modifier: shortcuts stay). The editor
+picks the file name and format with `KBD_JSON_FILE` /
+`KBD_JSON_FORMAT` ("Use keymap.json"); the Micro Journal keyboard.json
+is not offered on this board.
+
+**keyboard.json** (MicroJournal Rev.6 / Rev.8,
+`MATRIX_KBD_JSON_MICROJOURNAL`; `matrix_kbd_json.cpp`, `include/matrix_kbd_json.h`;
 user docs: the keyboard.json section of `docs/microjournal.md`, issue #146): the user's keymap in
 the format of the upstream Micro Journal firmware's editor keymap
 (layers `main`, `lower`, `raise`, `alt`, `fn`, each with an optional
@@ -3553,6 +3582,7 @@ by `check_project_setup()` after a boot).
 Public API: `matrix_kbd_init()`, `matrix_kbd_is_present()`,
 `matrix_kbd_set_callback()`, `matrix_kbd_prepare_sleep()`,
 `matrix_kbd_set_keymap()`, `matrix_kbd_key_count()`,
+`matrix_kbd_board_action()`,
 `matrix_kbd_json_apply()`, `matrix_kbd_json_load()`,
 `matrix_kbd_json_unload()`.
 
@@ -4663,7 +4693,10 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   55. Keymap `KBD_LAYERS[2]` (64 keys, the Zerowriter's own key
   numbers): base = the keycaps, Meta = `MKBD_LAYER(1)` with Esc on `` ` ``,
   F1 - F12 on the number row, Delete on Backspace, Home / PgUp / PgDn /
-  End on the arrows (keep `docs/zerowriter.md` in step). The keyboard
+  End on the arrows (keep `docs/zerowriter.md` in step). The user's key
+map is the Zerowriter firmware's `keymap.json`
+(`DRAFTLING_KBD_KEYMAP_ZEROWRITER`, see components/matrix_kbd/), not
+the Micro Journal keyboard.json. The keyboard
   shares RXD0 with the CH340C USB-UART, so flashing needs the keyboard
   cable unplugged (as for the stock firmware). No Bluetooth
   (`CONFIG_BT_ENABLED=n`), no USB MSC / Kermit. *Requires ESP32.*
@@ -5247,6 +5280,7 @@ in C / C++ code:
 | DRAFTLING_USB_HOST_NATIVE         | Prompted, every ESP32-S3 board except those with `DRAFTLING_NATIVE_USB_PINS_TAKEN`: the native USB port (GPIO19 / GPIO20) is a USB keyboard host instead of a device -- sets DRAFTLING_HAS_USB_HOST, turns off DRAFTLING_HAS_USB_MSC (and so Kermit), selects ESP-IDF's `USB_HOST_HUBS_SUPPORTED` (the `usb` component, only in the build while usb_host_hid is), sets DRAFTLING_NO_BLUETOOTH to save battery: `ble_keyboard.cpp` compiles to its no-op stubs and main.cpp never calls `ble_keyboard_init()`, even with `CONFIG_BT_ENABLED` still on in the board's sdkconfig (the controller is never started; `CONFIG_BT_ENABLED=n`, as in the microjournal presets, only saves flash) | default y on MicroJournal Rev 5; set by the `microjournal_rev7` preset |
 | DRAFTLING_NATIVE_USB_PINS_TAKEN   | GPIO19 / GPIO20 serve something else (touch I2C, Rev.6 keyboard columns), so DRAFTLING_USB_HOST_NATIVE is not offered | Sunton 8048S043 / 8048S070, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Seeed reTerminal E1001, MicroJournal Rev.6 |
 | DRAFTLING_HAS_MATRIX_KBD          | Builds `components/matrix_kbd` (keyboard matrix on GPIO pins, or a keyboard controller on a UART when the board header defines `KBD_UART_RX_PIN`; pins and keymap from the board header); main.cpp starts it and counts it as a wired keyboard | MicroJournal Rev.6, Rev.8, Zerowriter Ink+ |
+| DRAFTLING_KBD_KEYMAP_ZEROWRITER   | The built-in keyboard's user key map is the Zerowriter firmware's `keymap.json` (F1 -> Settings -> Editor -> "Use keymap.json", `MATRIX_KBD_JSON_ZEROWRITER`) instead of the Micro Journal keyboard.json | Zerowriter Ink+ |
 | DRAFTLING_HAS_USB_HOST            | Enables the `usb_kbd` USB HID keyboard host (boot-time probe; BLE stays idle while a USB keyboard is present) | M5Stack Tab5, any S3 board with DRAFTLING_USB_HOST_NATIVE (MicroJournal Rev 5 / Rev.7), WKS ESP32-S31 CB |
 | DRAFTLING_USB_HOST_BSP_MANAGED    | USB PHY, VBUS and the USB Host library task are owned by the board BSP (`bsp_usb_host_start()`); otherwise `usb_kbd_init()` installs the host library and its task itself (ESP32-S3 native USB-OTG) | M5Stack Tab5 |
 | DRAFTLING_USB_HOST_DEP            | `int` mirror (0/1) of DRAFTLING_HAS_USB_HOST, tested by the `espressif/usb_host_hid` rule in `components/usb_kbd/idf_component.yml` (the component manager reads `sdkconfig.json`, which omits hidden bool symbols that are n); `components/usb_kbd/` registers as an empty component when DRAFTLING_HAS_USB_HOST is unset, so neither it nor `usb_host_hid` is compiled on other boards | M5Stack Tab5, MicroJournal Rev 5 |

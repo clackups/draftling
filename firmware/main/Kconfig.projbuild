@@ -1861,6 +1861,14 @@ config DRAFTLING_HAS_MATRIX_KBD
     default y if DRAFTLING_MODEL_ZEROWRITER_INK
     default n
 
+config DRAFTLING_KBD_KEYMAP_ZEROWRITER
+    bool
+    # The user's keymap file of the built-in keyboard is the Zerowriter
+    # firmware's keymap.json (matrix_kbd_json.h) instead of the Micro
+    # Journal keyboard.json.
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
+    default n
+
 config DRAFTLING_HAS_USB_HOST
     bool
     # WKS ESP32-S31 CB: USB-A port on the chip's USB OTG controller.

@@ -1025,15 +1025,24 @@ static void save_open_pos_to_nvs(void)
 }
 
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
-/* ---- keyboard.json ----
+/* ---- keyboard.json / keymap.json ----
  * F1 -> Settings -> Editor -> "Use keyboard.json" (the
- * built-in keyboard of the MicroJournal Rev.6 / Rev.8; NVS `kbdjson`,
- * off by default): the keymap comes from keyboard.json in the root of
- * the card (format: matrix_kbd_json.h). The file names the characters
+ * built-in keyboard of the MicroJournal Rev.6 / Rev.8) or "Use
+ * keymap.json" (the Zerowriter Ink+; NVS `kbdjson` either way, off by
+ * default): the keymap comes from that file in the root of the card
+ * (formats: matrix_kbd_json.h). The file names the characters
  * itself, so while the setting is on the editor types with the US
  * layout only (the active layouts are kept for when it is turned off,
  * and not saved meanwhile). A missing or broken file leaves the board's
  * keymap with the US layout, and the user is told why. */
+#if defined(CONFIG_DRAFTLING_KBD_KEYMAP_ZEROWRITER)
+/* The Zerowriter Ink+: the Zerowriter firmware's keymap.json. */
+#define KBD_JSON_FILE    "keymap.json"
+#define KBD_JSON_FORMAT  MATRIX_KBD_JSON_ZEROWRITER
+#else
+#define KBD_JSON_FILE    "keyboard.json"
+#define KBD_JSON_FORMAT  MATRIX_KBD_JSON_MICROJOURNAL
+#endif
 #define NVS_KEY_KBD_JSON "kbdjson"
 static bool s_kbd_json;             /* the setting */
 static bool s_kbd_json_loaded;      /* the file's keymap is in use */
@@ -1071,12 +1080,12 @@ static bool kbd_json_apply(void)
     kbd_json_force_us(true);
     char err[128] = "";
     if (!sd_card_is_mounted()) {
-        snprintf(err, sizeof(err), "No " STORAGE_NAME ", so no keyboard.json");
+        snprintf(err, sizeof(err), "No " STORAGE_NAME ", so no " KBD_JSON_FILE);
     } else {
         const char *mp = sd_card_get_mount_point();
         char path[48];
-        snprintf(path, sizeof(path), "%s/keyboard.json", mp ? mp : "/sdcard");
-        if (matrix_kbd_json_load(path, err, sizeof(err)) == 0) {
+        snprintf(path, sizeof(path), "%s/" KBD_JSON_FILE, mp ? mp : "/sdcard");
+        if (matrix_kbd_json_load(path, KBD_JSON_FORMAT, err, sizeof(err)) == 0) {
             s_kbd_json_loaded = true;
             return true;
         }
@@ -1084,7 +1093,7 @@ static bool kbd_json_apply(void)
     if (s_kbd_json_loaded) matrix_kbd_json_unload();
     s_kbd_json_loaded = false;
     snprintf(s_kbd_json_notice, sizeof(s_kbd_json_notice),
-             "keyboard.json: %s.\nThe keyboard keeps its built-in keys, "
+             KBD_JSON_FILE ": %s.\nThe keyboard keeps its built-in keys, "
              "with the US-English layout.", err);
     return false;
 }
@@ -7784,8 +7793,8 @@ static void refresh_settings_items(void)
                  s_scene_caps ? "on" : "off");
         settings_add(SET_ITEM_SCENE_CAPS, buf);
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
-        /* The built-in keyboard's keymap from keyboard.json */
-        snprintf(buf, sizeof(buf), "Use keyboard.json: %s",
+        /* The built-in keyboard's keymap from keyboard.json / keymap.json */
+        snprintf(buf, sizeof(buf), "Use " KBD_JSON_FILE ": %s",
                  !s_kbd_json ? "off" : s_kbd_json_loaded ? "on" : "on (not loaded)");
         settings_add(SET_ITEM_KBD_JSON, buf);
 #endif
@@ -7937,7 +7946,7 @@ static void refresh_settings_items(void)
             }
             snprintf(buf, sizeof(buf), "Active layouts: %s (Enter to edit)", names);
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
-            if (s_kbd_json) snprintf(buf, sizeof(buf), "Active layouts: from keyboard.json");
+            if (s_kbd_json) snprintf(buf, sizeof(buf), "Active layouts: from " KBD_JSON_FILE);
 #endif
             settings_add(SET_ITEM_LAYOUTS, buf);
         }
@@ -8344,7 +8353,7 @@ static bool settings_cycle_item(int row, int dir)
         s_kbd_json = !s_kbd_json;
         save_kbd_json_to_nvs();
         if (kbd_json_apply()) {
-            set_status_with_timeout(s_kbd_json ? "keyboard.json loaded"
+            set_status_with_timeout(s_kbd_json ? KBD_JSON_FILE " loaded"
                                                : "Built-in keyboard layouts", 3000);
         } else {
             show_msg_popup("Keyboard layout", s_kbd_json_notice, false);
@@ -8543,7 +8552,7 @@ static void settings_activate_item(int row)
     } else if (idx == SET_ITEM_LAYOUTS) {
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
         if (s_kbd_json) {
-            set_status_with_timeout("keyboard.json is on: see Settings -> Editor", 3000);
+            set_status_with_timeout(KBD_JSON_FILE " is on: see Settings -> Editor", 3000);
             return;
         }
 #endif

@@ -46,6 +46,12 @@ extern "C" {
 #define MKBD_LAYER(n)       ((uint16_t)(0x0500 | ((n) & 0xFF)))  /* momentary layer */
 #define MKBD_NONE           ((uint16_t)0x0600)  /* key does nothing */
 #define MKBD_KC_SHIFT(h)    ((uint16_t)(0x0700 | ((h) & 0xFF)))  /* usage, Shift added */
+/* A held modifier that also selects layer n (1..7) while held: a key
+ * found in layer n (not MKBD_TRANS there) is sent without mods, any
+ * other key with them. So Alt + a key types the layer's character where
+ * the layer has one and is an Alt shortcut elsewhere (the Zerowriter
+ * keymap.json, matrix_kbd_json.h). */
+#define MKBD_LAYER_MOD(n, mods) ((uint16_t)(((0x08 | ((n) & 0x07)) << 8) | ((mods) & 0xFF)))
 
 #define MATRIX_KBD_MAX_ROWS 8
 #define MATRIX_KBD_MAX_COLS 16
@@ -94,6 +100,11 @@ typedef struct {
  * km and its tables must stay valid until replaced. Keys held now keep
  * the action they were pressed with. */
 void matrix_kbd_set_keymap(const matrix_kbd_keymap_t *km);
+
+/* The action of key k in layer l of the board's own keymap (the
+ * config's), MKBD_TRANS past its layers; for building a keymap on top of
+ * it. */
+uint16_t matrix_kbd_board_action(int layer, int k);
 
 /* Number of keys (rows * columns) of the running matrix; 0 before
  * matrix_kbd_init(). */

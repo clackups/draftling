@@ -12,8 +12,10 @@ in the git log.
   writerdeck (a Soldered Inkplate 5 Gen2 with the Zerowriter keyboard):
   the 5.2" e-paper screen, the built-in keyboard (Meta gives Esc, F1 -
   F12, Delete, Home / End and Page Up / Down), the MicroSD card, the
-  battery level and the WAKE button. Only the default language pack
-  fits its 4 MB flash. How to install it and how to go back to the
+  battery level and the WAKE button. Your own key map from the
+  Zerowriter firmware's keymap.json works too (F1 -> Settings -> Editor
+  -> "Use keymap.json"). Only the default language pack fits its 4 MB
+  flash. How to install it and how to go back to the
   stock firmware: docs/zerowriter.md.
 
 - **Factory reset image for ESP32-S3 boards.** `misc/s3_factory_reset`

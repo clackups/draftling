@@ -1,6 +1,7 @@
 /*
- * keyboard.json: the user's keymap for the matrix keyboard; see
- * matrix_kbd_json.h for the format.
+ * The user's keymap for the built-in keyboard: keyboard.json (Micro
+ * Journal) or keymap.json (Zerowriter); see matrix_kbd_json.h for the
+ * formats.
  *
  * The text is read in two steps: a small JSON reader (objects, arrays,
  * strings, integers, null; ESP-IDF v6 no longer bundles cJSON) turns
@@ -420,8 +421,126 @@ static void install(keymap_buf_t *k, const uint32_t *chars, int nchars)
     matrix_kbd_set_keymap(k ? &k->km : NULL);
 }
 
-extern "C" int matrix_kbd_json_apply(const char *text, size_t len,
-                                     char *err, size_t errlen)
+/* ---- The Zerowriter keymap.json ---- */
+
+/* The file's layers, in the order of their tables in zw_apply(). */
+static const char *const ZW_LAYERS[8] = {
+    "keymapNormal", "keymapShift", "keymapAlt", "keymapShiftAlt",
+    "keymapMeta", "keymapShiftMeta", "keymapCtrl", "keymapShiftCtrl",
+};
+
+/* A board key as the base of the keymap: the Alt and Ctrl keys also
+ * select the Alt / Ctrl layers (1 / 3), the board's layer key (Meta)
+ * the Meta layer (2). */
+static uint16_t zw_board_key(uint16_t a)
+{
+    uint16_t kind = a & 0xFF00;
+    uint8_t arg = (uint8_t)(a & 0xFF);
+    if (kind == 0x0300 && (arg & (KB_MOD_LALT | KB_MOD_RALT))) return MKBD_LAYER_MOD(1, arg);
+    if (kind == 0x0300 && (arg & (KB_MOD_LCTRL | KB_MOD_RCTRL))) return MKBD_LAYER_MOD(3, arg);
+    if (kind == 0x0500 && arg == 1) return MKBD_LAYER(2);
+    return a;
+}
+
+static int zw_apply(const char *text, size_t len, char *err, size_t errlen)
+{
+    const int n = matrix_kbd_key_count();
+    const int NZ = 4;   /* Normal, Alt, Meta, Ctrl */
+    if (n <= 0) { snprintf(err, errlen, "no keyboard"); return -1; }
+
+    tok_t *toks = (tok_t *)calloc((size_t)(8 * n), sizeof(tok_t));
+    build_t *b = (build_t *)calloc(1, sizeof(build_t));
+    keymap_buf_t *k = (keymap_buf_t *)calloc(1, sizeof(keymap_buf_t));
+    if (k) k->tables = (uint16_t *)calloc((size_t)(2 * NZ * n), sizeof(uint16_t));
+    if (!toks || !b || !k || !k->tables) {
+        free(toks); free(b); free_buf(k);
+        snprintf(err, errlen, "out of memory");
+        return -1;
+    }
+    bool seen[8] = {};
+
+    reader_t r = { text, text + len, 1, err, errlen, false };
+    if (len >= 3 && memcmp(text, "\xEF\xBB\xBF", 3) == 0) r.p += 3;
+    if (expect(&r, '{')) {
+        bool first = true;
+        while (!r.failed) {
+            skip_ws(&r);
+            if (r.p < r.end && *r.p == '}') { r.p++; break; }
+            if (!first && !expect(&r, ',')) break;
+            first = false;
+            char name[32];
+            if (!read_string(&r, name, sizeof(name)) || !expect(&r, ':')) break;
+            int layer = -1;
+            for (int l = 0; l < 8 && layer < 0; l++) {
+                if (strcmp(name, ZW_LAYERS[l]) == 0) layer = l;
+            }
+            if (layer < 0) { fail(&r, "unknown layer \"%.20s\"", name); break; }
+            if (seen[layer]) { fail(&r, "layer \"%s\" twice", name); break; }
+            seen[layer] = true;
+            if (!expect(&r, '[')) break;
+            tok_t *row = &toks[layer * n];
+            int i = 0;
+            skip_ws(&r);
+            if (r.p < r.end && *r.p == ']') { r.p++; continue; }
+            while (!r.failed) {
+                tok_t t;
+                if (!read_entry(&r, &t, name, i)) break;
+                if (i >= n) { fail(&r, "layer \"%s\" has more than %d keys", name, n); break; }
+                /* An empty entry: the key does what it does without
+                 * the file (as in the Zerowriter firmware). */
+                row[i++] = t.kind == T_NONE ? tok_t{ T_MISSING, 0 } : t;
+                skip_ws(&r);
+                if (r.p < r.end && *r.p == ',') { r.p++; continue; }
+                expect(&r, ']');
+                break;
+            }
+        }
+        skip_ws(&r);
+        if (!r.failed && r.p < r.end) fail(&r, "text after the end");
+    }
+    if (!r.failed && !seen[0]) {
+        r.failed = true;
+        snprintf(err, errlen, "no \"keymapNormal\" layer");
+    }
+
+    bool ok = !r.failed;
+    uint16_t *plain = k->tables, *shifted = k->tables + NZ * n;
+    for (int l = 0; ok && l < NZ; l++) {
+        const tok_t *tp = &toks[(2 * l) * n];       /* keymapNormal, Alt, ... */
+        const tok_t *ts = &toks[(2 * l + 1) * n];   /* keymapShift, ShiftAlt, ... */
+        for (int key = 0; ok && key < n; key++) {
+            uint16_t *pa = &plain[l * n + key];
+            if (tp[key].kind != T_MISSING) {
+                ok = to_action(tp[key], false, tp[key], b, pa, err, errlen);
+            } else if (l == 0) {
+                *pa = zw_board_key(matrix_kbd_board_action(0, key));
+                if (*pa == MKBD_TRANS) *pa = MKBD_NONE;
+            } else if (l == 2) {
+                *pa = matrix_kbd_board_action(1, key);   /* the board's Meta layer */
+            } else {
+                *pa = MKBD_TRANS;   /* layer 0 with the modifier: a shortcut */
+            }
+            if (ok) ok = to_action(ts[key], true, tp[key], b, &shifted[l * n + key],
+                                   err, errlen);
+        }
+    }
+    free(toks);
+    if (!ok) {
+        free(b);
+        free_buf(k);
+        return -1;
+    }
+    k->km.layers = plain;
+    k->km.shift_layers = shifted;
+    k->km.nlayers = (uint8_t)NZ;
+    install(k, b->chars, b->nchars);
+    free(b);
+    return 0;
+}
+
+/* ---- The Micro Journal keyboard.json ---- */
+
+static int mj_apply(const char *text, size_t len, char *err, size_t errlen)
 {
     const int n = matrix_kbd_key_count();
     if (n <= 0) { snprintf(err, errlen, "no keyboard"); return -1; }
@@ -513,21 +632,32 @@ extern "C" int matrix_kbd_json_apply(const char *text, size_t len,
     return 0;
 }
 
-extern "C" int matrix_kbd_json_load(const char *path, char *err, size_t errlen)
+extern "C" int matrix_kbd_json_apply(const char *text, size_t len,
+                                     matrix_kbd_json_format_t fmt,
+                                     char *err, size_t errlen)
 {
+    return fmt == MATRIX_KBD_JSON_ZEROWRITER ? zw_apply(text, len, err, errlen)
+                                             : mj_apply(text, len, err, errlen);
+}
+
+extern "C" int matrix_kbd_json_load(const char *path, matrix_kbd_json_format_t fmt,
+                                    char *err, size_t errlen)
+{
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
     FILE *f = fopen(path, "rb");
-    if (!f) { snprintf(err, errlen, "keyboard.json not found"); return -1; }
+    if (!f) { snprintf(err, errlen, "%s not found", base); return -1; }
     char *buf = (char *)malloc(JSON_MAX_BYTES + 1);
     if (!buf) { fclose(f); snprintf(err, errlen, "out of memory"); return -1; }
     size_t len = fread(buf, 1, JSON_MAX_BYTES + 1, f);
     fclose(f);
     if (len > JSON_MAX_BYTES) {
         free(buf);
-        snprintf(err, errlen, "keyboard.json is larger than %d KB", JSON_MAX_BYTES / 1024);
+        snprintf(err, errlen, "%s is larger than %d KB", base, JSON_MAX_BYTES / 1024);
         return -1;
     }
     buf[len] = '\0';
-    int rc = matrix_kbd_json_apply(buf, len, err, errlen);
+    int rc = matrix_kbd_json_apply(buf, len, fmt, err, errlen);
     free(buf);
     return rc;
 }

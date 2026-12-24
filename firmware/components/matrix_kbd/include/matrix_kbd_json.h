@@ -1,9 +1,11 @@
 #pragma once
 
 /*
- * The user's keymap for the matrix keyboard, read from keyboard.json
- * (MicroJournal Rev.6 and Rev.8, in the format of the upstream Micro
- * Journal firmware's editor keymap):
+ * The user's keymap for the built-in keyboard, in one of two formats.
+ *
+ * MATRIX_KBD_JSON_MICROJOURNAL: keyboard.json (MicroJournal Rev.6 and
+ * Rev.8, the format of the upstream Micro Journal firmware's editor
+ * keymap):
  *
  *   {
  *     "main":       [ "ESC", "q", "w", ... ],
@@ -47,6 +49,33 @@
  * layout while the keymap is loaded.
  */
 
+/*
+ * MATRIX_KBD_JSON_ZEROWRITER: keymap.json (the Zerowriter Ink+, the
+ * format of the Zerowriter firmware and its keymap editor,
+ * github.com/zerowriter/zerowriter_ink utils/):
+ *
+ *   {
+ *     "keymapNormal": [ "`", "1", ... ], "keymapShift":     [ ... ],
+ *     "keymapAlt":    [ ... ],           "keymapShiftAlt":  [ ... ],
+ *     "keymapMeta":   [ ... ],           "keymapShiftMeta": [ ... ],
+ *     "keymapCtrl":   [ ... ],           "keymapShiftCtrl": [ ... ]
+ *   }
+ *
+ * One entry per Zerowriter key number (61 keys). Entries are read as
+ * above (a character, "\b", "\t", "\r", LEFT / UP / DOWN / RIGHT and
+ * the other key names), but an empty entry ("", null, 0, or past the
+ * end) means "as without the file": in keymapNormal the board's own key
+ * (so the modifier keys, Caps Lock and the arrows keep working), in
+ * keymapMeta the board's Meta layer (Esc, F1 - F12, ...), in a Shift
+ * layer the key with Shift, in keymapAlt / keymapCtrl the key with Alt /
+ * Ctrl (a Draftling shortcut). A non-empty Alt, Meta or Ctrl entry is
+ * typed without that modifier. Only keymapNormal is required.
+ */
+typedef enum {
+    MATRIX_KBD_JSON_MICROJOURNAL,
+    MATRIX_KBD_JSON_ZEROWRITER,
+} matrix_kbd_json_format_t;
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -58,11 +87,13 @@ extern "C" {
  * 0 and installs the keymap (matrix_kbd_set_keymap()) and its custom
  * characters (kb_layout_set_custom_chars()). On failure returns -1,
  * changes nothing and writes the reason (one line) into err. */
-int matrix_kbd_json_apply(const char *text, size_t len, char *err, size_t errlen);
+int matrix_kbd_json_apply(const char *text, size_t len, matrix_kbd_json_format_t fmt,
+                          char *err, size_t errlen);
 
-/* Read path and matrix_kbd_json_apply() it. err: "keyboard.json not
- * found", ... */
-int matrix_kbd_json_load(const char *path, char *err, size_t errlen);
+/* Read path and matrix_kbd_json_apply() it. err: "<file> not found",
+ * ... */
+int matrix_kbd_json_load(const char *path, matrix_kbd_json_format_t fmt,
+                         char *err, size_t errlen);
 
 /* Back to the board's keymap; removes the custom characters. */
 void matrix_kbd_json_unload(void);

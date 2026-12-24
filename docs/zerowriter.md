@@ -79,13 +79,36 @@ uses the Meta key (the key between Alt and Space) as an Fn key for them:
 Every other key types what its keycap shows. The keyboard repeats a key
 that is held down by itself.
 
-The keyboard layout files of the stock firmware (`layout.json`) are not
-read by Draftling. A different key map can be given with
-`keyboard.json`, in the format of the Micro Journal firmware, described
-in [docs/microjournal.md](microjournal.md#your-own-key-map-keyboardjson):
-put it in the top folder of the SD card and turn on F1 -> Settings ->
-Editor -> "Use keyboard.json". On the Zerowriter the lists have 64
-entries, numbered as the Zerowriter keyboard numbers its keys:
+### Your own key map: keymap.json
+
+Draftling reads the same `keymap.json` as the Zerowriter firmware, so a
+key map made with Zerowriter's
+[keymap editor](https://github.com/zerowriter/zerowriter_ink/tree/main/utils)
+works in Draftling too:
+
+1. Put `keymap.json` in the top folder of the SD card, next to the
+   project folders.
+2. F1 -> Settings -> Editor -> "Use keymap.json": on. It takes effect
+   at once, and the file is read again at every start.
+
+If the file is missing or has a mistake, a message says what is wrong
+and the keyboard keeps its built-in keys. While the setting is on, the
+keyboard types only what the file says: the keyboard layouts (F1 ->
+Settings -> Keyboard -> Active layouts) are not used. They come back
+when the setting is turned off.
+
+The file has eight lists, one per modifier, each with one entry per key
+(61 keys, numbered as below):
+
+```json
+{
+  "keymapNormal":    [ "`", "1", "2", ... ],
+  "keymapShift":     [ "~", "!", "@", ... ],
+  "keymapAlt":       [ ... ], "keymapShiftAlt":  [ ... ],
+  "keymapMeta":      [ ... ], "keymapShiftMeta": [ ... ],
+  "keymapCtrl":      [ ... ], "keymapShiftCtrl": [ ... ]
+}
+```
 
 | Entries | Keys |
 | --- | --- |
@@ -95,11 +118,28 @@ entries, numbered as the Zerowriter keyboard numbers its keys:
 | 41 - 52 | Shift, z - m, `,`, `.`, `/`, Shift |
 | 53 - 56 | Ctrl, Alt, Meta, Space |
 | 57 - 60 | Left, Up, Down, Right |
-| 61 - 63 | not used |
 
-Shift, Ctrl, Alt and Meta are entries 41, 53, 54 and 55 (the keyboard
-reports both Shift keys as one). Draftling's built-in map uses Meta as
-the `fn` layer; in your own file, put `"FN"` at entry 55 to keep that.
+An entry is one character (any character the fonts have, such as `"e"`,
+`"\u00e9"` or `"\u2014"`), `"\b"` (Backspace), `"\t"` (Tab), `"\r"`
+(Enter), `" "` (Space) or `"LEFT"`, `"RIGHT"`, `"UP"`, `"DOWN"`. An
+empty entry (`""`) keeps what the key does without the file:
+
+- in `keymapNormal`, the key's own meaning: the modifier keys, Caps
+  Lock and the arrows keep working when their entries are empty, as in
+  Zerowriter's own key maps;
+- in `keymapShift` (and the other Shift lists), the key with Shift;
+- in `keymapMeta`, the Meta keys of the table above (Esc, F1 - F12,
+  Delete, Home, End, Page Up / Down);
+- in `keymapAlt` and `keymapCtrl`, the key with Alt or Ctrl: Draftling's
+  shortcuts (Ctrl+S save, Alt+I file information, ...).
+
+So a character in `keymapAlt` makes Alt + that key type it, and every
+other Alt shortcut stays. Putting characters in `keymapCtrl` takes
+those Ctrl shortcuts away. Only `keymapNormal` is needed; a missing
+list is the same as an empty one.
+
+At most 59 different characters outside the US keyboard (accented
+letters, dashes, other scripts) can be used in one file.
 
 ### Installing Draftling
 

@@ -106,7 +106,7 @@ static std::string read_file(const char *path)
 static bool apply_json(const std::string &json, std::string *err = NULL)
 {
     char e[128] = "";
-    int rc = matrix_kbd_json_apply(json.data(), json.size(), e, sizeof(e));
+    int rc = matrix_kbd_json_apply(json.data(), json.size(), MATRIX_KBD_JSON_MICROJOURNAL, e, sizeof(e));
     if (err) *err = e;
     return rc == 0;
 }
