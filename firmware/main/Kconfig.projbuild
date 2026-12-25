@@ -933,7 +933,9 @@ config DRAFTLING_DISPLAY_RLCD
 # DRAFTLING_DISPLAY_WIDTH / HEIGHT are the size of one display. The
 # display backend must implement display_set_second_cs() and
 # display_select() (display_rlcd.cpp does), and the board header names
-# the second CS. Not for e-paper, touch or resizable displays.
+# the second CS. A backend that can tell which panels are there also
+# implements display_count() / display_present(): with one responding,
+# the editor uses it like a single display. Not for e-paper, touch or resizable displays.
 config DRAFTLING_DISPLAY_DUAL
     bool
     default y if DRAFTLING_MODEL_DRAFTEK_EXP004

@@ -239,7 +239,7 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *color_m
     bool last = lv_display_flush_is_last(disp);
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
-    display_select(disp == s_disp[1] ? 1 : 0);
+    display_select(disp == s_disp[0] ? 0 : 1);
 #endif
 
     /* Software-rotate the tile into the backend-native panel
@@ -341,6 +341,12 @@ static void lvgl_task(void *arg)
     }
 }
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+/* Backends that cannot check their panels: both are there (display.h). */
+extern "C" __attribute__((weak)) int display_count(void) { return 2; }
+extern "C" __attribute__((weak)) int display_present(int) { return DISPLAY_UNCHECKED; }
+#endif
+
 /* Create the LVGL display of panel idx, width x height before rotation. */
 static void create_display(int idx, int width, int height)
 {
@@ -436,7 +442,12 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
     s_lvgl_mux = xSemaphoreCreateRecursiveMutex();
     lv_init();
 
-    for (int i = 0; i < PORT_DISPLAYS; i++) create_display(i, width, height);
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    const int displays = display_count();   /* 1: the other did not respond */
+#else
+    const int displays = 1;
+#endif
+    for (int i = 0; i < displays; i++) create_display(i, width, height);
     lv_display_set_default(s_disp[0]);
 
     /* Tick timer */
@@ -456,7 +467,7 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
 #endif
     xTaskCreatePinnedToCore(lvgl_task, "LVGL", lvgl_stack, NULL, 5, NULL, 0);
     ESP_LOGI(TAG, "LVGL port initialized (%d x %dx%d, rotation=%d, scale=%d)",
-             PORT_DISPLAYS, width, height, s_rotate_deg, s_scale);
+             displays, width, height, s_rotate_deg, s_scale);
 }
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
@@ -485,13 +496,13 @@ extern "C" void draftling_lvgl_port_set_flip180(bool flip)
     s_rotate_deg = (s_base_rotate_deg + (flip ? 180 : 0)) % 360;
 
     for (lv_display_t *d : s_disp)
-        lv_display_set_rotation(d, lvgl_rotation_for_port_deg(s_rotate_deg));
+        if (d) lv_display_set_rotation(d, lvgl_rotation_for_port_deg(s_rotate_deg));
 
     /* Repaint everything in the new orientation. display_clear() also
      * flags the next flush as a full refresh on backends that track
      * it, clearing any residue the rotated layout does not overwrite. */
     display_clear(0xFF);
-    for (lv_display_t *d : s_disp) lv_obj_invalidate(lv_display_get_screen_active(d));
+    for (lv_display_t *d : s_disp) if (d) lv_obj_invalidate(lv_display_get_screen_active(d));
     ESP_LOGI(TAG, "Display flip180=%d (effective rotation=%d)",
              (int)flip, s_rotate_deg);
 }

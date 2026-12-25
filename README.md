@@ -590,6 +590,12 @@ Ctrl+3 do nothing. The file browser opens on the display being typed
 on. The menu, settings and help open on the first display, while the
 second one keeps showing its document.
 
+Where the displays can report back (as on that board), the device checks
+them at startup. When only one responds, it uses that one
+alone, whichever it is, and works like a board with a single display
+(Ctrl+1, Ctrl+2 and Ctrl+3 split it). F1 -> System & Storage ->
+"Hardware information" shows the state of both.
+
 
 ## Touch Operations
 

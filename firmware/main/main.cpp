@@ -3382,6 +3382,9 @@ extern "C" void app_main(void)
 #if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
 #if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
     display_set_second_cs(RLCD_CS2_PIN);
+#if defined(RLCD_TE_PIN) && defined(RLCD_TE2_PIN)
+    display_set_te_pins(RLCD_TE_PIN, RLCD_TE2_PIN);
+#endif
 #endif
     display_init(RLCD_MOSI_PIN, RLCD_SCK_PIN, RLCD_DC_PIN,
                  RLCD_CS_PIN, RLCD_RST_PIN, -1,

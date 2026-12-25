@@ -10,6 +10,8 @@
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
 #include <esp_lcd_panel_io.h>
+#include <esp_rom_sys.h>
+#include <esp_timer.h>
 
 #include "display.h"
 #include "display_margins.h"
@@ -57,7 +59,10 @@ typedef struct {
 #endif
 } rlcd_panel_t;
 
+/* The first s_count panels are in use: all, or after detect_panels() the
+ * one that answers. */
 static rlcd_panel_t  s_panels[RLCD_PANELS];
+static int           s_count = RLCD_PANELS;
 static rlcd_panel_t *s_p = &s_panels[0];
 
 #define s_io_handle  (s_p->io)
@@ -66,11 +71,11 @@ static rlcd_panel_t *s_p = &s_panels[0];
 #define s_dirty      (s_p->dirty)
 #define s_panel_buf  (s_p->t1_buf)
 
-/* Run a statement with every panel selected in turn. */
+/* Run a statement with every panel in use selected in turn. */
 #define FOR_EACH_PANEL(stmt)                                          \
     do {                                                              \
         rlcd_panel_t *sel_ = s_p;                                     \
-        for (s_p = s_panels; s_p < s_panels + RLCD_PANELS; s_p++) {   \
+        for (s_p = s_panels; s_p < s_panels + s_count; s_p++) {       \
             stmt;                                                     \
         }                                                             \
         s_p = sel_;                                                   \
@@ -170,6 +175,82 @@ static void hw_reset(void)
     vTaskDelay(pdMS_TO_TICKS(50));
 }
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+static int s_te_pins[RLCD_PANELS] = { -1, -1 };
+static int s_present[RLCD_PANELS] = { DISPLAY_UNCHECKED, DISPLAY_UNCHECKED };
+
+/* Which panels are there. They cannot be read back, but each pulses its
+ * TE output once a frame (about 18 Hz) after the init sequence, which
+ * switches TE on (0x35); after a reset it is silent. So pulses show that
+ * the panel has power and received its commands over its own CS line.
+ * A TE input is pulled down, so that an open one reads silent. With one
+ * panel answering, that one becomes display 0 and the only one; with
+ * none, both stay in use, since the TE lines may be what is missing. */
+static void detect_panels(void)
+{
+    const int NEED = 2;                  /* pulses */
+    const int64_t WINDOW_US = 300000;    /* five frames */
+    int  pulses[RLCD_PANELS] = {};
+    bool high[RLCD_PANELS] = {};
+    for (int i = 0; i < RLCD_PANELS; i++) {
+        if (s_te_pins[i] < 0) return;    /* not wired: use both */
+    }
+    for (int i = 0; i < RLCD_PANELS; i++) {
+        gpio_config_t g = {};
+        g.intr_type    = GPIO_INTR_DISABLE;
+        g.mode         = GPIO_MODE_INPUT;
+        g.pull_down_en = GPIO_PULLDOWN_ENABLE;
+        g.pin_bit_mask = 1ULL << s_te_pins[i];
+        ESP_ERROR_CHECK(gpio_config(&g));
+    }
+    esp_rom_delay_us(50);
+    for (int i = 0; i < RLCD_PANELS; i++)
+        high[i] = gpio_get_level((gpio_num_t)s_te_pins[i]);
+
+    int64_t start = esp_timer_get_time();
+    while (esp_timer_get_time() - start < WINDOW_US &&
+           (pulses[0] < NEED || pulses[1] < NEED)) {
+        for (int i = 0; i < RLCD_PANELS; i++) {
+            gpio_num_t pin = (gpio_num_t)s_te_pins[i];
+            bool now = gpio_get_level(pin);
+            if (now && !high[i]) {
+                /* Not a spike coupled over from the other TE wire. */
+                esp_rom_delay_us(5);
+                now = gpio_get_level(pin);
+                if (now) pulses[i]++;
+            }
+            high[i] = now;
+        }
+        esp_rom_delay_us(2);
+    }
+    bool ok0 = pulses[0] >= NEED, ok1 = pulses[1] >= NEED;
+    ESP_LOGI(TAG, "TE pulses in %d ms: display 1: %d, display 2: %d",
+             (int)((esp_timer_get_time() - start) / 1000), pulses[0], pulses[1]);
+    if (!ok0 && !ok1) {
+        ESP_LOGW(TAG, "No TE signal from either display, using both");
+        s_present[0] = s_present[1] = DISPLAY_NO_SIGNAL;
+        return;
+    }
+    s_present[0] = ok0;
+    s_present[1] = ok1;
+    if (ok0 && ok1) return;
+
+    ESP_LOGW(TAG, "Display %d does not respond, using display %d alone",
+             ok0 ? 2 : 1, ok0 ? 1 : 2);
+    if (!ok0) {
+        rlcd_panel_t t = s_panels[0];
+        s_panels[0] = s_panels[1];
+        s_panels[1] = t;
+    }
+    /* Should only its TE wire be open: no random RAM contents on it. */
+    s_p = &s_panels[1];
+    send_command(0x28);   /* DISPOFF */
+    send_command(0x10);   /* SLPIN */
+    s_p = &s_panels[0];
+    s_count = 1;
+}
+#endif
+
 extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
                              int busy, int width, int height)
 {
@@ -216,24 +297,8 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     gpio_cfg.pull_up_en   = GPIO_PULLUP_ENABLE;
     ESP_ERROR_CHECK(gpio_config(&gpio_cfg));
 
-    /* Framebuffer and "Inverted screen" scratch buffer in PSRAM */
-    s_disp_len = (width * height) / 8;
-    FOR_EACH_PANEL({
-        s_disp_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
-        s_invert_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
-        assert(s_disp_buf && s_invert_buf);
-    });
-
 #if defined(RLCD_T1) && defined(RLCD_T2)
     s_t1 = (display_type_get() == 1);
-#endif
-#if defined(RLCD_T1)
-    if (s_t1) {
-        FOR_EACH_PANEL({
-            s_panel_buf = (uint8_t *)heap_caps_malloc(T1_LEN, MALLOC_CAP_SPIRAM);
-            assert(s_panel_buf);
-        });
-    }
 #endif
 
     /* Hardware reset (one RST line) & RLCD init sequence */
@@ -245,11 +310,30 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
 #if defined(RLCD_T2)
     if (!s_t1) FOR_EACH_PANEL(init_seq_type2());
 #endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    detect_panels();
+#endif
+
+    /* Framebuffer and "Inverted screen" scratch buffer in PSRAM */
+    s_disp_len = (width * height) / 8;
+    FOR_EACH_PANEL({
+        s_disp_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
+        s_invert_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
+        assert(s_disp_buf && s_invert_buf);
+    });
+#if defined(RLCD_T1)
+    if (s_t1) {
+        FOR_EACH_PANEL({
+            s_panel_buf = (uint8_t *)heap_caps_malloc(T1_LEN, MALLOC_CAP_SPIRAM);
+            assert(s_panel_buf);
+        });
+    }
+#endif
 
     display_clear(0xFF);
     display_flush();
 
-    ESP_LOGI(TAG, "%d x RLCD %dx%d initialized (%s)", RLCD_PANELS, width, height,
+    ESP_LOGI(TAG, "%d x RLCD %dx%d initialized (%s)", s_count, width, height,
              display_controller_name());
 }
 
@@ -259,9 +343,25 @@ extern "C" void display_set_second_cs(int cs)
     s_panels[1].cs = cs;
 }
 
+extern "C" void display_set_te_pins(int te1, int te2)
+{
+    s_te_pins[0] = te1;
+    s_te_pins[1] = te2;
+}
+
+extern "C" int display_count(void)
+{
+    return s_count;
+}
+
+extern "C" int display_present(int panel)
+{
+    return panel >= 0 && panel < RLCD_PANELS ? s_present[panel] : DISPLAY_UNCHECKED;
+}
+
 extern "C" void display_select(int index)
 {
-    if (index >= 0 && index < RLCD_PANELS) s_p = &s_panels[index];
+    if (index >= 0 && index < s_count) s_p = &s_panels[index];
 }
 #endif
 
@@ -602,12 +702,13 @@ extern "C" void display_deep_sleep_prepare(void)
      * gpio_deep_sleep_hold_en(); main.cpp releases the holds before
      * display_init() on the next boot. */
     if (!s_io_handle || s_asleep) return;
+    s_asleep = true;
+    s_count = RLCD_PANELS;   /* also one that did not respond at boot */
     FOR_EACH_PANEL({
         send_command(0x28);   /* DISPOFF */
         send_command(0x10);   /* SLPIN */
     });
     vTaskDelay(pdMS_TO_TICKS(120));
-    s_asleep = true;
     FOR_EACH_PANEL(hold_pin(s_p->cs, 1));
     hold_pin(s_rst_pin, 1);
     hold_pin(s_dc_pin, 0);
@@ -625,6 +726,8 @@ extern "C" void display_set_shared_i2c_bus(void * /*bus_handle*/)
 const char *display_controller_name(void)
 {
 #if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    if (s_count == 1)
+        return s_t1 ? "ST7306 (type 1)" : "ST7306 (YDP420H001, type 2)";
     return s_t1 ? "2 x ST7306 (type 1)" : "2 x ST7306 (YDP420H001, type 2)";
 #else
 #if defined(RLCD_T1)

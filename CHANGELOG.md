@@ -28,7 +28,9 @@ in the git log.
   same kind: each always shows a document of its own, with its own
   title and status bar. Ctrl+Tab goes to the other display, Ctrl+4
   swaps the two documents. Menus and help open on the first display
-  while the second one keeps its document in view.
+  while the second one keeps its document in view. If only one display
+  responds when the device starts, that one is used alone, like on any
+  other board; the Hardware information page shows which are there.
 
 - **Draftek experiment #004.** The first board with two displays: a
   WEMOS LOLIN S3 Pro wired to two 4.2" 400x300 reflective LCDs

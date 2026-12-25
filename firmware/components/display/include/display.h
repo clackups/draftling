@@ -39,11 +39,28 @@ void display_init(int pin_a, int pin_b, int pin_c, int pin_d,
  *
  * display_set_second_cs(): the second panel's CS, before display_init()
  * (whose pins and size are the first panel's and shared ones).
- * display_select(): the panel (0 or 1) that display_push_rgb565() and
- * display_set_pixel() draw into; the LVGL port calls it for every tile.
- * All other calls act on both panels.
+ * display_set_te_pins(): optional, the GPIOs the two panels' TE outputs
+ * are wired to, before display_init(), which uses them to find out
+ * which panels are there. Without it both are taken to be there, as on
+ * panels without any feedback line.
+ * display_count(): the displays in use, after display_init(): 2, or 1
+ * when only one panel answered. That one, whichever it is, is then
+ * display 0 and the board works like one with a single display.
+ * display_present(): whether panel 0 / 1 (as wired) answered: 1 yes, 0
+ * no, DISPLAY_NO_SIGNAL: neither answered (both are used),
+ * DISPLAY_UNCHECKED: no feedback line (both are used).
+ * display_count() and display_present() have weak defaults (2 and
+ * DISPLAY_UNCHECKED) for backends that cannot check their panels.
+ * display_select(): the display (0 .. display_count() - 1) that
+ * display_push_rgb565() and display_set_pixel() draw into; the LVGL
+ * port calls it for every tile. All other calls act on all of them.
  */
+#define DISPLAY_UNCHECKED (-1)
+#define DISPLAY_NO_SIGNAL (-2)
 void display_set_second_cs(int cs);
+void display_set_te_pins(int te1, int te2);
+int  display_count(void);
+int  display_present(int panel);
 void display_select(int index);
 
 /*

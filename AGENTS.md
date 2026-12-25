@@ -4872,7 +4872,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   in, `DRAFTLING_DISPLAY_SWITCHABLE`, type 1 by default. TE pulses at
   about 18 Hz and follows commands 0x34 / 0x35 per panel, a way to
   check from the firmware that a panel receives commands. Wiring: RES=4, D/C=5,
-  SCLK=6, SDI=7 shared, CS=16 and 18 (TE 15 / 17 unused). The LCD
+  SCLK=6, SDI=7 shared, CS=16 and 18, TE=15 and 17. The LCD
   driver uses SPI3, so the MicroSD slot is on SPI2
   (`SD_SPI_HOST_NUM`). Greybeard fonts. Battery, BOOT, WS2812, USB and
   the pre-sleep hook as on #001; `app_main()` releases the panel lines
@@ -5249,6 +5249,19 @@ A derived flag for boards with two displays of the same type and size
 that share the SPI bus and are told apart by their CS lines. Not with
 e-paper, touch or a resizable screen (`#error` in `editor_ui.cpp`).
 
+- Detection, optional: `display_set_te_pins()` before `display_init()`; after the
+  init sequences `detect_panels()` (`display_rlcd.cpp`) counts TE
+  pulses on both lines (about 18 Hz, two needed, at most 300 ms). A
+  panel pulses only once it got its commands, so this covers supply,
+  bus and CS. One silent panel: the other becomes display 0 and
+  `display_count()` is 1 -- one LVGL display, and `two_displays()` in
+  `editor_ui.cpp` is false, so the editor works as on a single-display
+  board (never test `CONFIG_DRAFTLING_DISPLAY_DUAL` there for
+  behaviour). Both silent: both are used. `display_present()` is what
+  the Hardware information page shows. Panels without a feedback line:
+  leave the TE pins unset (or a backend without the check: the weak
+  `display_count()` / `display_present()` in `lvgl_port.cpp`), and both
+  are taken to be there, "cannot be checked" on that page.
 - Backend: `display_set_second_cs()` before `display_init()`,
   `display_select(0 / 1)` picks the panel the push / set-pixel calls
   draw into; clear, flush, invert and deep sleep act on both.
@@ -5260,7 +5273,7 @@ e-paper, touch or a resizable screen (`#error` in `editor_ui.cpp`).
   margins apply to each.
 - Editor: `s_ed[EDITOR_SCREENS]` (`editor_screen_t`) holds the editor
   screen, title and status bar of each display; pane p lives on
-  `pane_screen(p)`. `s_pane_count` is always 2,
+  `pane_screen(p)`. With `two_displays()`: `s_pane_count` is always 2,
   `editor_ui_apply_split_mode()` forces `SPLIT_HALF`, nothing is saved
   to NVS, and `split_layout_key()` swallows Ctrl+1 / 2 / 3. Every other
   screen (menu, help, settings, the BLE prompt) is the first display's,

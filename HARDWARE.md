@@ -479,7 +479,8 @@ controller.
 
 Wiring from the modules to the LOLIN S3 Pro (IOVCC and VCI, pins 15 and
 16, both to 3.3V, GND to GND). Both share
-every line but CS and TE; TE is not used:
+every line but CS and TE. Draftling uses TE at startup to see which of
+the displays are there:
 
 | Module | RES | D/C | SCLK | SDI | CS | TE |
 | --- | --- | --- | --- | --- | --- | --- |

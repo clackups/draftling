@@ -14,8 +14,9 @@
  *       * D/C:  GPIO5
  *       * SCLK: GPIO6
  *       * SDI:  GPIO7
- *     display 1: CS GPIO16 (TE GPIO15, unused)
- *     display 2: CS GPIO18 (TE GPIO17, unused)
+ *     display 1: CS GPIO16, TE GPIO15
+ *     display 2: CS GPIO18, TE GPIO17
+ *     (TE only tells at boot which displays are there)
  *   - MicroSD (TF) slot on SPI (SPI2_HOST, since the LCD driver uses
  *     SPI3_HOST): MOSI GPIO11, MISO GPIO13, SCK GPIO12, CS GPIO46
  *     (LOLIN pin diagram)
@@ -35,6 +36,8 @@
 #define RLCD_RST_PIN        4
 #define RLCD_CS_PIN         16
 #define RLCD_CS2_PIN        18
+#define RLCD_TE_PIN         15
+#define RLCD_TE2_PIN        17
 
 /* MicroSD card - SPI interface, its own bus */
 #define SD_SPI_MOSI_PIN     11
