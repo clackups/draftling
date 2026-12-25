@@ -976,6 +976,7 @@ config DRAFTLING_RLCD_PANEL_YDP420
 config DRAFTLING_RLCD_REV8_TYPE1
     bool
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default n
 
 # DRAFTLING_DISPLAY_SWITCHABLE: the board comes with one of several
@@ -989,6 +990,7 @@ config DRAFTLING_DISPLAY_SWITCHABLE
     bool
     default y if DRAFTLING_MODEL_WKS_S31_CB
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default n
 
 config DRAFTLING_DISPLAY_TYPES
@@ -996,6 +998,7 @@ config DRAFTLING_DISPLAY_TYPES
     depends on DRAFTLING_DISPLAY_SWITCHABLE
     default 4 if DRAFTLING_MODEL_WKS_S31_CB
     default 2 if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default 2 if DRAFTLING_MODEL_DRAFTEK_EXP004
     default 1
 
 config DRAFTLING_DISPLAY_TYPE_DEFAULT
@@ -1006,6 +1009,9 @@ config DRAFTLING_DISPLAY_TYPE_DEFAULT
     default 1 if DRAFTLING_MODEL_WKS_S31_CB
     # Rev.8: type 2, the YDP420H001-V3 module of current units.
     default 2 if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    # Draftek experiment #004: modules sold as YDP420H001-V3 that
+    # showed the type 2 picture at half height, as the type 1 module does.
+    default 1 if DRAFTLING_MODEL_DRAFTEK_EXP004
     default 1
 
 # DRAFTLING_DISPLAY_MIPI_DSI is set automatically when the selected

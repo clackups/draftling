@@ -465,7 +465,10 @@ wired to two YDP420H001-V3 modules, 4.2" reflective LCDs with an ST7306
 controller.
 
 - Two 4.2" 400x300 monochrome reflective LCDs, one document on each:
-  see "Two Displays" in the README.
+  see "Two Displays" in the README. The module comes in two versions
+  that need different settings, as on the MicroJournal Rev.8. If the
+  picture is squeezed to half the height in the middle of the displays,
+  Ctrl+Alt+D switches to the other version and restarts.
 - No touch, no backlight.
 - MicroSD in the LOLIN S3 Pro's own slot.
 - Battery level, once the "VBAT" solder jumper on the back of the
@@ -474,8 +477,9 @@ controller.
 - SD card via USB and Sync via browser on the USB-C port.
 - The RGB LED is switched off.
 
-Wiring from the modules to the LOLIN S3 Pro (IOVCC to 3.3V, GND to
-GND). Both share every line but CS and TE; TE is not used:
+Wiring from the modules to the LOLIN S3 Pro (IOVCC and VCI, pins 15 and
+16, both to 3.3V, GND to GND). Both share
+every line but CS and TE; TE is not used:
 
 | Module | RES | D/C | SCLK | SDI | CS | TE |
 | --- | --- | --- | --- | --- | --- | --- |

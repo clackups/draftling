@@ -18,8 +18,8 @@
 
 /* RLCD_T1: the MicroJournal Rev.8 "type 1" module is compiled in.
  * RLCD_T2: the panel(s) with the 2x4-pixel RAM layout (Waveshare
- * RLCD-4.2, Rev.8 "type 2" YDP420H001-V3). Both on the Rev.8, which
- * picks one at boot from the display type (display_type.h): type 1 =
+ * RLCD-4.2, Rev.8 "type 2" YDP420H001-V3). Both on the Rev.8 and the
+ * Draftek experiment #004, which pick one at boot from the display type (display_type.h): type 1 =
  * the "type 1" module, type 2 = the YDP420. */
 #if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
 #define RLCD_T1 1
@@ -52,6 +52,9 @@ typedef struct {
      * for): display_flush() sends it only then. LVGL renders PARTIAL
      * tiles, so a cycle that changed no pixel sends nothing. */
     bool     dirty;
+#if defined(RLCD_T1)
+    uint8_t *t1_buf;       /* buf packed for the "type 1" module */
+#endif
 } rlcd_panel_t;
 
 static rlcd_panel_t  s_panels[RLCD_PANELS];
@@ -61,6 +64,7 @@ static rlcd_panel_t *s_p = &s_panels[0];
 #define s_disp_buf   (s_p->buf)
 #define s_invert_buf (s_p->invert_buf)
 #define s_dirty      (s_p->dirty)
+#define s_panel_buf  (s_p->t1_buf)
 
 /* Run a statement with every panel selected in turn. */
 #define FOR_EACH_PANEL(stmt)                                          \
@@ -130,7 +134,6 @@ static bool s_invert = false;
 #define T1_X0_MASK   0xA
 #endif
 #define T1_X1_MASK   (0xF & ~T1_X0_MASK)
-static uint8_t *s_panel_buf = NULL;
 #endif
 
 static void send_command(uint8_t cmd)
@@ -226,8 +229,10 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
 #endif
 #if defined(RLCD_T1)
     if (s_t1) {
-        s_panel_buf = (uint8_t *)heap_caps_malloc(T1_LEN, MALLOC_CAP_SPIRAM);
-        assert(s_panel_buf);
+        FOR_EACH_PANEL({
+            s_panel_buf = (uint8_t *)heap_caps_malloc(T1_LEN, MALLOC_CAP_SPIRAM);
+            assert(s_panel_buf);
+        });
     }
 #endif
 
@@ -235,7 +240,7 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     hw_reset();
 
 #if defined(RLCD_T1)
-    if (s_t1) init_seq_type1();
+    if (s_t1) FOR_EACH_PANEL(init_seq_type1());
 #endif
 #if defined(RLCD_T2)
     if (!s_t1) FOR_EACH_PANEL(init_seq_type2());
@@ -619,15 +624,17 @@ extern "C" void display_set_shared_i2c_bus(void * /*bus_handle*/)
 
 const char *display_controller_name(void)
 {
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    return s_t1 ? "2 x ST7306 (type 1)" : "2 x ST7306 (YDP420H001, type 2)";
+#else
 #if defined(RLCD_T1)
     if (s_t1) return "ST7305 (Rev.8 type 1)";
 #endif
-#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
-    return "2 x ST7306 (YDP420H001)";
-#elif defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
+#if defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
     return "ST7306 (YDP420H001, Rev.8 type 2)";
 #else
     return "ST7305";
+#endif
 #endif
 }
 

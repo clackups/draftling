@@ -4864,9 +4864,14 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
 - **DRAFTLING_MODEL_DRAFTEK_EXP004** -- Draftek experiment #004
   (github.com/clackups/draftek `experimental/004`,
   `main/boards/draftek_exp004.h`): the LOLIN S3 Pro of #001 wired to
-  two YDP420H001-V3 modules (4.2" 400x300 reflective LCDs, ST7306, the
-  Rev.8's "type 2"), driven by `display_rlcd.cpp` as two displays
-  (`DRAFTLING_DISPLAY_DUAL`, see "Two displays"): RES=4, D/C=5,
+  two YDP420H001-V3 modules (4.2" 400x300 reflective LCDs, ST7306),
+  driven by `display_rlcd.cpp` as two displays
+  (`DRAFTLING_DISPLAY_DUAL`, see "Two displays"). The modules on the
+  board are the Rev.8's "type 1" kind although sold as YDP420H001-V3
+  (a type 2 frame came out at half height), so both types are compiled
+  in, `DRAFTLING_DISPLAY_SWITCHABLE`, type 1 by default. TE pulses at
+  about 18 Hz and follows commands 0x34 / 0x35 per panel, a way to
+  check from the firmware that a panel receives commands. Wiring: RES=4, D/C=5,
   SCLK=6, SDI=7 shared, CS=16 and 18 (TE 15 / 17 unused). The LCD
   driver uses SPI3, so the MicroSD slot is on SPI2
   (`SD_SPI_HOST_NUM`). Greybeard fonts. Battery, BOOT, WS2812, USB and
@@ -5312,8 +5317,8 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2, MicroJournal Rev.8, Draftek experiment #004 |
 | DRAFTLING_DISPLAY_DUAL            | Two displays of the same type and size on one SPI bus with a CS line each: a permanent split, one pane per display (see "Two displays"). `DRAFTLING_DISPLAY_WIDTH` / `_HEIGHT` are one display's | Draftek experiment #004 |
 | DRAFTLING_RLCD_PANEL_YDP420       | `display_rlcd.cpp` uses the Osptek YDP420H001-V3 init sequence instead of the Waveshare panel's | MicroJournal Rev.8, Draftek experiment #004 |
-| DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8 |
-| DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), WKS ESP32-S31 CB (4 types, default 1) |
+| DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8, Draftek experiment #004 |
+| DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), Draftek experiment #004 (2 types, default 1), WKS ESP32-S31 CB (4 types, default 1) |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002, Seeed reTerminal Sticky, M5Stack PaperMono, ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
