@@ -30,14 +30,53 @@
 
 static const char *TAG = "Display";
 
-static esp_lcd_panel_io_handle_t s_io_handle = NULL;
-static uint8_t *s_disp_buf = NULL;
+/* One panel, or two of the same type on one SPI bus
+ * (CONFIG_DRAFTLING_DISPLAY_DUAL): they share SCK, MOSI, D/C and RST and
+ * have a CS line each. LVGL and the pixel calls draw into the panel
+ * display_select() names (s_p); everything else acts on all of them. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+#define RLCD_PANELS 2
+#else
+#define RLCD_PANELS 1
+#endif
+
+typedef struct {
+    esp_lcd_panel_io_handle_t io;
+    int      cs;
+    uint8_t *buf;          /* the frame, in the panel's RAM layout */
+    /* Complemented copy of buf that display_flush() sends while the
+     * screen is inverted (see s_invert). Per panel: a queued transfer
+     * may still read it when the other panel is flushed. */
+    uint8_t *invert_buf;
+    /* buf differs from the frame on the panel (or a refresh was asked
+     * for): display_flush() sends it only then. LVGL renders PARTIAL
+     * tiles, so a cycle that changed no pixel sends nothing. */
+    bool     dirty;
+} rlcd_panel_t;
+
+static rlcd_panel_t  s_panels[RLCD_PANELS];
+static rlcd_panel_t *s_p = &s_panels[0];
+
+#define s_io_handle  (s_p->io)
+#define s_disp_buf   (s_p->buf)
+#define s_invert_buf (s_p->invert_buf)
+#define s_dirty      (s_p->dirty)
+
+/* Run a statement with every panel selected in turn. */
+#define FOR_EACH_PANEL(stmt)                                          \
+    do {                                                              \
+        rlcd_panel_t *sel_ = s_p;                                     \
+        for (s_p = s_panels; s_p < s_panels + RLCD_PANELS; s_p++) {   \
+            stmt;                                                     \
+        }                                                             \
+        s_p = sel_;                                                   \
+    } while (0)
+
 static int s_disp_len = 0;
 static int s_width = 0;
 static int s_height = 0;
 static int s_rst_pin = -1;
 static int s_dc_pin = -1;
-static int s_cs_pin = -1;
 static int s_sck_pin = -1;
 static int s_mosi_pin = -1;
 static bool s_asleep = false;
@@ -53,11 +92,6 @@ static bool s_t1 = false;
 static const bool s_t1 = false;
 #endif
 
-/* s_disp_buf differs from the frame on the panel (or a refresh was
- * asked for): display_flush() sends it only then. LVGL renders PARTIAL
- * tiles, so a cycle that changed no pixel sends nothing. */
-static bool s_dirty = true;
-
 /* Runtime "Inverted screen" toggle (Settings menu, persisted in NVS by
  * the editor). When set, display_flush() sends the bitwise complement
  * of the framebuffer instead of the framebuffer itself, so pixels that
@@ -67,8 +101,7 @@ static bool s_dirty = true;
  * require re-rendering anything -- just a fresh flush. s_invert_buf is
  * a same-size PSRAM scratch buffer that holds the complemented bytes
  * for the duration of the SPI send. */
-static bool     s_invert     = false;
-static uint8_t *s_invert_buf = NULL;
+static bool s_invert = false;
 
 #if defined(RLCD_T1)
 /* MicroJournal Rev.8 "type 1" display module (the older one): another
@@ -142,7 +175,7 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     s_height = height;
     s_rst_pin = rst;
     s_dc_pin = dc;
-    s_cs_pin = cs;
+    s_panels[0].cs = cs;   /* [1]: display_set_second_cs() */
     s_sck_pin = sck;
     s_mosi_pin = mosi;
     s_asleep = false;
@@ -157,16 +190,20 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     bus_cfg.max_transfer_sz = width * height;
     ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &bus_cfg, SPI_DMA_CH_AUTO));
 
-    /* Create LCD panel IO over SPI */
+    /* Create LCD panel IO over SPI. Both panels' before any command is
+     * sent, so that an idle CS is driven high and not floating. */
     esp_lcd_panel_io_spi_config_t io_cfg = {};
     io_cfg.dc_gpio_num      = (gpio_num_t)dc;
-    io_cfg.cs_gpio_num      = (gpio_num_t)cs;
     io_cfg.pclk_hz          = 10 * 1000 * 1000;
     io_cfg.lcd_cmd_bits     = 8;
     io_cfg.lcd_param_bits   = 8;
     io_cfg.spi_mode         = 0;
     io_cfg.trans_queue_depth = 10;
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI3_HOST, &io_cfg, &s_io_handle));
+    FOR_EACH_PANEL({
+        io_cfg.cs_gpio_num = (gpio_num_t)s_p->cs;
+        ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI3_HOST,
+                                                 &io_cfg, &s_io_handle));
+    });
 
     /* Configure RST GPIO */
     gpio_config_t gpio_cfg = {};
@@ -176,14 +213,13 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     gpio_cfg.pull_up_en   = GPIO_PULLUP_ENABLE;
     ESP_ERROR_CHECK(gpio_config(&gpio_cfg));
 
-    /* Allocate framebuffer in PSRAM */
+    /* Framebuffer and "Inverted screen" scratch buffer in PSRAM */
     s_disp_len = (width * height) / 8;
-    s_disp_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
-    assert(s_disp_buf);
-
-    /* Scratch buffer for the "Inverted screen" option; see s_invert. */
-    s_invert_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
-    assert(s_invert_buf);
+    FOR_EACH_PANEL({
+        s_disp_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
+        s_invert_buf = (uint8_t *)heap_caps_malloc(s_disp_len, MALLOC_CAP_SPIRAM);
+        assert(s_disp_buf && s_invert_buf);
+    });
 
 #if defined(RLCD_T1) && defined(RLCD_T2)
     s_t1 = (display_type_get() == 1);
@@ -195,22 +231,34 @@ extern "C" void display_init(int mosi, int sck, int dc, int cs, int rst,
     }
 #endif
 
-    /* Hardware reset & RLCD init sequence */
+    /* Hardware reset (one RST line) & RLCD init sequence */
     hw_reset();
 
 #if defined(RLCD_T1)
     if (s_t1) init_seq_type1();
 #endif
 #if defined(RLCD_T2)
-    if (!s_t1) init_seq_type2();
+    if (!s_t1) FOR_EACH_PANEL(init_seq_type2());
 #endif
 
     display_clear(0xFF);
     display_flush();
 
-    ESP_LOGI(TAG, "RLCD %dx%d initialized (%s)", width, height,
+    ESP_LOGI(TAG, "%d x RLCD %dx%d initialized (%s)", RLCD_PANELS, width, height,
              display_controller_name());
 }
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+extern "C" void display_set_second_cs(int cs)
+{
+    s_panels[1].cs = cs;
+}
+
+extern "C" void display_select(int index)
+{
+    if (index >= 0 && index < RLCD_PANELS) s_p = &s_panels[index];
+}
+#endif
 
 #if defined(RLCD_T1)
 static void init_seq_type1(void)
@@ -261,7 +309,7 @@ static void init_seq_type1(void)
 static void init_seq_type2(void)
 {
 #if defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
-    /* Osptek YDP420H001-V3 (MicroJournal Rev.8): the panel supplier's
+    /* Osptek YDP420H001-V3 (MicroJournal Rev.8, Draftek #004): the panel supplier's
      * ST7305-family sequence, as in Micro Journal's
      * ST7305_4p2_BW_DisplayDriver (RLCD_TYPE 2, the "new supplier"
      * module): other gate / source voltages and EQ timing than the
@@ -352,8 +400,10 @@ static void init_seq_type2(void)
 
 extern "C" void display_clear(uint8_t color)
 {
-    memset(s_disp_buf, color, s_disp_len);
-    s_dirty = true;
+    FOR_EACH_PANEL({
+        memset(s_disp_buf, color, s_disp_len);
+        s_dirty = true;
+    });
 }
 
 extern "C" void display_set_pixel(uint16_t x, uint16_t y, uint8_t color)
@@ -402,7 +452,8 @@ static inline bool t1_ink(int x, int y)
 }
 #endif
 
-extern "C" void display_flush(void)
+/* Send the selected panel's frame if it changed. */
+static void flush_panel(void)
 {
     if (!s_dirty || s_asleep) return;
 #if defined(RLCD_T1)
@@ -449,11 +500,16 @@ extern "C" void display_flush(void)
     if (sent) s_dirty = false;
 }
 
+extern "C" void display_flush(void)
+{
+    FOR_EACH_PANEL(flush_panel());
+}
+
 extern "C" void display_set_invert(bool on)
 {
     if (s_invert == on) return;
     s_invert = on;
-    s_dirty = true;
+    FOR_EACH_PANEL(s_dirty = true);
     display_flush();
 }
 
@@ -461,13 +517,13 @@ extern "C" void display_full_refresh(void)
 {
     /* The RLCD has no ghosting and no separate partial mode, so a full
      * refresh is just a normal flush. */
-    s_dirty = true;
+    FOR_EACH_PANEL(s_dirty = true);
     display_flush();
 }
 
 extern "C" void display_request_full_refresh(void)
 {
-    s_dirty = true;
+    FOR_EACH_PANEL(s_dirty = true);
 }
 
 extern "C" bool display_push_rgb565(int x, int y, int w, int h,
@@ -541,11 +597,13 @@ extern "C" void display_deep_sleep_prepare(void)
      * gpio_deep_sleep_hold_en(); main.cpp releases the holds before
      * display_init() on the next boot. */
     if (!s_io_handle || s_asleep) return;
-    send_command(0x28);   /* DISPOFF */
-    send_command(0x10);   /* SLPIN */
+    FOR_EACH_PANEL({
+        send_command(0x28);   /* DISPOFF */
+        send_command(0x10);   /* SLPIN */
+    });
     vTaskDelay(pdMS_TO_TICKS(120));
     s_asleep = true;
-    hold_pin(s_cs_pin, 1);
+    FOR_EACH_PANEL(hold_pin(s_p->cs, 1));
     hold_pin(s_rst_pin, 1);
     hold_pin(s_dc_pin, 0);
     hold_pin(s_sck_pin, 0);
@@ -564,7 +622,9 @@ const char *display_controller_name(void)
 #if defined(RLCD_T1)
     if (s_t1) return "ST7305 (Rev.8 type 1)";
 #endif
-#if defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    return "2 x ST7306 (YDP420H001)";
+#elif defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
     return "ST7306 (YDP420H001, Rev.8 type 2)";
 #else
     return "ST7305";

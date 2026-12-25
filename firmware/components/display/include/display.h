@@ -33,6 +33,20 @@ void display_init(int pin_a, int pin_b, int pin_c, int pin_d,
                   int pin_e, int pin_f, int width, int height);
 
 /*
+ * Two displays (CONFIG_DRAFTLING_DISPLAY_DUAL): two panels of the same
+ * type and size on one SPI bus, told apart by their CS lines. Only
+ * implemented by backends of such boards (display_rlcd.cpp).
+ *
+ * display_set_second_cs(): the second panel's CS, before display_init()
+ * (whose pins and size are the first panel's and shared ones).
+ * display_select(): the panel (0 or 1) that display_push_rgb565() and
+ * display_set_pixel() draw into; the LVGL port calls it for every tile.
+ * All other calls act on both panels.
+ */
+void display_set_second_cs(int cs);
+void display_select(int index);
+
+/*
  * Board wiring for the shared 4-wire SPI TFT backend
  * (display_ili9341.cpp). Pins that a board does not wire are -1.
  */

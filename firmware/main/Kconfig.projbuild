@@ -507,6 +507,20 @@ config DRAFTLING_MODEL_DRAFTEK_EXP003
         battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0) wakes the
         device. USB-C is the native USB.
 
+config DRAFTLING_MODEL_DRAFTEK_EXP004
+    bool "Draftek experiment #004 (LOLIN S3 Pro + two YDP420H001-V3 4.2\" reflective LCDs, 2 x 400x300)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        Draftek experiment #004 (github.com/clackups/draftek,
+        experimental/004): a WEMOS LOLIN S3 Pro wired to two
+        YDP420H001-V3 4.2" 400x300 reflective LCDs (ST7306) on one SPI
+        bus, one document on each (DRAFTLING_DISPLAY_DUAL), driven by
+        components/display/display_rlcd.cpp with this board's pins
+        (main/boards/draftek_exp004.h: RES 4, D/C 5, SCLK 6, SDI 7,
+        CS 16 and 18). MicroSD on the LOLIN's own SPI slot (CS 46),
+        battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0) wakes the
+        device. USB-C is the native USB.
+
 config DRAFTLING_MODEL_ZECTRIX_NOTE4
     bool "ZECTRIX NOTE4 (ESP32-S3, SSD2683, 4.2\" e-paper, 400x300)"
     depends on IDF_TARGET_ESP32S3
@@ -908,6 +922,21 @@ config DRAFTLING_DISPLAY_RLCD
     bool
     default y if DRAFTLING_MODEL_WAVESHARE_RLCD42
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP004
+    default n
+
+# DRAFTLING_DISPLAY_DUAL: the board has two displays of the same type
+# and size on one SPI bus, told apart by their CS lines. The editor then
+# works in a permanent split screen, one document on each display
+# (Ctrl+4 swaps them, Ctrl+Tab goes to the other one; Ctrl+1 / 2 / 3 do
+# nothing); menus, help and the start-up screens use the first display.
+# DRAFTLING_DISPLAY_WIDTH / HEIGHT are the size of one display. The
+# display backend must implement display_set_second_cs() and
+# display_select() (display_rlcd.cpp does), and the board header names
+# the second CS. Not for e-paper, touch or resizable displays.
+config DRAFTLING_DISPLAY_DUAL
+    bool
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default n
 
 # DRAFTLING_DISPLAY_ST7586 selects components/display/display_st7586.cpp,
@@ -929,11 +958,13 @@ config DRAFTLING_DISPLAY_GRAY
 
 # DRAFTLING_RLCD_PANEL_YDP420 makes display_rlcd.cpp use the init
 # sequence of the Osptek YDP420H001-V3 module (MicroJournal Rev.8
-# "type 2") instead of the Waveshare RLCD-4.2 panel's. Same controller
-# family and RAM layout, other voltages and timing.
+# "type 2", Draftek experiment #004) instead of the Waveshare RLCD-4.2
+# panel's. Same controller family and RAM layout, other voltages and
+# timing.
 config DRAFTLING_RLCD_PANEL_YDP420
     bool
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default n
 
 # DRAFTLING_RLCD_REV8_TYPE1 compiles into display_rlcd.cpp the
@@ -1744,6 +1775,7 @@ config DRAFTLING_HAS_BATTERY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
     default y if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
 
     # Seeed reTerminal Sticky: battery is monitored via a BQ27220 fuel
@@ -1997,6 +2029,7 @@ config DRAFTLING_HAS_USB_MSC
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
     default y if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default n
 
@@ -2241,6 +2274,8 @@ config DRAFTLING_WAKEUP_GPIO
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP002
     # Draftek experiment #003: the same LOLIN S3 Pro BOOT button.
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP003
+    # Draftek experiment #004: the same LOLIN S3 Pro BOOT button.
+    default 0  if DRAFTLING_MODEL_DRAFTEK_EXP004
     # NOTE4: Down / Power cold-boots on battery and wakes on USB.
     default 18 if DRAFTLING_MODEL_ZECTRIX_NOTE4
 
@@ -2706,6 +2741,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 800 if DRAFTLING_MODEL_DRAFTEK_EXP001
     default 648 if DRAFTLING_MODEL_DRAFTEK_EXP002
     default 384 if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default 400 if DRAFTLING_MODEL_DRAFTEK_EXP004
     default 400 if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 800 if DRAFTLING_MODEL_M5STACK_PAPERMONO
@@ -2760,6 +2796,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_DRAFTEK_EXP001
     default 480 if DRAFTLING_MODEL_DRAFTEK_EXP002
     default 160 if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default 300 if DRAFTLING_MODEL_DRAFTEK_EXP004
     default 300 if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO

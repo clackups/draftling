@@ -130,6 +130,8 @@
 #include "boards/draftek_exp002.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003)
 #include "boards/draftek_exp003.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP004)
+#include "boards/draftek_exp004.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
 #include "boards/zectrix_note4.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)

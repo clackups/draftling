@@ -48,6 +48,7 @@ Features used in the table:
 | [Draftek experiment #001](#draftek-experiment-001) | `draftek_exp001` | 7.5" 800x480 e-paper | - | - | yes | yes |
 | [Draftek experiment #002](#draftek-experiment-002) | `draftek_exp002` | 5.83" 648x480 e-paper | - | - | yes | yes |
 | [Draftek experiment #003](#draftek-experiment-003) | `draftek_exp003` | 5.1" 384x160 grey LCD | - | backlight | yes | yes |
+| [Draftek experiment #004](#draftek-experiment-004) | `draftek_exp004` | two 4.2" 400x300 reflective LCDs | - | - | yes | yes |
 | [ZECTRIX NOTE4](#zectrix-note4) | `zectrix_note4` | 4.2" 400x300 e-paper, pulse refresh | - | - | yes | sync only |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
@@ -455,6 +456,31 @@ straight to the pin, the pin is overloaded and the light stays dim.
 
 The contrast is set by `LCD_VOP` in
 `firmware/main/boards/draftek_exp003.h`.
+
+## Draftek experiment #004
+
+[Draftek experiment #004](https://github.com/clackups/draftek/tree/main/experimental/004):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+wired to two YDP420H001-V3 modules, 4.2" reflective LCDs with an ST7306
+controller.
+
+- Two 4.2" 400x300 monochrome reflective LCDs, one document on each:
+  see "Two Displays" in the README.
+- No touch, no backlight.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the modules to the LOLIN S3 Pro (IOVCC to 3.3V, GND to
+GND). Both share every line but CS and TE; TE is not used:
+
+| Module | RES | D/C | SCLK | SDI | CS | TE |
+| --- | --- | --- | --- | --- | --- | --- |
+| Display 1 | 4 | 5 | 6 | 7 | 16 | 15 |
+| Display 2 | 4 | 5 | 6 | 7 | 18 | 17 |
 
 
 ## ZECTRIX NOTE4

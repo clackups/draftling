@@ -1199,7 +1199,8 @@ static void pre_sleep_seeed_trmnl_75_og_diy_deinit(void)
 
 #if defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002) || \
-    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003)
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP004)
 static void pre_sleep_draftek_deinit(void)
 {
     ESP_LOGI(TAG, "Pre-sleep: Draftek experiment teardown");
@@ -1207,14 +1208,17 @@ static void pre_sleep_draftek_deinit(void)
     pre_sleep_autosave();
     (void)sd_card_deinit();
     /* Deep-sleep command, then the HAT's panel supply (experiment
-     * #001: PWR, GPIO17) or the backlight (#003) off and held
-     * (display_deep_sleep_prepare()); the chip-wide digital-pad hold
-     * keeps them and the RGB LED line low
-     * through deep sleep. app_main() releases it. */
+     * #001: PWR, GPIO17) or the backlight (#003) off and held, or the
+     * panel lines parked (#004, display_deep_sleep_prepare()); the
+     * chip-wide digital-pad hold keeps them and the RGB LED line low
+     * through deep sleep. app_main() releases it. Under the LVGL lock,
+     * so that no flush is on the SPI bus meanwhile. */
+    bool locked = draftling_lvgl_port_lock(5000);
     display_deep_sleep_prepare();
+    if (locked) draftling_lvgl_port_unlock();
     gpio_deep_sleep_hold_en();
 }
-#endif /* CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001 || _EXP002 || _EXP003 */
+#endif /* CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001 .. _EXP004 */
 
 #if defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
 static const int note4_panel_pins[] = {
@@ -2712,12 +2716,22 @@ extern "C" void app_main(void)
 #if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY) || \
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002) || \
-    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003)
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP004)
     /* The pre-sleep hook armed the chip-wide digital-pad hold to keep
      * the panel supply (GPIO43) off; on the ESP32-S3 it survives the
      * wake reset and would freeze the panel pins. display_init()
      * releases GPIO43's own hold. */
     gpio_deep_sleep_hold_dis();
+#endif
+#if defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP004)
+    /* The two panels' lines, latched by display_rlcd.cpp for deep
+     * sleep. */
+    {
+        const int pins[] = { RLCD_CS_PIN, RLCD_CS2_PIN, RLCD_RST_PIN,
+                             RLCD_DC_PIN, RLCD_SCK_PIN, RLCD_MOSI_PIN };
+        for (int pin : pins) gpio_hold_dis((gpio_num_t)pin);
+    }
 #endif
 #if defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     /* Power-rail latch (D flip-flop, D = PWR_HOLD=GPIO45, clock =
@@ -3366,6 +3380,9 @@ extern "C" void app_main(void)
     gpio_deep_sleep_hold_dis();
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    display_set_second_cs(RLCD_CS2_PIN);
+#endif
     display_init(RLCD_MOSI_PIN, RLCD_SCK_PIN, RLCD_DC_PIN,
                  RLCD_CS_PIN, RLCD_RST_PIN, -1,
                  DISPLAY_WIDTH, DISPLAY_HEIGHT);
@@ -4498,7 +4515,8 @@ extern "C" void app_main(void)
     standby_set_pre_sleep_cb(pre_sleep_seeed_trmnl_75_og_diy_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002) || \
-    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003)
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003) || \
+    defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP004)
     standby_set_pre_sleep_cb(pre_sleep_draftek_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
     standby_set_pre_sleep_cb(pre_sleep_note4_deinit);
