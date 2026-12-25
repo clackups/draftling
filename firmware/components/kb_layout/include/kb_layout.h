@@ -245,6 +245,10 @@ void kb_layout_set_custom_chars(const uint32_t *cps, int n);
 void kb_layout_set_caps_lock(bool on);
 bool kb_layout_get_caps_lock(void);
 
+/* True when the active layout uses the Caps Lock key as Backspace
+ * (Colemak). The caller translates the key. */
+bool kb_layout_caps_is_backspace(void);
+
 /* Get the active keyboard layout */
 kb_layout_id_t kb_layout_get(void);
 

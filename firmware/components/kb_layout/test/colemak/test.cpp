@@ -1,6 +1,4 @@
-/* Run here with c++ -std=c++17 -Wno-c99-designator -Wno-string-plus-int \
- * -I. -I../../include ../../kb_layout.cpp test.cpp \
- * -o /tmp/test_colemak && /tmp/test_colemak */
+/* Host test of the Colemak layout, see run.sh. */
 #include "kb_layout.h"
 #include <cassert>
 #include <cstdio>
@@ -24,10 +22,11 @@ int main()
     }
     kb_layout_set_active_mask(1ull | (1ull << KB_LAYOUT_COLEMAK));
     assert(kb_layout_next() == KB_LAYOUT_COLEMAK);
-    assert(!strcmp(kb_layout_name(KB_LAYOUT_COLEMAK), "CM"));
+    assert(!strcmp(kb_layout_name(KB_LAYOUT_COLEMAK), "CLM"));
     assert(!strcmp(kb_layout_long_name(KB_LAYOUT_COLEMAK), "English (Colemak)"));
     assert(kb_layout_ime() == KB_IME_NONE && !kb_layout_has_altgr());
     assert(kb_layout_translate(KB_KEYCODE_CAPS_LOCK, 0) == nullptr);
+    assert(kb_layout_caps_is_backspace());
 
     const char us[]     = "`1234567890-=" "qwertyuiop[]\\" "asdfghjkl;'" "zxcvbnm,./ ";
     const char normal[] = "`1234567890-=" "qwfpgjluy;[]\\" "arstdhneio'" "zxcvbkm,./ ";
@@ -39,6 +38,7 @@ int main()
         check(key, 0, normal[i]);
         check(key, 0x02, shift[i]);
         assert(kb_layout_shortcut_char(key) == (letter ? normal[i] : 0));
+        /* The editor's "Capitalize scene headings" sets it for a key. */
         kb_layout_set_caps_lock(true);
         check(key, 0, letter ? shift[i] : normal[i]);
         check(key, 0x20, letter ? normal[i] : shift[i]);
@@ -46,6 +46,7 @@ int main()
     }
 
     assert(kb_layout_next() == KB_LAYOUT_US);
+    assert(!kb_layout_caps_is_backspace());
     check(0x33, 0, ';');
     assert(kb_layout_set_active(KB_LAYOUT_DVORAK, true));
     assert(kb_layout_next() == KB_LAYOUT_DVORAK);

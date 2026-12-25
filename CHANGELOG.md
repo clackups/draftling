@@ -20,8 +20,9 @@ in the git log.
   up the display in a way that suits both boards.
 
 - **English (Colemak) keyboard layout.** Open Settings -> Keyboard ->
-  Active layouts to enable Colemak (CM). Ctrl and Alt shortcuts follow
-  the Colemak letters. Caps Lock still toggles capitals.
+  Active layouts to enable Colemak (CLM). Ctrl and Alt shortcuts follow
+  the Colemak letters, and the Caps Lock key is Backspace, as standard
+  on Colemak.
 
 ### Changed
 

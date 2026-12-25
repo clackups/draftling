@@ -601,7 +601,7 @@ config KB_LAYOUT_ENABLE_COLEMAK
     default y if DRAFTLING_LANG_PACK_DEFAULT
     help
         Enable standard US Colemak. Shortcuts follow the Colemak
-        letters. Caps Lock keeps its usual Draftling function.
+        letters, and the Caps Lock key is Backspace.
 
 config DRAFTLING_HAS_TELUGU
     bool

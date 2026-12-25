@@ -7,7 +7,7 @@ ABNT2 (BR), Spanish (ES), United
 Kingdom (GB), Swedish / Finnish (SE/FI), Norwegian (NO), Danish (DK),
 Polish (PL), Czech (CZ), Slovak (SK), Hungarian (HU), Romanian (RO),
 Croatian / Slovenian (HR/SI), Turkish Q (TR), Canadian French
-(FR-CA), Crimean Tatar Latin (CRH, CRH-B), US Colemak (CM), US Dvorak (DV), French
+(FR-CA), Crimean Tatar Latin (CRH, CRH-B), US Colemak (CLM), US Dvorak (DV), French
 BEPO (BEPO), the French standard AZERTY of 2019 (FR-AF), the French
 AZERTY as on Linux (FR-LX) and Belgian AZERTY (BE). Each one matches
 the standard Windows layout of its country (Crimean Tatar: Ave Team's layout;
@@ -16,7 +16,7 @@ Linux one), so use a keyboard with those keys printed on it.
 
 ## Getting started
 
-1. F1 or Ctrl+M -> Settings -> Keyboard -> Active layouts. Tick your layouts with
+1. F1 -> Settings -> Keyboard -> Active layouts. Tick your layouts with
    Enter (only US is on at first) and leave with Esc.
 2. **Ctrl+L** or **Win+Space** switches to the next active layout. The
    title bar shows the current one (e.g. `[DE]`) when more than one is
@@ -49,7 +49,7 @@ caron, `3` circumflex, `4` breve, `5` ring, `6` ogonek, `8` dot above,
   shortcuts on these layouts.
 - **Caps Lock** gives capital letters, including accented and Cyrillic
   ones; digits and symbols stay as they are. "CAPS" shows in the title
-  bar while it is on.
+  bar while it is on. On Colemak the key is Backspace.
 - The key left of Z on European keyboards (`<` `>`) works on all
   layouts.
 - **Hebrew** is written right to left; Left / Right move the cursor
@@ -80,9 +80,10 @@ caron, `3` circumflex, `4` breve, `5` ring, `6` ogonek, `8` dot above,
   **CRH-B** is the same layout with the I key and the key right of
   s-cedilla swapped (I key: i, with Shift the dotted capital I; AltGr +
   i: the dotless i).
-- **Colemak** (CM) uses the [standard Colemak](https://colemak.com/)
+- **Colemak** (CLM) uses the [standard Colemak](https://colemak.com/)
   letter positions and US symbols. The QWERTY P key types semicolon
-  and the semicolon key types O. Caps Lock keeps its normal function.
+  and the semicolon key types O. The Caps Lock key is
+  Backspace, as standard on Colemak.
   Shortcuts follow the letters. Ctrl+S uses the QWERTY D key and
   Ctrl+L uses the QWERTY U key. If the keyboard already sends Colemak
   letters, select US in Draftling to avoid applying the layout twice.

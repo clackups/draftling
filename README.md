@@ -641,7 +641,7 @@ The **default language pack** has these 31 layouts:
 | CRH-B | Crimean Tatar, Latin, variant B (i and dotless i keys swapped) |
 | CZ | Czech (QWERTZ) |
 | DK | Danish (QWERTY) |
-| CM | English (Colemak) |
+| CLM | English (Colemak) |
 | DV | English (Dvorak) |
 | GB | United Kingdom (QWERTY) |
 | FR | French (AZERTY with accents) |

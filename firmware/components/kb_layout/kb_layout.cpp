@@ -4057,7 +4057,8 @@ static const char *const DVORAK_SHIFT[] = {
 
 #ifdef CONFIG_KB_LAYOUT_ENABLE_COLEMAK
 /* Standard US Colemak (colemak.com), base and Shift layers. The US
- * P key types semicolon and the US semicolon key types O. */
+ * P key types semicolon and the US semicolon key types O. Caps Lock is
+ * Backspace, see kb_layout_caps_is_backspace(). */
 static const char *const COLEMAK_NORMAL[] = {
     /* 04-0F */ "a","b","c","s","f","t","d","h","u","n","e","i",
     /* 10-1B */ "m","k","y",";","q","p","r","g","l","v","w","x",
@@ -5210,7 +5211,7 @@ static const layout_table_t s_layouts[KB_LAYOUT_COUNT] = {
     [KB_LAYOUT_BE] = { BE_NORMAL, BE_SHIFT, BE_EXTRA, "BE", "French (Belgium)", KB_IME_NONE, true },
 #endif
 #ifdef CONFIG_KB_LAYOUT_ENABLE_COLEMAK
-    [KB_LAYOUT_COLEMAK] = { COLEMAK_NORMAL, COLEMAK_SHIFT, NULL, "CM", "English (Colemak)", KB_IME_NONE, true },
+    [KB_LAYOUT_COLEMAK] = { COLEMAK_NORMAL, COLEMAK_SHIFT, NULL, "CLM", "English (Colemak)", KB_IME_NONE, true },
 #endif
 };
 
@@ -5467,6 +5468,15 @@ extern "C" void kb_layout_set_active_mask(uint64_t mask)
             }
         }
     }
+}
+
+extern "C" bool kb_layout_caps_is_backspace(void)
+{
+#ifdef CONFIG_KB_LAYOUT_ENABLE_COLEMAK
+    return s_layout == KB_LAYOUT_COLEMAK;
+#else
+    return false;
+#endif
 }
 
 extern "C" bool kb_layout_is_rtl(void)
