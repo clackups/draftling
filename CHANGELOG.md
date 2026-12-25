@@ -8,6 +8,11 @@ in the git log.
 
 ### Added
 
+- **ZECTRIX NOTE4 Developer Kit (monochrome).** Write on the 4.2"
+  e-paper screen with a Bluetooth keyboard and save documents in
+  internal flash. With the fast refresh, the default, new letters
+  appear while earlier ones finish darkening; Ctrl+R clears ghosting.
+
 - **Factory reset image for ESP32-S3 boards.** `misc/s3_factory_reset`
   builds a small firmware that erases every Draftling setting (WiFi
   and Bluetooth pairings included) without touching documents, for

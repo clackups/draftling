@@ -50,6 +50,7 @@ load the firmware quickly without having to compile it.
   * [MicroJournal Rev.5, 6, 7 and 8](docs/microjournal.md)
 
 * DIY boards
+  * [ZECTRIX NOTE4 Developer Kit](HARDWARE.md#zectrix-note4) (monochrome 4.2" e-paper with pulse refresh, Bluetooth keyboard, documents in internal flash)
   * [Waveshare ESP32-S3-ePaper-3.97](https://docs.waveshare.com/ESP32-S3-ePaper-3.97) ([a 3D-printed enclosure available](3D_Prints/Waveshare_ESP32-S3-ePaper-3.97/))
   * [Waveshare ESP32-S3-RLCD-4.2](https://docs.waveshare.com/ESP32-S3-RLCD-4.2) ([a 3D-printed enclosure available](3D_Prints/Waveshare_ESP32-S3-RLCD-4.2/)))
   * [Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI Display](https://www.elecrow.com/crowpanel-esp32-5-79-e-paper-hmi-display-with-272-792-resolution-black-white-color-driven-by-spi-interface.html) ([GitHub](https://github.com/Elecrow-RD/CrowPanel-ESP32-5.79-E-paper-HMI-Display-with-272-792))

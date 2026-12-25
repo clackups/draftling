@@ -25,8 +25,8 @@ Features used in the table:
 - **Light**: the backlight or front-light can be dimmed from
   F1 -> Settings -> Display or with Ctrl+B.
 - **Battery**: the status bar shows the battery level.
-- **USB**: "SD card via USB" and "Sync via browser" are available (the
-  board's USB port is the ESP32-S3's native USB).
+- **USB**: "SD card via USB" and "Sync via browser" are available on
+  the native USB port. Boards with internal storage only offer sync.
 
 ## Summary
 
@@ -45,6 +45,7 @@ Features used in the table:
 | [Seeed reTerminal Sticky](#seeed-reterminal-sticky) | `seeed_reterminal_sticky` | 3.97" 800x480 e-paper | yes | - | yes | - |
 | [Seeed Studio reTerminal E1001](#seeed-studio-reterminal-e1001) | `seeed_reterminal_e1001` | 7.5" 800x480 e-paper | - | - | yes | - |
 | [Seeed Studio TRMNL 7.5" (OG) DIY Kit](#seeed-studio-trmnl-75-og-diy-kit) | `seeed_trmnl_75_og_diy` | 7.5" 800x480 e-paper | - | - | yes | - |
+| [ZECTRIX NOTE4](#zectrix-note4) | `zectrix_note4` | 4.2" 400x300 e-paper, pulse refresh | - | - | yes | sync only |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
 | [Waveshare ESP32-S3-Touch-LCD-3.49](#waveshare-esp32-s3-touch-lcd-349) | `waveshare_touch_lcd_349` | 3.49" 640x172 IPS | yes | yes | yes | yes |
@@ -372,6 +373,53 @@ MicroSD slot" below): 8 MB of document storage.
   documents; there is no SD card via USB or Sync via browser.
 
 
+## ZECTRIX NOTE4
+
+The `zectrix_note4` preset targets the **monochrome NOTE4 Developer
+Kit, PCB v1.0**, with an ESP32-S3 N16R8 and a 400x300 SSD2683 panel.
+Never use this image on the four-color NOTE4C.
+
+**Before installing**, save and verify a complete 16 MB flash backup.
+Installing Draftling replaces the firmware and partition layout. Keep
+the backup private so you can restore this particular device. See the
+[ZECTRIX guide](https://wiki.zectrix.com/en/software/note4-development-guide)
+and [build instructions](BUILDING.md). To enter download mode, connect
+a USB-C data cable, hold the round front button, tap the recessed
+RESET on the left, then release the front button. With
+[esptool](https://docs.espressif.com/projects/esptool/) 5, this saves
+the whole flash and compares the copy with the device:
+
+```bash
+esptool --chip esp32s3 -p <port> --after no-reset read-flash 0 0x1000000 note4-backup.bin
+esptool --chip esp32s3 -p <port> --after no-reset verify-flash 0 note4-backup.bin
+```
+
+`esptool --chip esp32s3 -p <port> write-flash 0 note4-backup.bin`
+restores it. Then install Draftling:
+
+```bash
+idf.py --preset zectrix_note4 -p <port> flash
+```
+
+- Pair a Bluetooth LE keyboard to write. The battery level appears in
+  the status bar. Documents use 8 MB of internal flash. Use
+  F1 -> Connectivity -> [Web file server](docs/wifi-file-server.md)
+  to download them over Wi-Fi. Sync -> "Sync via browser" connects
+  to Draftbridge over USB-C.
+- The right-side buttons send Up and Down. The front button sends Enter.
+  Hold Up for 2 seconds for Escape. Hold the front button for 2 seconds
+  to forget all paired keyboards.
+- Hold Down for 3 seconds or press Ctrl+P to sleep. By default the
+  editor saves and sleeps after 10 idle minutes. Draftling clears the screen
+  and switches off on battery. On USB it enters deep sleep. Hold Down
+  to start or wake it.
+- Fast refresh is the default. It uses short pulses, so new letters
+  can appear while earlier ones finish darkening. Ctrl+R cleans the
+  screen; Draftling also does so by itself now and then, when much of
+  the screen changes. For the panel's built-in refresh method, choose
+  "Refresh: standard" under F1 -> Settings -> Display and restart.
+
+
 ## Boards without a MicroSD slot
 
 Any board can keep its documents in a partition of the ESP32's own
@@ -391,8 +439,8 @@ The storage is formatted on first boot. The build refuses a storage
 partition smaller than 1 MB. On a 4 MB flash only the default language
 pack fits, and on an 8 MB flash every pack but jkv.
 
-The `seeed_trmnl_75_og_diy` and `microjournal_rev8` presets are built
-this way.
+The `seeed_trmnl_75_og_diy`, `microjournal_rev8` and `zectrix_note4`
+presets are built this way.
 
 
 ## Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI Display

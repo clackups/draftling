@@ -22,7 +22,7 @@
  *     display_flush() only hands it the new frame: a key typed while
  *     earlier ones are still being driven joins at the next activation.
  *     The analog rails stay on during a burst and are switched off when
- *     no pixel is left.
+ *     no pixel is left (idle_ms later, if the backend asks for it).
  *   - Clean refreshes with the controller's OTP waveform: the first
  *     frame, a submit with clean set (Ctrl+R, a repaint after
  *     display_clear()), and, once the panel has had CLEAN_AGE changed
@@ -64,6 +64,7 @@ static uint8_t          *s_target = NULL;  /* latest frame, under s_mtx */
 static uint32_t          s_target_seq = 0; /* bumped per frame, under s_mtx */
 static bool              s_clean_req = false;  /* under s_mtx */
 static volatile bool     s_busy = false;   /* worker has work in hand */
+static volatile bool     s_draining = false;   /* do not wait idle_ms */
 
 /* Worker-only state. */
 static uint8_t  *s_snap = NULL;    /* the frame being driven to */
@@ -77,6 +78,8 @@ static int       s_peak = 0;       /* most drives of one pixel since then */
 static bool      s_baseline = false;   /* a clean refresh has run */
 static bool      s_loaded = false;     /* custom waveform loaded */
 static bool      s_mask_dirty = true;
+static bool      s_rails_on = false;   /* waiting for idle_ms to pass */
+static TickType_t s_last_drive = 0;
 static bool      s_win_valid = false;  /* RAM holds a drive mask */
 static bool      s_win_has = false;    /* ... with pixels in s_win_* */
 static int       s_win_c0, s_win_c1, s_win_y0, s_win_y1;
@@ -84,6 +87,7 @@ static int       s_win_c0, s_win_c1, s_win_y0, s_win_y1;
 static void clean(void)
 {
     s_ops.power_off();
+    s_rails_on = false;
     s_ops.clean(s_snap);
     memcpy(s_cur, s_snap, s_bytes);
     memset(s_drv, 0, s_bytes);
@@ -146,6 +150,11 @@ static bool active_box(int *c0, int *c1, int *y0, int *y1)
 
 static void write_mask(void)
 {
+    if (s_ops.full_mask) {
+        s_ops.write_mask(s_cur, s_drv, 0, s_stride - 1, 0, s_ops.height - 1);
+        s_mask_dirty = false;
+        return;
+    }
     int c0 = 0, c1 = 0, y0 = 0, y1 = 0;
     const bool active = active_box(&c0, &c1, &y0, &y1);
     if (active && s_ops.row_align > 1) {
@@ -183,8 +192,10 @@ static bool cycle(void)
         s_win_has = false;
         s_mask_dirty = true;
     }
-    if (s_mask_dirty) write_mask();
+    if (s_mask_dirty || s_ops.full_mask) write_mask();
     if (!s_ops.activate()) return false;
+    s_rails_on = true;
+    s_last_drive = xTaskGetTickCount();
     for (size_t i = 0; i < s_bytes; i++) {
         uint8_t m = s_drv[i];
         if (!m) continue;
@@ -209,10 +220,20 @@ static bool cycle(void)
     return true;
 }
 
+/* How long the rails may still stay on; 0: switch them off now. */
+static TickType_t idle_left(void)
+{
+    if (!s_rails_on || s_draining || s_ops.idle_ms <= 0) return 0;
+    const TickType_t idle = pdMS_TO_TICKS(s_ops.idle_ms);
+    const TickType_t gone = xTaskGetTickCount() - s_last_drive;
+    return gone < idle ? idle - gone : 0;
+}
+
 static void pulse_task(void *)
 {
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, s_pending ? 0 : portMAX_DELAY);
+        ulTaskNotifyTake(pdTRUE, s_pending ? 0 :
+                                 s_rails_on ? idle_left() : portMAX_DELAY);
 
         bool do_clean = false, fresh = false;
         xSemaphoreTake(s_mtx, portMAX_DELAY);
@@ -223,7 +244,7 @@ static void pulse_task(void *)
         }
         do_clean = s_clean_req;
         s_clean_req = false;
-        s_busy = fresh || do_clean || s_pending;
+        s_busy = fresh || do_clean || s_pending || s_rails_on;
         xSemaphoreGive(s_mtx);
 
         if (fresh && s_baseline && !do_clean) {
@@ -242,8 +263,9 @@ static void pulse_task(void *)
             ESP_LOGW(TAG, "no answer from the panel, clean refresh");
             clean();
         }
-        if (!s_pending) {
+        if (!s_pending && idle_left() == 0) {
             s_ops.power_off();
+            s_rails_on = false;
             xSemaphoreTake(s_mtx, portMAX_DELAY);
             if (s_target_seq == s_seen_seq && !s_clean_req) s_busy = false;
             xSemaphoreGive(s_mtx);
@@ -290,6 +312,8 @@ extern "C" void epd_pulse_submit(const uint8_t *fb, bool clean_req)
 
 extern "C" void epd_pulse_drain(void)
 {
+    s_draining = true;
+    if (s_ops.idle_ms > 0) xTaskNotifyGive(s_task);
     for (int ms = 0; ms < SLEEP_WAIT_MS && s_busy; ms += 10) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
