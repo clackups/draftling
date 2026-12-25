@@ -662,7 +662,8 @@ reopens the book through `open_path_in_editor()`, at the position in
 its sidecar.
 
 When a board's `sdkconfig.defaults.<board>` sets `CONFIG_PM_ENABLE=y`
-(currently the Freenove FNK0104A/B/S/N), `app_main()` calls
+(currently the Freenove FNK0104A/B/S/N, the MicroJournal Rev.6 and the
+Draftek experiments #001 / #002 / #003), `app_main()` calls
 `esp_pm_configure()` right after NVS init for dynamic frequency
 scaling: max `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ`, min 80 MHz (not the
 40 MHz crystal, so the APB clock under SPI / I2C / LEDC / SDMMC stays
