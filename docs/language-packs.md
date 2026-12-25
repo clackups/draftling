@@ -6,7 +6,7 @@ methods and fonts of its languages:
 
 | Pack | Layouts (Ctrl+L / Win+Space cycles) |
 |------|-------------------------------------|
-| Default | US, UA (Ukrainian), DE (German), FR (French), HE (Hebrew) |
+| Default | US, Colemak, Dvorak and [other included layouts](typing/default.md) |
 | Japanese, Korean, Vietnamese (jkv) | US, VI, KO, JA |
 | Chinese | US, ZH (Simplified Chinese) |
 | Indic | US, HI-IN (Hindi InScript), MR-IN (Marathi InScript), NE-TR (Nepali Traditional), NE-RO (Nepali Romanized), BN-IN (Bengali InScript), BN-PR (Bengali Probhat), BN-NJ (Bengali National / Jatiya), TE-IN (Telugu InScript), TE-SA (Telugu Sarala), TE-RT (Telugu RTS), TE-PO (Telugu Pothana), TE-AP (Telugu Apple), TA99 (Tamil 99), TA-TW (Tamil Typewriter), TA-IN (Tamil InScript), TA-TV (Taravinyas) |

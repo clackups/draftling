@@ -50,6 +50,7 @@ load the firmware quickly without having to compile it.
   * [MicroJournal Rev.5, 6, 7 and 8](docs/microjournal.md)
 
 * DIY boards
+  * [ZECTRIX NOTE4 Developer Kit](HARDWARE.md#zectrix-note4) (monochrome 4.2" e-paper with pulse refresh, Bluetooth keyboard, documents in internal flash)
   * [Waveshare ESP32-S3-ePaper-3.97](https://docs.waveshare.com/ESP32-S3-ePaper-3.97) ([a 3D-printed enclosure available](3D_Prints/Waveshare_ESP32-S3-ePaper-3.97/))
   * [Waveshare ESP32-S3-RLCD-4.2](https://docs.waveshare.com/ESP32-S3-RLCD-4.2) ([a 3D-printed enclosure available](3D_Prints/Waveshare_ESP32-S3-RLCD-4.2/)))
   * [Elecrow CrowPanel ESP32-S3 5.79" E-Paper HMI Display](https://www.elecrow.com/crowpanel-esp32-5-79-e-paper-hmi-display-with-272-792-resolution-black-white-color-driven-by-spi-interface.html) ([GitHub](https://github.com/Elecrow-RD/CrowPanel-ESP32-5.79-E-paper-HMI-Display-with-272-792))
@@ -621,7 +622,7 @@ offers the packs available for each board; to build one yourself, see
 
 | Language pack | Keyboard layouts | Typing guide |
 |---------------|------------------|--------------|
-| Default | US-English and 24 European, Canadian and Brazilian layouts (below) | [default](docs/typing/default.md) |
+| Default | US-English, Colemak, Dvorak and the other layouts listed below | [default](docs/typing/default.md) |
 | Japanese, Korean, Vietnamese | US, Japanese (romaji to kana and kanji), Korean (2-set Hangul), Vietnamese (Telex input) | [Japanese](docs/typing/japanese.md), [Korean](docs/typing/korean.md), [Vietnamese](docs/typing/vietnamese.md) |
 | Chinese | US, Simplified Chinese (pinyin) | [Chinese](docs/typing/chinese.md) |
 | Indic | US; Devanagari: Hindi and Marathi InScript, Nepali Traditional and Romanized; Bengali: InScript, Probhat, National (Jatiya); Telugu: InScript, Sarala, RTS (phonetic), Pothana, Apple; Tamil: Tamil 99, Tamil Typewriter, Tamil InScript, Taravinyas | [Indic](docs/typing/indic.md) |
@@ -634,7 +635,7 @@ through the active ones, and so does the keyboard layout entry of the
 **F1 menu**. The current layout is shown in the title bar when more
 than one is active.
 
-The **default language pack** has these 30 layouts:
+The **default language pack** has these 31 layouts:
 
 | Code | Layout |
 |------|--------|
@@ -644,6 +645,7 @@ The **default language pack** has these 30 layouts:
 | CRH-B | Crimean Tatar, Latin, variant B (i and dotless i keys swapped) |
 | CZ | Czech (QWERTZ) |
 | DK | Danish (QWERTY) |
+| CLM | English (Colemak) |
 | DV | English (Dvorak) |
 | GB | United Kingdom (QWERTY) |
 | FR | French (AZERTY with accents) |

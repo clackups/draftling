@@ -1,0 +1,7 @@
+# Name,   Type, SubType, Offset,  Size
+# nvs covers 0x9000 .. 0xEFFF: the NVS partition of every Draftling
+# partition table (0x6000 bytes; 0x4000 on the Seeed reTerminal Sticky
+# and the Xteink X4 boards, whose otadata at 0xD000 is then erased too).
+nvs,      data, nvs,     0x9000,  0x6000,
+phy_init, data, phy,     0xF000,  0x1000,
+factory,  app,  factory, 0x10000, 0x100000,

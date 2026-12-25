@@ -6,7 +6,8 @@ document -- `main/...`, `components/...`, `CMakeLists.txt`,
 `CMakePresets.json`, `sdkconfig.defaults*`, `partitions*.csv`,
 `build/<board>` -- is relative to `firmware/` unless stated otherwise.
 The repository root also has `docs/`, `images/`, `3D_Prints/`, `misc/`
-(separate ESP-IDF projects, see "M5Stack Tab5 and ESP-Hosted" below),
+(separate ESP-IDF projects, see "M5Stack Tab5 and ESP-Hosted" and
+"Factory reset image" below),
 `online_demo/` (the WebAssembly demo, see "Online demo" below),
 `linux/` (the native Linux program, see "Linux application" below),
 `web_client/` (the browser application, see "Web client" below), and
@@ -130,6 +131,7 @@ card).
 | Draftek experiment #001 | WEMOS LOLIN S3 Pro + Waveshare 7.5inch e-Paper HAT (V2): 7.5" UC8179 e-paper, 800x480, MicroSD on the LOLIN's SPI slot |
 | Draftek experiment #002 | WEMOS LOLIN S3 Pro + a 5.83" UC8179 e-paper module, 648x480, MicroSD on the LOLIN's SPI slot |
 | Draftek experiment #003 | WEMOS LOLIN S3 Pro + a JLX384160G-9805-PN module: 5.1" ST7586S LCD, 384x160, 4 grey levels, backlight, no touch, MicroSD on the LOLIN's SPI slot |
+| ZECTRIX NOTE4 Developer Kit (monochrome) | 4.2-inch SSD2683 e-paper with pulse refresh, 400x300, no touch, documents in internal flash (16 MB) |
 | Seeed reTerminal Sticky | 3.97-inch e-paper (SSD1677/SSD2677, auto-detected), 800x480, GT911 touch |
 | M5Stack PaperMono / PaperMono-Lite | 3.97-inch e-paper (SSD1677), 800x480, FT6336G touch |
 | NiceMCU-C5E-DEV_2.8IPS (ESP32-C5) | 2.8-inch ST7789 IPS color LCD over PARLIO, 320x240, CST816D / FT6336G touch |
@@ -176,6 +178,17 @@ C61: Bluedroid otherwise reconnects with LE Extended Create Connection,
 which the controller refuses after legacy scanning, reason 0x100),
 and IDF's C5 `BT_CONTROLLER_INIT_CONFIG_DEFAULT()` needs
 `-Wno-missing-field-initializers` in `components/ble_keyboard`.
+
+## Factory reset image
+
+`misc/s3_factory_reset/` is a separate ESP-IDF project (ESP32-S3, 4 MB
+flash, `idf.py build`, user docs in its `README.md`): an image that
+erases 0x9000 .. 0xEFFF, the NVS partition of every Draftling
+partition table (all settings, WiFi and Bluetooth bonds; also the
+`otadata` of the 16 KB-NVS tables), checks it reads back blank and
+prints the result every 5 s on the console. Documents are not
+touched. If a partition table moves NVS or makes it larger than
+0x6000, update its `partitions.csv` too.
 
 ## M5Stack Tab5 and ESP-Hosted
 
@@ -661,9 +674,8 @@ it (`resume_book_once()`, skipped while a start-up dialog is up) and
 reopens the book through `open_path_in_editor()`, at the position in
 its sidecar.
 
-When a board's `sdkconfig.defaults.<board>` sets `CONFIG_PM_ENABLE=y`
-(currently the Freenove FNK0104A/B/S/N, the MicroJournal Rev.6 and the
-Draftek experiments #001 / #002 / #003), `app_main()` calls
+With `CONFIG_PM_ENABLE=y` (every ESP32-S3 board, set in
+`sdkconfig.defaults.esp32s3`), `app_main()` calls
 `esp_pm_configure()` right after NVS init for dynamic frequency
 scaling: max `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ`, min 80 MHz (not the
 40 MHz crystal, so the APB clock under SPI / I2C / LEDC / SDMMC stays
@@ -841,6 +853,31 @@ is off. `esp_hidh_dev_open()` blocks through connect, service discovery
 and pairing (including the user typing the passkey), so its watchdog
 measures time without progress: `open_watchdog_progress()` re-arms it on
 every security milestone, and a late but successful open is kept.
+
+Encryption is requested as soon as the link is up: for a bonded keyboard
+with `ESP_BLE_SEC_ENCRYPT`, which resumes the stored key, for a new one
+with `ESP_BLE_SEC_ENCRYPT_MITM`. Do not use `_MITM` on a bonded one: a
+keyboard paired without a passkey has an unauthenticated key, so
+Bluedroid would start a new pairing on every reconnect, which some
+keyboards reject. Without a stored key `_ENCRYPT` pairs as well.
+
+`hid_discovery.c` works around ESP-IDF's BLE HID host
+(`esp_hid/src/ble_hidh.c`, `read_device_services()`), which reads into
+arrays of 10 services, 20 characteristics and 20 descriptors but takes
+Bluedroid's count, the total number of matches, as the number of entries
+filled in: it read past the arrays and never saw the HID service of a
+keyboard with more services before it (the ZSA Wireless Voyager has 12,
+HID last). The component's `CMakeLists.txt` compiles the file into the
+`esp_hid` library and redirects that library's three
+`esp_ble_gattc_get_*` calls to it with compile definitions, so the SDK
+is not edited and other GATT clients are not affected. The wrappers
+bound the counts and, when the service list overflows, look up HID,
+battery, device information and generic access by UUID, in that order;
+characteristics past the 20th of a service are still ignored. After an
+ESP-IDF update check that `ble_hidh.c` still makes these calls that way,
+or drop the file once ESP-IDF handles it. Host test:
+`test/discovery/run.sh` (stand-in GATT cache, ASan / UBSan); run it
+after changing hid_discovery.c.
 
 `ble_keyboard_forget_all()` erases every stored keyboard bond (both from
 the Bluedroid stack and from NVS), disconnects any currently-connected
@@ -1180,6 +1217,28 @@ Per-board display backends behind a single C API:
   `display_init()`. `power_en` is driven HIGH at init and LOW, held,
   after the deep-sleep command. `width` / `height` give another panel
   size (0: 800x480).
+- **display_ssd2683.cpp** -- monochrome SSD2683 over 3-wire SPI (SPI3,
+  20 MHz; the temperature is read back over SDA at 2 MHz), the ZECTRIX
+  NOTE4. Pins come through `display_init()`. The fast method, the
+  default, is the shared engine `epd_pulse.cpp` through the `pulse_*()`
+  callbacks: 4 drives per change, the pulse waveform of `epd_ssd26xx.h`
+  under the SSD2683's own voltages, VCOM and 85 Hz frame rate,
+  `full_mask` (repeated drives through a partial window leave edge
+  artifacts) and `idle_ms` 2000 (after a power-off the controller is
+  reset and gets its waveform again, about 200 ms). The standard method
+  uses the OTP partial waveform in a 0x83 window around what was drawn,
+  with a full refresh every `DRAFTLING_EPD_FULL_REFRESH_INTERVAL`
+  updates, and waits for BUSY. Clean refreshes of both are the OTP full
+  refresh with the waveform bucket of the measured temperature; a
+  refresh without a BUSY pulse counts as failed and is followed by a
+  clean one, tried twice from a hardware reset.
+  `display_deep_sleep_prepare()` drains the engine once; everything
+  after it is ignored.
+- **epd_ssd26xx.h** -- shared by the SSD2677 (Sticky) and the SSD2683:
+  two-bit pixel packing, the 0x83 window parameters, SolarOS's 535-byte
+  pulse LUT (`ssd26xx_pulse_lut()`: only the 7-byte header and the
+  frame count differ between the controllers) and the wait for a
+  refresh's BUSY pulse.
 - **display_reterminal_sticky.cpp** -- from-scratch SPI e-paper
   backend for the Seeed reTerminal Sticky, gated on
   `CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY`. Sticky units carry
@@ -1236,7 +1295,7 @@ Per-board display backends behind a single C API:
   short drives, one per activation, run by the engine's task, and the
   rails go off when none is left. Waveforms: SSD1677 Fastwave's Mode 2
   table (8 frames at 5 ms, nominal voltages), SSD2677 SolarOS's 535-byte
-  RAM LUT (from the FreeInk SDK, MIT; 4 frames at PLL 0x05). Clean
+  RAM LUT (`epd_ssd26xx.h`; 4 frames at PLL 0x05). Clean
   refreshes (first frame, Ctrl+R, after `display_clear()`, the next
   large change after 256 changed frames or 64 x drives of one pixel)
   reset the controller and use its OTP waveform: on the SSD1677
@@ -1309,8 +1368,10 @@ Per-board display backends behind a single C API:
   driven and the previous box. The activations run on the `epd_pulse`
   task (internal stack, priority 4); `epd_pulse_submit()` (from
   `display_flush()`) only copies the frame, so keys typed meanwhile
-  join the next activation; the rails go off when no pixel is left.
-  Clean refreshes with the OTP waveform: the first frame, a submit with
+  join the next activation; the rails go off when no pixel is left, or
+  `idle_ms` after the last drive when the backend sets it. With
+  `full_mask` the whole mask is written before every activation (both
+  options only on the SSD2683). Clean refreshes with the OTP waveform: the first frame, a submit with
   `clean` (Ctrl+R, after `display_clear()`), the next large change (>
   1/6 of the frame) after 256 changed frames or 64 x drives of one
   pixel, any change after twice that, and after an activation the panel
@@ -1318,7 +1379,10 @@ Per-board display backends behind a single C API:
   task (up to 15 s) and suspends it. The controller is reached through
   `epd_pulse_ops_t` callbacks (load the waveform, write the mask,
   activate, rails off, clean), only from that task. Users:
-  `epd_ssd1677_pulse.cpp` and the Sticky's SSD2677. (The CrowPanel
+  `epd_ssd1677_pulse.cpp`, the Sticky's SSD2677 and
+  `display_ssd2683.cpp`. Host test: `test/pulse/run.sh` (the engine on
+  a simulated panel, ASan / UBSan; also `epd_ssd26xx.h`); run it after
+  changing either. (The CrowPanel
   5.79" keeps its own copy of the method in `display_ssd1683.cpp`,
   whose two chips need their own RAM addressing.)
 - **epd_ssd1677_pulse.cpp** (`epd_ssd1677_pulse.h`) -- the SSD1677
@@ -2867,7 +2931,9 @@ superscript 3, every AltGr / AltGr + Shift character and dead key of
 XKB, and L_CAPS for the accented letters as libxkbcommon capitalises
 them; the arrows, dot operator and division slash are left out, not in
 the fonts), Belgian AZERTY (`BE`, the Windows layout, after `FR-LX`:
-L_CAPS on the number row and punctuation keys) and
+L_CAPS on the number row and punctuation keys), US Colemak
+(`CLM`, appended after `BE`, normal and Shift layers; Caps Lock is
+Backspace, see below; host test `test/colemak/run.sh`) and
 the US-based Vietnamese, Japanese, Chinese, Tamil 99 / Tamil
 Typewriter / Taravinyas (`TA99`, `TA-TW`, `TA-TV`) and Telugu RTS /
 Pothana / Apple (`TE-RT`, `TE-PO`, `TE-AP`; the last two with an
@@ -2975,7 +3041,11 @@ title bar and sets the keyboard LEDs through `ble_keyboard_set_leds()`
 (LED output report, re-sent 1.5 s after each connect) and
 `usb_kbd_set_leds()` (SET_REPORT on the HID event task).
 `kb_layout_shortcut_char()` reads the normal layer directly, so
-shortcuts do not depend on Caps Lock.
+shortcuts do not depend on Caps Lock. On Colemak the key is Backspace
+(`kb_layout_caps_is_backspace()`): `process_key_event()` translates it,
+it repeats while held (not in a browser, where a Mac reports its
+release only with the next press), and selecting the layout turns Caps
+Lock off (`caps_lock_check_layout()`).
 
 Ctrl-letter shortcuts (`handle_editor_key()` / `handle_browser_key()`
 in `editor_ui.cpp`), `Alt+R`, `Alt+D` and the file browser's unmodified `N`
@@ -3313,7 +3383,7 @@ file I/O must not take a PSRAM stack either. Partition tables:
 `_8mb.csv` (4.94 / 3 MB), `_16mb.csv` (7.94 / 8 MB), selected with
 `sdkconfig.defaults.storage_flash_<size>` appended to a preset (the
 `seeed_trmnl_75_og_diy` preset: the TRMNL 7.5" (OG) DIY Kit, 16 MB;
-`microjournal_rev8`). The top-level `CMakeLists.txt` parses the table at
+`microjournal_rev8`, `zectrix_note4`). The top-level `CMakeLists.txt` parses the table at
 configure time and stops when the partition is missing, not data/fat
 or smaller than 1 MB, and refuses the jkv pack on an 8 MB flash with
 storage (every pack but default is refused on any 4 MB flash). The editor caps the document size at a
@@ -4790,6 +4860,17 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   the web file server screen and the "Files outside projects" pop-up
   have a compact form below 200 px. MicroSD, battery, BOOT, WS2812,
   USB and the pre-sleep hook as on #001. *Requires ESP32-S3.*
+- **DRAFTLING_MODEL_ZECTRIX_NOTE4** -- ZECTRIX NOTE4 Developer Kit,
+  monochrome PCB v1.0 (`main/boards/zectrix_note4.h`). ESP32-S3 N16R8,
+  400x300 SSD2683 with pulse refresh, no touch or MicroSD. Use the 16 MB internal storage
+  layout with BLE and native USB browser sync. GPIO17 holds power
+  from the start of app_main(). GPIO6 supplies the panel (SDA=13,
+  SCK=12, CS=11, DC=10, reset=9, BUSY=8). Battery ADC GPIO4, 2:1
+  divider, charging active low on GPIO2. Up / Down / Enter on GPIO39 /
+  GPIO18 / GPIO0, holds for Escape / sleep / forget keyboards.
+  `pre_sleep_note4_deinit()` waits for the white frame, releases panel
+  lines, cuts panel power and drops the latch. Down wakes on USB
+  or starts on battery. The NOTE4C uses a different display.
 - **DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY** -- Seeed reTerminal
   Sticky: the same 3.97" 800x480 panel class as the Waveshare
   ESP32-S3-ePaper-3.97 above, driven by
@@ -4991,7 +5072,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
 The hardware-model selection drives two non-prompted `int` symbols
 consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
 
-- **DRAFTLING_DISPLAY_WIDTH** -- 400 (RLCD, MicroJournal Rev.8), 960 (PaperS3, LilyGO T5 4.7"), 320
+- **DRAFTLING_DISPLAY_WIDTH** -- 400 (RLCD, MicroJournal Rev.8, ZECTRIX NOTE4), 960 (PaperS3, LilyGO T5 4.7"), 320
   (FNK0104A/B, FNK0104N, Waveshare LCD-3.16, MicroJournal Rev 5 / Rev.6, NiceMCU C5 2.8IPS), 480 (FNK0104S), 800 (Xteink X4 Pro / X4 Classic,
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 792 (Elecrow CrowPanel 5.79"),
@@ -5001,7 +5082,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   different sizes main.cpp replaces it at boot with
   `display_panel_set_size()` (`display_panel.h`), which
   `app_config.h`'s `DISPLAY_WIDTH` / `DISPLAY_HEIGHT` read.
-- **DRAFTLING_DISPLAY_HEIGHT** -- 300 (RLCD, MicroJournal Rev.8), 540 (PaperS3, LilyGO T5 4.7"), 820
+- **DRAFTLING_DISPLAY_HEIGHT** -- 300 (RLCD, MicroJournal Rev.8, ZECTRIX NOTE4), 540 (PaperS3, LilyGO T5 4.7"), 820
   (Waveshare LCD-3.16, FNK0104N), 240
   (FNK0104A/B, MicroJournal Rev 5 / Rev.6, NiceMCU C5 2.8IPS), 320 (FNK0104S), 480 (Xteink X4 Pro / X4 Classic,
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
@@ -5191,21 +5272,22 @@ in C / C++ code:
 | DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8 |
 | DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), WKS ESP32-S31 CB (4 types, default 1) |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
-| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002, Seeed reTerminal Sticky, M5Stack PaperMono |
+| DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002, Seeed reTerminal Sticky, M5Stack PaperMono, ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
 | DRAFTLING_DISPLAY_T5_47_EPD       | Compiles `display_h752.cpp` (FastEPD shift-register backend, shared with the original H752) for FastEPD panel `BB_PANEL_LILYGO_T5_47_S3`, without the H752's front-light (GPIO40 is STH here) | LilyGO T5 4.7" S3 |
 | DRAFTLING_EPDIY_BOARD_PAPERS3     | Switches `display_epdiy.cpp` to the PaperS3 board definition (no VCOM, no shared I2C) | PaperS3 |
 | DRAFTLING_DISPLAY_XTEINK_EPD      | Selects `display_xteink_epd.cpp` (plain SPI, auto-detects SSD1677/UC8179/UC8279 at boot) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_SSD1683         | Selects `display_ssd1683.cpp` (dual-controller plain-SPI e-paper backend) | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
+| DRAFTLING_DISPLAY_SSD2683         | Selects `display_ssd2683.cpp` (3-wire SPI, pulse refresh or OTP partial) | ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1683_PULSE       | Compiles the fast method into `display_ssd1683.cpp`: SolarOS's pulse mode with the Fastwave SSD1683 waveform, on a task of its own | Elecrow CrowPanel 5.79" |
-| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_SSD1677_PULSE`, `_UC8179_QUICK`, `_SSD1683_PULSE` and `_STICKY_PULSE` boards, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_SSD1677_PULSE, DRAFTLING_EPD_UC8179_QUICK, DRAFTLING_EPD_SSD1683_PULSE or DRAFTLING_EPD_STICKY_PULSE board (Xteink: SSD1677 and UC8179 units) |
+| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_SSD1677_PULSE`, `_UC8179_QUICK`, `_SSD1683_PULSE` and `_STICKY_PULSE` boards and the SSD2683, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_SSD1677_PULSE, DRAFTLING_EPD_UC8179_QUICK, DRAFTLING_EPD_SSD1683_PULSE or DRAFTLING_EPD_STICKY_PULSE board (Xteink: SSD1677 and UC8179 units), ZECTRIX NOTE4 |
 | DRAFTLING_EPD_UC8179_QUICK        | Compiles `epd_uc8179_quick.cpp`, XType's UC8179 quick refresh, as the fast method of a UC8179 backend; `DRAFTLING_EPD_UC8179_QUICK_FRAMES` (12) is the typing waveform's length (frames of about 5 ms) | Xteink X4 Pro / X4 Classic (UC8179 units), Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002 |
 | DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | OnePage Reader (4), M5Stack PaperMono (8) |
 | DRAFTLING_EPD_STICKY_PULSE        | Compiles the fast method of `display_reterminal_sticky.cpp`: SolarOS's pulse mode on the SSD1677 (`DRAFTLING_EPD_SSD1677_PULSE`) and the SSD2677 | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1677_PULSE       | Compiles `epd_ssd1677_pulse.cpp`, SolarOS's SSD1677 pulse mode, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_SSD1677_PULSE_DRIVES` is the number of drives a changed pixel gets | Seeed reTerminal Sticky (5), Waveshare ESP32-S3-ePaper-3.97 (5), Xteink X4 Pro / X4 Classic (SSD1677 units, 3) |
-| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the two flags above | Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic |
+| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the two flags above and `DRAFTLING_DISPLAY_SSD2683` | Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic, ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |
 | DRAFTLING_DISPLAY_ILI9341         | Selects `display_ili9341.cpp` (shared ILI9341/ST7796 SPI backend) with the ILI9341 init sequence | Freenove FNK0104A / FNK0104B, MicroJournal Rev 5 / Rev.6 |
@@ -5243,7 +5325,7 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_HAS_BACKLIGHT   | Adds the "Backlight: NN%" entry to F1 -> Settings -> Display, enables the Ctrl+B cycle shortcut, and calls `display_set_backlight()` at boot from NVS (with no saved level: `display_get_backlight()` if it reports one, else `DRAFTLING_BACKLIGHT_DEFAULT_PCT`, 50 / Linux and web 100) -- unless DRAFTLING_DISPLAY_BACKLIGHT_BINARY is also set (see below). The web client calls it "Brightness" (`BACKLIGHT_LABEL`) | AXS15231B boards, Tab5, LilyGO T5 E-Paper S3 Pro / Pro Lite, RGB boards, Freenove FNK0104 family, Xteink X4 Pro, M5Stack PaperMono, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B, Draftek experiment #003 |
 | DRAFTLING_DISPLAY_BACKLIGHT_BINARY | Suppresses the entire backlight Settings entry / Ctrl+B feature (no PWM dimming is physically possible, so a brightness control would be misleading); the backlight is left at the display backend's own default (on) | Waveshare Touch-LCD-7 (any CH422G board) |
 | DRAFTLING_DISPLAY_HIDPI           | Renders the UI 1:1 with the larger Hack font (instead of upscaling the framebuffer); compiles the `hires_*` font sources and selects the Hack family in `editor_ui.cpp` | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Tab5, Sunton 8048S070 / 8048S043, Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB, Waveshare Touch-LCD-7, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
-| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002 / #003, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, Waveshare Touch-LCD-7B |
+| DRAFTLING_HAS_BATTERY             | Creates the battery-percentage status-bar label and its poll timer | RLCD-4.2, PaperS3, Touch-LCD-3.49, T5 E-Paper S3 Pro / Pro Lite, Freenove FNK0104 family, Waveshare LCD-3.16, Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002 / #003, Seeed reTerminal Sticky, M5Stack PaperMono, Linux, Waveshare Touch-LCD-7B, ZECTRIX NOTE4 |
 | DRAFTLING_BATTERY_BQ27220         | Selects the BQ27220 fuel-gauge backend (`battery_init_bq27220(bus)`) instead of the GPIO ADC backend. On the Seeed reTerminal Sticky the bus passed in is a second, dedicated one main.cpp creates just for the gauge, not `shared_i2c_bus` | T5 E-Paper S3 Pro / Pro Lite, Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_BQ27220_GAUGE_SOC | BQ27220 percentage comes from the gauge's StateOfCharge (0x2C) instead of the voltage LUT; only for gauges whose Data Memory is programmed for the pack | Seeed reTerminal Sticky |
 | DRAFTLING_BATTERY_CW2017          | Selects the CW2017 fuel-gauge backend (`battery_init_cw2017(shared_i2c_bus)`); no charger IC on the bus, so charging state always reads unknown | Xteink X4 Pro / X4 Classic |
@@ -5375,6 +5457,7 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_JKV`,
 | KB_LAYOUT_ENABLE_FR_AFNOR | French (AZERTY, AFNOR) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR_LINUX | French (AZERTY, Linux) | y in the default pack |
 | KB_LAYOUT_ENABLE_BE | French (Belgium) | y in the default pack |
+| KB_LAYOUT_ENABLE_COLEMAK | English (Colemak) | y in the default pack |
 
 Derived: `DRAFTLING_HAS_LATIN_EXT_A` (PL, CZ, SK, HU, RO, HR, TR,
 CRH, CRH-B, BEPO, FR-AF or FR-LX enabled) compiles the Latin Extended-A font subset;
@@ -5409,12 +5492,13 @@ component writeup above. Its NVS key differs per pack (`actlayouts`,
 `actlay_vi` / `actlay_ko` / `actlay_ja` must not be reused), because the bit
 order follows the compiled-in layouts. The mask is 64 bits
 (`kb_layout_get_active_mask()`); the packs with at most 32 layouts keep
-storing it as a `u32`, only `actlay_all` is a `u64`.
+storing it as a `u32` (a `static_assert` in `editor_ui.cpp` stops the
+build past 32; the default pack has 31), only `actlay_all` is a `u64`.
 
 **The `all` pack** (`DRAFTLING_LANG_PACK_ALL`, `depends on
 IDF_TARGET_LINUX || IDF_TARGET_WEB`, `sdkconfig.defaults.lang_all`, not
 in `idf_ext.py`'s `LANG_PACKS`): every layout, input method and font of
-the other packs, about 40 layouts, for the Linux program and the web
+the other packs, 51 layouts, for the Linux program and the web
 client only -- too large for a device's flash. Its default active set is US only.
 `DRAFTLING_CJK_FONT_SET` is `"all"`:
 `firmware/components/fonts/tools/merge_cjk_fonts.py` merges the ja, zh
@@ -5470,7 +5554,7 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8`,
 `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
-`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `draftek_exp001`, `draftek_exp002`, `draftek_exp003`, `seeed_reterminal_sticky`,
+`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `draftek_exp001`, `draftek_exp002`, `draftek_exp003`, `zectrix_note4`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `nicemcu_c5_28ips`, `onepage_c61`, `wks_s31_cb` --
 the ESP32-S31 is a preview target in ESP-IDF 6.1, so that preset needs
 `idf.py --preview --preset wks_s31_cb ...`). Each

@@ -168,6 +168,9 @@ typedef enum {
 #ifdef CONFIG_KB_LAYOUT_ENABLE_BE
     KB_LAYOUT_BE,
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_COLEMAK
+    KB_LAYOUT_COLEMAK,
+#endif
     KB_LAYOUT_COUNT,
 } kb_layout_id_t;
 
@@ -241,6 +244,10 @@ void kb_layout_set_custom_chars(const uint32_t *cps, int n);
  * The state is shared by all layouts and keyboards. */
 void kb_layout_set_caps_lock(bool on);
 bool kb_layout_get_caps_lock(void);
+
+/* True when the active layout uses the Caps Lock key as Backspace
+ * (Colemak). The caller translates the key. */
+bool kb_layout_caps_is_backspace(void);
 
 /* Get the active keyboard layout */
 kb_layout_id_t kb_layout_get(void);

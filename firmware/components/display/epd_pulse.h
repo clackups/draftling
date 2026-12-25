@@ -33,6 +33,13 @@ typedef struct {
     /* The drive-mask window's rows start and end on multiples of this
      * (1 or 8). */
     int row_align;
+    /* Write the whole mask before every activation instead of the
+     * changed window when it changes: for a panel on which repeated
+     * windows leave edge artifacts. */
+    bool full_mask;
+    /* Keep the analog rails on for this long after the last drive, so
+     * the next key does not wait for them (0: off at once). */
+    int idle_ms;
     /* Loads the custom waveform (after a clean refresh, which leaves
      * the controller with its OTP one). */
     void (*load)(void);

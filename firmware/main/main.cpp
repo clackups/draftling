@@ -1216,6 +1216,70 @@ static void pre_sleep_draftek_deinit(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001 || _EXP002 || _EXP003 */
 
+#if defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
+static const int note4_panel_pins[] = {
+    EPD_MOSI_PIN, EPD_SCK_PIN, EPD_CS_PIN, EPD_DC_PIN, EPD_RST_PIN, EPD_BUSY_PIN,
+};
+
+static void note4_hold_output(int pin, int level)
+{
+    gpio_num_t gpio = (gpio_num_t)pin;
+    ESP_ERROR_CHECK(gpio_hold_dis(gpio));
+    ESP_ERROR_CHECK(gpio_set_level(gpio, level));
+    ESP_ERROR_CHECK(gpio_hold_en(gpio));
+}
+
+/* Preload the output before enabling it and releasing any pad hold left
+ * by sleep. In particular, avoid pulsing the battery latch low during a
+ * software restart. */
+static void note4_init_output(int pin, int level)
+{
+    gpio_config_t g = {};
+    g.mode = GPIO_MODE_OUTPUT;
+    g.pin_bit_mask = 1ULL << pin;
+    ESP_ERROR_CHECK(gpio_set_level((gpio_num_t)pin, level));
+    ESP_ERROR_CHECK(gpio_config(&g));
+    note4_hold_output(pin, level);
+}
+
+/* Before display_init(): panel supply on, then the pads that the
+ * pre-sleep hook left held are released. */
+static void note4_panel_power_on(void)
+{
+    note4_hold_output(EPD_POWER_EN_PIN, 1);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    for (int pin : note4_panel_pins) {
+        ESP_ERROR_CHECK(gpio_hold_dis((gpio_num_t)pin));
+    }
+}
+
+static void pre_sleep_note4_deinit(void)
+{
+    /* Timer-driven sleep runs outside LVGL. Keep the recursive lock
+     * until the white frame is on the glass, so another UI update
+     * cannot replace it just before the power cut. */
+    bool locked = draftling_lvgl_port_lock(5000);
+    pre_sleep_autosave();
+    (void)sd_card_deinit();
+    display_deep_sleep_prepare();
+    if (locked) draftling_lvgl_port_unlock();
+
+    /* Disconnect SPI and the control lines before removing panel power.
+     * gpio_reset_pin() alone leaves a pull-up feeding the panel. */
+    for (int pin : note4_panel_pins) {
+        gpio_num_t gpio = (gpio_num_t)pin;
+        ESP_ERROR_CHECK(gpio_reset_pin(gpio));
+        ESP_ERROR_CHECK(gpio_pullup_dis(gpio));
+        ESP_ERROR_CHECK(gpio_hold_en(gpio));
+    }
+    note4_hold_output(EPD_POWER_EN_PIN, 0);
+    /* Battery power ends here. On USB the ESP32 stays powered and
+     * standby arms EXT0 on Down / Power before entering deep sleep. */
+    gpio_deep_sleep_hold_en();
+    note4_hold_output(PWR_HOLD_PIN, 0);
+}
+#endif
+
 #if defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_50)
 static void pre_sleep_crowpanel_50_deinit(void)
 {
@@ -2279,6 +2343,53 @@ static void trmnl_btn_init(void)
 }
 #endif /* CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY */
 
+#if defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
+static void note4_btn_poll_cb(void *arg)
+{
+    (void)arg;
+    /* Start in the already-handled state. A key held during startup
+     * must first be released, especially Power and BOOT / Confirm. */
+    static constexpr btn_state_t held = { true, 0, 0, true };
+    static btn_state_t up = held, down = held, ok = held;
+    const btn_event_t up_ev = btn_update(&up, gpio_get_level((gpio_num_t)BTN_UP_PIN) == 0,
+                                         2, BTN_LONG_PRESS_TICKS);
+    const btn_event_t down_ev = btn_update(&down, gpio_get_level((gpio_num_t)BTN_DOWN_PIN) == 0,
+                                           2, 3000 / BTN_POLL_PERIOD_MS);
+    const btn_event_t ok_ev = btn_update(&ok, gpio_get_level((gpio_num_t)BTN_OK_PIN) == 0,
+                                         2, BTN_LONG_PRESS_TICKS);
+
+    if (down_ev == BTN_EV_LONG) editor_ui_request_sleep();
+    if (ok_ev == BTN_EV_LONG) ble_keyboard_forget_all();
+
+    /* Do not navigate behind the keyboard pairing prompt. */
+#if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
+    if (!usb_kbd_is_connected()) return;
+#else
+    if (!ble_keyboard_is_connected()) return;
+#endif
+    if (up_ev == BTN_EV_SHORT) inject_key(KB_KEY_UP);
+    if (up_ev == BTN_EV_LONG) inject_key(KB_KEY_ESCAPE);
+    if (down_ev == BTN_EV_SHORT) inject_key(KB_KEY_DOWN);
+    if (ok_ev == BTN_EV_SHORT) inject_key(KB_KEY_ENTER);
+}
+
+static void note4_btn_init(void)
+{
+    gpio_config_t g = {};
+    g.mode = GPIO_MODE_INPUT;
+    g.pin_bit_mask = (1ULL << BTN_UP_PIN) | (1ULL << BTN_DOWN_PIN) | (1ULL << BTN_OK_PIN);
+    g.pull_up_en = GPIO_PULLUP_ENABLE;
+    ESP_ERROR_CHECK(gpio_config(&g));
+
+    esp_timer_create_args_t args = {};
+    args.callback = note4_btn_poll_cb;
+    args.name = "note4_btn";
+    esp_timer_handle_t timer = NULL;
+    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+}
+#endif
+
 #if defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
 /* ---- M5Stack PaperMono Button A / Button B ----
  *
@@ -2342,6 +2453,7 @@ static void papermono_btn_init(void)
     !defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752) && \
     !defined(CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_579) && \
     !defined(CONFIG_DRAFTLING_MODEL_XTEINK_X4_CLASSIC) && \
+    !defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4) && \
     !defined(CONFIG_DRAFTLING_MODEL_ONEPAGE_C61)
 
 /* Poll period BTN_POLL_PERIOD_MS ms; BTN_LONG_PRESS_TICKS ticks = 2 s hold. */
@@ -2420,6 +2532,7 @@ static void wakeup_btn_init(void)
 #endif /* !CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752 &&
         * !CONFIG_DRAFTLING_MODEL_ELECROW_CROWPANEL_579 &&
         * !CONFIG_DRAFTLING_MODEL_XTEINK_X4_CLASSIC &&
+        * !CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4 &&
         * !CONFIG_DRAFTLING_MODEL_ONEPAGE_C61 */
 
 /* ---- Generic button long-press-to-sleep handler ----
@@ -2586,6 +2699,16 @@ static void pre_sleep_tab5_deinit(void)
 
 extern "C" void app_main(void)
 {
+#if defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
+    /* Keep VBAT on as soon as the user releases Down / Power. */
+    gpio_deep_sleep_hold_dis();
+    note4_init_output(PWR_HOLD_PIN, 1);
+    note4_init_output(POWER_LED_PIN, 1);
+    note4_init_output(AUDIO_PA_PIN, 0);
+    note4_init_output(AUDIO_EN_PIN, 0);
+    note4_init_output(NFC_EN_PIN, 0);
+    note4_init_output(EPD_POWER_EN_PIN, 0);
+#endif
 #if defined(CONFIG_DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY) || \
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP001) || \
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002) || \
@@ -2686,9 +2809,9 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(ret);
 
 #if CONFIG_PM_ENABLE
-    /* Dynamic frequency scaling, on boards whose sdkconfig.defaults
-     * enable power management: the CPU runs at full speed while there
-     * is work and drops to 80 MHz when idle. The floor is 80 MHz, not
+    /* Dynamic frequency scaling, on targets whose sdkconfig.defaults
+     * enable power management (the ESP32-S3): the CPU runs at full
+     * speed while there is work and drops to 80 MHz when idle. The floor is 80 MHz, not
      * the 40 MHz crystal, so the APB clock (SPI, I2C, LEDC backlight
      * PWM, SDMMC) stays at 80 MHz throughout. No automatic light
      * sleep: it would stop the backlight PWM and the USB device. */
@@ -3439,6 +3562,12 @@ extern "C" void app_main(void)
         display_st7586_config(&lcd);
     }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+#elif defined(CONFIG_DRAFTLING_DISPLAY_SSD2683)
+#if defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
+    note4_panel_power_on();
+#endif
+    display_init(EPD_MOSI_PIN, EPD_SCK_PIN, EPD_DC_PIN, EPD_CS_PIN,
+                 EPD_RST_PIN, EPD_BUSY_PIN, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
     /* Seeed reTerminal Sticky SPI e-paper backend. Owns all panel
      * GPIOs internally (see display_reterminal_sticky.cpp), including
@@ -4371,6 +4500,8 @@ extern "C" void app_main(void)
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP002) || \
     defined(CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003)
     standby_set_pre_sleep_cb(pre_sleep_draftek_deinit);
+#elif defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
+    standby_set_pre_sleep_cb(pre_sleep_note4_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY)
     standby_set_pre_sleep_cb(pre_sleep_reterminal_sticky_deinit);
 #elif defined(CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO)
@@ -4430,6 +4561,8 @@ extern "C" void app_main(void)
     /* Power = F1 / forget keyboards, side keys Up / Down, front keys
      * Esc / Left / Right / Enter -- the X4 Classic model. */
     onepage_btn_init();
+#elif defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
+    note4_btn_init();
 #else
     /* Generic wakeup-button long-press monitor: hold 2 s to forget
      * all stored BLE keyboard pairings and start a fresh scan (and,

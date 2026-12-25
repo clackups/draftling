@@ -507,6 +507,18 @@ config DRAFTLING_MODEL_DRAFTEK_EXP003
         battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0) wakes the
         device. USB-C is the native USB.
 
+config DRAFTLING_MODEL_ZECTRIX_NOTE4
+    bool "ZECTRIX NOTE4 (ESP32-S3, SSD2683, 4.2\" e-paper, 400x300)"
+    depends on IDF_TARGET_ESP32S3
+    select DRAFTLING_STORAGE_FLASH
+    help
+        Monochrome NOTE4 Developer Kit, PCB v1.0 (ESP32-S3 N16R8).
+        The SSD2683 panel uses SPI and has a switched supply. There
+        is no MicroSD slot. Use the 16 MB flash storage preset.
+        Up, Down and Confirm act as arrow keys and Enter. Hold Up for
+        Escape, Down for sleep, or Confirm to forget BLE keyboards.
+        Down also powers the board on. Not for the four-color NOTE4C.
+
 config DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     bool "Seeed reTerminal Sticky (ESP32-S3, SSD1677, 3.97\" e-paper, 800x480, touch)"
     depends on IDF_TARGET_ESP32S3
@@ -1259,6 +1271,7 @@ config DRAFTLING_DISPLAY_EPD
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default n
 
 # DRAFTLING_DISPLAY_EPDIY is set automatically when the selected
@@ -1361,6 +1374,12 @@ config DRAFTLING_DISPLAY_SEEED_E1001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
 
+# DRAFTLING_DISPLAY_SSD2683 selects display_ssd2683.cpp: a monochrome
+# SSD2683 panel over 3-wire SPI.
+config DRAFTLING_DISPLAY_SSD2683
+    bool
+    default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
+
 # DRAFTLING_DISPLAY_RETERMINAL_STICKY selects the from-scratch SPI
 # e-paper backend for the Seeed reTerminal Sticky
 # (components/display/display_reterminal_sticky.cpp). Same SSD1677-
@@ -1453,9 +1472,10 @@ config DRAFTLING_EPD_SSD1677_PULSE_DRIVES
     default 3
 
 # DRAFTLING_EPD_PULSE compiles epd_pulse.cpp, the pulse engine shared
-# by the controllers above.
+# by the controllers above and the SSD2683 (display_ssd2683.cpp).
 config DRAFTLING_EPD_PULSE
     bool
+    default y if DRAFTLING_DISPLAY_SSD2683
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
     default n
@@ -1473,6 +1493,7 @@ config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     default y if DRAFTLING_EPD_SSD1683_PULSE
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
+    default y if DRAFTLING_DISPLAY_SSD2683
     default n
 
 # DRAFTLING_EPD_FAST_REFRESH_DEFAULT: "Refresh: fast" is the default
@@ -1485,6 +1506,7 @@ config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
     default y if DRAFTLING_EPD_SSD1683_PULSE
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
+    default y if DRAFTLING_DISPLAY_SSD2683
     default n
 
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper
@@ -1722,6 +1744,7 @@ config DRAFTLING_HAS_BATTERY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
     default y if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
 
     # Seeed reTerminal Sticky: battery is monitored via a BQ27220 fuel
     # gauge on its own, dedicated I2C bus (driver in components/battery,
@@ -1968,12 +1991,13 @@ config DRAFTLING_HAS_USB_MSC
     default y if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
     default y if DRAFTLING_MODEL_M5STACK_PAPERMONO
-    # MicroJournal Rev.8: the DevKitC-1's "USB" port is the native USB.
-    # With flash storage only "Sync via browser" (Kermit) uses it.
+    # Native USB. With flash storage only "Sync via browser" (Kermit)
+    # uses it.
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
     default y if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default n
 
 # DRAFTLING_HAS_KERMIT enables F1 -> "Sync via browser", the Kermit file
@@ -2217,6 +2241,8 @@ config DRAFTLING_WAKEUP_GPIO
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP002
     # Draftek experiment #003: the same LOLIN S3 Pro BOOT button.
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP003
+    # NOTE4: Down / Power cold-boots on battery and wakes on USB.
+    default 18 if DRAFTLING_MODEL_ZECTRIX_NOTE4
 
     # Seeed reTerminal Sticky: combined Power/AI button on GPIO4
     # (active-low).
@@ -2680,6 +2706,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 800 if DRAFTLING_MODEL_DRAFTEK_EXP001
     default 648 if DRAFTLING_MODEL_DRAFTEK_EXP002
     default 384 if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default 400 if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 800 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     # NiceMCU-C5E-DEV_2.8IPS: native 240x320 portrait panel, rendered
@@ -2733,6 +2760,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_DRAFTEK_EXP001
     default 480 if DRAFTLING_MODEL_DRAFTEK_EXP002
     default 160 if DRAFTLING_MODEL_DRAFTEK_EXP003
+    default 300 if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO
     default 240 if DRAFTLING_MODEL_NICEMCU_C5_28IPS

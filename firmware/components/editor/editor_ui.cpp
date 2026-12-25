@@ -1135,6 +1135,10 @@ extern "C" void editor_ui_keyboard_json_init(void)
 #else
 #define NVS_KEY_ACTIVE_LAYOUTS "actlayouts"
 #endif
+#if !defined(NVS_ACTIVE_LAYOUTS_U64)
+static_assert(KB_LAYOUT_COUNT <= 32,
+              "the saved active-layout mask of this pack has 32 bits");
+#endif
 
 static void load_active_layouts_from_nvs(void)
 {
@@ -18290,6 +18294,26 @@ static void show_display_type_notice(void)
 #endif
 
 /* Process a single key event (must be called with LVGL lock held). */
+static void caps_lock_set(bool on)
+{
+    kb_layout_set_caps_lock(on);
+    uint8_t leds = on ? KB_LED_CAPS_LOCK : 0;
+    ble_keyboard_set_leds(leds);
+#if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
+    usb_kbd_set_leds(leds);
+#endif
+    /* Other screens show the title when the editor is next drawn. */
+    if (s_scr && lv_screen_active() == s_scr) update_title_bar();
+}
+
+/* A layout whose Caps Lock key is Backspace has no key to turn Caps
+ * Lock off with: it goes off when such a layout is selected. */
+static void caps_lock_check_layout(void)
+{
+    if (kb_layout_caps_is_backspace() && kb_layout_get_caps_lock())
+        caps_lock_set(false);
+}
+
 static void process_key_event(const kb_event_t *ev)
 {
     /* Display-off standby: a key press while the display is off only
@@ -18336,18 +18360,16 @@ static void process_key_event(const kb_event_t *ev)
     }
 
     /* Caps Lock toggles, as on a PC; kb_layout_translate() applies
-     * it. The LEDs of the keyboards are set to match. */
+     * it. The LEDs of the keyboards are set to match. On Colemak the
+     * key is Backspace. */
+    caps_lock_check_layout();   /* the layout may have changed by touch */
     if (norm.keycode == KB_KEYCODE_CAPS_LOCK) {
-        bool on = !kb_layout_get_caps_lock();
-        kb_layout_set_caps_lock(on);
-        uint8_t leds = on ? KB_LED_CAPS_LOCK : 0;
-        ble_keyboard_set_leds(leds);
-#if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
-        usb_kbd_set_leds(leds);
-#endif
-        /* Other screens show the title when the editor is next drawn. */
-        if (s_scr && lv_screen_active() == s_scr) update_title_bar();
-        return;
+        if (!kb_layout_caps_is_backspace()) {
+            caps_lock_set(!kb_layout_get_caps_lock());
+            return;
+        }
+        norm.keycode   = KB_KEY_BACKSPACE;
+        norm.character = 0;
     }
 
     const kb_event_t *e = &norm;
@@ -18396,6 +18418,7 @@ static void process_key_event(const kb_event_t *ev)
     } else {
         handle_browser_key(e);
     }
+    caps_lock_check_layout();
 }
 
 /* Forward declaration -- defined later in the BLE callback section. */
@@ -18527,8 +18550,14 @@ extern "C" void editor_ui_handle_key(const void *event)
         /* Reset standby inactivity timer on key-down */
         standby_reset_timer();
 
-        /* Caps Lock toggles once per press: no key repeat. */
-        if (ev->keycode == KB_KEYCODE_CAPS_LOCK) {
+        /* Caps Lock toggles once per press: no key repeat, unless it
+         * is Backspace. Not in a browser: on a Mac it reports the key's
+         * release only with the next press. */
+        bool caps_repeats = kb_layout_caps_is_backspace();
+#if defined(CONFIG_DRAFTLING_WEB_PAGE) || defined(CONFIG_DRAFTLING_TARGET_ONLINE_DEMO)
+        caps_repeats = false;
+#endif
+        if (ev->keycode == KB_KEYCODE_CAPS_LOCK && !caps_repeats) {
             if (s_key_queue) xQueueSend(s_key_queue, ev, 0);
             return;
         }
