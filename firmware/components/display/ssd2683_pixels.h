@@ -46,4 +46,27 @@ inline void pack(uint8_t *out, uint8_t prev, uint8_t next)
     out[1] = pairs & 0xFF;
 }
 
+/* Four drives per changed pixel. Each bit records whether a pixel
+ * needs >= 1, >= 2 or >= 3 more pulses after the previous drive.
+ * Eight pixels at a time, with no per-pixel loop or allocations. */
+struct PulseByte {
+    uint8_t one, two, three;
+
+    void pack_mask(uint8_t *out, uint8_t prev, uint8_t next) const
+    {
+        uint8_t drive = one | (prev ^ next);
+        pack(out, drive & ~next, drive & next);
+    }
+
+    // Commit only after BUSY has asserted and cleared.
+    bool complete(uint8_t changed)
+    {
+        one = two | changed;
+        two = three | changed;
+        three = changed;
+        return one != 0;
+    }
+};
+static_assert(sizeof(PulseByte) == 3);
+
 } // namespace ssd2683

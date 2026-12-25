@@ -1,13 +1,15 @@
 #pragma once
 
-/* Only the fast 1-bit table and its integrity check, from
- * itopinion/zectrix-note4-epd-demo ca285c9, components/zectrix_epd/
- * private_include/ssd2683_waveform.h. The controller setup in
- * display_ssd2683.cpp follows the same project's zectrix_epd.cc.
+/* SSD2683 analog settings, integrity check and controller setup from
+ * itopinion/zectrix-note4-epd-demo ca285c9. Short drives follow
+ * display_reterminal_sticky.cpp and the SSD2677 transport described
+ * by nilseuropa/solar_os (doc/ssd2677-waveform.md, 4af2eed), based
+ * on Free-Ink/freeink-sdk f1e1d2b. Keep the SSD2683 voltages.
  *
  * MIT License
  *
  * Copyright (c) 2026 Zectrix Lab
+ * Copyright (c) 2026 FreeInk
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -46,39 +48,26 @@ static_assert(kAnalogConfigSize + kTableCount * kTableSize == kWaveformSize,
 static_assert(kRecordsPerTable * kRecordSize == kTableSize,
               "Unexpected SSD2683 table layout");
 
-struct ProgrammedByte {
-    size_t offset;
-    uint8_t value;
-};
-
-// Exact reconstruction of docs/0.3s.h. The original file contains 479 bytes
-// of 0xFF, so storing only programmed bytes keeps this header reviewable.
-// SHA-256 of the expanded 535-byte payload:
-// 62aa8a14381c62a78c60ef34ab323c1fda3f96472bee44971fa84b9bd0a925ee
-constexpr std::array<ProgrammedByte, 56> kFastBwProgrammedBytes = {{
-    {0, 0x00},   {1, 0x2D},   {2, 0x2C},   {3, 0x78},   {4, 0x2D},
-    {5, 0x94},   {6, 0x08},   {7, 0xEF},   {9, 0xEF},   {10, 0xEE},
-    {11, 0xBF},  {13, 0xEF},  {14, 0xEF},  {17, 0xEF},  {19, 0x7F},
-    {30, 0x7F},  {41, 0x7F},  {52, 0x7F},  {63, 0x7F},  {74, 0x7F},
-    {85, 0x7F},  {95, 0xEF},  {96, 0xFB},  {98, 0x7F},  {99, 0x6E},
-    {101, 0xEF}, {102, 0xEF}, {105, 0xEF}, {183, 0xEF}, {184, 0xD7},
-    {185, 0xDF}, {186, 0xEE}, {187, 0xBF}, {189, 0xEF}, {190, 0xEF},
-    {193, 0xEF}, {204, 0xEF}, {271, 0xEF}, {272, 0xFA}, {274, 0xEE},
-    {275, 0xBF}, {277, 0xEF}, {278, 0xEF}, {281, 0xEF}, {359, 0xEF},
-    {362, 0xEE}, {363, 0xBF}, {365, 0xEF}, {366, 0xEF}, {369, 0xEF},
-    {447, 0xEF}, {450, 0xEE}, {451, 0xBF}, {453, 0xEF}, {454, 0xEF},
-    {457, 0xEF},
-}};
-
-constexpr std::array<uint8_t, kWaveformSize> MakeFastBwWaveform() {
-    std::array<uint8_t, kWaveformSize> waveform = {};
-    for (size_t i = 0; i < waveform.size(); ++i) {
-        waveform[i] = 0xFF;
+/* One active record per table. The order is VCOM, pixel codes
+ * 00/01/10/11, then the border. Only 01 and 10 drive pigment. */
+constexpr std::array<uint8_t, kWaveformSize> make_pulse_waveform()
+{
+    // Power, VCOM and the fixed 85 Hz scan rate.
+    std::array<uint8_t, kWaveformSize> lut = {
+        0x00, 0x2D, 0x2C, 0x78, 0x2D, 0x94, 0x05
+    };
+    for (size_t i = kAnalogConfigSize; i < lut.size(); ++i) lut[i] = 0xFF;
+    for (size_t i = 0; i < kRecordsPerTable; ++i)
+        lut[kAnalogConfigSize + i * kRecordSize + 1] = 0x7F;
+    for (size_t table = 0; table < kTableCount; ++table) {
+        auto *g = lut.data() + kAnalogConfigSize + table * kTableSize;
+        g[0] = 0xBF; // four scans per activation
+        g[9] = g[10] = 0xEF;
+        if (table == 0 || table == 1 || table == 4) g[1] = 0x7F;
+        if (table == 2) g[1] = g[2] = 0xD5; // 01 -> white
+        if (table == 3) g[1] = g[2] = 0xBA; // 10 -> black
     }
-    for (const ProgrammedByte& item : kFastBwProgrammedBytes) {
-        waveform[item.offset] = item.value;
-    }
-    return waveform;
+    return lut;
 }
 
 constexpr uint32_t Fnv1a32(
@@ -91,7 +80,7 @@ constexpr uint32_t Fnv1a32(
     return hash;
 }
 
-constexpr auto kFastBwWaveform = MakeFastBwWaveform();
-static_assert(Fnv1a32(kFastBwWaveform) == 0x6AFBA464u,
-              "SSD2683 fast waveform payload changed");
+constexpr auto kPulseWaveform = make_pulse_waveform();
+static_assert(Fnv1a32(kPulseWaveform) == 0x962E1D48u,
+              "SSD2683 pulse waveform payload changed");
 } // namespace ssd2683_waveform

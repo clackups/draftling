@@ -128,7 +128,7 @@ card).
 | Waveshare ESP32-S3-ePaper-3.97 | 3.97-inch e-paper (SSD1677-compatible), 800x480, no touch |
 | Seeed Studio reTerminal E1001 | 7.5-inch e-paper (UC8179), 800x480, no touch |
 | Seeed Studio TRMNL 7.5" (OG) DIY Kit | the reTerminal E1001's 7.5" UC8179 e-paper, 800x480, on a XIAO ESP32-S3 Plus + XIAO ePaper driver board EE04, no MicroSD slot: documents in internal flash (16 MB) |
-| ZECTRIX NOTE4 Developer Kit (monochrome) | 4.2-inch SSD2683 e-paper, 400x300, no touch, documents in internal flash (16 MB) |
+| ZECTRIX NOTE4 Developer Kit (monochrome) | 4.2-inch SSD2683 e-paper with pulse refresh, 400x300, no touch, documents in internal flash (16 MB) |
 | Seeed reTerminal Sticky | 3.97-inch e-paper (SSD1677/SSD2677, auto-detected), 800x480, GT911 touch |
 | M5Stack PaperMono / PaperMono-Lite | 3.97-inch e-paper (SSD1677), 800x480, FT6336G touch |
 | NiceMCU-C5E-DEV_2.8IPS (ESP32-C5) | 2.8-inch ST7789 IPS color LCD over PARLIO, 320x240, CST816D / FT6336G touch |
@@ -1173,9 +1173,12 @@ Per-board display backends behind a single C API:
   after the deep-sleep command.
 - **display_ssd2683.cpp** -- monochrome SSD2683. A worker owns SPI3
   and takes the newest pending 1-bpp frame, keeping the clean-refresh
-  request across replacements. Only successful updates advance the old
-  frame. Fast mode uses the Zectrix Lab 535-byte table in
-  `ssd2683_waveform.h` with (old << 1) | new for every pixel. Repeated
+  request across replacements. Fast mode uses the SSD2683 power and
+  VCOM settings with a short 85 Hz waveform in `ssd2683_waveform.h`.
+  Each changed pixel gets four pulses. After each successful drive,
+  `PulseByte` updates three bit planes (45 kB in PSRAM) tracking the
+  remaining drives. The next mask can include newly typed letters.
+  Every pulse writes the full mask (00 hold, 01 white, 10 black). Repeated
   fast windows affect neighboring pixels, so only standard mode uses
   the 0x83 window. Both modes use OTP for the first frame, Ctrl+R,
   periodic cleanup and recovery. Read temperature over SDA at 2 MHz
@@ -1183,8 +1186,9 @@ Per-board display backends behind a single C API:
   fast refresh failure use OTP for the rest of the session. The worker
   turns off the analog rails after 2 s idle and drains before sleep.
   The controller line in Hardware information includes the last
-  non-clean refresh time. The preset cleans after 100 updates.
-  Pixel packing and window tests live in `test/ssd2683/`.
+  pulse or standard partial time. After 100 changed targets the next
+  change gets a clean refresh. Settling pulses do not count towards
+  that limit. Pixel, pulse and window tests live in `test/ssd2683/`.
 - **display_reterminal_sticky.cpp** -- from-scratch SPI e-paper
   backend for the Seeed reTerminal Sticky, gated on
   `CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY`. Sticky units carry
@@ -4746,7 +4750,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   MSC / Kermit (documents in flash). *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_ZECTRIX_NOTE4** -- ZECTRIX NOTE4 Developer Kit,
   monochrome PCB v1.0 (`main/boards/zectrix_note4.h`). ESP32-S3 N16R8,
-  400x300 SSD2683, no touch or MicroSD. Use the 16 MB internal storage
+  400x300 SSD2683 with pulse refresh, no touch or MicroSD. Use the 16 MB internal storage
   layout with BLE and native USB browser sync. GPIO17 holds power
   from the start of app_main(). GPIO6 supplies the panel (SDA=13,
   SCK=12, CS=11, DC=10, reset=9, BUSY=8). Battery ADC GPIO4, 2:1
@@ -5161,7 +5165,7 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_XTEINK_EPD      | Selects `display_xteink_epd.cpp` (plain SPI, auto-detects SSD1677/UC8179/UC8279 at boot) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_SSD1683         | Selects `display_ssd1683.cpp` (dual-controller plain-SPI e-paper backend) | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_WS_EPD397       | Selects `display_ws_epd397.cpp` (plain SPI, single SSD1677-family controller, no boot-time detection) | Waveshare ESP32-S3-ePaper-3.97 |
-| DRAFTLING_DISPLAY_SSD2683         | Selects `display_ssd2683.cpp` (3-wire SPI, fast table or OTP partial) | ZECTRIX NOTE4 |
+| DRAFTLING_DISPLAY_SSD2683         | Selects `display_ssd2683.cpp` (3-wire SPI, pulse refresh or OTP partial) | ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1683_PULSE       | Compiles the fast method into `display_ssd1683.cpp`: SolarOS's pulse mode with the Fastwave SSD1683 waveform, on a task of its own | Elecrow CrowPanel 5.79" |
 | DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_SSD1677_PULSE`, `_UC8179_QUICK`, `_SSD1683_PULSE` and `_STICKY_PULSE` boards and the SSD2683, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_SSD1677_PULSE, DRAFTLING_EPD_UC8179_QUICK, DRAFTLING_EPD_SSD1683_PULSE or DRAFTLING_EPD_STICKY_PULSE board (Xteink: SSD1677 and UC8179 units), ZECTRIX NOTE4 |
@@ -5432,7 +5436,7 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8`,
 `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
-`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `zectrix_note4`, `seeed_reterminal_sticky`,
+`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `zectrix_note4` (pulse refresh by default), `seeed_reterminal_sticky`,
 `m5stack_papermono`, `nicemcu_c5_28ips`, `onepage_c61`, `wks_s31_cb` --
 the ESP32-S31 is a preview target in ESP-IDF 6.1, so that preset needs
 `idf.py --preview --preset wks_s31_cb ...`). Each

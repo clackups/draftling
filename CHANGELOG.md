@@ -10,8 +10,8 @@ in the git log.
 
 - **ZECTRIX NOTE4 Developer Kit (monochrome).** Write on the 4.2"
   e-paper screen with a Bluetooth keyboard and save documents in
-  internal flash. Fast refresh keeps the keyboard responsive while
-  the screen updates. Press Ctrl+R to clear ghosting. The macOS
+  internal flash. Pulse refresh lets new letters appear while earlier
+  ones finish darkening. Press Ctrl+R to clear ghosting. The macOS
   installer reuses a verified backup for the same device and flashes
   without a confirmation prompt.
 

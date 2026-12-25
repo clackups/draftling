@@ -6,8 +6,47 @@
 #include <cassert>
 #include <cstdio>
 
+static void test_pulses()
+{
+    // Both hold codes follow VCOM. Only 01 and 10 drive the panel.
+    using namespace ssd2683_waveform;
+    const auto &lut = kPulseWaveform;
+    for (size_t i = 0; i < kRecordSize; ++i) {
+        assert(lut[7 + i] == lut[7 + kTableSize + i]);
+        assert(lut[7 + i] == lut[7 + 4 * kTableSize + i]);
+    }
+    assert(lut[6] == 0x05 && lut[7] == 0xBF);
+    assert(lut[184] == 0xD5 && lut[185] == 0xD5);
+    assert(lut[272] == 0xBA && lut[273] == 0xBA);
+
+    // Compare the packed budget with independent pixel countdowns.
+    // Overlapping changes, reversals and finally four identical frames.
+    for (unsigned pattern = 0; pattern < 65536; ++pattern) {
+        ssd2683::PulseByte budget = {};
+        uint8_t prev = 0x55;
+        int left[8] = {};
+        for (int step = 0; step < 12; ++step) {
+            const uint8_t next = step < 8 ? uint8_t(pattern >> step) : prev;
+            uint8_t data[2];
+            budget.pack_mask(data, prev, next);
+            bool pending = false;
+            for (int bit = 0; bit < 8; ++bit) {
+                const uint8_t m = 0x80 >> bit;
+                if ((prev ^ next) & m) left[bit] = 4;
+                const int code = (data[bit / 4] >> (6 - 2 * (bit % 4))) & 3;
+                assert(code == (left[bit] ? (next & m ? 1 : 2) : 0));
+                if (left[bit]) --left[bit];
+                pending |= left[bit] != 0;
+            }
+            assert(budget.complete(prev ^ next) == pending);
+            prev = next;
+        }
+    }
+}
+
 int main()
 {
+    test_pulses();
     /* All eight pixels, including unchanged white, unchanged black and
      * both directions of a cursor move or a typed then erased letter. */
     for (int old = 0; old < 256; ++old) {
@@ -34,5 +73,5 @@ int main()
     next[0][0] = 0x80;
     w = diff();
     assert(w.c0 == 0 && w.c1 == 49 && w.y0 == 0 && w.y1 == 299);
-    puts("SSD2683 waveform, transition codes and windows OK");
+    puts("SSD2683 waveform, pulse budgets, transition codes and windows OK");
 }

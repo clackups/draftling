@@ -4,15 +4,16 @@
 /*
  * Monochrome SSD2683. OTP commands, temperature buckets and the RAM
  * waveform setup follow Zectrix Lab's reference (MIT, see
- * ssd2683_waveform.h). The fast path uses that driver's 0.3 s table
- * as in github.com/csloz/macau-bus-note4, with the corrections from
- * MichalZaniewicz/esphome-zectrix-note4-va e3e034a: differential
- * codes even for a full screen, no fast windows (cumulative edge
- * artifacts). Only the OTP partial method uses a hardware window.
+ * ssd2683_waveform.h). Fast mode uses the per-pixel drive budgets
+ * of epd_pulse.cpp with four short drives per change. Send a full
+ * mask every time: repeated fast windows leave edge artifacts (see
+ * MichalZaniewicz/esphome-zectrix-note4-va e3e034a). Only the OTP
+ * partial method uses a hardware window.
  *
  * LVGL can submit new frames while BUSY is low. The worker keeps only
- * the latest pending frame and compares it with the last completed
- * one. No queue of stale cursor positions builds up while typing.
+ * the latest pending frame. After each pulse it can pick up new keys
+ * while older letters finish darkening. A single worker owns both
+ * methods so a failed drive can recover through an OTP clean.
  */
 #include "display.h"
 #include "display_margins.h"
@@ -63,7 +64,8 @@ static const char *s_method;  // last non-clean update, under s_lock
 
 /* Only the worker accesses the controller and these buffers. */
 static uint8_t *s_frame, *s_prev;
-static bool s_valid, s_fast, s_powered;
+static ssd2683::PulseByte *s_budget;
+static bool s_valid, s_fast, s_powered, s_settling;
 static int64_t s_power_off_at;
 static int s_partials;
 
@@ -128,7 +130,17 @@ static void abort_refresh()
     if (s_powered && gpio_get_level(s_busy)) power_off();
     s_powered = false;
     s_valid = false;
+    s_settling = false;
     gpio_set_level(s_rst, 0);
+}
+
+static void use_standard()
+{
+    s_fast = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_method = "fallback";
+    s_last_ms = 0;
+    xSemaphoreGive(s_lock);
 }
 
 /* The controller returns the temperature on SDA (MOSI). Use a separate
@@ -169,27 +181,30 @@ static bool setup_otp(bool full, Window w)
 
 static bool setup_fast()
 {
-    constexpr auto &lut = ssd2683_waveform::kFastBwWaveform;
+    constexpr auto &lut = ssd2683_waveform::kPulseWaveform;
     static_assert(lut.size() <= CHUNK);
     return reset() && cmd(0x00, {0x2F, 0x8E}) &&
            cmd(0x01, {0x07, lut[0], lut[1], lut[2], lut[3], lut[4]}) &&
            cmd(0x30, {lut[6]}) && cmd(0x82, {lut[5]}) &&
            cmd(0x06, {0x0F, 0x8B, 0x9C, 0xAA}) &&
-           cmd(0xE7, {0x98}) && cmd(0x50, {0x37}) &&
+           cmd(0xE7, {0x98}) && cmd(0x50, {0x77}) && // border follows hold
            cmd(0x61, {WIDTH >> 8, WIDTH & 255, HEIGHT >> 8, HEIGHT & 255}) &&
            cmd(0x62, {0x64, 0x53}) && cmd(0x65, {0, 0, 0, 0}) &&
            cmd(0xE9, {0x01}) && ready("waveform init") &&
            cmd(0x20) && send(true, lut.data(), lut.size());
 }
 
-static bool write_frame(bool full, Window w)
+static bool write_frame(bool full, bool fast, Window w)
 {
     if (!cmd(0x10) || !ready("RAM")) return false;
     size_t used = 0;
     for (int y = w.y0; y <= w.y1; ++y) {
         for (int c = w.c0; c <= w.c1; ++c) {
             const int i = y * STRIDE + c;
-            ssd2683::pack(s_tx + used, full ? 0 : s_prev[i], s_frame[i]);
+            if (fast)
+                s_budget[i].pack_mask(s_tx + used, s_prev[i], s_frame[i]);
+            else
+                ssd2683::pack(s_tx + used, full ? 0 : s_prev[i], s_frame[i]);
             used += 2;
         }
         /* End each SPI transaction on a row boundary. */
@@ -208,16 +223,17 @@ static bool paint(bool full, bool fast, Window w)
     } else if (!power_off() || !setup_otp(full, w)) {
         return false;
     }
-    if (!write_frame(full, w)) return false;
+    if (!write_frame(full, fast, w)) return false;
     if (!s_powered) {
         if (!cmd(0x04) || !ready("power on")) return false;
         s_powered = true;
         if (fast) vTaskDelay(pdMS_TO_TICKS(10));
     }
+    const int64_t trigger = esp_timer_get_time();
     if (!cmd(0x12, {0x00})) return false;
     /* A high BUSY before the controller has started is not completion.
      * Require the pulse before recording the new image as displayed. */
-    const int64_t deadline = esp_timer_get_time() + 50000;
+    const int64_t deadline = trigger + 50000;
     while (gpio_get_level(s_busy)) {
         if (esp_timer_get_time() >= deadline) {
             ESP_LOGE(TAG, "BUSY did not assert");
@@ -227,6 +243,12 @@ static bool paint(bool full, bool fast, Window w)
     }
     if (!ready("refresh", 5000)) return false;
     if (!fast) return power_off();
+    // A long drive suggests an incompatible panel. Let it finish,
+    // then recover with OTP instead of repeating it.
+    if (esp_timer_get_time() - trigger > 200000) {
+        ESP_LOGW(TAG, "Pulse took over 200 ms");
+        return false;
+    }
     s_power_off_at = esp_timer_get_time() + IDLE_MS * 1000LL;
     return true;
 }
@@ -235,17 +257,23 @@ static void refresh(bool force)
 {
     Window w = SCREEN;
     bool full = force || !s_valid;
+    bool changed = false;
     if (!full) {
-        w = ssd2683::changes(s_prev, s_frame, STRIDE, HEIGHT);
-        if (w.empty()) return;
-        full = s_partials >= CONFIG_DRAFTLING_EPD_FULL_REFRESH_INTERVAL;
+        if (s_fast) {
+            changed = memcmp(s_prev, s_frame, FRAME_BYTES) != 0;
+        } else {
+            w = ssd2683::changes(s_prev, s_frame, STRIDE, HEIGHT);
+            changed = !w.empty();
+        }
+        if (!changed && !s_settling) return;
+        full = changed && s_partials >= CONFIG_DRAFTLING_EPD_FULL_REFRESH_INTERVAL;
     }
     const bool fast = !full && s_fast;
     const int64_t start = esp_timer_get_time();
     if (!paint(full, fast, full || fast ? SCREEN : w)) {
         /* Re-establish a known image before any further transitions. */
         abort_refresh();
-        if (fast) s_fast = false;  // use OTP for the rest of this boot
+        if (fast) use_standard();
         ESP_LOGW(TAG, "Refresh failed, resetting for OTP cleanup");
         full = true;
         if (!paint(true, false, SCREEN)) {
@@ -254,17 +282,28 @@ static void refresh(bool force)
             return;
         }
     }
-    std::swap(s_prev, s_frame);
-    s_valid = true;
-    s_partials = full ? 0 : s_partials + 1;
     const unsigned ms = (esp_timer_get_time() - start) / 1000;
-    ESP_LOGI(TAG, "%s refresh %u ms", full ? "clean" : fast ? "fast" : "partial", ms);
-    if (!full || (fast && !s_fast)) {
+    s_settling = false;
+    if (full) {
+        s_partials = 0;
+        if (s_budget) memset(s_budget, 0, FRAME_BYTES * sizeof(*s_budget));
+    } else {
+        // Count a changed target once, independent of its settling pulses.
+        if (changed) ++s_partials;
+        if (fast) {
+            for (size_t i = 0; i < FRAME_BYTES; ++i)
+                s_settling |= s_budget[i].complete(s_prev[i] ^ s_frame[i]);
+        }
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        s_method = s_fast ? "fast" : display_refresh_fast() ? "fallback" : "standard";
-        s_last_ms = full ? 0 : ms;
+        s_method = fast ? "pulse" : display_refresh_fast() ? "fallback" : "standard";
+        s_last_ms = ms;
         xSemaphoreGive(s_lock);
     }
+    // s_prev is the last acknowledged target. s_budget tracks any
+    // drives still owed to it, even if the editor sends no more frames.
+    std::swap(s_prev, s_frame);
+    s_valid = true;
+    ESP_LOGI(TAG, "%s refresh %u ms", full ? "clean" : fast ? "pulse" : "partial", ms);
 }
 
 static void panel_task(void *)
@@ -276,19 +315,23 @@ static void panel_task(void *)
         if (s_powered) {
             const int64_t left = s_power_off_at - esp_timer_get_time();
             if (left <= 0) {
-                if (!power_off()) abort_refresh();
+                if (!power_off()) {
+                    abort_refresh();
+                    use_standard();
+                }
             } else {
                 wait = pdMS_TO_TICKS((left + 999) / 1000);
             }
         }
-        ulTaskNotifyTake(pdTRUE, wait);
+        ulTaskNotifyTake(pdTRUE, s_settling ? 0 : wait);
         xSemaphoreTake(s_lock, portMAX_DELAY);
         const bool draw = s_pending, force = s_force, stop = s_stopping;
         if (draw) std::swap(s_frame, s_next);
         s_pending = s_force = false;
         xSemaphoreGive(s_lock);
 
-        if (draw) refresh(force);
+        if (!draw && s_settling) memcpy(s_frame, s_prev, FRAME_BYTES);
+        if (draw || s_settling) refresh(force || (stop && s_fast));
         if (stop) break;
     }
     power_off();
@@ -342,6 +385,14 @@ void display_init(int mosi, int sck, int dc, int cs, int rst, int busy,
                     ? ESP_OK : ESP_ERR_NO_MEM);
     memset(s_fb.buf, 0xFF, FRAME_BYTES);
     s_fast = display_refresh_fast();
+    if (s_fast) {
+        s_budget = (ssd2683::PulseByte *)heap_caps_malloc(
+            FRAME_BYTES * sizeof(*s_budget), MALLOC_CAP_SPIRAM);
+        if (!s_budget) {
+            ESP_LOGW(TAG, "No memory for pulse budgets, using OTP");
+            use_standard();
+        }
+    }
     ESP_ERROR_CHECK(xTaskCreate(panel_task, "ssd2683", 4096, nullptr, 4, &s_worker)
                     == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }

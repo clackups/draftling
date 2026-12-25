@@ -45,7 +45,7 @@ Features used in the table:
 | [Seeed reTerminal Sticky](#seeed-reterminal-sticky) | `seeed_reterminal_sticky` | 3.97" 800x480 e-paper | yes | - | yes | - |
 | [Seeed Studio reTerminal E1001](#seeed-studio-reterminal-e1001) | `seeed_reterminal_e1001` | 7.5" 800x480 e-paper | - | - | yes | - |
 | [Seeed Studio TRMNL 7.5" (OG) DIY Kit](#seeed-studio-trmnl-75-og-diy-kit) | `seeed_trmnl_75_og_diy` | 7.5" 800x480 e-paper | - | - | yes | - |
-| [ZECTRIX NOTE4](#zectrix-note4) | `zectrix_note4` | 4.2" 400x300 e-paper | - | - | yes | sync only |
+| [ZECTRIX NOTE4](#zectrix-note4) | `zectrix_note4` | 4.2" 400x300 e-paper, pulse refresh | - | - | yes | sync only |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
 | [Waveshare ESP32-S3-Touch-LCD-3.49](#waveshare-esp32-s3-touch-lcd-349) | `waveshare_touch_lcd_349` | 3.49" 640x172 IPS | yes | yes | yes | yes |
@@ -399,16 +399,18 @@ RESET on the left, then release the front button.
   editor saves and sleeps after 10 idle minutes. Draftling clears the screen
   and switches off on battery. On USB it enters deep sleep. Hold Down
   to start or wake it.
-- Fast refresh is the default. While the screen is updating, keep typing.
-  The next update shows the latest text. Use Ctrl+R to clear ghosting.
+- Fast refresh is the default. It uses short pulses, so new letters
+  can appear while earlier ones finish darkening. Keep typing during
+  a refresh. Draftling resumes pulses automatically after periodic
+  screen cleanup or a manual cleanup with Ctrl+R.
   For the panel's built-in refresh method, choose "Refresh: standard"
   under F1 -> Settings -> Display and restart.
-- To compare speeds, open F1 -> System & Storage -> Hardware information.
-  Under Screen, the controller line shows the most recent ordinary
-  refresh in milliseconds. That includes sending the pixels and waiting
-  for the panel. It excludes time spent waiting for a previous update
-  and periodic cleanup. "fallback" means a fast update failed and
-  Draftling switched to standard refresh until the next restart.
+- F1 -> System & Storage -> Hardware information -> Screen shows the
+  last pulse or standard partial refresh in milliseconds, including
+  pixel transfer and panel time. A changed pixel gets four pulses.
+  New changes can join at the next pulse. The reading excludes queue
+  time and full screen cleanup. "fallback" means Draftling switched
+  to standard refresh until the next restart.
 
 
 ## Boards without a MicroSD slot
