@@ -618,7 +618,7 @@ offers the packs available for each board; to build one yourself, see
 
 | Language pack | Keyboard layouts | Typing guide |
 |---------------|------------------|--------------|
-| Default | US-English and 24 European, Canadian and Brazilian layouts (below) | [default](docs/typing/default.md) |
+| Default | US-English, Colemak, Dvorak and the other layouts listed below | [default](docs/typing/default.md) |
 | Japanese, Korean, Vietnamese | US, Japanese (romaji to kana and kanji), Korean (2-set Hangul), Vietnamese (Telex input) | [Japanese](docs/typing/japanese.md), [Korean](docs/typing/korean.md), [Vietnamese](docs/typing/vietnamese.md) |
 | Chinese | US, Simplified Chinese (pinyin) | [Chinese](docs/typing/chinese.md) |
 | Indic | US; Devanagari: Hindi and Marathi InScript, Nepali Traditional and Romanized; Bengali: InScript, Probhat, National (Jatiya); Telugu: InScript, Sarala, RTS (phonetic), Pothana, Apple; Tamil: Tamil 99, Tamil Typewriter, Tamil InScript, Taravinyas | [Indic](docs/typing/indic.md) |
@@ -631,7 +631,7 @@ through the active ones, and so does the keyboard layout entry of the
 **F1 menu**. The current layout is shown in the title bar when more
 than one is active.
 
-The **default language pack** has these 30 layouts:
+The **default language pack** has these 31 layouts:
 
 | Code | Layout |
 |------|--------|
@@ -641,6 +641,7 @@ The **default language pack** has these 30 layouts:
 | CRH-B | Crimean Tatar, Latin, variant B (i and dotless i keys swapped) |
 | CZ | Czech (QWERTZ) |
 | DK | Danish (QWERTY) |
+| CM | English (Colemak) |
 | DV | English (Dvorak) |
 | GB | United Kingdom (QWERTY) |
 | FR | French (AZERTY with accents) |

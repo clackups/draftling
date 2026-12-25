@@ -168,6 +168,9 @@ typedef enum {
 #ifdef CONFIG_KB_LAYOUT_ENABLE_BE
     KB_LAYOUT_BE,
 #endif
+#ifdef CONFIG_KB_LAYOUT_ENABLE_COLEMAK
+    KB_LAYOUT_COLEMAK,
+#endif
     KB_LAYOUT_COUNT,
 } kb_layout_id_t;
 

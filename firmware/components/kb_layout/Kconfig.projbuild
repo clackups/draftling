@@ -595,6 +595,14 @@ config KB_LAYOUT_ENABLE_BE
         dead circumflex, diaeresis, acute, grave and tilde, and Caps
         Lock acting like Shift on the number row and punctuation keys.
 
+config KB_LAYOUT_ENABLE_COLEMAK
+    bool "English (Colemak)"
+    default y if DRAFTLING_LANG_PACK_ALL
+    default y if DRAFTLING_LANG_PACK_DEFAULT
+    help
+        Enable standard US Colemak. Shortcuts follow the Colemak
+        letters. Caps Lock keeps its usual Draftling function.
+
 config DRAFTLING_HAS_TELUGU
     bool
     default y if KB_LAYOUT_ENABLE_TE_IN || KB_LAYOUT_ENABLE_TE_SA || KB_LAYOUT_ENABLE_TE_RTS || KB_LAYOUT_ENABLE_TE_PO || KB_LAYOUT_ENABLE_TE_AP
