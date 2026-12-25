@@ -847,6 +847,31 @@ and pairing (including the user typing the passkey), so its watchdog
 measures time without progress: `open_watchdog_progress()` re-arms it on
 every security milestone, and a late but successful open is kept.
 
+Encryption is requested as soon as the link is up: for a bonded keyboard
+with `ESP_BLE_SEC_ENCRYPT`, which resumes the stored key, for a new one
+with `ESP_BLE_SEC_ENCRYPT_MITM`. Do not use `_MITM` on a bonded one: a
+keyboard paired without a passkey has an unauthenticated key, so
+Bluedroid would start a new pairing on every reconnect, which some
+keyboards reject. Without a stored key `_ENCRYPT` pairs as well.
+
+`hid_discovery.c` works around ESP-IDF's BLE HID host
+(`esp_hid/src/ble_hidh.c`, `read_device_services()`), which reads into
+arrays of 10 services, 20 characteristics and 20 descriptors but takes
+Bluedroid's count, the total number of matches, as the number of entries
+filled in: it read past the arrays and never saw the HID service of a
+keyboard with more services before it (the ZSA Wireless Voyager has 12,
+HID last). The component's `CMakeLists.txt` compiles the file into the
+`esp_hid` library and redirects that library's three
+`esp_ble_gattc_get_*` calls to it with compile definitions, so the SDK
+is not edited and other GATT clients are not affected. The wrappers
+bound the counts and, when the service list overflows, look up HID,
+battery, device information and generic access by UUID, in that order;
+characteristics past the 20th of a service are still ignored. After an
+ESP-IDF update check that `ble_hidh.c` still makes these calls that way,
+or drop the file once ESP-IDF handles it. Host test:
+`test/discovery/run.sh` (stand-in GATT cache, ASan / UBSan); run it
+after changing hid_discovery.c.
+
 `ble_keyboard_forget_all()` erases every stored keyboard bond (both from
 the Bluedroid stack and from NVS), disconnects any currently-connected
 keyboard, resets the reconnection state machine, and immediately starts a

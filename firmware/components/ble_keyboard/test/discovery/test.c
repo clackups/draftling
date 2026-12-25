@@ -1,5 +1,5 @@
-/* Run here with cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
- * -I. test.c -o /tmp/test_hid_discovery && /tmp/test_hid_discovery */
+/* Host test of hid_discovery.c against a stand-in GATT cache; build and
+ * run it with run.sh. */
 #include <assert.h>
 #include <stdio.h>
 #include "../../hid_discovery.c"
@@ -79,6 +79,24 @@ int main(void)
     check_services(many, 12, (uint16_t[]){8, 12}, 2);
     for (unsigned i = 0; i < 11; ++i) many[i] = 0x180f;
     check_services(many, 12, (uint16_t[]){12, 1, 2, 3, 4, 5, 6, 7, 8, 9}, 10);
+
+    /* No services at all: the error is passed on, nothing is retried. */
+    esp_gattc_service_elem_t none[10];
+    uint16_t count = 10;
+    service_count = queries = 0;
+    assert(draftling_hid_get_service(2, 3, NULL, none, &count, 0) == ESP_GATT_NOT_FOUND);
+    assert(count == 0 && queries == 1);
+
+    /* A filtered query is only bounded, never reordered. */
+    esp_bt_uuid_t battery = { .len = ESP_UUID_LEN_16, .uuid.uuid16 = 0x180f };
+    esp_gattc_service_elem_t two[2];
+    count = 2;
+    services = voyager;
+    service_count = 12;
+    queries = 0;
+    assert(draftling_hid_get_service(2, 3, &battery, two, &count, 0) == ESP_GATT_OK);
+    assert(count == 2 && queries == 1);
+    assert(two[0].start_handle == 3 && two[1].start_handle == 4);
 
     esp_gattc_char_elem_t chars[20];
     esp_gattc_descr_elem_t descs[20];
