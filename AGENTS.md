@@ -25,6 +25,15 @@ committer. Check `git config user.name` / `user.email` before
 committing, and pass `--author="clackups <clackups@gmail.com>"` if
 they differ. Never commit under any other identity.
 
+## Experimental Branch
+
+This branch, `draftek-exp002` (PR #158, the Draftek experiments), is
+experimental and will not be merged into `main` as a whole. The
+dual-display feature (`DRAFTLING_DISPLAY_DUAL`, see "Two displays")
+will eventually be moved to `main`. So keep that feature independent of
+the experiment boards, and its changes in commits of their own where
+possible. Leave this section out of what is moved to `main`.
+
 ## Code Style
 
 - Do not use non-ASCII characters anywhere in the repository -- in code,
