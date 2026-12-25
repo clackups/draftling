@@ -385,11 +385,25 @@ the backup private so you can restore this particular device. See the
 [ZECTRIX guide](https://wiki.zectrix.com/en/software/note4-development-guide)
 and [build instructions](BUILDING.md). To enter download mode, connect
 a USB-C data cable, hold the round front button, tap the recessed
-RESET on the left, then release the front button.
+RESET on the left, then release the front button. With
+[esptool](https://docs.espressif.com/projects/esptool/) 5, this saves
+the whole flash and compares the copy with the device:
+
+```bash
+esptool --chip esp32s3 -p <port> --after no-reset read-flash 0 0x1000000 note4-backup.bin
+esptool --chip esp32s3 -p <port> --after no-reset verify-flash 0 note4-backup.bin
+```
+
+`esptool --chip esp32s3 -p <port> write-flash 0 note4-backup.bin`
+restores it. Then install Draftling:
+
+```bash
+idf.py --preset zectrix_note4 -p <port> flash
+```
 
 - Pair a Bluetooth LE keyboard to write. The battery level appears in
-  the status bar. Documents use 8 MB of internal flash. Use Ctrl+M
-  or F1 -> Connectivity -> [Web file server](docs/wifi-file-server.md)
+  the status bar. Documents use 8 MB of internal flash. Use
+  F1 -> Connectivity -> [Web file server](docs/wifi-file-server.md)
   to download them over Wi-Fi. Sync -> "Sync via browser" connects
   to Draftbridge over USB-C.
 - The right-side buttons send Up and Down. The front button sends Enter.
@@ -400,17 +414,10 @@ RESET on the left, then release the front button.
   and switches off on battery. On USB it enters deep sleep. Hold Down
   to start or wake it.
 - Fast refresh is the default. It uses short pulses, so new letters
-  can appear while earlier ones finish darkening. Keep typing during
-  a refresh. Draftling resumes pulses automatically after periodic
-  screen cleanup or a manual cleanup with Ctrl+R.
-  For the panel's built-in refresh method, choose "Refresh: standard"
-  under F1 -> Settings -> Display and restart.
-- F1 -> System & Storage -> Hardware information -> Screen shows the
-  last pulse or standard partial refresh in milliseconds, including
-  pixel transfer and panel time. A changed pixel gets four pulses.
-  New changes can join at the next pulse. The reading excludes queue
-  time and full screen cleanup. "fallback" means Draftling switched
-  to standard refresh until the next restart.
+  can appear while earlier ones finish darkening. Ctrl+R cleans the
+  screen; Draftling also does so by itself now and then, when much of
+  the screen changes. For the panel's built-in refresh method, choose
+  "Refresh: standard" under F1 -> Settings -> Display and restart.
 
 
 ## Boards without a MicroSD slot

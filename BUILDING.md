@@ -54,36 +54,6 @@ Available preset names: `waveshare_rlcd42`, `m5stack_papers3`,
 `seeed_reterminal_sticky`, `m5stack_papermono`, `nicemcu_c5_28ips`,
 `wks_s31_cb`.
 
-For the monochrome [ZECTRIX NOTE4](HARDWARE.md#zectrix-note4), back
-up and verify all 16 MB of the original flash before the first
-installation. To make a single image for address `0x0`, run these
-commands in `firmware/` with ESP-IDF active.
-
-```bash
-idf.py --preset zectrix_note4 build
-idf.py --preset zectrix_note4 merge-bin -o draftling-note4.bin
-```
-
-The resulting file is `build/zectrix_note4/draftling-note4.bin`.
-For a first install on macOS, prepare the helper beside the image.
-
-```bash
-cp flash-note4.sh build/zectrix_note4/
-cd build/zectrix_note4
-shasum -a 256 draftling-note4.bin > SHA256SUMS
-```
-
-Put the monochrome NOTE4 in download mode and run
-`bash flash-note4.sh /dev/cu.usbmodemXXXX` with its actual port.
-The helper reuses a 16 MiB backup under `~/Note4-backup-*/` when its
-device ID and checksum match. Otherwise it makes and verifies a new
-backup. **It then flashes immediately without prompting.**
-
-The merged image also covers the settings partition. For subsequent
-updates with the same partition layout, return to `firmware/` and run
-`idf.py --preset zectrix_note4 -p <port> app-flash` to keep settings
-and pairings.
-
 The ESP32-S31 (`wks_s31_cb`) is a preview target in ESP-IDF 6.1: add
 `--preview` to every `idf.py` command for it, e.g.
 `idf.py --preview --preset wks_s31_cb build`.

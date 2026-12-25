@@ -61,6 +61,7 @@
 #include "display_margins.h"
 #include "display_refresh_mode.h"
 #include "epd_pulse.h"
+#include "epd_ssd26xx.h"
 #include "epd_ssd1677_pulse.h"
 
 static const char *TAG = "DisplayReterminalSticky";
@@ -384,22 +385,6 @@ static void sticky_display_std(const uint8_t *fb, bool full)
 #define SSD2677_WAVEFORM_FULL     0xEE  /* 21-30 C full-refresh bucket */
 #define SSD2677_WAVEFORM_PARTIAL  0x19  /* 21-30 C partial bucket */
 
-/* Expand 8 mono pixels (bit 1 = white, MSB leftmost) into two bytes of
- * 2-bit pairs; with `prev` set, each pair is (old << 1 | new). */
-static inline void ssd2677_pack(uint8_t prev, uint8_t cur, bool diff,
-                                uint8_t *o0, uint8_t *o1)
-{
-    uint16_t out = 0;
-    for (int bit = 0; bit < 8; ++bit) {
-        uint8_t n = (uint8_t)((cur >> (7 - bit)) & 1);
-        uint8_t pair = diff ? (uint8_t)((((prev >> (7 - bit)) & 1) << 1) | n)
-                            : (uint8_t)(n ? 0x03 : 0x00);
-        out |= (uint16_t)pair << (14 - bit * 2);
-    }
-    *o0 = (uint8_t)(out >> 8);
-    *o1 = (uint8_t)(out & 0xFF);
-}
-
 static void ssd2677_send_frame(const uint8_t *fb, const uint8_t *prev)
 {
     uint8_t *o = s_tx;
@@ -411,8 +396,8 @@ static void ssd2677_send_frame(const uint8_t *fb, const uint8_t *prev)
         const uint8_t *prev_row = prev ? prev + (size_t)row * PANEL_WIDTH_BYTES : NULL;
         for (int i = 0; i < PANEL_WIDTH_BYTES; ++i) {
             uint8_t c = cur_row[i];
-            uint8_t p = prev_row ? prev_row[i] : 0;
-            ssd2677_pack(p, c, prev_row != NULL, &o[0], &o[1]);
+            /* (old << 1 | new) pairs; a full refresh sends new twice. */
+            ssd26xx_pack(prev_row ? prev_row[i] : c, c, o);
             o += 2;
         }
     }
@@ -609,52 +594,15 @@ static void sticky_deep_sleep(void)
  *     Mode 1 full refresh for the Sticky as the clean refresh;
  *   - SSD2677: the callbacks below, after SolarOS's epd_ssd2677.c: the
  *     drive mask as (black << 1 | white) pairs through DTM1 into the
- *     partial window (PTLW), SolarOS's RAM LUT (epd_ssd2677_waveform.c,
- *     its transport adapted from the FreeInk SDK, github.com/Free-Ink/
- *     freeink-sdk, commit f1e1d2b, MIT -- Copyright (c) 2026 FreeInk):
+ *     partial window (PTLW), SolarOS's RAM LUT (epd_ssd26xx.h):
  *     4 frames at PLL 0x05, 8 drives per change; the clean refresh is
  *     the standard method's full refresh.
  */
 #define PULSE_SSD2677_DRIVES  8
 #define PULSE_SSD2677_FRAMES  4
 #define PULSE_SSD2677_PLL     0x05
-#define PULSE_SSD2677_LUT     535
 
-static uint8_t s_lut2677[PULSE_SSD2677_LUT];
-
-/* SolarOS encode_count(): the RAM LUT's frame counter, bits 0..5 sent
- * as transport bits 4, 7, 6, 1, 0, 3 (calibrated by SolarOS with BUSY
- * on a Sticky V2). */
-static uint8_t pulse_ssd2677_count(unsigned value)
-{
-    static const uint8_t bits[6] = { 4, 7, 6, 1, 0, 3 };
-    uint8_t encoded = 0xFF;
-    for (unsigned i = 0; i < 6; i++) {
-        if (value & (1U << i)) encoded ^= (uint8_t)(1U << bits[i]);
-    }
-    return encoded;
-}
-
-/* SolarOS solar_os_ssd2677_waveform_build(): a 7-byte header, then six
- * 88-byte tables (VCOM, codes 00 / 01 / 10 / 11, power mode) of eight
- * 11-byte groups; only code 01 (white) and 10 (black) are driven. */
-static void pulse_ssd2677_build(uint8_t *lut)
-{
-    memset(lut, 0xFF, PULSE_SSD2677_LUT);
-    static const uint8_t header[7] = { 0x00, 0x78, 0x78, 0x78, 0x78, 0x2C, 0x08 };
-    memcpy(lut, header, sizeof(header));
-    for (unsigned group = 0; group < 8; group++) lut[7 + group * 11 + 1] = 0x7F;
-    for (unsigned table = 0; table < 6; table++) {
-        uint8_t *g = lut + 7 + table * 88;
-        g[0] = pulse_ssd2677_count(PULSE_SSD2677_FRAMES);
-        if (table == 0 || table == 1 || table == 4) g[1] = 0x7F;
-        if (table == 2 || table == 3) {
-            const bool white = (table == 2);
-            g[1] = g[2] = white ? 0xD5 : 0xBA;
-        }
-        g[9] = g[10] = 0xEF;
-    }
-}
+static uint8_t s_lut2677[SSD26XX_LUT_BYTES];
 
 static void ssd2677_reset(void)
 {
@@ -672,7 +620,10 @@ static void pulse2677_load(void)
     ssd2677_power_off();
     ssd2677_reset();
     (void)ssd2677_ctrl_init();
-    pulse_ssd2677_build(s_lut2677);
+    static const uint8_t header[SSD26XX_LUT_HEADER] = {
+        0x00, 0x78, 0x78, 0x78, 0x78, 0x2C, 0x08
+    };
+    ssd26xx_pulse_lut(s_lut2677, header, PULSE_SSD2677_FRAMES);
     epd_cmd(0x20); epd_param(s_lut2677, sizeof(s_lut2677));
     epd_cmd(0x30); epd_data1(PULSE_SSD2677_PLL);
 }
@@ -682,19 +633,14 @@ static void pulse2677_load(void)
 static void pulse2677_write_mask(const uint8_t *cur, const uint8_t *drv,
                                  int c0, int c1, int y0, int y1)
 {
-    const int x0 = c0 * 8, x1 = c1 * 8 + 7;
-    const int py0 = PANEL_HEIGHT - 1 - y1, py1 = PANEL_HEIGHT - 1 - y0;
-    const uint8_t ptl[9] = {
-        (uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1,
-        (uint8_t)(py0 >> 8), (uint8_t)py0, (uint8_t)(py1 >> 8), (uint8_t)py1, 0x01,
-    };
+    uint8_t ptl[9];
+    ssd26xx_window(ptl, c0, c1, PANEL_HEIGHT - 1 - y1, PANEL_HEIGHT - 1 - y0);
     epd_cmd(0x83); epd_param(ptl, sizeof(ptl));
     uint8_t *o = s_tx;
     for (int y = y1; y >= y0; --y) {
         const size_t r = (size_t)y * PANEL_WIDTH_BYTES;
         for (int c = c0; c <= c1; c++) {
-            uint8_t t = cur[r + c], m = drv[r + c];
-            ssd2677_pack((uint8_t)(~t & m), (uint8_t)(t & m), true, &o[0], &o[1]);
+            ssd26xx_pack_drive(cur[r + c], drv[r + c], o);
             o += 2;
         }
     }
@@ -707,19 +653,10 @@ static bool pulse2677_activate(void)
 {
     ssd2677_power_on();
     epd_cmd(0x12); epd_data1(0x00); /* DRF */
-    int64_t t0 = esp_timer_get_time();
-    while (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) != 0 &&
-           esp_timer_get_time() - t0 < 50 * 1000) {
-        vTaskDelay(1);
-    }
-    t0 = esp_timer_get_time();
-    while (gpio_get_level((gpio_num_t)EPD_BUSY_PIN) == 0) {
-        if (esp_timer_get_time() - t0 > 2000 * 1000) {
-            ESP_LOGE(TAG, "pulse: BUSY timeout");
-            s_ssd2677_powered = false;
-            return false;
-        }
-        vTaskDelay(1);
+    if (!ssd26xx_wait_refresh((gpio_num_t)EPD_BUSY_PIN, 2000, NULL)) {
+        ESP_LOGE(TAG, "pulse: BUSY timeout");
+        s_ssd2677_powered = false;
+        return false;
     }
     return true;
 }

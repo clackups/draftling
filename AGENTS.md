@@ -1196,24 +1196,28 @@ Per-board display backends behind a single C API:
   when not wired) and passes it to `display_uc8179_config()` before
   `display_init()`. `power_en` is driven HIGH at init and LOW, held,
   after the deep-sleep command.
-- **display_ssd2683.cpp** -- monochrome SSD2683. A worker owns SPI3
-  and takes the newest pending 1-bpp frame, keeping the clean-refresh
-  request across replacements. Fast mode uses the SSD2683 power and
-  VCOM settings with a short 85 Hz waveform in `ssd2683_waveform.h`.
-  Each changed pixel gets four pulses. After each successful drive,
-  `PulseByte` updates three bit planes (45 kB in PSRAM) tracking the
-  remaining drives. The next mask can include newly typed letters.
-  Every pulse writes the full mask (00 hold, 01 white, 10 black). Repeated
-  fast windows affect neighboring pixels, so only standard mode uses
-  the 0x83 window. Both modes use OTP for the first frame, Ctrl+R,
-  periodic cleanup and recovery. Read temperature over SDA at 2 MHz
-  for OTP full, write at 20 MHz. Wait for BUSY low then high. On a
-  fast refresh failure use OTP for the rest of the session. The worker
-  turns off the analog rails after 2 s idle and drains before sleep.
-  The controller line in Hardware information includes the last
-  pulse or standard partial time. After 100 changed targets the next
-  change gets a clean refresh. Settling pulses do not count towards
-  that limit. Pixel, pulse and window tests live in `test/ssd2683/`.
+- **display_ssd2683.cpp** -- monochrome SSD2683 over 3-wire SPI (SPI3,
+  20 MHz; the temperature is read back over SDA at 2 MHz), the ZECTRIX
+  NOTE4. Pins come through `display_init()`. The fast method, the
+  default, is the shared engine `epd_pulse.cpp` through the `pulse_*()`
+  callbacks: 4 drives per change, the pulse waveform of `epd_ssd26xx.h`
+  under the SSD2683's own voltages, VCOM and 85 Hz frame rate,
+  `full_mask` (repeated drives through a partial window leave edge
+  artifacts) and `idle_ms` 2000 (after a power-off the controller is
+  reset and gets its waveform again, about 200 ms). The standard method
+  uses the OTP partial waveform in a 0x83 window around what was drawn,
+  with a full refresh every `DRAFTLING_EPD_FULL_REFRESH_INTERVAL`
+  updates, and waits for BUSY. Clean refreshes of both are the OTP full
+  refresh with the waveform bucket of the measured temperature; a
+  refresh without a BUSY pulse counts as failed and is followed by a
+  clean one, tried twice from a hardware reset.
+  `display_deep_sleep_prepare()` drains the engine once; everything
+  after it is ignored.
+- **epd_ssd26xx.h** -- shared by the SSD2677 (Sticky) and the SSD2683:
+  two-bit pixel packing, the 0x83 window parameters, SolarOS's 535-byte
+  pulse LUT (`ssd26xx_pulse_lut()`: only the 7-byte header and the
+  frame count differ between the controllers) and the wait for a
+  refresh's BUSY pulse.
 - **display_reterminal_sticky.cpp** -- from-scratch SPI e-paper
   backend for the Seeed reTerminal Sticky, gated on
   `CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY`. Sticky units carry
@@ -1270,7 +1274,7 @@ Per-board display backends behind a single C API:
   short drives, one per activation, run by the engine's task, and the
   rails go off when none is left. Waveforms: SSD1677 Fastwave's Mode 2
   table (8 frames at 5 ms, nominal voltages), SSD2677 SolarOS's 535-byte
-  RAM LUT (from the FreeInk SDK, MIT; 4 frames at PLL 0x05). Clean
+  RAM LUT (`epd_ssd26xx.h`; 4 frames at PLL 0x05). Clean
   refreshes (first frame, Ctrl+R, after `display_clear()`, the next
   large change after 256 changed frames or 64 x drives of one pixel)
   reset the controller and use its OTP waveform: on the SSD1677
@@ -1343,8 +1347,10 @@ Per-board display backends behind a single C API:
   driven and the previous box. The activations run on the `epd_pulse`
   task (internal stack, priority 4); `epd_pulse_submit()` (from
   `display_flush()`) only copies the frame, so keys typed meanwhile
-  join the next activation; the rails go off when no pixel is left.
-  Clean refreshes with the OTP waveform: the first frame, a submit with
+  join the next activation; the rails go off when no pixel is left, or
+  `idle_ms` after the last drive when the backend sets it. With
+  `full_mask` the whole mask is written before every activation (both
+  options only on the SSD2683). Clean refreshes with the OTP waveform: the first frame, a submit with
   `clean` (Ctrl+R, after `display_clear()`), the next large change (>
   1/6 of the frame) after 256 changed frames or 64 x drives of one
   pixel, any change after twice that, and after an activation the panel
@@ -1352,7 +1358,10 @@ Per-board display backends behind a single C API:
   task (up to 15 s) and suspends it. The controller is reached through
   `epd_pulse_ops_t` callbacks (load the waveform, write the mask,
   activate, rails off, clean), only from that task. Users:
-  `epd_ssd1677_pulse.cpp` and the Sticky's SSD2677. (The CrowPanel
+  `epd_ssd1677_pulse.cpp`, the Sticky's SSD2677 and
+  `display_ssd2683.cpp`. Host test: `test/pulse/run.sh` (the engine on
+  a simulated panel, ASan / UBSan; also `epd_ssd26xx.h`); run it after
+  changing either. (The CrowPanel
   5.79" keeps its own copy of the method in `display_ssd1683.cpp`,
   whose two chips need their own RAM addressing.)
 - **epd_ssd1677_pulse.cpp** (`epd_ssd1677_pulse.h`) -- the SSD1677
@@ -4781,7 +4790,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   SCK=12, CS=11, DC=10, reset=9, BUSY=8). Battery ADC GPIO4, 2:1
   divider, charging active low on GPIO2. Up / Down / Enter on GPIO39 /
   GPIO18 / GPIO0, holds for Escape / sleep / forget keyboards.
-  `pre_sleep_note4_deinit()` drains the white frame, releases panel
+  `pre_sleep_note4_deinit()` waits for the white frame, releases panel
   lines, cuts panel power and drops the latch. Down wakes on USB
   or starts on battery. The NOTE4C uses a different display.
 - **DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY** -- Seeed reTerminal
@@ -4985,7 +4994,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
 The hardware-model selection drives two non-prompted `int` symbols
 consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
 
-- **DRAFTLING_DISPLAY_WIDTH** -- 400 (RLCD, MicroJournal Rev.8), 960 (PaperS3, LilyGO T5 4.7"), 320
+- **DRAFTLING_DISPLAY_WIDTH** -- 400 (RLCD, MicroJournal Rev.8, ZECTRIX NOTE4), 960 (PaperS3, LilyGO T5 4.7"), 320
   (FNK0104A/B, FNK0104N, Waveshare LCD-3.16, MicroJournal Rev 5 / Rev.6, NiceMCU C5 2.8IPS), 480 (FNK0104S), 800 (Xteink X4 Pro / X4 Classic,
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 792 (Elecrow CrowPanel 5.79"),
@@ -4994,7 +5003,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   different sizes main.cpp replaces it at boot with
   `display_panel_set_size()` (`display_panel.h`), which
   `app_config.h`'s `DISPLAY_WIDTH` / `DISPLAY_HEIGHT` read.
-- **DRAFTLING_DISPLAY_HEIGHT** -- 300 (RLCD, MicroJournal Rev.8), 540 (PaperS3, LilyGO T5 4.7"), 820
+- **DRAFTLING_DISPLAY_HEIGHT** -- 300 (RLCD, MicroJournal Rev.8, ZECTRIX NOTE4), 540 (PaperS3, LilyGO T5 4.7"), 820
   (Waveshare LCD-3.16, FNK0104N), 240
   (FNK0104A/B, MicroJournal Rev 5 / Rev.6, NiceMCU C5 2.8IPS), 320 (FNK0104S), 480 (Xteink X4 Pro / X4 Classic,
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
@@ -5198,7 +5207,7 @@ in C / C++ code:
 | DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | OnePage Reader (4), M5Stack PaperMono (8) |
 | DRAFTLING_EPD_STICKY_PULSE        | Compiles the fast method of `display_reterminal_sticky.cpp`: SolarOS's pulse mode on the SSD1677 (`DRAFTLING_EPD_SSD1677_PULSE`) and the SSD2677 | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1677_PULSE       | Compiles `epd_ssd1677_pulse.cpp`, SolarOS's SSD1677 pulse mode, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_SSD1677_PULSE_DRIVES` is the number of drives a changed pixel gets | Seeed reTerminal Sticky (5), Waveshare ESP32-S3-ePaper-3.97 (5), Xteink X4 Pro / X4 Classic (SSD1677 units, 3) |
-| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the two flags above | Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic |
+| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the two flags above and `DRAFTLING_DISPLAY_SSD2683` | Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic, ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |
 | DRAFTLING_DISPLAY_ILI9341         | Selects `display_ili9341.cpp` (shared ILI9341/ST7796 SPI backend) with the ILI9341 init sequence | Freenove FNK0104A / FNK0104B, MicroJournal Rev 5 / Rev.6 |
@@ -5461,7 +5470,7 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8`,
 `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
-`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `zectrix_note4` (pulse refresh by default), `seeed_reterminal_sticky`,
+`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `zectrix_note4`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `nicemcu_c5_28ips`, `onepage_c61`, `wks_s31_cb` --
 the ESP32-S31 is a preview target in ESP-IDF 6.1, so that preset needs
 `idf.py --preview --preset wks_s31_cb ...`). Each

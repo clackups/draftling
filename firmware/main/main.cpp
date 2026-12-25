@@ -1223,11 +1223,22 @@ static void note4_init_output(int pin, int level)
     note4_hold_output(pin, level);
 }
 
+/* Before display_init(): panel supply on, then the pads that the
+ * pre-sleep hook left held are released. */
+static void note4_panel_power_on(void)
+{
+    note4_hold_output(EPD_POWER_EN_PIN, 1);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    for (int pin : note4_panel_pins) {
+        ESP_ERROR_CHECK(gpio_hold_dis((gpio_num_t)pin));
+    }
+}
+
 static void pre_sleep_note4_deinit(void)
 {
     /* Timer-driven sleep runs outside LVGL. Keep the recursive lock
-     * until the worker has drained the white frame, so another UI
-     * update cannot replace it just before the power cut. */
+     * until the white frame is on the glass, so another UI update
+     * cannot replace it just before the power cut. */
     bool locked = draftling_lvgl_port_lock(5000);
     pre_sleep_autosave();
     (void)sd_card_deinit();
@@ -3506,11 +3517,9 @@ extern "C" void app_main(void)
     }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SSD2683)
-    note4_hold_output(EPD_POWER_EN_PIN, 1);
-    vTaskDelay(pdMS_TO_TICKS(10));
-    for (int pin : note4_panel_pins) {
-        ESP_ERROR_CHECK(gpio_hold_dis((gpio_num_t)pin));
-    }
+#if defined(CONFIG_DRAFTLING_MODEL_ZECTRIX_NOTE4)
+    note4_panel_power_on();
+#endif
     display_init(EPD_MOSI_PIN, EPD_SCK_PIN, EPD_DC_PIN, EPD_CS_PIN,
                  EPD_RST_PIN, EPD_BUSY_PIN, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
