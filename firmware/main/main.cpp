@@ -2787,9 +2787,9 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(ret);
 
 #if CONFIG_PM_ENABLE
-    /* Dynamic frequency scaling, on boards whose sdkconfig.defaults
-     * enable power management: the CPU runs at full speed while there
-     * is work and drops to 80 MHz when idle. The floor is 80 MHz, not
+    /* Dynamic frequency scaling, on targets whose sdkconfig.defaults
+     * enable power management (the ESP32-S3): the CPU runs at full
+     * speed while there is work and drops to 80 MHz when idle. The floor is 80 MHz, not
      * the 40 MHz crystal, so the APB clock (SPI, I2C, LEDC backlight
      * PWM, SDMMC) stays at 80 MHz throughout. No automatic light
      * sleep: it would stop the backlight PWM and the USB device. */

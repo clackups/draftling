@@ -668,8 +668,8 @@ it (`resume_book_once()`, skipped while a start-up dialog is up) and
 reopens the book through `open_path_in_editor()`, at the position in
 its sidecar.
 
-When a board's `sdkconfig.defaults.<board>` sets `CONFIG_PM_ENABLE=y`
-(currently the Freenove FNK0104A/B/S/N), `app_main()` calls
+With `CONFIG_PM_ENABLE=y` (every ESP32-S3 board, set in
+`sdkconfig.defaults.esp32s3`), `app_main()` calls
 `esp_pm_configure()` right after NVS init for dynamic frequency
 scaling: max `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ`, min 80 MHz (not the
 40 MHz crystal, so the APB clock under SPI / I2C / LEDC / SDMMC stays

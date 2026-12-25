@@ -31,6 +31,12 @@ in the git log.
 
 ### Changed
 
+- **Lower power use on ESP32-S3 boards.** The processor now slows down
+  to 80 MHz whenever it has nothing to do and returns to full speed for
+  typing, screen updates and syncing. Some boards already did this. The
+  Waveshare RLCD-4.2 and the MicroJournal Rev.8, which always ran at
+  80 MHz, now speed up when there is work.
+
 - **Anti-aliased text is off by default on low-resolution color
   screens.** On boards with a small, low-resolution color LCD (such as
   the Freenove boards, the MicroJournal Rev 5 / Rev.6 or the Guition
