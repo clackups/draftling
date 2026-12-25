@@ -2904,7 +2904,9 @@ superscript 3, every AltGr / AltGr + Shift character and dead key of
 XKB, and L_CAPS for the accented letters as libxkbcommon capitalises
 them; the arrows, dot operator and division slash are left out, not in
 the fonts), Belgian AZERTY (`BE`, the Windows layout, after `FR-LX`:
-L_CAPS on the number row and punctuation keys) and
+L_CAPS on the number row and punctuation keys), US Colemak
+(`CLM`, appended after `BE`, normal and Shift layers; Caps Lock is
+Backspace, see below; host test `test/colemak/run.sh`) and
 the US-based Vietnamese, Japanese, Chinese, Tamil 99 / Tamil
 Typewriter / Taravinyas (`TA99`, `TA-TW`, `TA-TV`) and Telugu RTS /
 Pothana / Apple (`TE-RT`, `TE-PO`, `TE-AP`; the last two with an
@@ -3012,7 +3014,11 @@ title bar and sets the keyboard LEDs through `ble_keyboard_set_leds()`
 (LED output report, re-sent 1.5 s after each connect) and
 `usb_kbd_set_leds()` (SET_REPORT on the HID event task).
 `kb_layout_shortcut_char()` reads the normal layer directly, so
-shortcuts do not depend on Caps Lock.
+shortcuts do not depend on Caps Lock. On Colemak the key is Backspace
+(`kb_layout_caps_is_backspace()`): `process_key_event()` translates it,
+it repeats while held (not in a browser, where a Mac reports its
+release only with the next press), and selecting the layout turns Caps
+Lock off (`caps_lock_check_layout()`).
 
 Ctrl-letter shortcuts (`handle_editor_key()` / `handle_browser_key()`
 in `editor_ui.cpp`), `Alt+R`, `Alt+D` and the file browser's unmodified `N`
@@ -5375,6 +5381,7 @@ menu: the `DRAFTLING_LANG_PACK` choice (`_DEFAULT`, `_JKV`,
 | KB_LAYOUT_ENABLE_FR_AFNOR | French (AZERTY, AFNOR) | y in the default pack |
 | KB_LAYOUT_ENABLE_FR_LINUX | French (AZERTY, Linux) | y in the default pack |
 | KB_LAYOUT_ENABLE_BE | French (Belgium) | y in the default pack |
+| KB_LAYOUT_ENABLE_COLEMAK | English (Colemak) | y in the default pack |
 
 Derived: `DRAFTLING_HAS_LATIN_EXT_A` (PL, CZ, SK, HU, RO, HR, TR,
 CRH, CRH-B, BEPO, FR-AF or FR-LX enabled) compiles the Latin Extended-A font subset;
@@ -5409,12 +5416,13 @@ component writeup above. Its NVS key differs per pack (`actlayouts`,
 `actlay_vi` / `actlay_ko` / `actlay_ja` must not be reused), because the bit
 order follows the compiled-in layouts. The mask is 64 bits
 (`kb_layout_get_active_mask()`); the packs with at most 32 layouts keep
-storing it as a `u32`, only `actlay_all` is a `u64`.
+storing it as a `u32` (a `static_assert` in `editor_ui.cpp` stops the
+build past 32; the default pack has 31), only `actlay_all` is a `u64`.
 
 **The `all` pack** (`DRAFTLING_LANG_PACK_ALL`, `depends on
 IDF_TARGET_LINUX || IDF_TARGET_WEB`, `sdkconfig.defaults.lang_all`, not
 in `idf_ext.py`'s `LANG_PACKS`): every layout, input method and font of
-the other packs, about 40 layouts, for the Linux program and the web
+the other packs, 51 layouts, for the Linux program and the web
 client only -- too large for a device's flash. Its default active set is US only.
 `DRAFTLING_CJK_FONT_SET` is `"all"`:
 `firmware/components/fonts/tools/merge_cjk_fonts.py` merges the ja, zh
