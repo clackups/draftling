@@ -33,7 +33,8 @@ in the git log.
 - **Draftek experiment #004.** The first board with two displays: a
   WEMOS LOLIN S3 Pro wired to two 4.2" 400x300 reflective LCDs
   (`draftek_exp004`), with MicroSD, battery level, SD card via USB and
-  Sync via browser. See HARDWARE.md for the wiring.
+  Sync via browser. Both versions of the display module work;
+  Ctrl+Alt+D switches between them. See HARDWARE.md for the wiring.
 
 - **ZECTRIX NOTE4 Developer Kit (monochrome).** Write on the 4.2"
   e-paper screen with a Bluetooth keyboard and save documents in
@@ -73,6 +74,11 @@ in the git log.
   kept.
 
 ### Fixed
+
+- **Esc closes a file in a split screen.** The file came back when the
+  file selector was left with Ctrl+Tab, also after "Exit without
+  saving". A file open in both panes is now closed in the focused one
+  only, without a question, and stays open in the other.
 
 - **No more crash when the device goes to sleep by itself.** Going to
   sleep after the standby timeout, without a keyboard or by holding a
