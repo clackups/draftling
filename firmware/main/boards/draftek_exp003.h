@@ -38,7 +38,7 @@
 #define LCD_BL_PIN          4
 /* 200 ns clock period, the shortest the module's manual allows */
 #define LCD_SPI_CLOCK_HZ    (5 * 1000 * 1000)
-#define LCD_BL_PWM_HZ       5000
+#define LCD_BL_PWM_HZ       25000
 /* LCD voltage (contrast; higher = darker, about 0.037 V a step) and
  * bias ratio (0x02 = 1/12), from the module's manual */
 #define LCD_VOP             0x12C
