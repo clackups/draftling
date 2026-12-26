@@ -49,7 +49,7 @@
  * (outside the ESP32-S3's GPIO0-21 RTC-IO range), so without an
  * explicit gpio_hold_en() + gpio_deep_sleep_hold_en() the pad would
  * lose its driven level the instant deep sleep powers down the
- * digital IOMUX domain. main.cpp sets the latch first thing in
+ * digital IOMUX domain. seeed_reterminal_sticky.cpp sets the latch first thing in
  * app_main(), and its pre-sleep hook clears it: a real power-off
  * on battery (the Power button then cold-boots the board and has to
  * be held until app_main() runs), deep sleep on USB. Holding the
@@ -87,7 +87,7 @@
  * (touchscreen_config_t.sda/scl), so no board-specific main.cpp code
  * is needed for the bus itself. TOUCH_POWER_EN_PIN is active-HIGH
  * (opposite polarity from the Xteink X4 Pro's active-low GPIO2).
- * main.cpp powers the GT911 and resets it with INT held LOW across
+ * seeed_reterminal_sticky.cpp powers the GT911 and resets it with INT held LOW across
  * the RST rising edge and for 50 ms after it (address 0x5D plus the
  * GT911's INT synchronisation), like the X4 Pro. Tested on hardware:
  * with INT left floating during reset the chip came up at 0x14,
@@ -122,7 +122,7 @@
 /* BQ27220 fuel gauge on its OWN I2C bus (I2C_NUM_1, SDA=GPIO1,
  * SCL=GPIO0), physically separate from the GT911 touch bus above --
  * unlike every other BQ27220 board in this repo (LilyGO T5 Pro),
- * where the gauge shares the display/touch shared bus. main.cpp
+ * where the gauge shares the display/touch shared bus. seeed_reterminal_sticky.cpp
  * creates this second bus itself (see the
  * CONFIG_DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY block near the
  * battery-init call) since no other consumer needs it. GPIO0 is an
@@ -161,7 +161,7 @@
 
 /* Up / Down are dedicated page-turn buttons (Seeed's own product
  * copy: "next/previous page buttons"), active-low with internal
- * pull-ups -- see reterminal_sticky_btn_init() in main.cpp, which
+ * pull-ups -- see reterminal_sticky_btn_init() in seeed_reterminal_sticky.cpp, which
  * injects Page Up / Page Down exactly like the Xteink X4 Pro's
  * Left/Right buttons.
  *

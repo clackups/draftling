@@ -10,7 +10,7 @@ extern "C" {
  * CONFIG_DRAFTLING_DISPLAY_WIDTH / HEIGHT unless the board changes it
  * at boot: on a board with several display modules of different sizes
  * (CONFIG_DRAFTLING_DISPLAY_SWITCHABLE, e.g. the WKS ESP32-S31 CB)
- * main.cpp calls display_panel_set_size() with the size of the display
+ * the board code calls display_panel_set_size() with the size of the display
  * type in use (display_type_get()) right after display_type_init(),
  * before anything sizes the LVGL display, the touch frame or the
  * editor's screen from it. Like the display type it is frozen for the

@@ -61,8 +61,13 @@ to `main`.
   feature symbols, create a new per-board header file under `main/boards/`
   defining the board's `BOARD_NAME`, pin numbers and `WAKEUP_GPIO_NUM`, add
   the corresponding `#elif` include directive in `main/app_config.h`, and
-  update `main/main.cpp`'s display / SD init switch as needed -- no other
+  update `main/main.cpp`'s display init switch as needed -- no other
   C / C++ file should require changes.
+- `main/main.cpp` holds only what the boards share and must not test
+  `CONFIG_DRAFTLING_MODEL_*` either. Code that one board (or family)
+  needs goes to `main/boards/<board>.cpp`, as hooks of `board_ops`
+  (`main/board.h`), listed in `main/CMakeLists.txt`; see "main/" under
+  "Component Details".
 
 ## Changelog
 
@@ -208,8 +213,9 @@ ESP32-C6, over SDIO with `espressif/esp_hosted ~3.1.0`
 `sdkconfig.defaults.esp32p4`: ESP-Hosted's Tab5 profile
 `CONFIG_ESP32P4_TAB5_C6_BOARD` fixes the pins and the C6 reset line;
 `CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN=n`, because the C6
-has no supply until `main.cpp` enables WLAN_PWR_EN through the BSP and
-then calls `esp_hosted_init()` itself. `main.cpp` then reads the C6's
+has no supply until `main/boards/m5stack_tab5.cpp` enables WLAN_PWR_EN
+through the BSP and
+then calls `esp_hosted_init()` itself. It then reads the C6's
 version (`esp_hosted_get_coprocessor_fwversion()`), shows it on the
 F1 -> System & Storage -> Hardware information page
 (`editor_ui_set_coprocessor()`) and
@@ -595,7 +601,11 @@ idf_ext.py                  idf.py extension: --lang-pack option /
 main/                       Application entry point and hardware config
   main.cpp                  app_main(): initializes all subsystems
   app_config.h              Display macros; includes the active board header
+  board.h                   Hooks of the board files (board_ops) and the
+                            helpers they share (board_common.cpp)
   boards/                   Per-board pin definitions (one .h file per board)
+                            and board-specific code (<board>.cpp, only
+                            for boards that need any)
   Kconfig.projbuild         Menuconfig: hardware model, display size, rotation
   idf_component.yml         IDF component manifest (pins lvgl 9.6.0~1)
   CMakeLists.txt            Registers main as an IDF component
@@ -705,6 +715,29 @@ header omits panel data-bus / control-line pins because the `vroland/epdiy`
 driver configures them internally from the in-tree PaperS3 board definition
 (`components/display/epd_board_papers3.c`).
 
+**Board-specific code** is in `main/boards/<board>.cpp`, never in
+`main.cpp`. Each such file defines `board_ops` (`board_ops_t` in
+`main/board.h`), the hooks `app_main()` calls at fixed points, in this
+order: `early_init` (first thing, before NVS), `power_on` (settings
+loaded, before the shared I2C bus), `i2c_ready` (the shared bus
+exists), `before_display` / `after_display` (around `display_init()`),
+`battery_init` (instead of the `DRAFTLING_BATTERY_*` choice),
+`before_sd` / `after_sd`, `radio_init`, `keyboard_init`,
+`usb_host_start`, `touch_config` (the filled-in `touchscreen_config_t`,
+before `touchscreen_init()`), `pre_sleep` (NULL =
+`pre_sleep_autosave()`; a board's own hook calls that first),
+`buttons_init`, `wakeup_short_press`; `own_wakeup_button` turns off
+main.cpp's wake-button poller. A hook left NULL does nothing. The
+initializers must follow the order of the struct. `main/CMakeLists.txt`
+picks the file by model; boards that need no code get
+`boards/default.cpp`. Families share a second file
+(`lilygo_t5_radios.cpp`, `xteink_x4_common.cpp`) or one file
+(`freenove_fnk0104.cpp`,
+`draftek_exp.cpp`). `board_common.cpp` has the helpers:
+`pre_sleep_autosave()`, `inject_key()`, `btn_update()`,
+`btn_keys_poll()`, `board_power_button_sleep()`. Drivers and choices
+several boards can share stay in main.cpp behind derived feature flags.
+
 ### components/battery/
 
 Two backends:
@@ -733,7 +766,7 @@ Two backends:
   Temperature, not a flags register (BatteryStatus is 0x0A); reading
   it as "Flags" once made the charging glyph follow the temperature's
   lowest bit. Also used on the Seeed
-  reTerminal Sticky, but on its own dedicated I2C bus (main.cpp
+  reTerminal Sticky, but on its own dedicated I2C bus (its board file
   creates a second bus for it) rather than a bus shared with epdiy or
   touch -- see `main/boards/seeed_reterminal_sticky.h`. There is no
   I2C charger on that bus (the reTerminal Sticky's BQ25616 charger is
@@ -810,7 +843,7 @@ Two backends:
   supplies a function returning the cell voltage in mV (<= 0: no
   reading); used on the Waveshare ESP32-S3-Touch-LCD-7B, whose cell
   reaches the IO EXTENSION expander's 10-bit ADC through a 1:3
-  divider (`ws7b_battery_mv()` in main.cpp). Smoothed with the same
+  divider (`ws7b_battery_mv()` in its board file). Smoothed with the same
   8-sample EMA, percentage from the LiPo LUT, charging state unknown.
 
 When no backend has been initialized, `battery_read_percent()`
@@ -1468,7 +1501,7 @@ Per-board display backends behind a single C API:
   `default` lines of the three Kconfig symbols, and a backend that
   compiles in every module and picks one from `display_type_get()` in
   `display_init()` (and names it in `display_controller_name()`).
-  Modules of different sizes (WKS ESP32-S31 CB): main.cpp also calls
+  Modules of different sizes (WKS ESP32-S31 CB): the board file also calls
   `display_panel_set_size()` (`display_panel.cpp`) with the type's size
   before `display_init()`; `DISPLAY_WIDTH` / `DISPLAY_HEIGHT` and the
   editor's `SCR_W` / `SCR_H` read `display_panel_width()` /
@@ -2158,7 +2191,7 @@ shares `show_help_page()` and the key / touch handling with the help
 page): the board name main.cpp passes in through
 `editor_ui_set_board_name(BOARD_NAME)`, the chip (`esp_chip_info()`),
 the radio co-processor where there is one (`editor_ui_set_coprocessor()`:
-on the Tab5, main.cpp passes the ESP32-C6's esp-hosted version read at
+on the Tab5, m5stack_tab5.cpp passes the ESP32-C6's esp-hosted version read at
 boot),
 internal RAM and PSRAM heap totals / free space (`heap_caps_*`), the
 PSRAM size (`esp_psram_get_size()`), the flash size
@@ -2831,12 +2864,13 @@ push-pull outputs) and the EXIO0-7 output-level register (address
 0x38). The chip has no read-modify-write, so the output byte is
 shadowed in RAM and re-sent in full on every `ch422g_set_pin()` call.
 
-`main.cpp` calls `ch422g_init()` on the shared I2C bus (also carrying
+`main/boards/waveshare_touch_lcd_7.cpp` calls `ch422g_init()` on the
+shared I2C bus (also carrying
 the GT911 touch controller on this board) before `display_init()`
 runs, since the RGB display backend
 (`components/display/display_rgb.cpp`) pulses the LCD reset line and
 drives the backlight through CH422G EXIO pins as part of its own
-init. `main.cpp` also uses `ch422g_set_pin()` directly to pulse the
+init. It also uses `ch422g_set_pin()` directly to pulse the
 touch-reset line (with INT held low so the GT911 latches its primary
 I2C address) and to assert the SD card chip-select line once at boot
 (the SD card is the only device on its SPI bus, so the CS line never
@@ -2857,7 +2891,8 @@ Only digital outputs are implemented: `m5ioe1_set_pin(pin, level)`
 makes PYG<pin> a push-pull output without pulls and drives it.
 `m5ioe1_init()` probes the chip (which wakes it from I2C idle sleep)
 and disables its idle sleep (register 0x23). On the PaperMono,
-main.cpp uses it before `display_init()` to power the e-paper panel,
+`m5stack_papermono.cpp` uses it before `display_init()` to power the
+e-paper panel,
 the FT6336G touch controller and the MicroSD card and to pulse the
 panel and touch reset lines, and the pre-sleep hook switches those
 supplies off again.
@@ -2869,9 +2904,9 @@ in only with `CONFIG_DRAFTLING_HAS_PCA9557` (the Elecrow CrowPanel
 ESP32 HMI 5.0") and stubbed otherwise. One byte per register (output
 0x01, configuration 0x03, 1 = input; IO0 is open-drain).
 `pca9557_init(bus, addr)` returns `ESP_ERR_NOT_FOUND` when nothing
-answers, as on CrowPanel 5.0" revisions before v3.0; main.cpp then
+answers, as on CrowPanel 5.0" revisions before v3.0; the board code then
 skips the touch reset and the touchscreen component probes both GT911
-addresses. On v3.0 main.cpp pulses GT911 RST (IO0) with INT (IO1)
+addresses. On v3.0 it pulses GT911 RST (IO0) with INT (IO1)
 held low, then releases INT, so the GT911 answers at 0x5D.
 
 Public API: `pca9557_init()`, `pca9557_is_present()`,
@@ -2888,7 +2923,7 @@ reads the ADC (16-bit little-endian, 10-bit value); from Waveshare's
 a mutex. `ws_ioext_init(bus, levels)` writes the levels, then makes
 every EXIO an output. On the 7B: EXIO1 touch reset, EXIO2 backlight
 enable, EXIO3 LCD reset, EXIO4 MicroSD CS / D3 (held high: SDMMC
-1-bit), EXIO5 USB (low) / CAN select, EXIO6 LCD VDD. main.cpp brings
+1-bit), EXIO5 USB (low) / CAN select, EXIO6 LCD VDD. The board code brings
 it up before `display_init()`, resets the GT911 with INT held LOW
 (address 0x5D), and passes the backlight to the RGB backend as
 `display_rgb_config_t::bl_set` (`ws7b_set_backlight()`; Waveshare
@@ -3452,7 +3487,8 @@ RESET. Either way the chip cold-boots and the editor restores from
 autosave. See `docs/tab5-esp-hosted.md`.
 
 On the LilyGO T5 E-Paper S3 Pro / Pro Lite, the standby pre-sleep
-callback is replaced with `pre_sleep_t5_deinit()` (`main/main.cpp`),
+callback is replaced with `pre_sleep_t5_deinit()`
+(`main/boards/lilygo_t5_epd_s3_pro.cpp`),
 which chains the standard `pre_sleep_autosave` and then walks every
 peripheral that the ESP-IDF default deep-sleep path would leave
 powered: GT911 (`touchscreen_sleep()`), SX1262 LoRa (`SetSleep`
@@ -3650,7 +3686,7 @@ keyboard that talks to the ESP32-P4 over a dedicated I2C bus
 dedicated interrupt line on GPIO 50 (`CONFIG_DRAFTLING_TAB5_KBD_INT_GPIO`).
 Compiled in only when `CONFIG_DRAFTLING_HAS_TAB5_KBD` is set (Tab5
 default); main / editor pull it in via
-`idf_component_optional_requires()`. main.cpp creates the dedicated
+`idf_component_optional_requires()`. m5stack_tab5.cpp creates the dedicated
 keyboard I2C master bus (auto-selected port via `i2c_port = -1`, since
 the BSP system bus already holds one controller) and hands its handle
 to `tab5_kbd_init()`.
@@ -4530,7 +4566,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
 
 - **DRAFTLING_MODEL_WAVESHARE_RLCD42** -- Waveshare ESP32-S3-RLCD-4.2
   with a 400x300 reflective LCD and GPIO18 deep-sleep wakeup button.
-  Every chip on the board is on the always-on 3.3 V rail, so main.cpp
+  Every chip on the board is on the always-on 3.3 V rail, so its board file
   quiets the unused ones once per boot (`rlcd42_quiet_peripherals()`,
   on a temporary I2C bus: SHTC3 sleep command, ES7210 / ES8311
   power-down sequences from esp_codec_dev, PCF85063 CLKOUT off,
@@ -4615,7 +4651,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   no battery voltage meter wired to the ESP32-S3). The
   unused NS4168 I2S amplifier (LRCLK=2, BCLK=42, DIN=41; no enable
   GPIO) has its lines driven LOW at boot (`jc4827w543c_quiet_speaker()`
-  in main.cpp) and held LOW through deep sleep.
+  in its board file) and held LOW through deep sleep.
   `pre_sleep_jc4827w543c_deinit()` puts the GT911 to sleep, releases
   the SD card, holds the amplifier lines and calls
   `display_deep_sleep_prepare()`. No USB MSC / Kermit (native USB vs.
@@ -4788,7 +4824,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   controller stack (DC/RST/BUSY on 14/10/18 instead of 18/14/6), same
   CW2017 gauge and SDMMC slot. `CONFIG_DRAFTLING_TOUCHSCREEN` and
   `CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT` are both off. Eight buttons
-  (`xteink_x4_classic_btn_init()` in `main.cpp`) drive the editor with
+  (`xteink_x4_classic_btn_init()`) drive the editor with
   no keyboard, the same buttons-only model as the CrowPanel: Power
   (GPIO3) = F1 / forget-keyboards, side keys = Up/Down, bottom keys =
   Left/Right/Enter/Esc. The derived symbol `DRAFTLING_MODEL_XTEINK_X4`
@@ -4915,10 +4951,10 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   panel controller is an SSD1677 or an SSD2677, auto-detected (see
   `display_reterminal_sticky.cpp` above). The USB-C port goes through
   a WCH CH343 USB-to-UART bridge, not the ESP32-S3's native USB, so
-  "SD card via USB" is not available. On wake, main.cpp calls
+  "SD card via USB" is not available. On wake, its board file calls
   `gpio_deep_sleep_hold_dis()` before anything else: the digital-pad
   autohold armed by the pre-sleep hook survives the wake reset and
-  would otherwise keep GPIO47 (panel power) frozen. main.cpp also
+  would otherwise keep GPIO47 (panel power) frozen. It also
   resets the GT911 itself (INT held LOW across the RST rising edge
   and for 50 ms after it, then `tcfg.rst = -1`), like on the X4 Pro:
   with INT floating the chip came up at 0x14 and never reported a
@@ -4941,7 +4977,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   by `components/display/display_m5_papermono.cpp`, front-light,
   FT6336G touch, MicroSD on SDMMC 1-bit, all on peripherals switched
   by an M5IOE1 IO expander and an M5PM1 power-management chip on the
-  shared I2C bus (SDA=47, SCL=48). main.cpp brings both chips up
+  shared I2C bus (SDA=47, SCL=48). Its board file brings both chips up
   before `display_init()`: `battery_init_m5pm1()`, then
   `m5ioe1_init()` + `m5ioe1_set_pin()` to power the panel, touch and
   SD card and pulse the panel/touch reset lines. Touch reports a
@@ -4949,8 +4985,8 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   X). Button A (GPIO2) is the wake source, Page Up on a short press
   and forget-keyboards on a 2 s hold; Button B (GPIO3) is Page Down on
   a short press and sleep on a 2 s hold
-  (`CONFIG_DRAFTLING_SLEEP_BUTTON_GPIO`); `papermono_btn_init()` in
-  main.cpp suppresses the Page Up/Down on a long hold. See
+  (`CONFIG_DRAFTLING_SLEEP_BUTTON_GPIO`); `papermono_btn_init()`
+  suppresses the Page Up/Down on a long hold. See
   HARDWARE.md.
   *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_WAVESHARE_LCD_316** -- Waveshare ESP32-S3-LCD-3.16:
@@ -4961,8 +4997,8 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   shared with the panel's init bus), battery through a 1:2 divider on
   GPIO4, BOOT (GPIO0) as the wake source. No touch. The unused
   QMI8658 IMU (0x6B) and PCF85063 RTC (0x51) on I2C SDA=15/SCL=7 are
-  quieted once per boot by `ws_lcd316_quiet_i2c_peripherals()` in
-  main.cpp (IMU CTRL1 sensorDisable = Power-Down; RTC Control_2
+  quieted once per boot by `ws_lcd316_quiet_i2c_peripherals()`
+  (IMU CTRL1 sensorDisable = Power-Down; RTC Control_2
   COF = 111 = CLKOUT off), right after `display_init()`.
   *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_NICEMCU_C5_28IPS** -- NiceMCU-C5E-DEV_2.8IPS:
@@ -5004,7 +5040,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   parks the bus lines LOW before cutting it. Battery through a 1:2
   divider on GPIO5, USB detect on GPIO11 (charging indicator). Power
   (GPIO2) wakes through EXT1 (`DRAFTLING_WAKEUP_EXT1`; the C61 has no
-  EXT0). Buttons (`onepage_btn_init()` in main.cpp): Power 2 s hold =
+  EXT0). Buttons (`onepage_btn_init()`): Power 2 s hold =
   sleep, Up (PREV, GPIO6) 2 s hold = forget keyboards; short presses
   (Power = F1, side keys Up / Down, four front keys Esc / Left / Right
   / Enter on an ADC ladder on GPIO4) act only while a keyboard is
@@ -5030,12 +5066,12 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   `DRAFTLING_DISPLAY_SWITCHABLE` (4 types, first boot type 1, the
   smallest, so the keyboard prompt is readable on all of them):
   `WKS_DISPLAYS[]` in the board header holds each type's size, RGB
-  timings and touch controller, and main.cpp
+  timings and touch controller, and its board file
   (`wks_s31_display_init()`) sets `display_panel_set_size()` and
   `display_rgb_config()` for `display_type_get()` before
   `display_init()`. Touch on I2C SDA=0 / SCL=1 (shared with the unused
   ES8389 codec and camera), INT=55, RST=39: GT1151 (GT911 registers) /
-  GT911 at 0x14 on types 1-3 (main.cpp resets it the Goodix way: INT
+  GT911 at 0x14 on types 1-3 (the board file resets it the Goodix way: INT
   driven high across the RST rising edge, then low for 50 ms before it
   becomes an input; with INT only pulled up the 5" display's GT911
   answered on I2C but reported no touch, as on the reTerminal Sticky),
@@ -5061,7 +5097,7 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   `WKS_PARKED[]` (speaker amplifier enable GPIO7 LOW, camera PWDN
   GPIO42 HIGH and RESET GPIO60 LOW, the ES8389's I2S inputs GPIO2-5
   LOW; its output GPIO6 pulled down) and powers the ES8389 (0x10, on
-  the touch I2C bus `s_wks_i2c_bus`, which main.cpp creates and hands
+  the touch I2C bus `s_wks_i2c_bus`, which it creates and hands
   to the touchscreen) down with esp_codec_dev's `es8389_suspend()`
   sequence on a task of its own (0.6 s of waits). WS2812 (GPIO37,
   XL-2121RGBC-2812B behind a non-inverting MOSFET level shifter) off:
@@ -5105,7 +5141,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   480 (Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 648
   (Draftek experiment #002), 384 (Draftek experiment #003), 400 (Draftek experiment #004, one display), 1024
   (Waveshare Touch-LCD-7B; Linux and web, initial window). On boards with display modules of
-  different sizes main.cpp replaces it at boot with
+  different sizes the board file replaces it at boot with
   `display_panel_set_size()` (`display_panel.h`), which
   `app_config.h`'s `DISPLAY_WIDTH` / `DISPLAY_HEIGHT` read.
 - **DRAFTLING_DISPLAY_HEIGHT** -- 300 (RLCD, MicroJournal Rev.8, ZECTRIX NOTE4), 540 (PaperS3, LilyGO T5 4.7"), 820
@@ -5425,8 +5461,9 @@ adding new `default` lines to each of the symbols above (plus
 the width / height / rotate-default symbols), creating a new per-board
 header file under `main/boards/` with the board's `BOARD_NAME`, pin
 numbers and `WAKEUP_GPIO_NUM`, adding the corresponding `#elif` include
-directive in `main/app_config.h`, and updating the matching display / SD
-init branch in `main/main.cpp`.
+directive in `main/app_config.h`, updating the matching display init
+branch in `main/main.cpp`, and putting code only that board needs into
+`main/boards/<board>.cpp` (see "main/" under "Component Details").
 
 #### Display Rotation (DRAFTLING_DISPLAY_ROTATE)
 

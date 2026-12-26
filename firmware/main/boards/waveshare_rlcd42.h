@@ -35,7 +35,7 @@
 #define WAKEUP_GPIO_NUM 18
 
 /* On-board peripherals Draftling does not use. They sit on the
- * always-on 3.3 V rail, so main.cpp puts them in their lowest-power
+ * always-on 3.3 V rail, so waveshare_rlcd42.cpp puts them in their lowest-power
  * state at boot (rlcd42_quiet_peripherals()) and holds the amplifier
  * and audio lines low through deep sleep. Pins and addresses are from
  * Waveshare's factory firmware (github.com/waveshareteam/ESP32-S3-RLCD-4.2). */

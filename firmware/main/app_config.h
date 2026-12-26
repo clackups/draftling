@@ -9,7 +9,7 @@
 #include "display_refresh_mode.h"
 
 /* Display dimensions: CONFIG_DRAFTLING_DISPLAY_WIDTH / HEIGHT (derived
- * from the Kconfig hardware model selection), unless main.cpp set the
+ * from the Kconfig hardware model selection), unless the board code set the
  * size of the display type in use with display_panel_set_size() (boards
  * with display modules of different sizes, display_panel.h). */
 #define DISPLAY_WIDTH   (display_panel_width())
@@ -63,7 +63,8 @@
 #define SD_MOUNT_POINT  "/sdcard"
 
 /* Per-board pin definitions and constants.  Each file defines
- * BOARD_NAME and all GPIO / ADC macros for exactly one board. */
+ * BOARD_NAME and all GPIO / ADC macros for exactly one board. Code only
+ * one board needs is in boards/<board>.cpp, see board.h. */
 #if defined(CONFIG_DRAFTLING_MODEL_WAVESHARE_RLCD42)
 #include "boards/waveshare_rlcd42.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO)

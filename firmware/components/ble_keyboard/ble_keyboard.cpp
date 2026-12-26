@@ -2442,7 +2442,7 @@ static esp_err_t ble_bring_up(void)
      *
      * The actual SDIO transport (esp_hosted_init +
      * esp_hosted_connect_to_slave) is already up: it is brought up
-     * in main.cpp ahead of ble_keyboard_init() so that any failure
+     * in the board code ahead of ble_keyboard_init() so that any failure
      * is logged once with full context rather than aborting the BLE
      * stack here.
      *

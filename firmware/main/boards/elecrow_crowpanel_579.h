@@ -17,13 +17,13 @@
  * Buttons: a Menu button (GPIO2) doubles as the deep-sleep wake
  * source and, during normal operation, as an F1 (open/close the
  * Settings menu) key on short press / "forget all BLE keyboards" on
- * a 2 s hold -- see crowpanel_menu_key_init() in main.cpp (same
+ * a 2 s hold -- see crowpanel_menu_key_init() in elecrow_crowpanel_579.cpp (same
  * convention as the LilyGO T5 E-Paper S3 Pro H752 side key). A Back
  * button (GPIO1) and a 3-way dial switch (Up/Down/OK -- physically a
  * rocker-style navigation switch on this board, not a rotary
  * encoder) round out full menu navigation without a keyboard:
  * Back -> Esc, dial Up/Down -> arrow keys, dial press (OK) -> Enter.
- * See crowpanel_nav_init() in main.cpp.
+ * See crowpanel_nav_init() in elecrow_crowpanel_579.cpp.
  *
  * No on-board battery ADC or fuel gauge was found in the vendor
  * Eagle schematic (net "BAT" is a bare JST connector with no
@@ -45,7 +45,7 @@
 
 /* SD card on its own 4-wire SPI bus, separate from the EPD panel's
  * SPI bus. Power-enable line is active HIGH (IO42_TF_3.3_CTL on the
- * vendor schematic; driven in main.cpp before sd_card_init_spi(),
+ * vendor schematic; driven in elecrow_crowpanel_579.cpp before sd_card_init_spi(),
  * matching the vendor's 5.79_TF Arduino example). */
 #define SD_SPI_MOSI_PIN     40
 #define SD_SPI_MISO_PIN     13
@@ -61,11 +61,11 @@
 
 /* Menu button: deep-sleep wake source (RTC-capable) and, while
  * awake, the F1 / forget-keyboards key -- see
- * crowpanel_menu_key_init() in main.cpp. */
+ * crowpanel_menu_key_init() in elecrow_crowpanel_579.cpp. */
 #define WAKEUP_GPIO_NUM     2
 
 /* Back button and 3-way dial switch (Up/Down/OK), all active-low
- * with internal pull-ups -- see crowpanel_nav_init() in main.cpp. */
+ * with internal pull-ups -- see crowpanel_nav_init() in elecrow_crowpanel_579.cpp. */
 #define BTN_BACK_PIN        1
 #define BTN_DIAL_UP_PIN     6
 #define BTN_DIAL_DOWN_PIN   4

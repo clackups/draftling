@@ -42,7 +42,7 @@
 #define I2C_SCL_PIN     20
 
 /* PCA9557 pins (v3.0 boards): IO0 = GT911 RST, IO1 = GT911 INT.
- * main.cpp holds both low, releases RST, then turns INT back into an
+ * elecrow_crowpanel_50.cpp holds both low, releases RST, then turns INT back into an
  * input -- Elecrow's touch_reset() sequence -- so the GT911 latches
  * address 0x5D. Boards before v3.0 have no PCA9557 and the touchscreen
  * component probes 0x5D and 0x14. */

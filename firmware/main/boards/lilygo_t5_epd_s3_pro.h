@@ -43,7 +43,7 @@
  * not have LoRa installed, so the bus is SD-only there. To keep
  * the same code path on both SKUs and avoid the well-known
  * "intermittent SD init failure with LoRa CS floating" problem
- * (LilyGO T5S3-4.7-e-paper-PRO issue #3), main.cpp drives LoRa CS
+ * (LilyGO T5S3-4.7-e-paper-PRO issue #3), lilygo_t5_radios.cpp drives LoRa CS
  * HIGH before sd_card_init_spi() runs. On the Lite the GPIO is
  * just an unconnected output which is harmless. */
 #define SD_SPI_MOSI_PIN 13
@@ -52,7 +52,7 @@
 #define SD_SPI_CS_PIN   12
 #define SD_EN_PIN       -1
 
-/* SPI CS of the SX1262 LoRa radio (Pro variant). main.cpp drives
+/* SPI CS of the SX1262 LoRa radio (Pro variant). lilygo_t5_radios.cpp drives
  * this HIGH before SD init to prevent the LoRa chip from
  * intercepting SPI traffic intended for the SD slot. Harmless on
  * the Lite variant where the LoRa silicon is depopulated. */
@@ -60,7 +60,7 @@
 
 /* MIA-M10Q GPS receiver UART pins (Pro variant). The chip has no
  * dedicated power-enable GPIO on the H752-01 schematic, so software
- * has to ask it to power itself down via UBX-RXM-PMREQ. main.cpp
+ * has to ask it to power itself down via UBX-RXM-PMREQ. lilygo_t5_radios.cpp
  * does that at boot (right after SD init) and again before deep
  * sleep, via t5_gps_sleep(). Pin numbers match BOARD_GPS_TXD /
  * BOARD_GPS_RXD in the LilyGO factory firmware:

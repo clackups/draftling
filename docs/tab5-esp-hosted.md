@@ -21,11 +21,12 @@ reaches the C6 through
   `CONFIG_BT_CONTROLLER_DISABLED`, which the Tab5 sdkconfig sets.
 
 The P4-side wiring is automatic: it is enabled in
-`sdkconfig.defaults.esp32p4`, and `main/main.cpp` calls
+`sdkconfig.defaults.esp32p4`, and
+`main/boards/m5stack_tab5.cpp` calls
 `esp_hosted_init()` + `esp_hosted_connect_to_slave()` before
 `ble_keyboard_init()` / `wifi_manager_connect()`
 (`CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN` is off: the C6 has
-no power until `main.cpp` enables its rail, see below). It then asks
+no power until that file enables its rail, see below). It then asks
 the C6 for its firmware version and stops with an on-screen message if
 it is older than 3.1. The host
 component is pulled in by `main/idf_component.yml` under a
@@ -125,7 +126,7 @@ is driven HIGH the C6 has no VDD; the host's slave-reset pulse on
 `GPIO15` then toggles a dead chip and `esp_hosted_init()` times out
 waiting for `ESP_HOSTED_EVENT_TRANSPORT_UP`.
 
-`main/main.cpp` therefore enables the rail before initialising
+`main/boards/m5stack_tab5.cpp` therefore enables the rail before initialising
 ESP-Hosted by calling the BSP helper
 
 ```c
@@ -247,7 +248,8 @@ to LP_IO pins (GPIO 0-15) on the P4, so there is no GPIO wake
 source. Either way the chip cold-boots and the editor restores from
 autosave.
 
-`pre_sleep_tab5_deinit()` in `main/main.cpp`, with the BSP's I2C bus
+`pre_sleep_tab5_deinit()` in
+`main/boards/m5stack_tab5.cpp`, with the BSP's I2C bus
 still up:
 
 | Part | Action |
@@ -343,7 +345,7 @@ espressif/m5stack_tab5 BSP does *not* expose this pin in
 with `CHG_EN = 0` -- which is the underlying reason the battery
 does not charge out-of-the-box when USB-C is plugged in.
 
-Draftling's `main.cpp` enables charging at boot, right after
+Draftling (`main/boards/m5stack_tab5.cpp`) enables charging at boot, right after
 `bsp_i2c_init()`, by writing the PI4IOE5V6408 directly through the
 shared system bus: it sets bit 7 of `IO_DIR` (`0x03`) to make the
 pin an output, **clears bit 7 of `OUT_H_IM` (`0x07`)** to take the
