@@ -8,6 +8,36 @@ in the git log.
 
 ### Added
 
+- **Draftek experiment #001.** A WEMOS LOLIN S3 Pro wired to a
+  Waveshare 7.5" e-Paper HAT (V2) (`draftek_exp001`): the 7.5"
+  800x480 e-paper with the fast refresh of the other 7.5" boards,
+  MicroSD, battery level, SD card via USB and Sync via browser. See
+  HARDWARE.md for the wiring.
+
+- **Draftek experiment #002.** A WEMOS LOLIN S3 Pro wired to a 5.83"
+  648x480 e-paper module (`draftek_exp002`), with the fast refresh of
+  the 7.5" boards, MicroSD, battery level, SD card via USB and Sync via
+  browser. See HARDWARE.md for the wiring.
+
+- **Draftek experiment #003.** A WEMOS LOLIN S3 Pro wired to a 5.1"
+  384x160 LCD with four grey levels and a backlight
+  (`draftek_exp003`), with MicroSD, battery level, SD card via USB and
+  Sync via browser. See HARDWARE.md for the wiring.
+
+- **Two displays, two documents.** A board can have two displays of the
+  same kind: each always shows a document of its own, with its own
+  title and status bar. Ctrl+Tab goes to the other display, Ctrl+4
+  swaps the two documents. Menus and help open on the first display
+  while the second one keeps its document in view. If only one display
+  responds when the device starts, that one is used alone, like on any
+  other board; the Hardware information page shows which are there.
+
+- **Draftek experiment #004.** The first board with two displays: a
+  WEMOS LOLIN S3 Pro wired to two 4.2" 400x300 reflective LCDs
+  (`draftek_exp004`), with MicroSD, battery level, SD card via USB and
+  Sync via browser. Both versions of the display module work;
+  Ctrl+Alt+D switches between them. See HARDWARE.md for the wiring.
+
 - **ZECTRIX NOTE4 Developer Kit (monochrome).** Write on the 4.2"
   e-paper screen with a Bluetooth keyboard and save documents in
   internal flash. With the fast refresh, the default, new letters

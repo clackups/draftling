@@ -1,0 +1,18 @@
+# CMakePresets.json board defaults: Draftek experiment #003
+# (WEMOS LOLIN S3 Pro + JLX384160G-9805-PN 5.1" 384x160 LCD, ST7586S).
+# Sets the hardware model and IDF target used by the "draftek_exp003"
+# preset.
+
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP003=y
+
+# "SD card via USB" (F1 menu): expose the MicroSD as a USB Mass
+# Storage device over the ESP32-S3's native USB port (the LOLIN S3
+# Pro's USB-C). See components/usb_msc.
+CONFIG_TINYUSB_MSC_ENABLED=y
+# "Sync via browser" (F1 menu): the Kermit server's USB serial port is
+# a TinyUSB CDC-ACM device, not USB-Serial/JTAG, which resets the chip
+# when a browser opens the port. See components/kermit.
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_RX_BUFSIZE=4096
+CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096

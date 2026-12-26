@@ -299,6 +299,42 @@
             }
         },
         {
+            "name": "draftek_exp001",
+            "displayName": "Draftek experiment #001 (LOLIN S3 Pro + Waveshare 7.5in e-Paper HAT V2, UC8179)",
+            "binaryDir": "build/draftek_exp001",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.draftek_exp001",
+                "SDKCONFIG": "build/draftek_exp001/sdkconfig"
+            }
+        },
+        {
+            "name": "draftek_exp002",
+            "displayName": "Draftek experiment #002 (LOLIN S3 Pro + 5.83in e-paper, UC8179)",
+            "binaryDir": "build/draftek_exp002",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.draftek_exp002",
+                "SDKCONFIG": "build/draftek_exp002/sdkconfig"
+            }
+        },
+        {
+            "name": "draftek_exp003",
+            "displayName": "Draftek experiment #003 (LOLIN S3 Pro + JLX384160G-9805-PN 5.1in LCD, ST7586S)",
+            "binaryDir": "build/draftek_exp003",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.draftek_exp003",
+                "SDKCONFIG": "build/draftek_exp003/sdkconfig"
+            }
+        },
+        {
+            "name": "draftek_exp004",
+            "displayName": "Draftek experiment #004 (LOLIN S3 Pro + two YDP420H001-V3 4.2in reflective LCDs)",
+            "binaryDir": "build/draftek_exp004",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.draftek_exp004",
+                "SDKCONFIG": "build/draftek_exp004/sdkconfig"
+            }
+        },
+        {
             "name": "zectrix_note4",
             "displayName": "ZECTRIX NOTE4 (monochrome SSD2683, internal flash)",
             "binaryDir": "build/zectrix_note4",

@@ -20,8 +20,8 @@
 
 /* RLCD_T1: the MicroJournal Rev.8 "type 1" module is compiled in.
  * RLCD_T2: the panel(s) with the 2x4-pixel RAM layout (Waveshare
- * RLCD-4.2, Rev.8 "type 2" YDP420H001-V3). Both on the Rev.8, which
- * picks one at boot from the display type (display_type.h): type 1 =
+ * RLCD-4.2, Rev.8 "type 2" YDP420H001-V3). Both on the Rev.8 and the
+ * Draftek experiment #004, which pick one at boot from the display type (display_type.h): type 1 =
  * the "type 1" module, type 2 = the YDP420. */
 #if defined(CONFIG_DRAFTLING_RLCD_REV8_TYPE1)
 #define RLCD_T1 1
@@ -375,6 +375,24 @@ static void init_seq_type1(void)
      * inversion stays on (see display_set_pixel). */
     send_command(0xD6); send_data(0x17); send_data(0x02);
     send_command(0xD1); send_data(0x01);
+#if defined(CONFIG_DRAFTLING_RLCD_T1_OSPTEK_DRIVE)
+    /* Gate and source voltages and gate EQ of Osptek's own ST7306 demo
+     * (github.com/osptek/display-rlcd-4.2inch-300x400), at 17 Hz and
+     * with VGH 16.5 V, the module's limit, instead of 17 V. With
+     * upstream's values below the picture flickers on these modules, at
+     * 52 Hz even more, and also with only VGL changed to -10 V; with
+     * these values it still flickers at the demo's own 34 Hz. */
+    send_command(0xC0); send_data(0x11); send_data(0x0A);
+    send_command(0xC1); send_data(0x73); send_data(0x3E); send_data(0x3C); send_data(0x3C);
+    send_command(0xC2); send_data(0x00); send_data(0x21); send_data(0x23); send_data(0x23);
+    send_command(0xC4); send_data(0x32); send_data(0x5C); send_data(0x5A); send_data(0x5A);
+    send_command(0xC5); send_data(0x32); send_data(0x35); send_data(0x37); send_data(0x37);
+    send_command(0xD8); send_data(0xA6); send_data(0xE9);
+    send_command(0xB2); send_data(0x02);
+    send_command(0xB3); send_data(0xE5); send_data(0xF6); send_data(0x17); send_data(0x77);
+                        send_data(0x77); send_data(0x77); send_data(0x77); send_data(0x77);
+                        send_data(0x77); send_data(0x71);
+#else
     send_command(0xC0); send_data(0x11); send_data(0x04);
     send_command(0xC1); send_data(0x41); send_data(0x41); send_data(0x41); send_data(0x41);
     send_command(0xC2); send_data(0x19); send_data(0x19); send_data(0x19); send_data(0x19);
@@ -385,6 +403,7 @@ static void init_seq_type1(void)
     send_command(0xB3); send_data(0xE5); send_data(0xF6); send_data(0x05); send_data(0x46);
                         send_data(0x77); send_data(0x77); send_data(0x77); send_data(0x77);
                         send_data(0x76); send_data(0x45);
+#endif
     send_command(0xB4); send_data(0x05); send_data(0x46); send_data(0x77); send_data(0x77);
                         send_data(0x77); send_data(0x77); send_data(0x76); send_data(0x45);
     send_command(0x62); send_data(0x32); send_data(0x03); send_data(0x1F);
@@ -414,7 +433,7 @@ static void init_seq_type1(void)
 static void init_seq_type2(void)
 {
 #if defined(CONFIG_DRAFTLING_RLCD_PANEL_YDP420)
-    /* Osptek YDP420H001-V3 (MicroJournal Rev.8): the panel supplier's
+    /* Osptek YDP420H001-V3 (MicroJournal Rev.8, Draftek #004): the panel supplier's
      * ST7305-family sequence, as in Micro Journal's
      * ST7305_4p2_BW_DisplayDriver (RLCD_TYPE 2, the "new supplier"
      * module): other gate / source voltages and EQ timing than the

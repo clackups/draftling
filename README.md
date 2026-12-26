@@ -68,6 +68,10 @@ load the firmware quickly without having to compile it.
   * [NiceMCU-C5E-DEV_2.8IPS](https://github.com/NiceMCU-01/NiceMCU-C5-2.8IPS) (ESP32-C5, 2.8" color LCD)
   * [WKS ESP32-S31 CB](HARDWARE.md#wks-esp32-s31-cb) (ESP32-S31, 4.3", 5" or 7" color LCD with capacitive touch, USB keyboard port)
   * [Seeed Studio TRMNL 7.5" (OG) DIY Kit](https://www.seeedstudio.com/TRMNL-7-5-Inch-OG-DIY-Kit-p-6481.html) (7.5" e-paper, no MicroSD slot: documents in the internal flash)
+  * [Draftek experiment #001](HARDWARE.md#draftek-experiment-001): a WEMOS LOLIN S3 Pro with a Waveshare 7.5" e-Paper HAT (V2)
+  * [Draftek experiment #002](HARDWARE.md#draftek-experiment-002): a WEMOS LOLIN S3 Pro with a 5.83" e-paper module
+  * [Draftek experiment #003](HARDWARE.md#draftek-experiment-003): a WEMOS LOLIN S3 Pro with a 5.1" 384x160 grey LCD
+  * [Draftek experiment #004](HARDWARE.md#draftek-experiment-004): a WEMOS LOLIN S3 Pro with two 4.2" reflective LCDs, one document on each
 
 
 ## Features
@@ -274,7 +278,9 @@ load the firmware quickly without having to compile it.
 | Escape | Switch to file browser. With unsaved changes, a dialog offers Save and exit / Exit without saving / Cancel (Up/Down + Enter to choose) |
 
 `Ctrl+P` and `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` also work in the file
-browser (the split layout applies the next time you open a file).
+browser (the split layout applies the next time you open a file). On a
+board with two displays `Ctrl+1` / `Ctrl+2` / `Ctrl+3` do nothing (see
+"Two Displays").
 
 In the file browser, in the list of projects:
 
@@ -572,6 +578,23 @@ the document (the panes are two views of the same buffer), so you can
 edit or read two parts of one file at once and edits in one pane are
 reflected in the other. The current split layout is remembered across
 reboot and deep sleep.
+
+### Two Displays
+
+A board with two displays ([Draftek experiment
+#004](HARDWARE.md#draftek-experiment-004)) is always split: each
+display shows a document of its own, over its full size, with its own
+title and status bar. **Ctrl+Tab** moves the keyboard to the other
+display and **Ctrl+4** swaps the two documents; Ctrl+1, Ctrl+2 and
+Ctrl+3 do nothing. The file browser opens on the display being typed
+on. The menu, settings and help open on the first display, while the
+second one keeps showing its document.
+
+Where the displays can report back (as on that board), the device checks
+them at startup. When only one responds, it uses that one
+alone, whichever it is, and works like a board with a single display
+(Ctrl+1, Ctrl+2 and Ctrl+3 split it). F1 -> System & Storage ->
+"Hardware information" shows the state of both.
 
 
 ## Touch Operations

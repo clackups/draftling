@@ -27,6 +27,7 @@
  * change) on every display LVGL renders in PARTIAL mode. */
 #if defined(CONFIG_DRAFTLING_DISPLAY_RLCD) || \
     defined(CONFIG_DRAFTLING_DISPLAY_EPD) || \
+    defined(CONFIG_DRAFTLING_DISPLAY_GRAY) || \
     defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 #define DRAFTLING_ROW_CLIP 1
 #include "display/lv_display_private.h"  /* inv_areas: RowClipGuard */
@@ -6637,7 +6638,7 @@ static void check_project_setup(void)
     /* Only the documents still to be moved are asked about; those the
      * user chose to keep in the root (F1 -> System & Storage -> "Files
      * outside projects...") are left alone. */
-    const int SHOW = 6;
+    const int SHOW = SCR_H < 200 ? 2 : 6;    /* what fits the screen */
     project_root_doc_t *docs = (project_root_doc_t *)heap_caps_malloc(
         PROJECT_ROOT_DOCS_MAX * sizeof(project_root_doc_t), MALLOC_CAP_SPIRAM);
     int total = 0, ndocs = 0;
@@ -9924,13 +9925,19 @@ static void wifi_file_server_show_screen(void)
         lv_obj_set_style_bg_color(s_scr_wifi_file_server, theme_bg(), 0);
         lv_obj_set_style_bg_opa(s_scr_wifi_file_server, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(s_scr_wifi_file_server, 0, 0);
-        lv_obj_set_style_pad_all(s_scr_wifi_file_server, 12, 0);
+        /* A short screen (160 px) has no room for the title, and the
+         * status line goes to the bottom edge, so that the QR code gets
+         * 3 pixels a module. */
+        const bool compact = SCR_H < 200;
+        const int pad = compact ? 4 : 12;
+        lv_obj_set_style_pad_all(s_scr_wifi_file_server, pad, 0);
 
         lv_obj_t *title = lv_label_create(s_scr_wifi_file_server);
         lv_label_set_text(title, "Draftling web file server");
         lv_obj_set_style_text_color(title, theme_fg(), 0);
         lv_obj_set_style_text_font(title, FONT_18, 0);
         lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
+        if (compact) lv_obj_add_flag(title, LV_OBJ_FLAG_HIDDEN);
 
         /* A 29x29 code (about 35 characters) plus the 4-module quiet
          * zone is 37 modules: at least 3 pixels each on small screens,
@@ -9938,9 +9945,10 @@ static void wifi_file_server_show_screen(void)
         /* The band between the title (8 px from the top) and the
          * status line (52 px above the bottom), in the screen's
          * content area (12 px padding all round). */
-        int content_h = SCR_H - 24;
-        int band_top = 8 + lv_font_get_line_height(FONT_18) + 4;
-        int band_bottom = content_h - 52 - lv_font_get_line_height(FONT_11) - 4;
+        const int status_up = compact ? 0 : 52;
+        int content_h = SCR_H - 2 * pad;
+        int band_top = compact ? 0 : 8 + lv_font_get_line_height(FONT_18) + 4;
+        int band_bottom = content_h - status_up - lv_font_get_line_height(FONT_11) - 4;
         s_wifi_file_server_band_y = (band_top + band_bottom) / 2 - content_h / 2;
         int qr_size = SCR_W * 2 / 5;
         if (qr_size > 160) qr_size = 160;
@@ -9970,13 +9978,19 @@ static void wifi_file_server_show_screen(void)
         lv_label_set_long_mode(s_wifi_file_server_status, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_color(s_wifi_file_server_status, theme_fg(), 0);
         lv_obj_set_style_text_font(s_wifi_file_server_status, FONT_11, 0);
-        lv_obj_align(s_wifi_file_server_status, LV_ALIGN_BOTTOM_MID, 0, -52);
+        lv_obj_align(s_wifi_file_server_status, LV_ALIGN_BOTTOM_MID, 0, -status_up);
 
         /* Styled like the editor's other touch buttons (BLE prompt,
          * "Choose files..."), not with the LVGL theme's accent color. */
         s_wifi_file_server_button = lv_button_create(s_scr_wifi_file_server);
         lv_obj_set_size(s_wifi_file_server_button, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_align(s_wifi_file_server_button, LV_ALIGN_BOTTOM_MID, 0, -8);
+        if (compact)
+            lv_obj_align(s_wifi_file_server_button, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+        else
+            lv_obj_align(s_wifi_file_server_button, LV_ALIGN_BOTTOM_MID, 0, -8);
+#if !defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+        if (compact) lv_obj_add_flag(s_wifi_file_server_button, LV_OBJ_FLAG_HIDDEN);
+#endif
         lv_obj_set_style_bg_color(s_wifi_file_server_button, theme_bg(), 0);
         lv_obj_set_style_bg_opa(s_wifi_file_server_button, LV_OPA_COVER, 0);
         lv_obj_set_style_border_color(s_wifi_file_server_button, theme_fg(), 0);
@@ -10031,7 +10045,9 @@ static void wifi_file_server_show_screen(void)
                 else if (user_pw)
                     snprintf(password, sizeof(password), "user-defined");
                 const char *state_text = "Starting WiFi...";
-                if (state == WIFI_FILE_SERVER_RUNNING) state_text = "Server ready";
+                if (state == WIFI_FILE_SERVER_RUNNING)
+                    state_text = lv_obj_has_flag(s_wifi_file_server_button, LV_OBJ_FLAG_HIDDEN)
+                                     ? "Server ready (Esc: stop)" : "Server ready";
                 else if (state == WIFI_FILE_SERVER_STOPPING) state_text = "Stopping server...";
                 else if (state == WIFI_FILE_SERVER_STOPPED) state_text = "Server stopped";
                 else if (state == WIFI_FILE_SERVER_ERROR) state_text = error;

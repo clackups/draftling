@@ -16,7 +16,7 @@ static const char *TAG = "LvglPort";
 
 #define LVGL_TICK_PERIOD_MS    5
 #define LVGL_TASK_MAX_DELAY_MS 500
-#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD)
+#if defined(CONFIG_DRAFTLING_DISPLAY_RLCD) || defined(CONFIG_DRAFTLING_DISPLAY_GRAY)
 /* Respect the editor's 20 ms key timer instead of imposing a 50 ms
  * polling floor on this fast, non-EPD display. */
 #define LVGL_TASK_MIN_DELAY_MS 5
@@ -366,8 +366,9 @@ static void create_display(int idx, int width, int height)
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_RLCD) || \
     defined(CONFIG_DRAFTLING_DISPLAY_EPD) || \
+    defined(CONFIG_DRAFTLING_DISPLAY_GRAY) || \
     defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
-    /* RLCD / e-paper / colour LCD path: use PARTIAL render mode so flush_cb is
+    /* RLCD / e-paper / grey / colour LCD path: use PARTIAL render mode so flush_cb is
      * called once per invalidated rectangle with a tightly-packed
      * pixel buffer. This lets the display backend issue a partial
      * e-paper refresh of just the changed region (typically the

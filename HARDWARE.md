@@ -45,6 +45,10 @@ Features used in the table:
 | [Seeed reTerminal Sticky](#seeed-reterminal-sticky) | `seeed_reterminal_sticky` | 3.97" 800x480 e-paper | yes | - | yes | - |
 | [Seeed Studio reTerminal E1001](#seeed-studio-reterminal-e1001) | `seeed_reterminal_e1001` | 7.5" 800x480 e-paper | - | - | yes | - |
 | [Seeed Studio TRMNL 7.5" (OG) DIY Kit](#seeed-studio-trmnl-75-og-diy-kit) | `seeed_trmnl_75_og_diy` | 7.5" 800x480 e-paper | - | - | yes | - |
+| [Draftek experiment #001](#draftek-experiment-001) | `draftek_exp001` | 7.5" 800x480 e-paper | - | - | yes | yes |
+| [Draftek experiment #002](#draftek-experiment-002) | `draftek_exp002` | 5.83" 648x480 e-paper | - | - | yes | yes |
+| [Draftek experiment #003](#draftek-experiment-003) | `draftek_exp003` | 5.1" 384x160 grey LCD | - | backlight | yes | yes |
+| [Draftek experiment #004](#draftek-experiment-004) | `draftek_exp004` | two 4.2" 400x300 reflective LCDs | - | - | yes | yes |
 | [ZECTRIX NOTE4](#zectrix-note4) | `zectrix_note4` | 4.2" 400x300 e-paper, pulse refresh | - | - | yes | sync only |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
@@ -371,6 +375,117 @@ MicroSD slot" below): 8 MB of document storage.
 - The console log is on the XIAO's USB-C port.
 - F1 -> System & Storage -> "Format internal storage..." erases the
   documents; there is no SD card via USB or Sync via browser.
+
+
+## Draftek experiment #001
+
+[Draftek experiment #001](https://github.com/clackups/draftek/tree/main/experimental/001):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+(ESP32-S3, 16 MB flash, 8 MB PSRAM) wired to a
+[Waveshare 7.5inch e-Paper HAT (V2)](https://www.waveshare.com/wiki/7.5inch_e-Paper_HAT_Manual).
+
+- 7.5" 800x480 e-paper (UC8179), with the reTerminal E1001's two
+  refresh methods (fast by default).
+- No touch, no front-light.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the HAT's header to the LOLIN S3 Pro (VCC to 3.3V, GND to
+GND):
+
+| HAT | DIN | CLK | CS | DC | RST | BUSY | PWR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GPIO | 4 | 5 | 6 | 7 | 15 | 16 | 17 |
+
+## Draftek experiment #002
+
+[Draftek experiment #002](https://github.com/clackups/draftek/tree/main/experimental/002):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+wired to a 5.83" 648x480 black and white SPI e-paper module with a
+UC8179 controller.
+
+- 5.83" 648x480 e-paper (UC8179), with the reTerminal E1001's two
+  refresh methods (fast by default).
+- No touch, no front-light.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the module to the LOLIN S3 Pro (VCC to 3.3V, GND to GND):
+
+| Module | SCL | SDA | RES | DC | CS | BUSY |
+| --- | --- | --- | --- | --- | --- | --- |
+| GPIO | 4 | 5 | 6 | 7 | 15 | 16 |
+
+
+## Draftek experiment #003
+
+[Draftek experiment #003](https://github.com/clackups/draftek/tree/main/experimental/003):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+wired to a JLX384160G-9805-PN module, a 5.1" 384x160 graphic LCD with
+an ST7586S controller.
+
+- 5.1" 384x160 LCD with four grey levels.
+- No touch.
+- Backlight with adjustable brightness (Ctrl+B), down to off.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the module to the LOLIN S3 Pro (supply pins to 3.3V and
+GND):
+
+| Module pin | 5 (LEDA) | 8 (SCL) | 9 (RST) | 10 (CS) | 17 (RS, D1) | 18 (SDA, D0) |
+| --- | --- | --- | --- | --- | --- | --- |
+| GPIO | 4 | 5 | 6 | 7 | 15 | 16 |
+
+The module's backlight is specified for 64 to 120 mA, more than a GPIO
+pin of the ESP32-S3 may deliver (40 mA). Drive LEDA through a
+high-side transistor switch that turns on while GPIO4 is HIGH; wired
+straight to the pin, the pin is overloaded and the light stays dim.
+
+The contrast is set by `LCD_VOP` in
+`firmware/main/boards/draftek_exp003.h`.
+
+## Draftek experiment #004
+
+[Draftek experiment #004](https://github.com/clackups/draftek/tree/main/experimental/004):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+wired to two YDP420H001-V3 modules, 4.2" reflective LCDs with an ST7306
+controller.
+
+- Two 4.2" 400x300 monochrome reflective LCDs, one document on each:
+  see "Two Displays" in the README. The module comes in two versions
+  that need different settings, as on the MicroJournal Rev.8. If the
+  picture is squeezed to half the height in the middle of the displays,
+  Ctrl+Alt+D switches to the other version and restarts.
+- No touch, no backlight.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the modules to the LOLIN S3 Pro (IOVCC and VCI, pins 15 and
+16, both to 3.3V, GND to GND). Both share
+every line but CS and TE. Draftling uses TE at startup to see which of
+the displays are there:
+
+| Module | RES | D/C | SCLK | SDI | CS | TE |
+| --- | --- | --- | --- | --- | --- | --- |
+| Display 1 | 4 | 5 | 6 | 7 | 16 | 15 |
+| Display 2 | 4 | 5 | 6 | 7 | 18 | 17 |
 
 
 ## ZECTRIX NOTE4

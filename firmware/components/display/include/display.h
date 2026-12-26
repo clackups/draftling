@@ -4,6 +4,7 @@
 extern "C" {
 #endif
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /*
@@ -153,23 +154,42 @@ typedef struct {
 void display_ssd1677_spi_config(const display_ssd1677_spi_config_t *cfg);
 
 /*
- * Board wiring for the UC8179 7.5" 800x480 e-paper backend
- * (display_seeed_e1001.cpp). miso, power_en, sd_cs and sd_en are -1
- * when not wired. power_en is driven HIGH to power the panel and LOW
- * after its deep-sleep command; sd_cs / sd_en belong to a MicroSD card
- * sharing the bus, which is powered and deselected before the panel
- * is touched.
+ * Board wiring for the UC8179 e-paper backend (display_seeed_e1001.cpp).
+ * miso, power_en, sd_cs and sd_en are -1 when not wired. power_en is
+ * driven HIGH to power the panel and LOW after its deep-sleep command;
+ * sd_cs / sd_en belong to a MicroSD card sharing the bus, which is
+ * powered and deselected before the panel is touched. width / height
+ * are the panel's size (0: 800 x 480; width a multiple of 8).
  */
 typedef struct {
     int sclk, mosi, miso;
     int cs, dc, rst, busy;
     int power_en;
     int sd_cs, sd_en;
+    int width, height;
 } display_uc8179_config_t;
 
 /* Only implemented by display_seeed_e1001.cpp. Must be called before
  * display_init(); the structure is copied. */
 void display_uc8179_config(const display_uc8179_config_t *cfg);
+
+/*
+ * Board wiring and panel voltages for the ST7586S grey LCD backend
+ * (display_st7586.cpp).
+ */
+typedef struct {
+    int sclk, mosi;
+    int cs, dc, rst;
+    int bl;            /* active-high PWM backlight, -1 if none */
+    int spi_clock_hz;
+    int bl_pwm_hz;
+    int vop;           /* LCD voltage, 9 bits (command 0xC0): contrast */
+    int bias;          /* bias ratio code (command 0xC3) */
+} display_st7586_config_t;
+
+/* Only implemented by display_st7586.cpp. Must be called before
+ * display_init(); the structure is copied. */
+void display_st7586_config(const display_st7586_config_t *cfg);
 
 void display_clear(uint8_t color);
 void display_set_pixel(uint16_t x, uint16_t y, uint8_t color);
@@ -437,7 +457,7 @@ int display_get_backlight(void);
  * (it triggers its own display_flush()), so the caller does not need
  * to flush separately.
  *
- * Implemented by display_rlcd.cpp (Waveshare ESP32-S3-RLCD-4.2); gated
+ * Implemented by display_rlcd.cpp and display_st7586.cpp; gated
  * behind CONFIG_DRAFTLING_DISPLAY_CAN_INVERT in the editor's F1 ->
  * Settings menu. Not implemented (and never called) on other
  * backends.

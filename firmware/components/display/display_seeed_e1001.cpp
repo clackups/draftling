@@ -2,11 +2,14 @@
 #if defined(CONFIG_DRAFTLING_DISPLAY_SEEED_E1001)
 
 /*
- * UC8179 SPI e-paper backend: the Seeed Studio reTerminal E1001 and
- * the Seeed Studio TRMNL 7.5" (OG) DIY Kit.
+ * UC8179 SPI e-paper backend: the Seeed Studio reTerminal E1001, the
+ * Seeed Studio TRMNL 7.5" (OG) DIY Kit and the Draftek experiments.
  *
  * 7.5-inch 800x480 monochrome e-paper display driven over SPI by the
- * UltraChip UC8179 controller (Good Display GDEY075T7 panel).
+ * UltraChip UC8179 controller (Good Display GDEY075T7 panel), or
+ * another monochrome UC8179 panel of the size display_uc8179_config_t
+ * gives (the 5.83" 648x480 GDEQ0583T31 class, which GxEPD2 drives with
+ * the same sequences).
  *
  * The pins come from the board header through display_uc8179_config()
  * (display_uc8179_config_t), called by main.cpp before display_init().
@@ -42,15 +45,17 @@
 
 static const char *TAG = "DisplayE1001";
 
-/* ---- Panel geometry ---- */
-#define PANEL_WIDTH         800
-#define PANEL_HEIGHT        480
+/* ---- Panel geometry (display_uc8179_config(); 800 x 480 if unset) ---- */
+static int s_panel_w = 800;
+static int s_panel_h = 480;
+#define PANEL_WIDTH         s_panel_w
+#define PANEL_HEIGHT        s_panel_h
 #define PANEL_WIDTH_BYTES   (PANEL_WIDTH / 8)
-#define FRAMEBUFFER_BYTES   (PANEL_WIDTH_BYTES * PANEL_HEIGHT)
+#define FRAMEBUFFER_BYTES   ((size_t)PANEL_WIDTH_BYTES * PANEL_HEIGHT)
 
 /* ---- Hardware pins (display_uc8179_config()) ---- */
 static display_uc8179_config_t s_pins = {
-    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 0,
 };
 #define EPD_SCLK_PIN        (s_pins.sclk)
 #define EPD_MISO_PIN        (s_pins.miso)
@@ -78,7 +83,7 @@ static display_uc8179_config_t s_pins = {
 #endif
 
 static esp_lcd_panel_io_handle_t s_io = NULL;
-static epd_fb_t s_epdfb = EPD_FB_INIT(PANEL_WIDTH, PANEL_HEIGHT);
+static epd_fb_t s_epdfb = EPD_FB_INIT(800, 480);
 #define s_fb              (s_epdfb.buf)
 #define s_width           (s_epdfb.width)
 #define s_height          (s_epdfb.height)
@@ -203,7 +208,7 @@ static void uc8179_init_display(void)
     epd_data1(0x28);
     epd_data1(0x17);
 
-    epd_cmd(0x61); /* TRES (Resolution Setting: 800 x 480) */
+    epd_cmd(0x61); /* TRES (Resolution Setting) */
     epd_data1((uint8_t)(PANEL_WIDTH / 256));
     epd_data1((uint8_t)(PANEL_WIDTH % 256));
     epd_data1((uint8_t)(PANEL_HEIGHT / 256));
@@ -245,7 +250,7 @@ static void uc8179_init_part(void)
 
 static void uc8179_display_full(const uint8_t *fb)
 {
-    ESP_LOGI(TAG, "Executing full e-paper refresh (800x480)...");
+    ESP_LOGI(TAG, "Executing full e-paper refresh (%dx%d)...", PANEL_WIDTH, PANEL_HEIGHT);
     uc8179_init_full();
 
     /* Write DTM2 (0x13): new frame */
@@ -362,7 +367,14 @@ static void quick_otp_partial(const uint8_t *fb)
 
 extern "C" void display_uc8179_config(const display_uc8179_config_t *cfg)
 {
-    if (cfg) s_pins = *cfg;
+    if (!cfg) return;
+    s_pins = *cfg;
+    if (cfg->width > 0 && cfg->height > 0 && cfg->width % 8 == 0) {
+        s_panel_w = cfg->width;
+        s_panel_h = cfg->height;
+    }
+    s_width  = s_panel_w;
+    s_height = s_panel_h;
 }
 
 extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,

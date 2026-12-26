@@ -672,8 +672,10 @@ extern "C" void app_main(void)
     }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SEEED_E1001)
-    /* 7.5" 800x480 UC8179 e-paper: Seeed Studio reTerminal E1001 and
-     * TRMNL 7.5" (OG) DIY Kit, pins from the board header. */
+    /* 7.5" 800x480 UC8179 e-paper: Seeed Studio reTerminal E1001,
+     * TRMNL 7.5" (OG) DIY Kit and the Draftek experiments (#001: the
+     * Waveshare 7.5" e-Paper HAT V2; #002: a 5.83" 648x480 panel), pins
+     * and size from the board header. */
     {
         display_uc8179_config_t uc = {};
         uc.sclk     = EPD_SCK_PIN;
@@ -690,7 +692,29 @@ extern "C" void app_main(void)
 #endif
         uc.sd_cs    = SD_SPI_CS_PIN;
         uc.sd_en    = SD_EN_PIN;
+#if defined(EPD_PANEL_WIDTH)
+        uc.width    = EPD_PANEL_WIDTH;
+        uc.height   = EPD_PANEL_HEIGHT;
+#endif
         display_uc8179_config(&uc);
+    }
+    display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+#elif defined(CONFIG_DRAFTLING_DISPLAY_ST7586)
+    /* ST7586S grey LCD (Draftek experiment #003), pins and voltages
+     * from the board header. */
+    {
+        display_st7586_config_t lcd = {};
+        lcd.sclk         = LCD_SCK_PIN;
+        lcd.mosi         = LCD_MOSI_PIN;
+        lcd.cs           = LCD_CS_PIN;
+        lcd.dc           = LCD_DC_PIN;
+        lcd.rst          = LCD_RST_PIN;
+        lcd.bl           = LCD_BL_PIN;
+        lcd.spi_clock_hz = LCD_SPI_CLOCK_HZ;
+        lcd.bl_pwm_hz    = LCD_BL_PWM_HZ;
+        lcd.vop          = LCD_VOP;
+        lcd.bias         = LCD_BIAS;
+        display_st7586_config(&lcd);
     }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SSD2683)
