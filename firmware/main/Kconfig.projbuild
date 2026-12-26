@@ -981,6 +981,14 @@ config DRAFTLING_RLCD_REV8_TYPE1
     default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default n
 
+# DRAFTLING_RLCD_T1_OSPTEK_DRIVE: drive the "type 1" module with the
+# voltages of Osptek's ST7306 demo instead of Micro Journal's, with which
+# the modules of the Draftek experiment #004 flicker.
+config DRAFTLING_RLCD_T1_OSPTEK_DRIVE
+    bool
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP004
+    default n
+
 # DRAFTLING_DISPLAY_SWITCHABLE: the board comes with one of several
 # display modules the firmware cannot tell apart, all supported by one
 # image. Ctrl+Alt+D (from any screen) stores the next display type in
