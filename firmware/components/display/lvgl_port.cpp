@@ -48,7 +48,13 @@ static SemaphoreHandle_t s_lvgl_mux = NULL;
 static int       s_base_rotate_deg = 0;
 static bool      s_flip180         = false;
 static int       s_rotate_deg = 0;
-static lv_display_t *s_disp    = NULL;
+/* One LVGL display per panel; the first is LVGL's default display. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+#define PORT_DISPLAYS 2
+#else
+#define PORT_DISPLAYS 1
+#endif
+static lv_display_t *s_disp[PORT_DISPLAYS] = {};
 static int       s_phys_w     = 0;
 static int       s_phys_h     = 0;
 static uint16_t *s_rot_buf    = NULL;
@@ -94,12 +100,12 @@ static void upscale_tile_rgb565(const uint16_t *src, uint16_t *dst,
     }
 }
 
-/* The two LVGL draw buffers handed to lv_display_set_buffers(). Kept
+/* The two LVGL draw buffers per display handed to lv_display_set_buffers(). Kept
  * so draftling_lvgl_port_clear_buffers() can wipe stale rendered
  * pixels out of BOTH of them (see that function for why the panel
  * framebuffer alone is not enough). */
-static uint8_t  *s_draw_buf1  = NULL;
-static uint8_t  *s_draw_buf2  = NULL;
+static uint8_t  *s_draw_buf1[PORT_DISPLAYS] = {};
+static uint8_t  *s_draw_buf2[PORT_DISPLAYS] = {};
 static size_t    s_draw_buf_size = 0;
 
 /* Rotate an RGB565 tile (w x h) in src by 90 / 180 / 270 degrees CW
@@ -232,6 +238,10 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *color_m
     int h = area->y2 - area->y1 + 1;
     bool last = lv_display_flush_is_last(disp);
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    display_select(disp == s_disp[0] ? 0 : 1);
+#endif
+
     /* Software-rotate the tile into the backend-native panel
      * orientation, then translate the area to physical coords. The
      * RLCD per-pixel fallback further down also needs rotated
@@ -331,41 +341,17 @@ static void lvgl_task(void *arg)
     }
 }
 
-extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
-                                         int scale)
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+/* Backends that cannot check their panels: both are there (display.h). */
+extern "C" __attribute__((weak)) int display_count(void) { return 2; }
+extern "C" __attribute__((weak)) int display_present(int) { return DISPLAY_UNCHECKED; }
+#endif
+
+/* Create the LVGL display of panel idx, width x height before rotation. */
+static void create_display(int idx, int width, int height)
 {
-    /* Stash the user-requested rotation and the backend-native panel
-     * dimensions so flush_cb can software-rotate each LVGL tile back
-     * into physical panel coordinates (LVGL v9.2 swaps the reported
-     * horizontal/vertical resolution after lv_display_set_rotation
-     * but does not rotate the rendered buffer for us). */
-    s_base_rotate_deg = (rotate_deg % 360 + 360) % 360;
-    if (s_base_rotate_deg != 0 && s_base_rotate_deg != 90 &&
-        s_base_rotate_deg != 180 && s_base_rotate_deg != 270) {
-        s_base_rotate_deg = 0;
-    }
-    s_flip180    = false;
-    s_rotate_deg = s_base_rotate_deg;
-    s_phys_w = width;
-    s_phys_h = height;
-    s_scale  = (scale == 2) ? 2 : 1;
-    /* LVGL renders into the scaled-down canvas; flush_cb expands it. */
-    width  /= s_scale;
-    height /= s_scale;
-
-    /* Recursive mutex so a task that already holds it can call
-     * draftling_lvgl_port_lock() again without deadlocking. The "Sleep now"
-     * menu path is the motivating case: it runs inside the LVGL
-     * timer/key handler (mutex held) and then calls
-     * standby_enter_sleep() -> pre_sleep_autosave(), which itself
-     * takes draftling_lvgl_port_lock() to wipe the panel to white before deep
-     * sleep. With a plain mutex the second take would block forever
-     * and the screen would never get the white frame. */
-    s_lvgl_mux = xSemaphoreCreateRecursiveMutex();
-    lv_init();
-
     lv_display_t *disp = lv_display_create(width, height);
-    s_disp = disp;
+    s_disp[idx] = disp;
     /* LVGL v9 defaults to LV_COLOR_FORMAT_RGB888 (4 bytes per pixel).
      * Our flush path expects RGB565, and BYTES_PER_PIXEL below is
      * sized for RGB565. Declare it explicitly before allocating
@@ -417,9 +403,51 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
     assert(buf1 && buf2);
     lv_display_set_buffers(disp, buf1, buf2, buf_size, LV_DISPLAY_RENDER_MODE_FULL);
 #endif
-    s_draw_buf1     = buf1;
-    s_draw_buf2     = buf2;
-    s_draw_buf_size = buf_size;
+    s_draw_buf1[idx] = buf1;
+    s_draw_buf2[idx] = buf2;
+    s_draw_buf_size  = buf_size;
+}
+
+extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
+                                         int scale)
+{
+    /* Stash the user-requested rotation and the backend-native panel
+     * dimensions so flush_cb can software-rotate each LVGL tile back
+     * into physical panel coordinates (LVGL v9.2 swaps the reported
+     * horizontal/vertical resolution after lv_display_set_rotation
+     * but does not rotate the rendered buffer for us). */
+    s_base_rotate_deg = (rotate_deg % 360 + 360) % 360;
+    if (s_base_rotate_deg != 0 && s_base_rotate_deg != 90 &&
+        s_base_rotate_deg != 180 && s_base_rotate_deg != 270) {
+        s_base_rotate_deg = 0;
+    }
+    s_flip180    = false;
+    s_rotate_deg = s_base_rotate_deg;
+    s_phys_w = width;
+    s_phys_h = height;
+    s_scale  = (scale == 2) ? 2 : 1;
+    /* LVGL renders into the scaled-down canvas; flush_cb expands it. */
+    width  /= s_scale;
+    height /= s_scale;
+
+    /* Recursive mutex so a task that already holds it can call
+     * draftling_lvgl_port_lock() again without deadlocking. The "Sleep now"
+     * menu path is the motivating case: it runs inside the LVGL
+     * timer/key handler (mutex held) and then calls
+     * standby_enter_sleep() -> pre_sleep_autosave(), which itself
+     * takes draftling_lvgl_port_lock() to wipe the panel to white before deep
+     * sleep. With a plain mutex the second take would block forever
+     * and the screen would never get the white frame. */
+    s_lvgl_mux = xSemaphoreCreateRecursiveMutex();
+    lv_init();
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    const int displays = display_count();   /* 1: the other did not respond */
+#else
+    const int displays = 1;
+#endif
+    for (int i = 0; i < displays; i++) create_display(i, width, height);
+    lv_display_set_default(s_disp[0]);
 
     /* Tick timer */
     esp_timer_create_args_t timer_args = {};
@@ -437,9 +465,16 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
     const uint32_t lvgl_stack = 8 * 1024;
 #endif
     xTaskCreatePinnedToCore(lvgl_task, "LVGL", lvgl_stack, NULL, 5, NULL, 0);
-    ESP_LOGI(TAG, "LVGL port initialized (%dx%d, rotation=%d, scale=%d)",
-             width, height, s_rotate_deg, s_scale);
+    ESP_LOGI(TAG, "LVGL port initialized (%d x %dx%d, rotation=%d, scale=%d)",
+             displays, width, height, s_rotate_deg, s_scale);
 }
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+extern "C" lv_display_t *draftling_lvgl_port_second_display(void)
+{
+    return s_disp[1];
+}
+#endif
 
 /* Runtime 180-degree flip toggle.
  *
@@ -454,18 +489,19 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
  * Settings key handler), which already holds the LVGL lock. */
 extern "C" void draftling_lvgl_port_set_flip180(bool flip)
 {
-    if (!s_disp) return;
+    if (!s_disp[0]) return;
     if (s_flip180 == flip) return;
     s_flip180    = flip;
     s_rotate_deg = (s_base_rotate_deg + (flip ? 180 : 0)) % 360;
 
-    lv_display_set_rotation(s_disp, lvgl_rotation_for_port_deg(s_rotate_deg));
+    for (lv_display_t *d : s_disp)
+        if (d) lv_display_set_rotation(d, lvgl_rotation_for_port_deg(s_rotate_deg));
 
     /* Repaint everything in the new orientation. display_clear() also
      * flags the next flush as a full refresh on backends that track
      * it, clearing any residue the rotated layout does not overwrite. */
     display_clear(0xFF);
-    lv_obj_invalidate(lv_screen_active());
+    for (lv_display_t *d : s_disp) if (d) lv_obj_invalidate(lv_display_get_screen_active(d));
     ESP_LOGI(TAG, "Display flip180=%d (effective rotation=%d)",
              (int)flip, s_rotate_deg);
 }
@@ -490,8 +526,8 @@ extern "C" void draftling_lvgl_port_set_flip180(bool flip)
  * runs in the LVGL task context, which already holds it). */
 extern "C" void draftling_lvgl_port_clear_buffers(void)
 {
-    if (s_draw_buf1) memset(s_draw_buf1, 0, s_draw_buf_size);
-    if (s_draw_buf2) memset(s_draw_buf2, 0, s_draw_buf_size);
+    for (uint8_t *b : s_draw_buf1) if (b) memset(b, 0, s_draw_buf_size);
+    for (uint8_t *b : s_draw_buf2) if (b) memset(b, 0, s_draw_buf_size);
 }
 
 extern "C" bool draftling_lvgl_port_lock(int timeout_ms)

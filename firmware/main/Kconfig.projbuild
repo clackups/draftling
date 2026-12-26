@@ -870,6 +870,23 @@ config DRAFTLING_DISPLAY_RLCD
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default n
 
+# DRAFTLING_DISPLAY_DUAL: the board has two displays of the same type
+# and size on one SPI bus, told apart by their CS lines. The editor then
+# works in a permanent split screen, one document on each display
+# (Ctrl+4 swaps them, Ctrl+Tab goes to the other one; Ctrl+1 / 2 / 3 do
+# nothing); menus, help and the start-up screens use the first display.
+# DRAFTLING_DISPLAY_WIDTH / HEIGHT are the size of one display. The
+# display backend must implement display_set_second_cs() and
+# display_select() (display_rlcd.cpp does), and the board header names
+# the second CS. A backend that can tell which panels are there also
+# implements display_count() / display_present(): with one responding,
+# the editor uses it like a single display. Not for e-paper, touch or
+# resizable displays. No board has two displays yet: such a model adds
+# its "default y if" line here.
+config DRAFTLING_DISPLAY_DUAL
+    bool
+    default n
+
 # DRAFTLING_RLCD_PANEL_YDP420 makes display_rlcd.cpp use the init
 # sequence of the Osptek YDP420H001-V3 module (MicroJournal Rev.8
 # "type 2") instead of the Waveshare RLCD-4.2 panel's. Same controller

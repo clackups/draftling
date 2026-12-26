@@ -5152,6 +5152,55 @@ instead of `SET_ITEM_UPSIDE_DOWN` (whose Enter/arrow handling is
 compiled out) whenever `CONFIG_DRAFTLING_DISPLAY_CAN_ROTATE` is
 defined.
 
+### Two displays (DRAFTLING_DISPLAY_DUAL)
+
+A derived flag for boards with two displays of the same type and size
+that share the SPI bus and are told apart by their CS lines. Not with
+e-paper, touch or a resizable screen (`#error` in `editor_ui.cpp`).
+No board sets it yet. A new one adds its `default y if` line to the
+flag and, with `display_rlcd.cpp`, `RLCD_CS2_PIN` and optionally
+`RLCD_TE_PIN` / `RLCD_TE2_PIN` to its board header; after deep sleep
+its lines have to be released from the hold
+`display_deep_sleep_prepare()` puts on them (both CS lines), as
+`rev8_release_held_pins()` does for one panel.
+
+- Detection, optional: `display_set_te_pins()` before `display_init()`; after the
+  init sequences `detect_panels()` (`display_rlcd.cpp`) counts TE
+  pulses on both lines (about 18 Hz, two needed, at most 300 ms). A
+  panel pulses only once it got its commands, so this covers supply,
+  bus and CS. One silent panel: the other becomes display 0 and
+  `display_count()` is 1 -- one LVGL display, and `two_displays()` in
+  `editor_ui.cpp` is false, so the editor works as on a single-display
+  board (never test `CONFIG_DRAFTLING_DISPLAY_DUAL` there for
+  behaviour). Both silent: both are used. `display_present()` is what
+  the Hardware information page shows. Panels without a feedback line:
+  leave the TE pins unset (or a backend without the check: the weak
+  `display_count()` / `display_present()` in `lvgl_port.cpp`), and both
+  are taken to be there, "cannot be checked" on that page.
+- Backend: `display_set_second_cs()` before `display_init()`,
+  `display_select(0 / 1)` picks the panel the push / set-pixel calls
+  draw into; clear, flush, invert and deep sleep act on both.
+  Implemented by `display_rlcd.cpp` (`rlcd_panel_t s_panels[]`,
+  `FOR_EACH_PANEL()`); a backend of another type has to add both calls.
+- LVGL port: one `lv_display_t` per panel with its own draw buffers;
+  the first is LVGL's default display, the second comes from
+  `draftling_lvgl_port_second_display()`. Rotation, 2x scale and
+  margins apply to each.
+- Editor: `s_ed[EDITOR_SCREENS]` (`editor_screen_t`) holds the editor
+  screen, title and status bar of each display; pane p lives on
+  `pane_screen(p)`. With `two_displays()`: `s_pane_count` is always 2,
+  `editor_ui_apply_split_mode()` forces `SPLIT_HALF`, nothing is saved
+  to NVS, and `split_layout_key()` swallows Ctrl+1 / 2 / 3. Every other
+  screen (menu, help, settings, the BLE prompt) is the first display's,
+  so `lv_scr_act()` means that one; the second always shows its pane.
+  Dialogs go on `dialog_screen()` (the focused pane's display while the
+  editor shows), never `lv_scr_act()`; the in-pane selector is the only
+  file browser. Messages go to the focused display's status bar, the
+  other one says "Ctrl+Tab: edit here" (`other_display_status()`).
+  Whatever takes the card away calls `panes_for_handoff()`, which
+  closes the documents and keeps both panes (elsewhere it collapses the
+  split).
+
 ### 2x scale (user-adjustable, not a Kconfig setting)
 
 Off (default) or on, a third **runtime, NVS-persisted** setting
@@ -5194,6 +5243,7 @@ in C / C++ code:
 | Symbol | Purpose | Set by |
 |--------|---------|--------|
 | DRAFTLING_DISPLAY_RLCD            | Selects `display_rlcd.cpp`        | RLCD-4.2, MicroJournal Rev.8 |
+| DRAFTLING_DISPLAY_DUAL            | Two displays of the same type and size on one SPI bus with a CS line each: a permanent split, one pane per display (see "Two displays"). `DRAFTLING_DISPLAY_WIDTH` / `_HEIGHT` are one display's | (no board yet) |
 | DRAFTLING_RLCD_PANEL_YDP420       | `display_rlcd.cpp` uses the Osptek YDP420H001-V3 init sequence instead of the Waveshare panel's | MicroJournal Rev.8 |
 | DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8 |
 | DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), WKS ESP32-S31 CB (4 types, default 1) |
