@@ -60,9 +60,9 @@
  * esp_lcd_panel_init() run (the RGB peripheral's own
  * esp_lcd_panel_reset() is a no-op for this panel type -- there is no
  * dedicated reset_gpio_num field in esp_lcd_rgb_panel_config_t).
- * main.cpp has already called ch422g_init() on the shared I2C bus by
+ * the board code has already called ch422g_init() on the shared I2C bus by
  * the time display_init() runs (see CONFIG_DRAFTLING_HAS_CH422G in
- * main.cpp), so this file only needs to pulse/set individual EXIO
+ * the board code), so this file only needs to pulse/set individual EXIO
  * pins via ch422g_set_pin().
  */
 
@@ -100,7 +100,7 @@ static const char *TAG = "DisplayRGB";
  * the correct color lines. */
 #if defined(CONFIG_DRAFTLING_RGB_BOARD_CONFIGURED)
 /* Pins, timings and data-line order from the board header, passed in
- * by main.cpp through display_rgb_config() before display_init() (one
+ * by the board code through display_rgb_config() before display_init() (one
  * entry per display type on the WKS ESP32-S31 CB). The panel is
  * stopped and the backlight latched off for deep sleep. */
 static display_rgb_config_t s_rgbcfg = {};
@@ -586,7 +586,7 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
 
 #if defined(CONFIG_DRAFTLING_HAS_CH422G)
     /* Pulse the LCD reset line through the CH422G before touching the
-     * RGB peripheral. main.cpp has already called ch422g_init() on
+     * RGB peripheral. The board code has already called ch422g_init() on
      * the shared I2C bus by the time this runs. esp_lcd_panel_reset()
      * a few lines below is a no-op for the RGB panel type (there is
      * no reset_gpio_num field in esp_lcd_rgb_panel_config_t), so this

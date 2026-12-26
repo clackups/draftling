@@ -1077,7 +1077,7 @@ static void hidh_callback(void *handler_args, esp_event_base_t base,
                 esp_bd_addr_t enc_addr;
                 memcpy(enc_addr, addr, sizeof(esp_bd_addr_t));
                 esp_err_t enc_err = esp_ble_set_encryption(
-                    enc_addr, ESP_BLE_SEC_ENCRYPT_MITM);
+                    enc_addr, ESP_BLE_SEC_ENCRYPT);
                 ESP_LOGI(TAG, "Encryption requested: %s",
                          esp_err_to_name(enc_err));
             }
@@ -1730,8 +1730,12 @@ static void gattc_event_handler(esp_gattc_cb_event_t event,
                  (unsigned)c->conn_params.latency,
                  (unsigned)c->conn_params.timeout);
         bool bonded = is_bonded_addr(c->remote_bda);
+        /* Resume the negotiated bond. Forcing a new pairing on an
+         * existing bond can make the keyboard reject the reconnect.
+         * New keyboards still use the configured SC/MITM policy. */
         esp_err_t err = esp_ble_set_encryption(c->remote_bda,
-                                               ESP_BLE_SEC_ENCRYPT_MITM);
+                                               bonded ? ESP_BLE_SEC_ENCRYPT :
+                                                        ESP_BLE_SEC_ENCRYPT_MITM);
         ESP_LOGI(TAG, "Link up (%s); encryption requested: %s",
                  bonded ? "bonded" : "new keyboard", esp_err_to_name(err));
         if (err == ESP_OK && !bonded) {
@@ -2438,7 +2442,7 @@ static esp_err_t ble_bring_up(void)
      *
      * The actual SDIO transport (esp_hosted_init +
      * esp_hosted_connect_to_slave) is already up: it is brought up
-     * in main.cpp ahead of ble_keyboard_init() so that any failure
+     * in the board code ahead of ble_keyboard_init() so that any failure
      * is logged once with full context rather than aborting the BLE
      * stack here.
      *

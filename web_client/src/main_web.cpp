@@ -102,7 +102,7 @@ extern "C" void linux_quit(int status)
     __builtin_unreachable();
 }
 
-/* Same as pre_sleep_autosave() in main.cpp. */
+/* Same as pre_sleep_autosave() in board_common.cpp. */
 static void pre_sleep_web(void)
 {
     if (draftling_lvgl_port_lock(2000)) {

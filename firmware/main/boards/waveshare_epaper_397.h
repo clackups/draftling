@@ -63,7 +63,7 @@
  * reads them through a generic multi-button library despite
  * Waveshare's marketing copy calling one of them a "rotary button").
  * Up/Function/Down are wired into editor navigation (arrow keys /
- * Enter) by ws_epaper397_nav_init() in main.cpp, mirroring the
+ * Enter) by ws_epaper397_nav_init() in waveshare_epaper_397.cpp, mirroring the
  * Elecrow CrowPanel 5.79"'s Back/dial-switch convention. BOOT
  * (WAKEUP_GPIO_NUM) is the standard deep-sleep wake / BLE-forget
  * button every other board already gets via wakeup_btn_init() --

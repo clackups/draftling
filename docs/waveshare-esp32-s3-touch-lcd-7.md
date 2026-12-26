@@ -36,10 +36,10 @@ touch controller (SDA=GPIO8, SCL=GPIO9):
 
 | EXIO | Function | Driven by |
 | ---- | -------- | --------- |
-| EXIO1 | Touch reset | main.cpp (CH422G boot-time block) |
+| EXIO1 | Touch reset | boards/waveshare_touch_lcd_7.cpp |
 | EXIO2 | Backlight enable (on/off only, no PWM) | `display_rgb.cpp` |
 | EXIO3 | LCD reset | `display_rgb.cpp` |
-| EXIO4 | SD card chip-select (active low) | main.cpp (asserted once at boot) |
+| EXIO4 | SD card chip-select (active low) | boards/waveshare_touch_lcd_7.cpp (asserted once at boot) |
 
 EXIO5 (USB/CAN transceiver select) and EXIO0 are not used by
 Draftling -- the board has no CAN or RS485 support in this firmware.
@@ -52,7 +52,7 @@ just those two registers -- switching all 8 EXIO pins to push-pull
 outputs at init, then shadowing the output byte in RAM since the chip
 has no read-modify-write.
 
-`main.cpp` calls `ch422g_init()` on the shared I2C bus before
+`main/boards/waveshare_touch_lcd_7.cpp` calls `ch422g_init()` on the shared I2C bus before
 `display_init()` runs (the RGB backend pulses the LCD reset line and
 drives the backlight through it as part of its own init), then -- if
 `CONFIG_DRAFTLING_TOUCHSCREEN` is enabled -- pulses the GT911
@@ -67,7 +67,8 @@ dedicated reset line, so a plain reset pulse is enough.
 The MicroSD slot's MOSI/MISO/SCK are direct GPIOs (11/13/12) on a
 dedicated SPI bus, but chip-select is CH422G EXIO4 -- a pin that
 cannot be toggled per-transaction the way a hardware CS GPIO can.
-Since the SD card is the only device on this SPI bus, `main.cpp`
+Since the SD card is the only device on this SPI bus,
+`main/boards/waveshare_touch_lcd_7.cpp`
 asserts EXIO4 low once at boot (before `sd_card_init_spi()` runs) and
 never touches it again, passing `SD_SPI_CS_PIN = -1`
 (`GPIO_NUM_NC` / `SDSPI_SLOT_NO_CS`) to `sd_card_init_spi()`.
@@ -199,8 +200,9 @@ menuconfig` under **DRAFTLING Configuration** if not wanted.
 
 - `components/display/display_rgb.cpp` -- RGB panel backend (init, push, flush, CH422G backlight / reset).
 - `components/io_expander/io_expander_ch422g.cpp` -- CH422G driver (`ch422g_init()`, `ch422g_set_pin()`).
-- `main/boards/waveshare_touch_lcd_7.h` -- pin map, CH422G EXIO assignments consumed by main.cpp.
+- `main/boards/waveshare_touch_lcd_7.h` -- pin map, CH422G EXIO assignments consumed by waveshare_touch_lcd_7.cpp.
 - `main/Kconfig.projbuild` -- model choice, `DRAFTLING_DISPLAY_RGB` / `DRAFTLING_HAS_CH422G` derived flags, width/height (800x480), `DRAFTLING_DISPLAY_HIDPI` (Hack fonts), GT911 / touch-INT defaults.
-- `main/main.cpp` -- shared I2C bus + `ch422g_init()` + touch-reset dance + SD CS assert.
+- `main/main.cpp` -- shared I2C bus.
+- `main/boards/waveshare_touch_lcd_7.cpp` -- `ch422g_init()` + touch-reset dance + SD CS assert.
 - `components/touchscreen/touchscreen.cpp` -- GT911 driver (address probe skipped here since RST is deterministic).
 - `sdkconfig.defaults.waveshare_touch_lcd_7` -- board selection for the `waveshare_touch_lcd_7` preset.

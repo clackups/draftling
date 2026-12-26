@@ -410,7 +410,7 @@ extern "C" void standby_set_idle_inhibit(bool inhibit)
     if (!inhibit) standby_reset_timer();
 }
 
-extern "C" void standby_enter_sleep(void)
+static void enter_sleep(void)
 {
     if (s_inhibit) {
         ESP_LOGI(TAG, "Sleep request ignored (inhibited)");
@@ -655,4 +655,44 @@ extern "C" void standby_enter_sleep(void)
     esp_deep_sleep_start();
     /* Does not return */
 #endif /* !CONFIG_DRAFTLING_STANDBY_DISPLAY_OFF */
+}
+
+/* The pre-sleep hook saves the open documents through FatFs and NVS
+ * and shuts the peripherals down, which overflows the esp_timer task's
+ * 3.5 KB stack. The timers above and the button pollers call from that
+ * task, so the work moves to a task of its own there, with the stack
+ * size of the LVGL task, on which Ctrl+P and "Sleep now" run it. The
+ * stack is internal RAM: NVS and flash document storage switch the
+ * PSRAM off. */
+#define SLEEP_TASK_STACK 8192
+#define SLEEP_TASK_PRIO  5
+
+static volatile bool s_sleep_task_running = false;
+
+static void sleep_task(void *arg)
+{
+    (void)arg;
+    enter_sleep();
+    /* Only when inhibited or with display-off standby */
+    s_sleep_task_running = false;
+    vTaskDelete(NULL);
+}
+
+extern "C" void standby_enter_sleep(void)
+{
+    if (strcmp(pcTaskGetName(NULL), "esp_timer") != 0) {
+        enter_sleep();
+        return;
+    }
+    if (s_sleep_task_running) return;
+    s_sleep_task_running = true;
+    if (xTaskCreate(sleep_task, "sleep", SLEEP_TASK_STACK, NULL,
+                    SLEEP_TASK_PRIO, NULL) != pdPASS) {
+        s_sleep_task_running = false;
+        ESP_LOGE(TAG, "No memory for the sleep task, trying again in 10 s");
+        if (s_timer) {
+            esp_timer_stop(s_timer);
+            esp_timer_start_once(s_timer, 10 * 1000000ULL);
+        }
+    }
 }

@@ -13,7 +13,7 @@
  * 18, 19, 23, 25, 26, 27, CL = GPIO0 (through a buffer), LE = GPIO2,
  * CKV = GPIO32, SPH = GPIO33; OE, GMODE, SPV, WAKEUP, PWRUP, VCOM_CTRL on
  * expander port 0 (P0_0 .. P0_5), the TPS65186's INT / PWR_GOOD on P0_6
- * / P0_7. Expander port 1 is used here (main.cpp, IOEXP_* below).
+ * / P0_7. Expander port 1 is used here (zerowriter_ink.cpp, IOEXP_* below).
  *
  * The keyboard (design/zw_keyboard, src/keyboard) is an ESP32 of its own
  * that scans a 5 x 14 matrix and writes one byte per key at 921600 baud

@@ -60,7 +60,7 @@
 
 /* On-board MicroSD, SDMMC 1-bit mode. Power-enable line (active-low)
  * on GPIO6 -- note this differs from the X4 Pro (GPIO5, which is a
- * button here). main.cpp power-cycles it (HIGH ~80 ms, then LOW and
+ * button here). xteink_x4_classic.cpp power-cycles it (HIGH ~80 ms, then LOW and
  * held LOW while mounted) before sd_card_init(). */
 #define SD_CLK_PIN      41
 #define SD_CMD_PIN      42
@@ -70,7 +70,7 @@
 /* Eight discrete buttons, all active-low on RTC-capable GPIOs, read
  * with the ESP32-S3 internal pull-ups. Draftling drives the editor
  * entirely from these (no touch, and no keyboard until BLE pairs) --
- * see xteink_x4_classic_*_init() in main.cpp:
+ * see xteink_x4_classic_*_init() in xteink_x4_classic.cpp:
  *
  *   Power  (GPIO3)  deep-sleep wake source; short press = F1
  *                   (open/close Settings), 2 s hold = forget BLE

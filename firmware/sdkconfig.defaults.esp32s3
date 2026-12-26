@@ -4,6 +4,11 @@
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 
+# Dynamic CPU frequency scaling: CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ when
+# busy, 80 MHz when idle; configured by esp_pm_configure() in main.cpp.
+# No light sleep.
+CONFIG_PM_ENABLE=y
+
 # PSRAM
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y

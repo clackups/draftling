@@ -3,7 +3,7 @@
  *
  * 7" IPS color LCD, 1024 x 600 native landscape, on the ESP32-S3 LCD
  * RGB peripheral (display_rgb.cpp with DRAFTLING_RGB_BOARD_CONFIGURED:
- * main.cpp passes the pins and timings below through
+ * waveshare_touch_lcd_7b.cpp passes the pins and timings below through
  * display_rgb_config()). ESP32-S3-WROOM-1-N16R8: 16 MB flash, 8 MB
  * octal PSRAM. Not the 800x480 ESP32-S3-Touch-LCD-7, whose expander is
  * a CH422G.
@@ -75,7 +75,7 @@
 #define I2C_SDA_PIN     8
 #define I2C_SCL_PIN     9
 
-/* GT911: INT on GPIO4, RST on EXIO1. main.cpp resets it with INT held
+/* GT911: INT on GPIO4, RST on EXIO1. waveshare_touch_lcd_7b.cpp resets it with INT held
  * LOW so it answers at 0x5D, then touchscreen_init() takes INT as an
  * input; TOUCH_RST_PIN is -1 (no GPIO reset). */
 #define TOUCH_I2C_ADDR  0x5D

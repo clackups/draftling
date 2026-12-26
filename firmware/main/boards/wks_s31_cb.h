@@ -18,7 +18,7 @@
  * The first boot uses type 1, the smallest display, whose picture
  * shows on the larger ones as well (on the 5" 800x480 display twice,
  * one copy above the other), so the keyboard prompt can be read on any
- * of them. main.cpp takes the
+ * of them. wks_s31_cb.cpp takes the
  * entry of the type in use from WKS_DISPLAYS[] below: panel size,
  * RGB timings and touch controller.
  *
@@ -46,14 +46,14 @@
 /* MP3302 LED boost driver EN: active-high PWM, pulled down. */
 #define LCD_BL_PIN        38
 /* LCD_RST: the displays do not use it (pin 40 of the connector is not
- * connected); it is the camera's RESET. main.cpp holds it LOW. */
+ * connected); it is the camera's RESET. wks_s31_cb.cpp holds it LOW. */
 #define LCD_RST_PIN       60
 
 /* One entry per display type (display_type_get() - 1). Type 2's timings
  * are the vendor's for the WKS43WV067; the others are the usual values
  * for these panel sizes (a rolling or shifted picture means the porches
  * or the clock are off). Touch: GT1151 / GT911 at 0x14 (INT held high through the reset
- * by main.cpp; touchscreen_init() also tries 0x5D), FT5446 at 0x38. */
+ * by wks_s31_cb.cpp; touchscreen_init() also tries 0x5D), FT5446 at 0x38. */
 typedef struct {
     const char *name;        /* Hardware information page */
     int width, height;
@@ -97,7 +97,7 @@ static const wks_s31_display_t WKS_DISPLAYS[4] = {
 #define TOUCH_INT_PIN   CONFIG_DRAFTLING_TOUCH_INT_GPIO   /* 55 */
 #define TOUCH_RST_PIN   CONFIG_DRAFTLING_TOUCH_RST_GPIO   /* 39 */
 /* The touch panels report in the display's own landscape frame;
- * main.cpp sets the native size from WKS_DISPLAYS[]. */
+ * wks_s31_cb.cpp sets the native size from WKS_DISPLAYS[]. */
 #define TOUCH_NATIVE_W  480
 #define TOUCH_NATIVE_H  272
 #define TOUCH_SWAP_XY   0

@@ -61,7 +61,7 @@ it comes back when the server is stopped.
 
 ## Supported boards
 
-Supported: Xteink X4 Pro and X4 Classic, LilyGO T5 E-Paper S3 Pro /
+Supported: ZECTRIX NOTE4, Xteink X4 Pro and X4 Classic, LilyGO T5 E-Paper S3 Pro /
 Pro Lite / H752, M5Stack PaperS3 and PaperMono, Waveshare
 ESP32-S3-ePaper-3.97, ESP32-S3-RLCD-4.2, ESP32-S3-Touch-LCD-7,
 ESP32-S3-Touch-LCD-3.49 and ESP32-S3-LCD-3.16, the four Freenove

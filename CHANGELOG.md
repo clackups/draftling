@@ -8,6 +8,11 @@ in the git log.
 
 ### Added
 
+- **ZECTRIX NOTE4 Developer Kit (monochrome).** Write on the 4.2"
+  e-paper screen with a Bluetooth keyboard and save documents in
+  internal flash. With the fast refresh, the default, new letters
+  appear while earlier ones finish darkening; Ctrl+R clears ghosting.
+
 - **Zerowriter Ink.** Draftling now runs on the Zerowriter Ink
   writerdeck (a Soldered Inkplate 5 Gen2 with the Zerowriter keyboard):
   the 5.2" e-paper screen, the built-in keyboard (Meta gives Esc, F1 -
@@ -32,7 +37,18 @@ in the git log.
   picture used to come up shifted to the right; the firmware now sets
   up the display in a way that suits both boards.
 
+- **English (Colemak) keyboard layout.** Open Settings -> Keyboard ->
+  Active layouts to enable Colemak (CLM). Ctrl and Alt shortcuts follow
+  the Colemak letters, and the Caps Lock key is Backspace, as standard
+  on Colemak.
+
 ### Changed
+
+- **Lower power use on ESP32-S3 boards.** The processor now slows down
+  to 80 MHz whenever it has nothing to do and returns to full speed for
+  typing, screen updates and syncing. Some boards already did this. The
+  Waveshare RLCD-4.2 and the MicroJournal Rev.8, which always ran at
+  80 MHz, now speed up when there is work.
 
 - **Anti-aliased text is off by default on low-resolution color
   screens.** On boards with a small, low-resolution color LCD (such as
@@ -43,6 +59,20 @@ in the git log.
   kept.
 
 ### Fixed
+
+- **Esc closes a file in a split screen.** The file came back when the
+  file selector was left with Ctrl+Tab, also after "Exit without
+  saving". A file open in both panes is now closed in the focused one
+  only, without a question, and stays open in the other.
+
+- **No more crash when the device goes to sleep by itself.** Going to
+  sleep after the standby timeout, without a keyboard or by holding a
+  sleep button could restart the device instead, before the open
+  documents were saved.
+
+- **Bluetooth typing on the ZSA Wireless Voyager.** Draftling finds
+  the keyboard input even when a device offers more than ten Bluetooth
+  services. It reuses the saved pairing when reconnecting.
 
 - **Linux: no more crash when a maximized or fullscreen window is
   resized under Wayland.** Draftling kept drawing at the old size for a

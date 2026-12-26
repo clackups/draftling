@@ -48,6 +48,14 @@
  * drive the pin HIGH for deep-sleep BL cut). */
 #define LCD_BL_PIN          8
 #define LCD_BL_ACTIVE_LOW   1
+/* 172x640 portrait panel, rotated to 640x172 landscape in software, as
+ * Waveshare's reference firmware does (USER_DISP_ROT_90). The panel has
+ * correct power-on register values: Waveshare sends only SLPOUT and
+ * DISPON, and the vendor register block of display_axs15231b.cpp
+ * (written for the Guition JC3248W535) left the display black on cold
+ * boot until RESET. */
+#define LCD_SWAP_XY          1
+#define LCD_SKIP_VENDOR_INIT 1
 
 /* On-board MicroSD card slot on a dedicated SPI bus. Pin assignments
  * match the official Waveshare ESP32-S3-Touch-LCD-3.49 pin map

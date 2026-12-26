@@ -5,12 +5,23 @@ extern "C" {
 #endif
 
 #include <stdbool.h>
+#include "sdkconfig.h"
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+#include "lvgl.h"
+#endif
 
 /* width / height: the panel area in physical pixels (pre-rotation).
  * scale: 1, or 2 for the "2x scale" setting (display_scale.h) -- LVGL
  * then renders a (width / 2) x (height / 2) canvas and every pixel is
  * drawn as a 2x2 block. */
 void draftling_lvgl_port_init(int width, int height, int rotate_deg, int scale);
+
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+/* The LVGL display of the second panel (the first one is LVGL's default
+ * display). Same size, rotation and scale as the first. */
+lv_display_t *draftling_lvgl_port_second_display(void);
+#endif
+
 bool draftling_lvgl_port_lock(int timeout_ms);
 void draftling_lvgl_port_unlock(void);
 

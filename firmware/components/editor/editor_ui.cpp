@@ -302,7 +302,7 @@ static inline bool scr_axes_swapped(void) { return !display_orientation_is_portr
 static inline bool scr_axes_swapped(void) { return display_orientation_is_portrait(); }
 #endif
 /* The panel size: on boards with display modules of different sizes
- * (CONFIG_DRAFTLING_DISPLAY_SWITCHABLE) the one main.cpp set for the
+ * (CONFIG_DRAFTLING_DISPLAY_SWITCHABLE) the one the board code set for the
  * display type in use (display_panel.h, frozen for the session). */
 #if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
 #include "display_panel.h"
@@ -1143,6 +1143,10 @@ extern "C" void editor_ui_keyboard_json_init(void)
 #else
 #define NVS_KEY_ACTIVE_LAYOUTS "actlayouts"
 #endif
+#if !defined(NVS_ACTIVE_LAYOUTS_U64)
+static_assert(KB_LAYOUT_COUNT <= 32,
+              "the saved active-layout mask of this pack has 32 bits");
+#endif
 
 static void load_active_layouts_from_nvs(void)
 {
@@ -1365,10 +1369,62 @@ static void save_font_size_to_nvs(void)
  * s_cursor, s_img_logo, s_line_labels, ...). Everything that is shared
  * across panes (the screen, title / status bars, file browser) stays a
  * real global here. */
-static lv_obj_t *s_scr       = NULL;
-static lv_obj_t *s_lbl_title = NULL;
+
+/* The editor screen with its bars, one per display. With
+ * CONFIG_DRAFTLING_DISPLAY_DUAL, while both displays respond
+ * (two_displays()), there are two displays and two panes at
+ * all times: pane p fills the editor screen of display p, with its own
+ * title and status bar. The second display shows nothing else; every
+ * other screen (menu, help, settings, ...) is the first display's,
+ * which is LVGL's default one, so lv_scr_act() means that one. Battery
+ * level and WiFi icon are on the first display only. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD) || defined(CONFIG_DRAFTLING_TOUCHSCREEN) || \
+    defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+#error "DRAFTLING_DISPLAY_DUAL: not with e-paper, touch or a resizable screen"
+#endif
+#define EDITOR_SCREENS 2
+#else
+#define EDITOR_SCREENS 1
+#endif
+
+typedef struct {
+    lv_obj_t *scr;
+    lv_obj_t *title;
+    lv_obj_t *status;
+    lv_obj_t *hline;       /* title bar separator rule */
+    lv_obj_t *sline;       /* status bar separator rule */
+    char      title_text[384];   /* last text set (update_title_bar()) */
+} editor_screen_t;
+
+static editor_screen_t s_ed[EDITOR_SCREENS];
+
+/* The board has two displays and both are in use; with only one
+ * responding at boot it works like any single-display board. */
+static inline bool two_displays(void)
+{
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    return display_count() > 1;
+#else
+    return false;
+#endif
+}
+static inline int editor_screens(void) { return two_displays() ? 2 : 1; }
+#define s_scr        (s_ed[0].scr)
+
+/* The editor screen of pane idx, and of the focused pane. */
+static inline editor_screen_t *pane_screen(int idx)
+{
+    return &s_ed[idx < editor_screens() ? idx : 0];
+}
+static editor_screen_t *focus_screen(void);
+/* The screen a dialog goes on: the focused pane's while the editor is
+ * shown, else the active one (the menu, the file browser, ...). */
+static lv_obj_t *dialog_screen(void);
+#define s_lbl_title  (focus_screen()->title)
+#define s_lbl_status (focus_screen()->status)
+
 #define TITLE_W (CONTENT_W - 4 - HDR_IN_L - HDR_IN_R)   /* title label width, set in build_screens() */
-static lv_obj_t *s_lbl_status= NULL;
 static lv_obj_t *s_scr_browser = NULL;
 static lv_obj_t *s_list_files  = NULL;
 static lv_obj_t *s_lbl_br_status = NULL;
@@ -2198,8 +2254,6 @@ static const uint16_t BARS_IDLE_OPTIONS[] = { 15, 30, 60, 120 };
 #define BARS_IDLE_OPTION_COUNT 4
 static bool        s_bars_hidden = false;   /* bars currently hidden */
 static lv_timer_t *s_bars_timer  = NULL;    /* idle timer, paused when unused */
-static lv_obj_t   *s_editor_hline = NULL;   /* title bar separator rule */
-static lv_obj_t   *s_editor_sline = NULL;   /* status bar separator rule */
 static lv_obj_t   *s_br_sline = NULL;       /* file browser status bar rule */
 
 static int find_bars_idle_option(uint16_t s)
@@ -2245,7 +2299,7 @@ static void bars_set_hidden(bool hidden)
     s_bars_hidden = hidden;
     lv_opa_t opa = hidden ? LV_OPA_TRANSP : LV_OPA_COVER;
     lv_obj_t *objs[] = {
-        s_lbl_title, s_lbl_status, s_img_wifi,
+        s_img_wifi,
 #if defined(CONFIG_DRAFTLING_HAS_BATTERY)
         s_lbl_dev_batt,
 #endif
@@ -2253,13 +2307,18 @@ static void bars_set_hidden(bool hidden)
     for (size_t i = 0; i < sizeof(objs) / sizeof(objs[0]); i++) {
         if (objs[i]) lv_obj_set_style_opa(objs[i], opa, 0);
     }
+    for (const editor_screen_t &es : s_ed) {
+        if (es.title)  lv_obj_set_style_opa(es.title, opa, 0);
+        if (es.status) lv_obj_set_style_opa(es.status, opa, 0);
+    }
     /* The rules are plain (clickable) objects lying over the expanded
      * text area: hide them outright so they do not swallow taps. */
-    lv_obj_t *rules[] = { s_editor_hline, s_editor_sline };
-    for (size_t i = 0; i < 2; i++) {
-        if (!rules[i]) continue;
-        if (hidden) lv_obj_add_flag(rules[i], LV_OBJ_FLAG_HIDDEN);
-        else        lv_obj_remove_flag(rules[i], LV_OBJ_FLAG_HIDDEN);
+    for (const editor_screen_t &es : s_ed) {
+        for (lv_obj_t *rule : { es.hline, es.sline }) {
+            if (!rule) continue;
+            if (hidden) lv_obj_add_flag(rule, LV_OBJ_FLAG_HIDDEN);
+            else        lv_obj_remove_flag(rule, LV_OBJ_FLAG_HIDDEN);
+        }
     }
     bars_relayout();
 }
@@ -2957,6 +3016,14 @@ static pane_t *s_rp          = &s_panes[0];  /* current render / active pane */
 static int     s_pane_count  = 1;            /* 1 = single, 2 = split */
 static int     s_focus       = 0;            /* focused pane index (0..count-1) */
 
+static editor_screen_t *focus_screen(void) { return pane_screen(s_focus); }
+
+static lv_obj_t *dialog_screen(void)
+{
+    lv_obj_t *act = lv_scr_act();
+    return act == s_scr ? focus_screen()->scr : act;
+}
+
 /* See the SCROLL_JUMP_FRACTION comment above; defined here (rather
  * than alongside it) because VISIBLE_LINES dereferences s_rp. */
 static inline int scroll_jump_step(void)
@@ -3004,7 +3071,8 @@ static bool s_no_autoscroll = false;
 
 /* Split layout: single pane, or a two-pane split along the display's
  * long axis with the first pane occupying 1/2, 2/3 or 1/3 of it.
- * Driven by the Ctrl+1 / Ctrl+2 / Ctrl+3 shortcuts.
+ * Driven by the Ctrl+1 / Ctrl+2 / Ctrl+3 shortcuts. With
+ * two displays always SPLIT_HALF, one pane per display.
  *
  * "First" is the left pane in landscape and the top pane in portrait
  * (Settings -> Display orientation) -- the split always divides the
@@ -3052,7 +3120,21 @@ static lv_obj_t *s_inpane_hdr  = NULL;
 static lv_obj_t *s_browser_list = NULL;
 static bool      s_inpane_browser_open = false;
 
+/* A file browser is on screen: the full-screen one or the selector. */
+static bool browser_shown(void)
+{
+    return s_inpane_browser_open || lv_scr_act() == s_scr_browser;
+}
+
 /* Defined further down with the rest of the file-browser code. */
+/* Wording of the selector: a pane is a display with two of them. */
+static const char *open_into(void)
+{
+    return two_displays() ? "Open here" : "Open into pane";
+}
+/* Two displays: F1 was pressed in the selector: closing the menu brings it back (it
+ * is the only file browser there is). */
+static bool      s_menu_from_inpane = false;
 static void show_inpane_browser(void);
 static void close_inpane_browser(void);
 static editor_doc_t *open_into_pane(int target, const char *path);
@@ -3234,6 +3316,16 @@ static void split_first_fraction(int total, int *first)
  * The first pane's share of the long axis is set by s_split_mode. */
 static void recalc_pane_geometry(void)
 {
+    if (two_displays()) {
+        /* Each pane fills its own display. */
+        for (pane_t &p : s_panes) {
+            p.x = 0;
+            p.w = CONTENT_W;
+            p.y = EDITOR_Y;
+            p.h = EDITOR_H;
+        }
+        return;
+    }
     if (s_pane_count <= 1) {
         s_panes[0].x = 0;
         s_panes[0].w = CONTENT_W;
@@ -3297,7 +3389,7 @@ static void layout_panes(void)
         }
     }
     if (s_pane_divider) {
-        if (s_pane_count > 1) {
+        if (s_pane_count > 1 && !two_displays()) {
             if (split_top_bottom()) {
                 /* Horizontal rule between the top and bottom panes. */
                 lv_obj_set_pos(s_pane_divider, 0, s_panes[0].y + s_panes[0].h);
@@ -3462,7 +3554,7 @@ static void batt_timer_cb(lv_timer_t *timer)
     format_batt_str(batt, sizeof(batt));
     /* lv_label_set_text() dirties a label even when the new text is
      * identical to the current one (see update_title_bar()'s
-     * s_prev_title comment above) -- on e-paper backends that means
+     * title_text comment above) -- on e-paper backends that means
      * this 5 s poll would otherwise trigger a screen refresh every
      * cycle regardless of whether the percentage actually changed.
      * On the Xteink X4 Pro's UC8179 controller a "fast" partial
@@ -3540,8 +3632,14 @@ static void update_wifi_icons(void)
  * count"): -1 when not shown. Defined with the writing timer. */
 static int sprint_title_words(void);
 
+/* The title bar of the bound pane's screen, for its document. */
 static void update_title_bar(void)
 {
+    editor_screen_t *es = pane_screen((int)(s_rp - s_panes));
+    if (!es->title) return;
+    /* Two displays: the layout, Caps Lock and sprint tags only where
+     * the keyboard types. */
+    bool focused = !two_displays() || s_rp == &s_panes[s_focus];
     const char *path = editor_get_file_path();
     const char *name;
     switch (editor_get_format()) {
@@ -3558,7 +3656,7 @@ static void update_title_bar(void)
         if (it != s_neo_titles.end()) name = it->second.c_str();
 #endif
     }
-    char buf[384];
+    char buf[sizeof(es->title_text)];
     int line, col;
     editor_get_cursor_pos(&line, &col);
     int total_lines = editor_get_line_count();
@@ -3568,23 +3666,23 @@ static void update_title_bar(void)
      * layout Ctrl+L has nothing to switch to, so the tag would just be
      * noise in the title bar. */
     char layout_tag[24] = "";
-    if (kb_layout_active_count() > 1) {
+    if (focused && kb_layout_active_count() > 1) {
         snprintf(layout_tag, sizeof(layout_tag), "  [%s]",
                  kb_layout_name(kb_layout_get()));
     }
-    if (kb_layout_get_caps_lock()) {
+    if (focused && kb_layout_get_caps_lock()) {
         strncat(layout_tag, "  CAPS", sizeof(layout_tag) - strlen(layout_tag) - 1);
     }
     /* Words written since the writing sprint started (Ctrl+T). */
     char words_tag[24] = "";
     int sprint_words = sprint_title_words();
-    if (sprint_words >= 0)
+    if (focused && sprint_words >= 0)
         snprintf(words_tag, sizeof(words_tag), "  %d words", sprint_words);
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
     /* On e-paper boards the cursor moves on every keystroke, so the
      * column counter is omitted to avoid dirtying the title bar on
      * every edit. The line counter ("L %d/%d") only changes when the
-     * cursor moves to a different line, so the s_prev_title cache
+     * cursor moves to a different line, so the title_text cache
      * below collapses no-op redraws back to a single update. */
     char tail[96];
     snprintf(tail, sizeof(tail), "%s  L %d/%d%s%s",
@@ -3634,11 +3732,9 @@ static void update_title_bar(void)
      * triggers a full-screen refresh in the e-paper driver's ">75%"
      * huge-area path.  Compare against the last text we pushed and
      * skip the call when unchanged. */
-    static char s_prev_title[sizeof(buf)] = { 0 };
-    if (strcmp(s_prev_title, buf) != 0) {
-        lv_label_set_text(s_lbl_title, buf);
-        strncpy(s_prev_title, buf, sizeof(s_prev_title) - 1);
-        s_prev_title[sizeof(s_prev_title) - 1] = '\0';
+    if (strcmp(es->title_text, buf) != 0) {
+        lv_label_set_text(es->title, buf);
+        memcpy(es->title_text, buf, sizeof(buf));
     }
 }
 
@@ -5042,6 +5138,7 @@ extern "C" void editor_ui_refresh(void)
         if (p == s_focus) continue;     /* focused pane drawn last */
         pane_bind(p);
         refresh_active_pane(false);
+        if (two_displays()) update_title_bar();
     }
     pane_bind_focus();
     /* While the in-pane file selector overlays the focused pane, that
@@ -5462,6 +5559,7 @@ static void show_hwinfo(help_origin_t origin);
  * before handing the SD card to USB / the Kermit server so no pane can
  * be left silently editing a file it can no longer safely save. */
 static void editor_ui_apply_split_mode(split_mode_t mode);
+static void panes_for_handoff(void);
 #endif
 
 /* ---- Touch input ----
@@ -6417,12 +6515,12 @@ static void refresh_file_list(const char *select_name = NULL)
     }
     if (s_inpane_hdr) {
         char hdr[PROJECT_NAME_MAX + 96];
-        if (browser_at_root()) snprintf(hdr, sizeof(hdr), "Open into pane: projects");
+        if (browser_at_root()) snprintf(hdr, sizeof(hdr), "%s: projects", open_into());
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
         else if (neo && s_neo_view != NEO_VIEW_LIBRARY && s_neo_bk.title)
-            snprintf(hdr, sizeof(hdr), "Open into pane: %s / %.60s", s_cur_project, s_neo_bk.title);
+            snprintf(hdr, sizeof(hdr), "%s: %s / %.60s", open_into(), s_cur_project, s_neo_bk.title);
 #endif
-        else snprintf(hdr, sizeof(hdr), "Open into pane: %s", s_cur_project);
+        else snprintf(hdr, sizeof(hdr), "%s: %s", open_into(), s_cur_project);
         lv_label_set_text(s_inpane_hdr, hdr);
     }
     s_browser_sel = (restored_row >= 0) ? restored_row : 0;
@@ -6773,6 +6871,7 @@ extern "C" void editor_ui_show_file_browser(void)
 extern "C" void editor_ui_show_editor(void)
 {
     s_editor_screen_active = true;
+    s_menu_from_inpane = false;
     /* The default text names the focused document's project. */
     if (!s_status_clear_timer) restore_default_status();
     sync_battery_labels();
@@ -6784,7 +6883,7 @@ extern "C" void editor_ui_show_editor(void)
      * not apply_pending_connect_state()'s "restore" branch (which only
      * applies to a *second* connect after the editor was already
      * showing). Same missing-repaint bug: refresh_active_pane()'s
-     * per-line cache and update_title_bar()'s s_prev_title are not
+     * per-line cache and update_title_bar()'s title_text are not
      * reset by a bare lv_scr_load()+editor_ui_refresh(), so a screen
      * that starts blank (as s_scr does before its first real paint)
      * stays blank until something else forces a full redraw. Matches
@@ -6824,16 +6923,44 @@ static int status_avail_width(void)
  * takes two cells). */
 static void update_status_visibility(void)
 {
-    if (!s_lbl_status) return;
-    const char *text = lv_label_get_text(s_lbl_status);
-    if (!text) text = "";
-    int cells = utf8_cells_in_bytes(text, strlen(text));
-    int text_w = cells * char_width_for_font(FONT_11);
-    if (text_w > status_avail_width()) {
-        lv_obj_add_flag(s_lbl_status, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_remove_flag(s_lbl_status, LV_OBJ_FLAG_HIDDEN);
+    for (const editor_screen_t &es : s_ed) {
+        if (!es.status) continue;
+        const char *text = lv_label_get_text(es.status);
+        if (!text) text = "";
+        int cells = utf8_cells_in_bytes(text, strlen(text));
+        int text_w = cells * char_width_for_font(FONT_11);
+        if (text_w > status_avail_width()) {
+            lv_obj_add_flag(es.status, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(es.status, LV_OBJ_FLAG_HIDDEN);
+        }
     }
+}
+
+/* The project a pane's document belongs to as a status-bar prefix
+ * ("name | "), "" when there is none. */
+static void pane_project_prefix(int pane, char *buf, size_t n)
+{
+    project_name_t p = "";
+    if (!doc_project(s_panes[pane].doc, p, sizeof(p)) && s_last_project[0])
+        snprintf(p, sizeof(p), "%s", s_last_project);
+    if (p[0]) snprintf(buf, n, "%s | ", p);
+    else buf[0] = '\0';
+}
+
+/* Two displays: the status bar of the one the keyboard does not type
+ * on says how to get there. Messages go to the focused one. */
+static void other_display_status(void)
+{
+    if (!two_displays()) return;
+    int other = 1 - s_focus;
+    lv_obj_t *lbl = pane_screen(other)->status;
+    if (!lbl) return;
+    static const char *const hints[] = { "Ctrl+Tab: edit here", "Ctrl+Tab" };
+    char prefix[PROJECT_NAME_MAX + 4], buf[160];
+    pane_project_prefix(other, prefix, sizeof(prefix));
+    fit_status_text(buf, sizeof(buf), prefix, hints, 2);
+    if (strcmp(lv_label_get_text(lbl), buf) != 0) lv_label_set_text(lbl, buf);
 }
 
 /* Default status-bar text for the editor screen: the focused
@@ -6841,6 +6968,11 @@ static void update_status_visibility(void)
  * place so the auto-clear timer and the initial label setup agree. */
 static void editor_default_status(char *buf, size_t n)
 {
+    /* The file selector is this display's file browser. */
+    if (two_displays() && s_inpane_browser_open) {
+        browser_status_hint(buf, n);
+        return;
+    }
     pane_bind_focus();
     if (editor_is_read_only()) {
         /* The chapter's name, then the reader's keys. */
@@ -6864,11 +6996,8 @@ static void editor_default_status(char *buf, size_t n)
         "F1:Menu Esc:Files",
         "F1:Menu",
     };
-    project_name_t p = "";
-    if (!doc_project(s_panes[s_focus].doc, p, sizeof(p)) && s_last_project[0])
-        snprintf(p, sizeof(p), "%s", s_last_project);
-    char prefix[PROJECT_NAME_MAX + 4] = "";
-    if (p[0]) snprintf(prefix, sizeof(prefix), "%s | ", p);
+    char prefix[PROJECT_NAME_MAX + 4];
+    pane_project_prefix(s_focus, prefix, sizeof(prefix));
     fit_status_text(buf, n, prefix, hints, 4);
 }
 
@@ -6885,6 +7014,7 @@ static void restore_default_status(void)
         editor_default_status(st, sizeof(st));
         lv_label_set_text(s_lbl_status, st);
     }
+    other_display_status();
     update_status_visibility();
     if (s_lbl_br_status) {
         char hint[160];
@@ -6924,6 +7054,7 @@ static void set_status_with_timeout(const char *msg, uint32_t timeout_ms)
     ESP_LOGI(TAG, "Status: %s", msg);
     if (s_lbl_status) lv_label_set_text(s_lbl_status, msg);
     if (s_lbl_br_status) lv_label_set_text(s_lbl_br_status, msg);
+    other_display_status();
     update_status_visibility();
     bars_show();
     if (s_status_clear_timer) {
@@ -7626,7 +7757,7 @@ static void commit_usb_msc_pending_mode(void)
             editor_ui_set_status("SD card via USB: a document could not be saved");
             return;
         }
-        editor_ui_apply_split_mode(SPLIT_NONE);
+        panes_for_handoff();
         s_editor_screen_active = false;
     }
 
@@ -7646,6 +7777,13 @@ static void commit_usb_msc_pending_mode(void)
 static void close_menu(void)
 {
     s_menu_open = false;
+    bool to_selector = s_menu_from_inpane;
+    s_menu_from_inpane = false;
+    if (s_editor_screen_active && to_selector) {
+        editor_ui_show_editor();
+        show_inpane_browser();
+        return;
+    }
     if (s_editor_screen_active)
         editor_ui_show_editor();
     else
@@ -8287,6 +8425,11 @@ static bool settings_cycle_item(int row, int dir)
         draftling_lvgl_port_clear_buffers();
         invalidate_all_render_caches();
         lv_obj_invalidate(lv_scr_act());
+        if (two_displays()) {
+            /* The second one shows its document meanwhile. */
+            lv_obj_invalidate(pane_screen(1)->scr);
+            editor_ui_refresh();
+        }
         return true;
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
     } else if (idx == SET_ITEM_BACKLIGHT) {
@@ -9001,7 +9144,7 @@ static void show_msg_popup(const char *title, const char *text, bool busy)
         else               lv_obj_add_flag(s_msg_choose_btn, LV_OBJ_FLAG_HIDDEN);
     }
 #endif
-    lv_obj_set_parent(s_msg_panel, lv_scr_act());
+    lv_obj_set_parent(s_msg_panel, dialog_screen());
     lv_obj_remove_flag(s_msg_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_msg_panel);
     lv_obj_update_layout(s_msg_panel);
@@ -9619,7 +9762,7 @@ static void kermit_start(void)
         editor_ui_set_status("Sync via browser: could not save an open document");
         return;
     }
-    editor_ui_apply_split_mode(SPLIT_NONE);
+    panes_for_handoff();
     editor_doc_foreach(kermit_close_cb, NULL);
     pane_bind_focus();
     s_editor_screen_active = false;   /* close_menu() goes to the browser */
@@ -9660,7 +9803,7 @@ static void kermit_finish(void)
     close_msg_popup();
     kermit_server_stop();
     standby_set_inhibit(false);
-    if (lv_scr_act() == s_scr_browser) refresh_file_list();
+    if (browser_shown()) refresh_file_list();
     editor_ui_set_status(kermit_server_is_running()
                              ? "Sync via browser: stopping..."
                              : "Sync via browser: finished");
@@ -10107,7 +10250,7 @@ static void wifi_file_server_start_ui(wifi_file_server_mode_t mode)
         return;
     }
 
-    editor_ui_apply_split_mode(SPLIT_NONE);
+    panes_for_handoff();
     editor_doc_foreach(wifi_file_server_close_doc_cb, NULL);
     pane_bind_focus();
     s_editor_screen_active = false;
@@ -11826,10 +11969,14 @@ static void help_common_rows(std::string &out, int cols, int kc)
 {
     help_row(out, cols, kc, "F1, Ctrl+M", "Menu");
     help_row(out, cols, kc, "F10", "This help");
-    help_row(out, cols, kc, "Ctrl+1", "Single pane");
-    help_row(out, cols, kc, "Ctrl+2", "Split into two equal panes");
-    help_row(out, cols, kc, "Ctrl+3", "Split with a wide first pane; again to make it narrow");
-    help_row(out, cols, kc, "Ctrl+4", "Swap the documents of the two panes (when split)");
+    if (two_displays()) {
+        help_row(out, cols, kc, "Ctrl+4", "Swap the documents of the two displays");
+    } else {
+        help_row(out, cols, kc, "Ctrl+1", "Single pane");
+        help_row(out, cols, kc, "Ctrl+2", "Split into two equal panes");
+        help_row(out, cols, kc, "Ctrl+3", "Split with a wide first pane; again to make it narrow");
+        help_row(out, cols, kc, "Ctrl+4", "Swap the documents of the two panes (when split)");
+    }
     help_row(out, cols, kc, "Ctrl+G", "Git sync of the current project");
 #if !defined(CONFIG_DRAFTLING_NETWORK_HOST_MANAGED)
     help_row(out, cols, kc, "Ctrl+W", "WiFi connect / disconnect");
@@ -11885,7 +12032,9 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Ctrl+F", "Find in the chapter (Enter: next match, from the top again after the last; Esc: close)");
         help_row(out, cols, kc, "Alt+I", "Book information: title, folder, size, chapters, the chapter being read");
         help_row(out, cols, kc, "Ctrl+O", "Open another file or book");
-        help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split; each pane can show a book or a document)");
+        help_row(out, cols, kc, "Ctrl+Tab", two_displays()
+                     ? "Go to the other display (each can show a book or a document)"
+                     : "Switch pane (when split; each pane can show a book or a document)");
         help_row(out, cols, kc, "Esc", "Close the book");
         help_row(out, cols, kc, "Top bar", "The book's title, the chapter (N of M) and how far into it the page is");
         help_row(out, cols, kc, "Bottom bar", "The chapter's name and these keys");
@@ -11925,7 +12074,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "PgUp / PgDn", "Page up / down");
         help_row(out, cols, kc, "Ctrl+Up/Down", "Page up / down, same as PgUp / PgDn");
         help_row(out, cols, kc, "Ctrl+PgUp/PgDn", "Start / end of the document");
-        help_row(out, cols, kc, "Ctrl+Tab", "Switch pane (when split)");
+        help_row(out, cols, kc, "Ctrl+Tab", two_displays() ? "Go to the other display" : "Switch pane (when split)");
         help_row(out, cols, kc, "Ctrl+L", "Next keyboard layout (also Win+Space)");
         help_row(out, cols, kc, "Alt+I", "File and project information: words, size, Git status");
         help_common_rows(out, cols, kc);
@@ -11951,7 +12100,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Books", "Books (.epub) in the root folder are listed after the projects: Enter reads one; F2, Del, Alt+I rename, delete, describe it");
         help_row(out, cols, kc, "B", "Book browser: books in any folder (see below)");
         if (origin == HELP_FROM_INPANE)
-            help_row(out, cols, kc, "Ctrl+Tab", "Back to the editor, in the other pane");
+            help_row(out, cols, kc, "Ctrl+Tab", two_displays() ? "Back to the editor, on the other display" : "Back to the editor, in the other pane");
 
         help_heading(out, "Files of a project");
         help_row(out, cols, kc, "Up / Down", "Select a file");
@@ -11967,7 +12116,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_row(out, cols, kc, "Books", "Books (.epub) are listed with the files: Enter reads one; F2 renames it, Del deletes it (no Git check), Alt+M / Alt+C move / copy it, Alt+I describes it");
         help_row(out, cols, kc, "B", "Book browser: books in any folder (see below)");
         if (origin == HELP_FROM_INPANE)
-            help_row(out, cols, kc, "Ctrl+Tab", "Switch to the other pane");
+            help_row(out, cols, kc, "Ctrl+Tab", two_displays() ? "Go to the other display" : "Switch to the other pane");
 
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
         help_heading(out, "NEO libraries");
@@ -12135,7 +12284,21 @@ static void build_hwinfo_text(std::string &out, int cols)
     snprintf(buf, sizeof(buf), "%d x %d", (int)SCR_W * display_scale_factor(),
              (int)SCR_H * display_scale_factor());
 #else
-    snprintf(buf, sizeof(buf), "%d x %d", (int)PANEL_W, (int)PANEL_H);
+    snprintf(buf, sizeof(buf), "%s%d x %d", two_displays() ? "two displays, " : "",
+             (int)PANEL_W, (int)PANEL_H);
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    /* What the boot found out (display_present()). */
+    for (int i = 0; i < 2; i++) {
+        int on = display_present(i);
+        char name[12];
+        snprintf(name, sizeof(name), "Display %d", i + 1);
+        help_row(out, cols, kc, name,
+                 on == DISPLAY_UNCHECKED   ? "in use (cannot be checked)"
+                 : on == DISPLAY_NO_SIGNAL ? "in use, no signal from it"
+                 : !on   ? "not responding"
+                 : two_displays() ? "responding" : "responding, the only one in use");
+    }
 #endif
     help_row(out, cols, kc, "Resolution", buf);
     snprintf(buf, sizeof(buf), "%d x %d%s", (int)SCR_W, (int)SCR_H,
@@ -12860,7 +13023,7 @@ static void show_save_prompt(void)
     save_prompt_force_latin();
     s_save_mode = SAVE_MODE_SAVE_AS;
     lv_label_set_text(s_save_hdr_lbl, "Save as (Enter/Esc):");
-    lv_obj_set_parent(s_save_panel, s_scr);
+    lv_obj_set_parent(s_save_panel, focus_screen()->scr);
     lv_obj_remove_flag(s_save_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_save_panel);
     refresh_save_prompt();
@@ -12878,7 +13041,7 @@ static void show_name_prompt(save_mode_t mode, const char *hdr, const char *init
     s_save_mode = mode;
     s_save_from_inpane = s_inpane_browser_open;
     lv_label_set_text(s_save_hdr_lbl, hdr);
-    lv_obj_set_parent(s_save_panel, lv_scr_act());
+    lv_obj_set_parent(s_save_panel, dialog_screen());
     lv_obj_remove_flag(s_save_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_save_panel);
     refresh_save_prompt();
@@ -13484,7 +13647,7 @@ static void show_newfmt_prompt(newdoc_target_t target)
     s_newfmt_target = target;
     s_newfmt_open = true;
     s_newfmt_sel = 0;
-    lv_obj_set_parent(s_newfmt_panel, lv_scr_act());
+    lv_obj_set_parent(s_newfmt_panel, dialog_screen());
     lv_obj_remove_flag(s_newfmt_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_newfmt_panel);
     refresh_newfmt_prompt();
@@ -13627,7 +13790,7 @@ static uint32_t       s_pt_start_ms = 0;      /* lv_tick_get() at start */
 static uint32_t       s_pt_total_ms = 0;
 static uint32_t       s_pt_blink_start_ms = 0;
 static lv_timer_t    *s_pt_timer    = NULL;   /* tick / blink timer */
-static lv_obj_t      *s_pt_bar      = NULL;   /* the line, on lv_layer_top() */
+static lv_obj_t      *s_pt_bar[EDITOR_SCREENS] = {};   /* the line, on the top layer of each display */
 static int            s_pt_bar_h    = -1;     /* height last drawn */
 static bool           s_pt_bar_on   = true;   /* blink phase */
 static bool           s_pt_show_words = false; /* "Show word count" */
@@ -13720,13 +13883,14 @@ static void ptimer_relayout(void)
 {
     if (!s_scr) return;
     /* Editor screen bars */
-    if (s_lbl_title)    lv_obj_set_width(s_lbl_title, TITLE_W);
-    if (s_editor_hline) lv_obj_set_width(s_editor_hline, CONTENT_W);
-    if (s_editor_sline) lv_obj_set_width(s_editor_sline, CONTENT_W);
-    if (s_lbl_status) {
-        lv_obj_set_width(s_lbl_status, status_avail_width());
-        update_status_visibility();
+    for (const editor_screen_t &es : s_ed) {
+        if (!es.scr) continue;
+        lv_obj_set_width(es.title, TITLE_W);
+        lv_obj_set_width(es.hline, CONTENT_W);
+        lv_obj_set_width(es.sline, CONTENT_W);
+        lv_obj_set_width(es.status, status_avail_width());
     }
+    update_status_visibility();
 #if defined(CONFIG_DRAFTLING_HAS_BATTERY)
     const int wifi_off = 95;
 #else
@@ -13879,9 +14043,9 @@ static void ptimer_update_title(void)
 /* Position and size the line for the current state. */
 static void ptimer_update_bar(void)
 {
-    if (!s_pt_bar) return;
+    if (!s_pt_bar[0]) return;
     if (s_pt_state == PTIMER_IDLE) {
-        lv_obj_add_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+        for (lv_obj_t *bar : s_pt_bar) if (bar) lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
         s_pt_bar_h = -1;
         return;
     }
@@ -13904,14 +14068,17 @@ static void ptimer_update_bar(void)
         h = (int)((int64_t)SCR_H * p / s_wg_target);
     }
     bool show = (s_pt_state == PTIMER_RUNNING) ? true : s_pt_bar_on;
-    bool hidden = lv_obj_has_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    bool hidden = lv_obj_has_flag(s_pt_bar[0], LV_OBJ_FLAG_HIDDEN);
     if (h == s_pt_bar_h && show == !hidden) return;
     s_pt_bar_h = h;
     int sw = ptimer_strip_width();
-    lv_obj_set_pos(s_pt_bar, SCR_W - sw, 0);
-    lv_obj_set_size(s_pt_bar, sw, h > 0 ? h : 1);
-    if (show && h > 0) lv_obj_remove_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
-    else               lv_obj_add_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    for (lv_obj_t *bar : s_pt_bar) {
+        if (!bar) continue;
+        lv_obj_set_pos(bar, SCR_W - sw, 0);
+        lv_obj_set_size(bar, sw, h > 0 ? h : 1);
+        if (show && h > 0) lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
+        else               lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
+    }
     ptimer_flush_now();
 }
 
@@ -13919,16 +14086,19 @@ static void ptimer_update_bar(void)
  * by build_screens(), also after a color-theme change. */
 static void ptimer_build_bar(void)
 {
-    if (s_pt_bar) lv_obj_delete(s_pt_bar);
-    s_pt_bar = lv_obj_create(lv_layer_top());
-    lv_obj_set_style_bg_color(s_pt_bar, theme_fg(), 0);
-    lv_obj_set_style_bg_opa(s_pt_bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_pt_bar, 0, 0);
-    lv_obj_set_style_radius(s_pt_bar, 0, 0);
-    lv_obj_set_style_pad_all(s_pt_bar, 0, 0);
-    lv_obj_remove_flag(s_pt_bar, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_remove_flag(s_pt_bar, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < editor_screens(); i++) {
+        lv_obj_t *&bar = s_pt_bar[i];
+        if (bar) lv_obj_delete(bar);
+        bar = lv_obj_create(lv_display_get_layer_top(lv_obj_get_display(s_ed[i].scr)));
+        lv_obj_set_style_bg_color(bar, theme_fg(), 0);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(bar, 0, 0);
+        lv_obj_set_style_radius(bar, 0, 0);
+        lv_obj_set_style_pad_all(bar, 0, 0);
+        lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
+    }
     s_pt_bar_h = -1;
     ptimer_update_bar();
 }
@@ -13946,7 +14116,7 @@ static void ptimer_stop(void)
     }
     wg_reset();
     standby_set_idle_inhibit(false);
-    if (s_pt_bar) lv_obj_add_flag(s_pt_bar, LV_OBJ_FLAG_HIDDEN);
+    for (lv_obj_t *bar : s_pt_bar) if (bar) lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
     s_pt_bar_h = -1;
     s_ptimer_strip = 0;
     ptimer_relayout();
@@ -14089,7 +14259,7 @@ static void show_ptimer_prompt(void)
     int panel_h = overlay_row_y() + s_pt_rows * overlay_row_pitch() + 2 * OVERLAY_PAD;
     lv_obj_set_size(s_pt_panel, CONTENT_W - 20, panel_h);
     lv_obj_set_pos(s_pt_panel, 10, (SCR_H - panel_h) / 2);
-    lv_obj_set_parent(s_pt_panel, lv_scr_act());
+    lv_obj_set_parent(s_pt_panel, dialog_screen());
     lv_obj_remove_flag(s_pt_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_pt_panel);
     refresh_ptimer_prompt();
@@ -14249,7 +14419,7 @@ static void open_delete_panel(const char *hdr)
     lv_label_set_text(s_del_hdr_lbl, hdr);
     s_del_open = true;
     s_del_sel = DELCONF_CANCEL;
-    lv_obj_set_parent(s_del_panel, lv_scr_act());
+    lv_obj_set_parent(s_del_panel, dialog_screen());
     lv_obj_remove_flag(s_del_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_del_panel);
     refresh_delete_prompt();
@@ -14498,7 +14668,7 @@ static void show_leave_prompt(exit_purpose_t purpose)
     lv_obj_set_height(s_exit_panel, panel_h);
     lv_obj_set_pos(s_exit_panel, 10, (SCR_H - panel_h) / 2);
     /* Ctrl+G also comes from the file browser and the F1 menu. */
-    lv_obj_set_parent(s_exit_panel, lv_scr_act());
+    lv_obj_set_parent(s_exit_panel, dialog_screen());
     s_exit_open = true;
     s_exit_sel  = EXIT_OPT_SAVE;
     lv_obj_remove_flag(s_exit_panel, LV_OBJ_FLAG_HIDDEN);
@@ -14579,6 +14749,28 @@ static bool save_before(const char *go_label, void (*fn)(void),
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
 static void show_sleep_prompt(void) { show_leave_prompt(EXIT_PURPOSE_SLEEP); }
 
+static editor_doc_t *open_into_pane(int target, const char *path);
+
+/* The focused pane's document is also open in the other pane (one
+ * shared buffer): leaving it here loses nothing, so nothing is asked. */
+static bool focus_doc_shared(void)
+{
+    return s_pane_count > 1 && s_panes[0].doc && s_panes[0].doc == s_panes[1].doc;
+}
+
+/* Split: leaving a document for the file selector closes it in the
+ * focused pane, which gets an empty untitled one; otherwise it would
+ * come back when the selector is left with Ctrl+Tab. The single pane's
+ * document is closed by editor_ui_show_file_browser(). */
+static void close_focused_split_doc(void)
+{
+    if (s_pane_count < 2) return;
+    pane_bind_focus();
+    open_into_pane(s_focus, NULL);
+    pane_bind_focus();
+    editor_ui_refresh();
+}
+
 /* Finish a leave-prompt action once the document is no longer dirty
  * (saved, or reloaded from disk by the discard path). */
 static void leave_prompt_proceed(exit_purpose_t purpose)
@@ -14598,6 +14790,7 @@ static void leave_prompt_proceed(exit_purpose_t purpose)
         invalidate_all_render_caches();
         editor_ui_refresh();
     } else {
+        close_focused_split_doc();
         editor_ui_show_file_browser();
     }
 }
@@ -14669,8 +14862,8 @@ static void exit_prompt_activate(void)
              * about: reload it from disk so the pre-sleep auto-save has
              * nothing of it to write. The other pane's document was not
              * asked about, so the auto-save keeps its changes. (The
-             * Esc/browser path keeps the in-memory edits -- the
-             * document is still open, just not visible.) */
+             * Esc/browser path closes the document, which drops them:
+             * leave_prompt_proceed().) */
             pane_bind_focus();
             editor_discard_changes();
         }
@@ -14781,6 +14974,7 @@ static void show_search_prompt(bool replace_mode)
     s_search_match_end = -1;
     s_search_pos = (int)strlen(s_search_buf);
     s_replace_pos = (int)strlen(s_replace_buf);
+    lv_obj_set_parent(s_search_panel, focus_screen()->scr);
     lv_obj_remove_flag(s_search_panel, LV_OBJ_FLAG_HIDDEN);
     refresh_search_prompt();
 }
@@ -15217,8 +15411,8 @@ struct RowClipGuard {
 
     RowClipGuard()
     {
-        disp = lv_display_get_default();
         pane = s_rp;
+        disp = pane && pane->cont ? lv_obj_get_display(pane->cont) : NULL;
         /* Not the HIDDEN flag: the blink timer toggles it. */
         if (!disp || !pane || !s_cursor || !s_cursor_on_screen) return;
         if (editor_selection_active()) return;
@@ -15447,6 +15641,7 @@ static void load_split_from_nvs(void)
 
 static void editor_ui_apply_split_mode(split_mode_t mode)
 {
+    if (two_displays()) mode = SPLIT_HALF;   /* always one pane per display */
     bool want_split = (mode != SPLIT_NONE);
 
     if (want_split && !s_panes[1].doc) {
@@ -15465,7 +15660,7 @@ static void editor_ui_apply_split_mode(split_mode_t mode)
     if (!want_split) s_focus = 0;
     if (s_focus >= s_pane_count) s_focus = s_pane_count - 1;
 
-    save_split_to_nvs();
+    if (!two_displays()) save_split_to_nvs();
 
     layout_panes();
     invalidate_all_render_caches();
@@ -15480,6 +15675,33 @@ static void editor_ui_apply_split_mode(split_mode_t mode)
      * restore below runs before the first lv_scr_load). */
     if (s_editor_screen_active) epd_full_screen_repaint();
 #endif
+    editor_ui_refresh();
+}
+
+static void handoff_close_cb(editor_doc_t *doc, void *ctx)
+{
+    (void)ctx;
+    if (!editor_doc_get_path(doc)) return;
+    editor_set_active(doc);
+    editor_close_file();
+}
+
+/* The card is about to belong to someone else (SD card via USB, Sync via
+ * browser, the web file server), every document is saved: leave the
+ * split, so that the file browser takes the whole screen. With two
+ * displays both panes stay, emptied, and the browser comes up on the
+ * focused one. */
+static void panes_for_handoff(void)
+{
+    if (!two_displays()) {
+        editor_ui_apply_split_mode(SPLIT_NONE);
+        return;
+    }
+    if (s_inpane_browser_open) close_inpane_browser();
+    editor_doc_foreach(handoff_close_cb, NULL);
+    for (pane_t &p : s_panes) p.has_saved_view = false;
+    invalidate_all_render_caches();
+    pane_bind_focus();
     editor_ui_refresh();
 }
 
@@ -15590,6 +15812,19 @@ static void editor_ui_cycle_wide_split(void)
     editor_ui_apply_split_mode(next);
 }
 
+/* Ctrl+1 / Ctrl+2 / Ctrl+3 (HID keycodes 0x1E .. 0x20) set the split
+ * layout; true when the key was one of them. With two displays the
+ * layout is fixed and they do nothing. */
+static bool split_layout_key(uint8_t keycode)
+{
+    if (keycode < 0x1E || keycode > 0x20) return false;
+    if (two_displays()) return true;
+    if      (keycode == 0x1E) editor_ui_apply_split_mode(SPLIT_NONE);
+    else if (keycode == 0x1F) editor_ui_apply_split_mode(SPLIT_HALF);
+    else                      editor_ui_cycle_wide_split();
+    return true;
+}
+
 /* Ctrl+4: swap the documents of the two panes of a split -- each with
  * its own view (cursor, scroll, selection) -- keeping the layout (a
  * 2/3 pane stays 2/3). The keyboard focus moves with the document it
@@ -15645,7 +15880,7 @@ static void editor_ui_swap_panes(void)
     epd_full_screen_repaint();
 #endif
     editor_ui_refresh();
-    editor_ui_set_status("Panes swapped");
+    editor_ui_set_status(two_displays() ? "Displays swapped" : "Panes swapped");
 }
 
 /* Ctrl+Tab: move keyboard focus to the other pane (only meaningful
@@ -15653,9 +15888,20 @@ static void editor_ui_swap_panes(void)
 static void editor_ui_focus_other_pane(void)
 {
     if (s_pane_count < 2) return;
+    /* Two displays: a message being shown moves along with the focus. */
+    std::string msg = two_displays() ? lv_label_get_text(s_lbl_status) : "";
     s_focus = (s_focus + 1) % s_pane_count;
     pane_bind_focus();
     ensure_cursor_visible();
+    if (two_displays()) {
+        if (s_status_clear_timer) {
+            lv_label_set_text(s_lbl_status, msg.c_str());
+            other_display_status();
+            update_status_visibility();
+        } else {
+            restore_default_status();
+        }
+    }
     editor_ui_refresh();
 }
 
@@ -15868,6 +16114,7 @@ static bool suggest_place(void)
     int y = cy + ch + 1;
     if (y + h > s_rp->y + s_rp->h && cy - h - 1 >= 0) y = cy - h - 1;
 
+    lv_obj_set_parent(s_sugg_panel, focus_screen()->scr);
     lv_obj_set_size(s_sugg_panel, w, h);
     lv_obj_set_pos(s_sugg_panel, x, y);
     return true;
@@ -16393,18 +16640,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
         /* Ctrl+1 / Ctrl+2 / Ctrl+3 control the split layout. HID
          * keycodes: 1 = 0x1E, 2 = 0x1F, 3 = 0x20. Handled by keycode
          * (not layout translation) so they work in any layout. */
-        if (ev->keycode == 0x1E) {            /* Ctrl+1: single pane */
-            editor_ui_apply_split_mode(SPLIT_NONE);
-            return;
-        }
-        if (ev->keycode == 0x1F) {            /* Ctrl+2: equal split */
-            editor_ui_apply_split_mode(SPLIT_HALF);
-            return;
-        }
-        if (ev->keycode == 0x20) {            /* Ctrl+3: 2/3 <-> 1/3 */
-            editor_ui_cycle_wide_split();
-            return;
-        }
+        if (split_layout_key(ev->keycode)) return;
         if (ev->keycode == 0x21) {            /* Ctrl+4: swap the panes */
             editor_ui_swap_panes();
             return;
@@ -16521,7 +16757,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
              * cancel first (same dialog as Esc, whose save and discard
              * paths both proceed to the file browser); otherwise open
              * the browser straight away. */
-            if (editor_is_modified()) {
+            if (editor_is_modified() && !focus_doc_shared()) {
                 show_exit_prompt();
             } else {
                 editor_ui_show_file_browser();
@@ -16845,12 +17081,13 @@ static void handle_editor_key_main(const kb_event_t *ev)
             editor_ui_set_status("Buffer full -- increase editor size in menuconfig");
         break;
     case KB_KEY_ESCAPE:
-        if (editor_is_modified()) {
+        if (editor_is_modified() && !focus_doc_shared()) {
             /* Ask whether to save, discard, or keep editing. */
             show_exit_prompt();
             return;
         }
         /* No unsaved changes -- leave the editor immediately. */
+        close_focused_split_doc();
         editor_ui_show_file_browser();
         return;
     default: {
@@ -16956,6 +17193,9 @@ static void show_inpane_browser(void)
     int hdr_h = lv_font_get_line_height(FONT_11) + 2;
     if (hdr_h > ph) hdr_h = 0;
 
+    /* On the focused pane's display. */
+    lv_obj_set_parent(s_inpane_hdr, focus_screen()->scr);
+    lv_obj_set_parent(s_inpane_list, focus_screen()->scr);
     lv_obj_set_pos(s_inpane_hdr, px + 2, py);
     lv_obj_set_width(s_inpane_hdr, (pw > 4) ? pw - 4 : pw);
     lv_obj_set_pos(s_inpane_list, px, py + hdr_h);
@@ -16996,9 +17236,11 @@ static void show_inpane_browser(void)
     /* The editor screen stays active (the other pane keeps rendering);
      * keystrokes are rerouted by the s_inpane_browser_open check in
      * process_key_event. */
-    editor_ui_set_status(browser_at_root()
-                             ? "Open into pane: Enter  N:new project  Ctrl+Tab:other pane"
-                             : "Open into pane: Enter  N:new  Esc:projects  Ctrl+Tab:other pane");
+    char hint[96];
+    snprintf(hint, sizeof(hint), "%s: Enter  %s  Ctrl+Tab:%s", open_into(),
+             browser_at_root() ? "N:new project" : "N:new  Esc:projects",
+             two_displays() ? "other display" : "other pane");
+    editor_ui_set_status(hint);
 }
 
 /* Dismiss the in-pane file selector and restore the full-screen list
@@ -18057,22 +18299,12 @@ static void handle_browser_key(const kb_event_t *ev)
          * the editor so the change is visible immediately (Ctrl+O in a
          * pane then picks its file). Ctrl+1 with nothing to collapse
          * just stays on the browser. */
-        if (ev->keycode == 0x1E) {            /* Ctrl+1: single pane */
+        if (split_layout_key(ev->keycode)) {
             /* The full-screen browser only shows in single-pane mode
              * (a split editor shows the in-pane selector on Esc), so
-             * this just confirms the mode + persists it. */
-            editor_ui_apply_split_mode(SPLIT_NONE);
-            editor_ui_set_status("Split: single pane");
-            return;
-        }
-        if (ev->keycode == 0x1F) {            /* Ctrl+2: equal split */
-            editor_ui_apply_split_mode(SPLIT_HALF);
+             * Ctrl+1 just confirms the mode + persists it. */
             if (s_pane_count > 1) editor_ui_show_editor();
-            return;
-        }
-        if (ev->keycode == 0x20) {            /* Ctrl+3: 2/3 <-> 1/3 */
-            editor_ui_cycle_wide_split();
-            if (s_pane_count > 1) editor_ui_show_editor();
+            else editor_ui_set_status("Split: single pane");
             return;
         }
         if (ev->keycode == 0x21) {            /* Ctrl+4: swap the panes */
@@ -18247,6 +18479,7 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
      * selector for the other pane. */
     if (ev->keycode == KB_KEY_F1) {
         close_inpane_browser();
+        s_menu_from_inpane = two_displays();
         show_menu();
         return;
     }
@@ -18284,13 +18517,11 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
      * user collapses a split they entered by mistake, and it must work
      * from here -- a split editor shows this overlay, not the
      * full-screen browser, on Esc. */
-    if (ctrl && (ev->keycode == 0x1E || ev->keycode == 0x1F ||
-                 ev->keycode == 0x20 || ev->keycode == 0x21)) {
+    if (ctrl && ev->keycode >= 0x1E && ev->keycode <= 0x21) {
+        /* With two displays only Ctrl+4 does something. */
+        if (two_displays() && ev->keycode != 0x21) return;
         close_inpane_browser();
-        if      (ev->keycode == 0x1E) editor_ui_apply_split_mode(SPLIT_NONE);
-        else if (ev->keycode == 0x1F) editor_ui_apply_split_mode(SPLIT_HALF);
-        else if (ev->keycode == 0x20) editor_ui_cycle_wide_split();
-        else                          editor_ui_swap_panes();
+        if (!split_layout_key(ev->keycode)) editor_ui_swap_panes();
         return;
     }
 
@@ -18377,6 +18608,26 @@ static void show_display_type_notice(void)
 #endif
 
 /* Process a single key event (must be called with LVGL lock held). */
+static void caps_lock_set(bool on)
+{
+    kb_layout_set_caps_lock(on);
+    uint8_t leds = on ? KB_LED_CAPS_LOCK : 0;
+    ble_keyboard_set_leds(leds);
+#if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
+    usb_kbd_set_leds(leds);
+#endif
+    /* Other screens show the title when the editor is next drawn. */
+    if (s_scr && lv_screen_active() == s_scr) update_title_bar();
+}
+
+/* A layout whose Caps Lock key is Backspace has no key to turn Caps
+ * Lock off with: it goes off when such a layout is selected. */
+static void caps_lock_check_layout(void)
+{
+    if (kb_layout_caps_is_backspace() && kb_layout_get_caps_lock())
+        caps_lock_set(false);
+}
+
 static void process_key_event(const kb_event_t *ev)
 {
     /* Display-off standby: a key press while the display is off only
@@ -18423,18 +18674,16 @@ static void process_key_event(const kb_event_t *ev)
     }
 
     /* Caps Lock toggles, as on a PC; kb_layout_translate() applies
-     * it. The LEDs of the keyboards are set to match. */
+     * it. The LEDs of the keyboards are set to match. On Colemak the
+     * key is Backspace. */
+    caps_lock_check_layout();   /* the layout may have changed by touch */
     if (norm.keycode == KB_KEYCODE_CAPS_LOCK) {
-        bool on = !kb_layout_get_caps_lock();
-        kb_layout_set_caps_lock(on);
-        uint8_t leds = on ? KB_LED_CAPS_LOCK : 0;
-        ble_keyboard_set_leds(leds);
-#if defined(CONFIG_DRAFTLING_HAS_USB_HOST)
-        usb_kbd_set_leds(leds);
-#endif
-        /* Other screens show the title when the editor is next drawn. */
-        if (s_scr && lv_screen_active() == s_scr) update_title_bar();
-        return;
+        if (!kb_layout_caps_is_backspace()) {
+            caps_lock_set(!kb_layout_get_caps_lock());
+            return;
+        }
+        norm.keycode   = KB_KEY_BACKSPACE;
+        norm.character = 0;
     }
 
     const kb_event_t *e = &norm;
@@ -18483,6 +18732,7 @@ static void process_key_event(const kb_event_t *ev)
     } else {
         handle_browser_key(e);
     }
+    caps_lock_check_layout();
 }
 
 /* Forward declaration -- defined later in the BLE callback section. */
@@ -18614,8 +18864,14 @@ extern "C" void editor_ui_handle_key(const void *event)
         /* Reset standby inactivity timer on key-down */
         standby_reset_timer();
 
-        /* Caps Lock toggles once per press: no key repeat. */
-        if (ev->keycode == KB_KEYCODE_CAPS_LOCK) {
+        /* Caps Lock toggles once per press: no key repeat, unless it
+         * is Backspace. Not in a browser: on a Mac it reports the key's
+         * release only with the next press. */
+        bool caps_repeats = kb_layout_caps_is_backspace();
+#if defined(CONFIG_DRAFTLING_WEB_PAGE) || defined(CONFIG_DRAFTLING_TARGET_ONLINE_DEMO)
+        caps_repeats = false;
+#endif
+        if (ev->keycode == KB_KEYCODE_CAPS_LOCK && !caps_repeats) {
             if (s_key_queue) xQueueSend(s_key_queue, ev, 0);
             return;
         }
@@ -18777,7 +19033,7 @@ static void apply_pending_passkey(void)
                  "Type it on the keyboard, then press Enter",
                  (unsigned long)passkey);
         lv_label_set_text(s_passkey_label, buf);
-        lv_obj_set_parent(s_passkey_panel, lv_scr_act());
+        lv_obj_set_parent(s_passkey_panel, dialog_screen());
         lv_obj_center(s_passkey_panel);
         lv_obj_move_foreground(s_passkey_panel);
         lv_obj_remove_flag(s_passkey_panel, LV_OBJ_FLAG_HIDDEN);
@@ -19481,7 +19737,7 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
         /* If the file browser is the active screen (sync was triggered
          * from there), rebuild its file list so newly pulled files
          * appear and deleted ones disappear. */
-        if (lv_scr_act() == s_scr_browser) {
+        if (browser_shown()) {
             refresh_file_list();
         }
         /* Show the final summary for 10 s -- long enough for the user
@@ -19513,6 +19769,69 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
 
 /* ---- Initialization ---- */
 
+/* A separator rule across an editor screen. */
+static lv_obj_t *build_editor_rule(lv_obj_t *scr, int y)
+{
+    lv_obj_t *rule = lv_obj_create(scr);
+    lv_obj_set_size(rule, CONTENT_W, 1);
+    lv_obj_set_pos(rule, 0, y);
+    lv_obj_set_style_bg_color(rule, theme_fg(), 0);
+    lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(rule, 0, 0);
+    lv_obj_set_style_radius(rule, 0, 0);
+    lv_obj_set_style_pad_all(rule, 0, 0);
+    return rule;
+}
+
+/* The editor screen of display idx with its title bar. */
+static void build_editor_screen(editor_screen_t *es, int idx)
+{
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    /* A screen is created on the default display. */
+    lv_display_t *first = lv_display_get_default();
+    if (idx == 1) lv_display_set_default(draftling_lvgl_port_second_display());
+#else
+    (void)idx;
+#endif
+    es->scr = lv_obj_create(NULL);
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    lv_display_set_default(first);
+#endif
+    lv_obj_set_style_bg_color(es->scr, theme_bg(), 0);
+
+    es->title = lv_label_create(es->scr);
+    lv_obj_set_pos(es->title, 2 + HDR_IN_L, HDR_TEXT_Y);
+    lv_obj_set_width(es->title, TITLE_W);
+    lv_obj_set_style_text_font(es->title, FONT_11, 0);
+    lv_obj_set_style_text_color(es->title, theme_fg(), 0);
+    /* One line only: update_title_bar() shortens long file names, and
+     * clipping keeps anything it misjudges from wrapping over the
+     * header rule. */
+    lv_label_set_long_mode(es->title, LV_LABEL_LONG_CLIP);
+    lv_label_set_text(es->title, "Draftling");
+    es->title_text[0] = '\0';
+
+    es->hline = build_editor_rule(es->scr, HEADER_H - 1);
+}
+
+/* Its status bar, created after the panes. */
+static void build_editor_status_bar(editor_screen_t *es)
+{
+    es->sline = build_editor_rule(es->scr, SCR_H - STATUS_H);
+
+    es->status = lv_label_create(es->scr);
+    lv_obj_set_pos(es->status, 2 + STA_IN_L, SCR_H - STATUS_H + 2);
+    /* Width is constrained (see status_avail_width()) so the label
+     * never reaches the battery / wifi icon on the right and never
+     * wraps to a second line (which would extend past SCR_H and
+     * trigger LVGL's screen scrollbar on narrow color LCDs). */
+    lv_label_set_long_mode(es->status, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(es->status, status_avail_width());
+    lv_obj_set_style_text_font(es->status, FONT_11, 0);
+    lv_obj_set_style_text_color(es->status, theme_fg(), 0);
+    lv_label_set_text(es->status, "F1:Menu Esc:Files");
+}
+
 /* Build (or rebuild) every LVGL screen, overlay and timer that
  * displays the current theme. Called from editor_ui_init() at boot
  * and again from rebuild_screens_for_theme() after a theme change.
@@ -19523,32 +19842,8 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
  * NULLed. */
 static void build_screens(void)
 {
-    /* ---- Editor screen ---- */
-    s_scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_scr, theme_bg(), 0);
-
-    /* Title bar */
-    s_lbl_title = lv_label_create(s_scr);
-    lv_obj_set_pos(s_lbl_title, 2 + HDR_IN_L, HDR_TEXT_Y);
-    lv_obj_set_width(s_lbl_title, TITLE_W);
-    lv_obj_set_style_text_font(s_lbl_title, FONT_11, 0);
-    lv_obj_set_style_text_color(s_lbl_title, theme_fg(), 0);
-    /* One line only: update_title_bar() shortens long file names, and
-     * clipping keeps anything it misjudges from wrapping over the
-     * header rule. */
-    lv_label_set_long_mode(s_lbl_title, LV_LABEL_LONG_CLIP);
-    lv_label_set_text(s_lbl_title, "Draftling");
-
-    /* Header separator line */
-    lv_obj_t *hline = lv_obj_create(s_scr);
-    s_editor_hline = hline;
-    lv_obj_set_size(hline, CONTENT_W, 1);
-    lv_obj_set_pos(hline, 0, HEADER_H - 1);
-    lv_obj_set_style_bg_color(hline, theme_fg(), 0);
-    lv_obj_set_style_bg_opa(hline, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(hline, 0, 0);
-    lv_obj_set_style_radius(hline, 0, 0);
-    lv_obj_set_style_pad_all(hline, 0, 0);
+    /* ---- Editor screen (one per display): title bar ---- */
+    for (int i = 0; i < editor_screens(); i++) build_editor_screen(&s_ed[i], i);
 
     /* Editor content area -- one container per pane. Both panes are
      * created up-front; layout_panes() positions/sizes them and hides
@@ -19558,7 +19853,7 @@ static void build_screens(void)
     for (int p = 0; p < EDITOR_MAX_PANES; p++) {
         pane_bind(p);
 
-        s_cont_edit = lv_obj_create(s_scr);
+        s_cont_edit = lv_obj_create(pane_screen(p)->scr);
         lv_obj_set_pos(s_cont_edit, 0, EDITOR_Y);
         lv_obj_set_size(s_cont_edit, CONTENT_W, EDITOR_H);
         lv_obj_set_style_bg_opa(s_cont_edit, LV_OPA_TRANSP, 0);
@@ -19622,27 +19917,7 @@ static void build_screens(void)
     layout_panes();
 
     /* Status bar */
-    lv_obj_t *sline = lv_obj_create(s_scr);
-    s_editor_sline = sline;
-    lv_obj_set_size(sline, CONTENT_W, 1);
-    lv_obj_set_pos(sline, 0, SCR_H - STATUS_H);
-    lv_obj_set_style_bg_color(sline, theme_fg(), 0);
-    lv_obj_set_style_bg_opa(sline, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(sline, 0, 0);
-    lv_obj_set_style_radius(sline, 0, 0);
-    lv_obj_set_style_pad_all(sline, 0, 0);
-
-    s_lbl_status = lv_label_create(s_scr);
-    lv_obj_set_pos(s_lbl_status, 2 + STA_IN_L, SCR_H - STATUS_H + 2);
-    /* Width is constrained below (see status_avail_width()) so the
-     * label never reaches the battery / wifi icon on the right and
-     * never wraps to a second line (which would extend past SCR_H
-     * and trigger LVGL's screen scrollbar on narrow color LCDs). */
-    lv_label_set_long_mode(s_lbl_status, LV_LABEL_LONG_CLIP);
-    lv_obj_set_width(s_lbl_status, status_avail_width());
-    lv_obj_set_style_text_font(s_lbl_status, FONT_11, 0);
-    lv_obj_set_style_text_color(s_lbl_status, theme_fg(), 0);
-    lv_label_set_text(s_lbl_status, "F1:Menu Esc:Files");
+    for (int i = 0; i < editor_screens(); i++) build_editor_status_bar(&s_ed[i]);
     update_status_visibility();
 
 #if defined(CONFIG_DRAFTLING_HAS_BATTERY)
@@ -19720,7 +19995,7 @@ static void build_screens(void)
     lv_obj_set_style_text_color(s_inpane_hdr, theme_fg(), 0);
     lv_obj_set_style_bg_color(s_inpane_hdr, theme_bg(), 0);
     lv_obj_set_style_bg_opa(s_inpane_hdr, LV_OPA_COVER, 0);
-    lv_label_set_text(s_inpane_hdr, "Open into pane");
+    lv_label_set_text(s_inpane_hdr, open_into());
     lv_obj_add_flag(s_inpane_hdr, LV_OBJ_FLAG_HIDDEN);
 
     s_inpane_list = lv_list_create(s_scr);
@@ -20532,6 +20807,10 @@ static void build_screens(void)
     /* Writing-timer line on the top layer, in the current theme. */
     ptimer_build_bar();
 
+#if defined(CONFIG_DRAFTLING_DISPLAY_DUAL)
+    /* The second display's only screen. */
+    if (two_displays()) lv_scr_load(s_ed[1].scr);
+#endif
     /* Start on BLE prompt screen (transitions to file browser on connect) */
     lv_scr_load(s_scr_ble_prompt);
 }
@@ -20570,14 +20849,15 @@ static void teardown_screens(void)
     if (s_scr_help)       { lv_obj_delete(s_scr_help);       s_scr_help       = NULL; }
     if (s_scr_settings)   { lv_obj_delete(s_scr_settings);   s_scr_settings   = NULL; }
     if (s_scr_ble_prompt) { lv_obj_delete(s_scr_ble_prompt); s_scr_ble_prompt = NULL; }
-    if (s_scr)            { lv_obj_delete(s_scr);            s_scr            = NULL; }
+    for (editor_screen_t &es : s_ed) {
+        if (es.scr) lv_obj_delete(es.scr);
+        es = {};
+    }
 
     /* NULL every child-widget pointer so any stale reference
      * crashes deterministically instead of touching freed memory.
      * The per-pane widgets (container, cursor, logo, line label
      * pool) are cleared for every pane. */
-    s_lbl_title = s_lbl_status = NULL;
-    s_editor_hline = s_editor_sline = NULL;
     /* The rebuilt bars start out shown. */
     s_bars_hidden = false;
     if (s_bars_timer) lv_timer_pause(s_bars_timer);
@@ -20769,7 +21049,7 @@ extern "C" void editor_ui_files_changed(const char *path)
 {
     if (path) editor_reload_path(path);
     if (s_editor_screen_active) editor_ui_refresh();
-    if (lv_scr_act() == s_scr_browser) refresh_file_list();
+    if (browser_shown()) refresh_file_list();
 }
 
 /* Lay every screen out again for the LVGL display's new size (SCR_W /
@@ -20902,8 +21182,18 @@ extern "C" void editor_ui_init(void)
      * The documents themselves are not auto-reopened (the boot flow
      * shows the file browser), but the saved split mode is materialized
      * so the editor screen comes up in the same layout the user left. */
-    load_split_from_nvs();
-    if (s_split_mode != SPLIT_NONE) {
+    if (two_displays()) {
+        /* Always split, one empty document on each. Drawn once, since
+         * the second display is visible from the start. */
+        editor_ui_apply_split_mode(SPLIT_HALF);
+        restore_default_status();
+        s_editor_screen_active = true;
+        editor_ui_refresh();
+        s_editor_screen_active = false;
+    } else {
+        load_split_from_nvs();
+    }
+    if (!two_displays() && s_split_mode != SPLIT_NONE) {
         split_mode_t m = s_split_mode;
         s_split_mode = SPLIT_NONE;     /* force apply to run the enable path */
         editor_ui_apply_split_mode(m);

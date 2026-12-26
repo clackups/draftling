@@ -189,7 +189,7 @@ extern "C" void linux_restart(void)
     exit(1);
 }
 
-/* Same as pre_sleep_autosave() in main.cpp. */
+/* Same as pre_sleep_autosave() in board_common.cpp. */
 static void pre_sleep_linux(void)
 {
     if (draftling_lvgl_port_lock(2000)) {

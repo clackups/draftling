@@ -36,7 +36,7 @@
  * On-board QMI8658 IMU and PCF85063 RTC on I2C (SDA=15, SCL=7) are
  * not used by Draftling. Neither interrupt line reaches the ESP32
  * (the IMU's INT1 resistor to GPIO0 is not fitted, the RTC's INT is
- * unconnected), so main.cpp only quiets both chips once at boot --
+ * unconnected), so waveshare_lcd_316.cpp only quiets both chips once at boot --
  * see ws_lcd316_quiet_i2c_peripherals().
  *
  * Included by main/app_config.h when

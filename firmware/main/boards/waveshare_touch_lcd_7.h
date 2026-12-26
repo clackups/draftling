@@ -14,7 +14,7 @@
  * capacitive touchscreen:
  *   EXIO1 = touch reset, EXIO2 = backlight enable (on/off only, no
  *   PWM), EXIO3 = LCD reset, EXIO4 = SD card chip-select (active
- *   low; the SD card is the only device on its SPI bus, so main.cpp
+ *   low; the SD card is the only device on its SPI bus, so waveshare_touch_lcd_7.cpp
  *   asserts this once at boot instead of toggling it per-transfer --
  *   see sd_card_init_spi()'s cs=-1 handling).
  * EXIO5 (USB/CAN transceiver select) and EXIO0 are not used by
@@ -24,7 +24,7 @@
  * directly by components/display/display_rgb.cpp, matching the
  * existing convention that the RGB backend owns every panel-only
  * GPIO/EXIO itself (see sunton_8048s070.h); only the touch-reset and
- * SD chip-select EXIO pins are defined here for main.cpp to consume.
+ * SD chip-select EXIO pins are defined here for waveshare_touch_lcd_7.cpp to consume.
  *
  * All pin numbers and the CH422G EXIO assignments below are taken
  * from the upstream board file shipped with
@@ -48,7 +48,7 @@
 #define I2C_SDA_PIN     8
 #define I2C_SCL_PIN     9
 
-/* CH422G EXIO pin assignments consumed by main.cpp (components/io_expander).
+/* CH422G EXIO pin assignments consumed by waveshare_touch_lcd_7.cpp (components/io_expander).
  * EXIO2 (backlight) and EXIO3 (LCD reset) are consumed directly by
  * components/display/display_rgb.cpp instead -- see the comment above. */
 #define CH422G_TOUCH_RST_PIN 1
@@ -56,7 +56,7 @@
 
 /* On-board MicroSD slot on a dedicated SPI bus (MOSI/MISO/SCK are
  * direct GPIOs; chip-select is CH422G EXIO4, asserted once at boot
- * -- see CH422G_SD_CS_PIN above and main.cpp's SD-init block).
+ * -- see CH422G_SD_CS_PIN above and waveshare_touch_lcd_7.cpp's SD-init block).
  * SD_SPI_CS_PIN is -1 so sd_card_init_spi() leaves hardware CS
  * control disabled (sdspi_device_config_t.gpio_cs = GPIO_NUM_NC). */
 #define SD_SPI_MOSI_PIN 11
@@ -80,11 +80,11 @@
 
 /* GT911 capacitive touch controller. INT is a direct GPIO (used both
  * for the LVGL pointer indev and, during boot, as a push-pull output
- * held low while main.cpp pulses the CH422G touch-reset line so the
+ * held low while waveshare_touch_lcd_7.cpp pulses the CH422G touch-reset line so the
  * GT911 latches its primary I2C address 0x5D). RST is not a direct
  * GPIO -- see CH422G_TOUCH_RST_PIN above -- so TOUCH_RST_PIN is left
  * at the Kconfig default of -1 and touchscreen.cpp skips its own
- * GPIO reset pulse (main.cpp has already reset the chip by the time
+ * GPIO reset pulse (waveshare_touch_lcd_7.cpp has already reset the chip by the time
  * touchscreen_init() runs). The panel is natively landscape 800x480,
  * so no axis swap or mirror is needed. */
 #define TOUCH_I2C_ADDR  0x5D

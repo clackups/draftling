@@ -185,7 +185,7 @@ int battery_init_axp2101(void *i2c_master_bus);
  * PaperMono. Besides selecting the M5PM1 as the battery monitor, this
  * disables the chip's I2C idle sleep and watchdog, switches on its
  * 3.3 V / 5 V rails and charging and switches the red leg of the
- * RGB status LED off, so main.cpp calls it early in boot, before the
+ * RGB status LED off, so the board code calls it early in boot, before the
  * display is initialized.
  *
  * The M5PM1 measures the cell voltage only; the percentage comes from
