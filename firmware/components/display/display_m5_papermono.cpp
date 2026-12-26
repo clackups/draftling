@@ -16,7 +16,7 @@
  *
  * Panel: 800x480. SPI: SCLK=15, MOSI=14, CS=16, DC=17, BUSY=18, no
  * MISO. The panel's RST line and its 3.3 V supply are not GPIOs but
- * M5IOE1 IO-expander outputs; main.cpp switches the supply on and
+ * M5IOE1 IO-expander outputs; the board code switches the supply on and
  * pulses RST before display_init() (see main/boards/
  * m5stack_papermono.h), so this backend never touches them. The
  * front-light is the M5PM1 power-management chip's PWM0 output,
@@ -280,7 +280,7 @@ static void quick_param(const uint8_t *d, size_t n)
 
 extern "C" void display_set_shared_i2c_bus(void *bus_handle)
 {
-    /* The panel supply and reset are switched from main.cpp through
+    /* The panel supply and reset are switched from the board code through
      * the M5IOE1 before display_init() (see the file header); nothing
      * to do here. */
     (void)bus_handle;
@@ -358,7 +358,7 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
         qc.type_frames = CONFIG_DRAFTLING_EPD_QUICK_FRAMES;
         /* No idle deep sleep: only a hardware reset wakes the
          * controller, and the panel's reset line is an M5IOE1 output
-         * that main.cpp drives. */
+         * that the board code drives. */
         qc.reinit = NULL;
         s_quick = epd_quick_init(&qc);
     }

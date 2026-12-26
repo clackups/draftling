@@ -15,7 +15,8 @@ does not touch -- it powers down the digital domain but leaves the
 RTC peripherals up and leaves analog peripherals in whatever state
 their drivers left them.
 
-The fix is `pre_sleep_t5_deinit()` in `main/main.cpp`, registered
+The fix is `pre_sleep_t5_deinit()` in
+`main/boards/lilygo_t5_epd_s3_pro.cpp`, registered
 as the standby pre-sleep callback under
 `CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO` (which covers both the
 Pro and the Pro Lite SKUs). It walks the
@@ -64,5 +65,6 @@ roughly a month of idle on a fully charged pack.
 - `components/touchscreen/touchscreen.cpp` -- `touchscreen_sleep()` (GT911 0x8040 cmd 0x05).
 - `components/display/display_epdiy.cpp` -- `display_deep_sleep_prepare()` (LEDC zero, GPIO 11 hold, epdiy teardown).
 - `components/sd_card/sd_card.cpp` -- `sd_card_deinit()` (SPI bus free).
-- `main/main.cpp` -- `pre_sleep_t5_deinit()` (orchestrator), `t5_lora_sleep()`, `t5_gps_sleep()`, `t5_disable_radios_at_boot()`, `t5_isolate_unused_gpios()`.
+- `main/boards/lilygo_t5_epd_s3_pro.cpp` -- `pre_sleep_t5_deinit()` (orchestrator), `t5_isolate_unused_gpios()`.
+- `main/boards/lilygo_t5_radios.cpp` -- `t5_lora_sleep()`, `t5_gps_sleep()`, `t5_disable_radios_at_boot()`.
 - `components/standby/standby.cpp` -- `standby_enter_sleep()` calls the registered pre-sleep callback before `esp_deep_sleep_start()`.

@@ -34,7 +34,7 @@
  *                                  Handle is later handed to the
  *                                  Draftling touchscreen component
  *                                  via touchscreen_config_t.i2c_bus
- *                                  (set in main.cpp), the same
+ *                                  (set in the board code), the same
  *                                  pattern as on the LilyGO T5 EPD
  *                                  E-Paper boards.
  *   - bsp_display_brightness_init() - LEDC channel on GPIO22.
@@ -167,7 +167,7 @@ extern "C" void display_init(int /*pin_a*/, int /*pin_b*/, int /*pin_c*/,
     s_width  = width;
     s_height = height;
 
-    /* The BSP owns the I2C master bus. If main.cpp has not called
+    /* The BSP owns the I2C master bus. If the board code has not called
      * bsp_i2c_init() yet (it does so right before display_init()
      * to share the handle with the touchscreen), call it here for
      * safety -- bsp_i2c_init() is idempotent and returns the same
@@ -364,7 +364,7 @@ extern "C" void display_set_shared_i2c_bus(void * /*bus_handle*/)
 {
     /* The MIPI-DSI backend does not consume an externally created
      * I2C bus -- the BSP creates and owns the I2C bus itself via
-     * bsp_i2c_init(). main.cpp instead reads the bus back out via
+     * bsp_i2c_init(). The board code instead reads the bus back out via
      * bsp_i2c_get_handle() and hands it to the touchscreen
      * component (touchscreen_config_t.i2c_bus). */
 }

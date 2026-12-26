@@ -36,6 +36,14 @@
 #define LCD_RST_PIN         -1
 #define LCD_TE_PIN          38
 #define LCD_BL_PIN          1
+/* This AXS15231B ignores the MADCTL MV (swap-XY) bit (same observation
+ * as Tactility's driver for this board), so the backend rotates in
+ * software at flush time to present the 320x480 portrait panel as
+ * 480x320 landscape. The vendor register block in display_axs15231b.cpp
+ * comes from this board's reference and is needed to drive the panel
+ * out of its weak factory defaults. */
+#define LCD_SWAP_XY          1
+#define LCD_SKIP_VENDOR_INIT 0
 
 /* SD card on a dedicated SPI bus */
 #define SD_SPI_MOSI_PIN     11

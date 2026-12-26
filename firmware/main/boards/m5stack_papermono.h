@@ -21,7 +21,7 @@
  * matching the other single-board e-paper backends. The panel has no
  * GPIO reset line: RST and its 3.3 V supply sit on the M5IOE1
  * expander (EPD_RST_IOE_PIN / EPD_EN_IOE_PIN below), driven by
- * main.cpp before display_init().
+ * m5stack_papermono.cpp before display_init().
  *
  * Included by main/app_config.h when
  * CONFIG_DRAFTLING_MODEL_M5STACK_PAPERMONO is selected.
@@ -88,7 +88,7 @@
 /* Two active-low user buttons with external pull-ups, both
  * RTC-capable. Button A is the deep-sleep wake source and, via the
  * generic wakeup_btn_init() poller, forgets all BLE keyboards on a
- * 2 s hold. papermono_btn_init() in main.cpp turns short presses into
+ * 2 s hold. papermono_btn_init() in m5stack_papermono.cpp turns short presses into
  * Page Up (A) / Page Down (B); a 2 s hold of B enters deep sleep
  * (CONFIG_DRAFTLING_SLEEP_BUTTON_GPIO). The power button is handled
  * by the M5PM1 itself (power on, reset, power off). */

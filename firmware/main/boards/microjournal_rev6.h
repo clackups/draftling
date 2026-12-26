@@ -67,7 +67,7 @@
 #define BATT_DIVIDER        1
 
 /* No wake button: any key wakes the device (see the pre-sleep hook in
- * main.cpp, matrix_kbd_prepare_sleep()). */
+ * microjournal_rev6.cpp, matrix_kbd_prepare_sleep()). */
 #define WAKEUP_GPIO_NUM     -1
 
 /* ---- Keyboard matrix ---- */

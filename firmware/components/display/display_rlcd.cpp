@@ -699,7 +699,7 @@ extern "C" void display_deep_sleep_prepare(void)
      * boot. Then park the control lines at their idle levels (CS and
      * RST high, the rest low) and hold them, so no floating input
      * toggles the controller or draws current. The caller enables
-     * gpio_deep_sleep_hold_en(); main.cpp releases the holds before
+     * gpio_deep_sleep_hold_en(); the board code releases the holds before
      * display_init() on the next boot. */
     if (!s_io_handle || s_asleep) return;
     s_asleep = true;

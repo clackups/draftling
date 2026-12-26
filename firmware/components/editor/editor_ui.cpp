@@ -302,7 +302,7 @@ static inline bool scr_axes_swapped(void) { return !display_orientation_is_portr
 static inline bool scr_axes_swapped(void) { return display_orientation_is_portrait(); }
 #endif
 /* The panel size: on boards with display modules of different sizes
- * (CONFIG_DRAFTLING_DISPLAY_SWITCHABLE) the one main.cpp set for the
+ * (CONFIG_DRAFTLING_DISPLAY_SWITCHABLE) the one the board code set for the
  * display type in use (display_panel.h, frozen for the session). */
 #if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
 #include "display_panel.h"

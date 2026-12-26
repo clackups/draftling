@@ -14,7 +14,7 @@
  * Panel: 800x480, no mirror. SPI: SCLK=13, MOSI=14, MISO=12, CS=15,
  * DC=16, RST=17, BUSY=18, panel power-enable EP_PWR_EN=47
  * (active-high plain GPIO, no PMIC). The bus is shared with the
- * MicroSD card (CS=8), which main.cpp powers and deselects before
+ * MicroSD card (CS=8), which the board code powers and deselects before
  * display_init() runs: with the card unpowered, the panel never
  * received a usable image. No front-light.
  *

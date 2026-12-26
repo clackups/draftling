@@ -44,7 +44,7 @@
 
 /* GT911 capacitive touch controller. A dedicated power-enable line
  * (active-low) must be driven low before touch bring-up; there is no
- * touchscreen_config_t field for this, so main.cpp drives it directly
+ * touchscreen_config_t field for this, so xteink_x4_pro.cpp drives it directly
  * as a one-off GPIO poke (same style as the LilyGO LoRa-CS drive).
  *
  * The FreeInk SDK's GT911 config (swapXY=true, flipY=true) was used
@@ -75,7 +75,7 @@
 #define BATT_DIVIDER    1
 
 /* On-board MicroSD, SDMMC 1-bit mode. Power-enable line (active-low)
- * driven directly in main.cpp before sd_card_init(), same style as
+ * driven directly in xteink_x4_pro.cpp before sd_card_init(), same style as
  * TOUCH_POWER_EN_PIN above. */
 #define SD_CLK_PIN      41
 #define SD_CMD_PIN      42
@@ -83,7 +83,7 @@
 #define SD_POWER_EN_PIN 5
 
 /* Left/Right buttons (active-low) inject Page Up / Page Down into the
- * editor -- see xteink_x4_pro_btn_init() in main.cpp. Power (active-low)
+ * editor -- see xteink_x4_pro_btn_init() in xteink_x4_pro.cpp. Power (active-low)
  * is the standard deep-sleep wake / BLE-forget button, same as BOOT on
  * every other board. All three are RTC-capable GPIOs. */
 #define BTN_LEFT_PIN    0

@@ -20,7 +20,7 @@
  * On ESP32-S3, usb_kbd_init() installs the USB Host stack and starts
  * its daemon task; the board must provide 5 V on host VBUS. On the
  * M5Stack Tab5, the BSP owns PHY, VBUS and daemon startup, and
- * main.cpp calls bsp_usb_host_start() first.
+ * the board code calls bsp_usb_host_start() first.
  */
 
 #include "ble_keyboard.h"   /* kb_event_t, kb_event_callback_t */

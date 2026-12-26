@@ -129,7 +129,7 @@ seen right after an update.
 | Color LCD | ST7796 over SPI, `lvgl_port.cpp` | `src/lvgl_port_demo.c`: LVGL renders into a frame buffer, changed rectangles go to a `<canvas>`; the page scales it with crisp pixels and dims it for the backlight setting |
 | E-paper | `display_reterminal_sticky.cpp` | `src/display_demo.c`: a simulated SSD1677 panel, see below |
 | Touch | FT6336U / GT911 | mouse / pen / finger on the canvas -> LVGL pointer |
-| Buttons | GPIO pollers in `main.cpp` | `src/buttons_demo.c` + buttons beside the screen: FNK0104S BOOT (hold 2 s: forget keyboards); Sticky Power (press: sleep, hold 2 s: forget keyboards), Up / Down (Page Up / Page Down) |
+| Buttons | GPIO pollers in `main.cpp` and `main/boards/*.cpp` | `src/buttons_demo.c` + buttons beside the screen: FNK0104S BOOT (hold 2 s: forget keyboards); Sticky Power (press: sleep, hold 2 s: forget keyboards), Up / Down (Page Up / Page Down) |
 | Keyboard | BLE HID (`ble_keyboard`) | `src/ble_keyboard_demo.c` + `web/demo.js`: browser key events -> HID usage codes and modifier byte, so the firmware's own layouts, dead keys, input methods and key repeat apply |
 | SD card | FAT on MicroSD | Emscripten file system at `/sdcard`, kept in IndexedDB; `sd_card.cpp` runs unchanged on top of `src/sd_hw_demo.c`. Shared by all variants, like a card moved between devices |
 | NVS | flash | `src/nvs_demo.cpp`, one file per board in IndexedDB (`/persist/nvs-<board>.bin`) |

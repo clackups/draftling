@@ -53,7 +53,7 @@
  *   - v1: Goodix GT911 capacitive touch at I2C 0x14 (backup
  *         address). RST is not wired to any ESP32-P4 GPIO, so
  *         the GT911 internal POR is triggered by power-cycling
- *         BSP_TOUCH_EN through the first PI4IOE5V6408. main.cpp
+ *         BSP_TOUCH_EN through the first PI4IOE5V6408. m5stack_tab5.cpp
  *         pre-drives GPIO23 LOW (overriding the 3V3 pull-up on
  *         INT) before that toggle so the GT911 latches its
  *         backup address rather than the unused 0x5D.
@@ -70,7 +70,7 @@
  * esp_lcd_touch_handle_t. touchscreen.cpp polls through
  * esp_lcd_touch_read_data + esp_lcd_touch_get_coordinates so
  * the same source handles both variants transparently. The
- * pre-display TOUCH_EN power-cycle in main.cpp still runs (it
+ * pre-display TOUCH_EN power-cycle in m5stack_tab5.cpp still runs (it
  * is the only thing that fixes the v1 GT911 address latch).
  *
  * TOUCH_I2C_ADDR / TOUCH_RST_PIN below are kept as nominal
@@ -103,7 +103,7 @@
 
 /* No board-managed battery ADC: Tab5 carries a 2S NP-F550 Li-ion
  * pack monitored by an INA226 power monitor at I2C 0x41 (on the
- * system I2C bus, SDA=31 / SCL=32 above). main.cpp calls
+ * system I2C bus, SDA=31 / SCL=32 above). m5stack_tab5.cpp calls
  * battery_init_ina226(bsp_i2c_get_handle(), 0x41, 2) under
  * CONFIG_DRAFTLING_BATTERY_INA226 (defaulted y for this board), and
  * the editor status bar picks the percentage up via

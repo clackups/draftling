@@ -36,7 +36,7 @@
  * card until a power cycle.
  *
  * The vendor runs the SD card at 20 MHz and lowered the drive strength
- * of SCLK / MOSI one step to tame ringing on the shared bus; main.cpp
+ * of SCLK / MOSI one step to tame ringing on the shared bus; onepage_c61.cpp
  * does the same. */
 #define EPD_SPI_HOST        SPI2_HOST
 #define EPD_SCLK_PIN        22
