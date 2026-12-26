@@ -14480,6 +14480,28 @@ static bool save_before(const char *go_label, void (*fn)(void),
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
 static void show_sleep_prompt(void) { show_leave_prompt(EXIT_PURPOSE_SLEEP); }
 
+static editor_doc_t *open_into_pane(int target, const char *path);
+
+/* The focused pane's document is also open in the other pane (one
+ * shared buffer): leaving it here loses nothing, so nothing is asked. */
+static bool focus_doc_shared(void)
+{
+    return s_pane_count > 1 && s_panes[0].doc && s_panes[0].doc == s_panes[1].doc;
+}
+
+/* Split: leaving a document for the file selector closes it in the
+ * focused pane, which gets an empty untitled one; otherwise it would
+ * come back when the selector is left with Ctrl+Tab. The single pane's
+ * document is closed by editor_ui_show_file_browser(). */
+static void close_focused_split_doc(void)
+{
+    if (s_pane_count < 2) return;
+    pane_bind_focus();
+    open_into_pane(s_focus, NULL);
+    pane_bind_focus();
+    editor_ui_refresh();
+}
+
 /* Finish a leave-prompt action once the document is no longer dirty
  * (saved, or reloaded from disk by the discard path). */
 static void leave_prompt_proceed(exit_purpose_t purpose)
@@ -14499,6 +14521,7 @@ static void leave_prompt_proceed(exit_purpose_t purpose)
         invalidate_all_render_caches();
         editor_ui_refresh();
     } else {
+        close_focused_split_doc();
         editor_ui_show_file_browser();
     }
 }
@@ -14570,8 +14593,8 @@ static void exit_prompt_activate(void)
              * about: reload it from disk so the pre-sleep auto-save has
              * nothing of it to write. The other pane's document was not
              * asked about, so the auto-save keeps its changes. (The
-             * Esc/browser path keeps the in-memory edits -- the
-             * document is still open, just not visible.) */
+             * Esc/browser path closes the document, which drops them:
+             * leave_prompt_proceed().) */
             pane_bind_focus();
             editor_discard_changes();
         }
@@ -16422,7 +16445,7 @@ static void handle_editor_key_main(const kb_event_t *ev)
              * cancel first (same dialog as Esc, whose save and discard
              * paths both proceed to the file browser); otherwise open
              * the browser straight away. */
-            if (editor_is_modified()) {
+            if (editor_is_modified() && !focus_doc_shared()) {
                 show_exit_prompt();
             } else {
                 editor_ui_show_file_browser();
@@ -16746,12 +16769,13 @@ static void handle_editor_key_main(const kb_event_t *ev)
             editor_ui_set_status("Buffer full -- increase editor size in menuconfig");
         break;
     case KB_KEY_ESCAPE:
-        if (editor_is_modified()) {
+        if (editor_is_modified() && !focus_doc_shared()) {
             /* Ask whether to save, discard, or keep editing. */
             show_exit_prompt();
             return;
         }
         /* No unsaved changes -- leave the editor immediately. */
+        close_focused_split_doc();
         editor_ui_show_file_browser();
         return;
     default: {

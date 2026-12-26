@@ -558,7 +558,9 @@ in landscape, the top one in portrait.
 
 Each pane opens a file for itself: while split, **Ctrl+O** opens the
 file browser for the focused pane, so the picked file loads into that
-pane while the other pane keeps its document. The two files can come
+pane while the other pane keeps its document. **Esc** closes the
+focused pane's file; a file open in both panes stays open in the other
+one. The two files can come
 from different projects: Esc in the pane's file selector goes up to
 the list of projects (and does nothing there); Ctrl+Tab leaves the
 selector without opening a file. **Ctrl+Tab** moves

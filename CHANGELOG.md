@@ -47,6 +47,11 @@ in the git log.
 
 ### Fixed
 
+- **Esc closes a file in a split screen.** The file came back when the
+  file selector was left with Ctrl+Tab, also after "Exit without
+  saving". A file open in both panes is now closed in the focused one
+  only, without a question, and stays open in the other.
+
 - **Bluetooth typing on the ZSA Wireless Voyager.** Draftling finds
   the keyboard input even when a device offers more than ten Bluetooth
   services. It reuses the saved pairing when reconnecting.
