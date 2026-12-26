@@ -1,0 +1,41 @@
+# ESP32-specific defaults
+# Applied automatically when: idf.py set-target esp32
+#
+# Currently the only ESP32 board supported is the Zerowriter Ink (a
+# Soldered Inkplate 5 Gen2: ESP32-WROVER, 4 MB flash, 8 MB quad PSRAM of
+# which the ESP32 maps 4 MB). The flash size and partition table are in
+# sdkconfig.defaults.zerowriter_ink.
+
+# The vendor image's bootloader header: DIO at 80 MHz.
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+
+# PSRAM (quad SPI, shares the 80 MHz clock with the flash).
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_80M=y
+# Push WiFi/LWIP dynamic allocations to PSRAM to free internal DRAM.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# epdiy prepares every panel line on the CPU (two render tasks, one per
+# core); the Inkplate library runs the chip at 240 MHz as well.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# WiFi: same internal-RAM budget as the ESP32-S3 boards (see
+# sdkconfig.defaults.esp32s3 for the reasoning behind each value).
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=32
+CONFIG_ESP_WIFI_DYNAMIC_RX_MGMT_BUF=1
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=6
+CONFIG_ESP_WIFI_AMPDU_TX_ENABLED=n
+CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n
+# Internal RAM is short next to epdiy's 64 KB LUT and line queues: fewer
+# static WiFi TX buffers, and the WiFi / LWIP hot paths stay in flash
+# (IRAM is shared with the heap on the ESP32 as well).
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_LWIP_IRAM_OPTIMIZATION=n
+
+# The default ESP-IDF main task stack (3.5 KB) is too tight for the
+# editor's call chains.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

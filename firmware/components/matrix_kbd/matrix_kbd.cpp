@@ -16,6 +16,7 @@
 
 #include "driver/gpio.h"
 #include "driver/rtc_io.h"
+#include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_sleep.h"
@@ -49,15 +50,26 @@ static uint8_t  s_osm_pending;        /* one-shot modifiers armed */
 
 static int nkeys(void) { return s_cfg->nrows * s_cfg->ncols; }
 
-/* Modifiers / layer of the keys held now. */
-static void held_state(uint8_t *mods, uint8_t *osm_held, uint8_t *layer)
+static bool is_layer_mod(uint16_t a) { return KIND(a) >= 0x0800 && KIND(a) <= 0x0F00; }
+
+/* Modifiers / layer of the keys held now; lmods: the modifiers of
+ * MKBD_LAYER_MOD keys. */
+static void held_state(uint8_t *mods, uint8_t *osm_held, uint8_t *layer,
+                       uint8_t *lmods)
 {
     *mods = 0;
     *osm_held = 0;
     *layer = 0;
+    *lmods = 0;
     for (int k = 0; k < nkeys(); k++) {
         if (!s_stable[k]) continue;
         uint16_t a = s_action[k];
+        if (is_layer_mod(a)) {
+            *lmods |= ARG(a);
+            uint8_t l = (uint8_t)((KIND(a) >> 8) & 0x07);
+            if (l > *layer) *layer = l;
+            continue;
+        }
         switch (KIND(a)) {
         case 0x0300: *mods |= ARG(a); break;
         case 0x0400: *osm_held |= ARG(a); break;
@@ -67,20 +79,24 @@ static void held_state(uint8_t *mods, uint8_t *osm_held, uint8_t *layer)
     }
 }
 
-static uint16_t resolve(int k, uint8_t mods, uint8_t layer)
+/* from_layer: the action came from the active layer (not layer 0). */
+static uint16_t resolve(int k, uint8_t mods, uint8_t layer, bool *from_layer)
 {
     const int n = nkeys();
     const matrix_kbd_keymap_t *km = s_km;
+    *from_layer = false;
     if (km) {
         bool shift = (mods & SHIFT_MODS) != 0;
         if (layer >= km->nlayers) layer = 0;
         for (int pass = 0; pass < 2; pass++) {
             int l = pass ? 0 : layer;
+            *from_layer = !pass && l > 0;
             if (shift && km->shift_layers[l * n + k] != MKBD_TRANS)
                 return km->shift_layers[l * n + k];
             if (km->layers[l * n + k] != MKBD_TRANS)
                 return km->layers[l * n + k];
         }
+        *from_layer = false;
         return MKBD_NONE;
     }
     if ((mods & SHIFT_MODS) && s_cfg->shift_layer &&
@@ -89,6 +105,7 @@ static uint16_t resolve(int k, uint8_t mods, uint8_t layer)
     }
     if (layer >= s_cfg->nlayers) layer = 0;
     uint16_t a = s_cfg->layers[layer * n + k];
+    *from_layer = layer > 0 && a != MKBD_TRANS;
     if (a == MKBD_TRANS) a = s_cfg->layers[k];
     return a;
 }
@@ -107,10 +124,11 @@ static void emit(uint8_t keycode, uint8_t mods, bool pressed)
 
 static void key_changed(int k, bool pressed)
 {
-    uint8_t mods, osm_held, layer;
+    uint8_t mods, osm_held, layer, lmods;
     if (pressed) {
-        held_state(&mods, &osm_held, &layer);
-        uint16_t a = resolve(k, mods | osm_held, layer);
+        held_state(&mods, &osm_held, &layer, &lmods);
+        bool from_layer;
+        uint16_t a = resolve(k, mods | osm_held | lmods, layer, &from_layer);
         s_action[k] = a;
         s_stable[k] = true;
         switch (KIND(a)) {
@@ -118,6 +136,7 @@ static void key_changed(int k, bool pressed)
         case 0x0200:
         case 0x0700: {
             uint8_t m = mods | osm_held | s_osm_pending;
+            if (!from_layer) m |= lmods;
             if (KIND(a) == 0x0200) m &= ~SHIFT_MODS;
             if (KIND(a) == 0x0700) m |= KB_MOD_LSHIFT;
             s_osm_pending = 0;
@@ -174,16 +193,84 @@ static void scan_task(void *arg)
     vTaskDelete(NULL);
 }
 
+/* UART source (matrix_kbd_uart_t): one byte per key. */
+static void uart_task(void *arg)
+{
+    (void)arg;
+    const matrix_kbd_uart_t *u = s_cfg->uart;
+    uint8_t buf[32];
+    while (!s_stop) {
+        int n = uart_read_bytes((uart_port_t)u->uart_num, buf, sizeof(buf),
+                                pdMS_TO_TICKS(50));
+        for (int i = 0; i < n; i++) {
+            uint8_t b = buf[i];
+            if (b < nkeys()) {
+                if (s_stable[b]) key_changed(b, false);
+                key_changed(b, true);
+                key_changed(b, false);
+            } else if (b >= 240 && b <= 247) {
+                int k = u->mod_key[(b - 240) / 2];
+                bool down = ((b - 240) & 1) == 0;
+                if (k < nkeys() && s_stable[k] != down) key_changed(k, down);
+            }
+        }
+    }
+    s_stopped = true;
+    vTaskDelete(NULL);
+}
+
+static int uart_source_init(const matrix_kbd_uart_t *u)
+{
+    uart_config_t uc = {};
+    uc.baud_rate = (int)u->baud;
+    uc.data_bits = UART_DATA_8_BITS;
+    uc.parity = UART_PARITY_DISABLE;
+    uc.stop_bits = UART_STOP_BITS_1;
+    uc.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    uc.source_clk = UART_SCLK_DEFAULT;
+    uart_port_t port = (uart_port_t)u->uart_num;
+    if (uart_driver_install(port, 512, 0, 0, NULL, 0) != ESP_OK ||
+        uart_param_config(port, &uc) != ESP_OK ||
+        uart_set_pin(port, UART_PIN_NO_CHANGE, u->rx_pin,
+                     UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) {
+        ESP_LOGE(TAG, "UART%d setup failed", u->uart_num);
+        return -1;
+    }
+    /* The controller's TX idles HIGH; a pull-up keeps an unplugged
+     * keyboard's line from reading as data. */
+    gpio_pullup_en((gpio_num_t)u->rx_pin);
+    return 0;
+}
+
 extern "C" int matrix_kbd_init(const matrix_kbd_config_t *cfg)
 {
     if (s_present) return 0;
-    if (!cfg || !cfg->row_pins || !cfg->col_pins || !cfg->layers ||
+    if (!cfg || (!cfg->uart && (!cfg->row_pins || !cfg->col_pins)) ||
+        !cfg->layers ||
         cfg->nrows == 0 || cfg->ncols == 0 || cfg->nlayers == 0 ||
         cfg->nrows > MATRIX_KBD_MAX_ROWS || cfg->ncols > MATRIX_KBD_MAX_COLS) {
         ESP_LOGE(TAG, "bad config");
         return -1;
     }
     s_cfg = cfg;
+
+    if (cfg->uart) {
+        if (uart_source_init(cfg->uart) != 0) return -1;
+        memset(s_stable, 0, sizeof(s_stable));
+        for (int k = 0; k < MAX_KEYS; k++) s_action[k] = MKBD_NONE;
+        s_osm_pending = 0;
+        s_stop = false;
+        s_stopped = false;
+        if (xTaskCreate(uart_task, "matrix_kbd", 4096, NULL, 5, &s_task) != pdTRUE) {
+            ESP_LOGE(TAG, "UART task create failed");
+            return -1;
+        }
+        s_present = true;
+        ESP_LOGI(TAG, "keyboard on UART%d (RX GPIO%d, %u baud)",
+                 cfg->uart->uart_num, cfg->uart->rx_pin,
+                 (unsigned)cfg->uart->baud);
+        return 0;
+    }
 
     /* matrix_kbd_prepare_sleep() held the columns low and left the rows
      * on the RTC mux; take both back. */
@@ -239,6 +326,13 @@ extern "C" void matrix_kbd_set_keymap(const matrix_kbd_keymap_t *km)
     s_km = km;
 }
 
+extern "C" uint16_t matrix_kbd_board_action(int layer, int k)
+{
+    if (!s_cfg || layer < 0 || layer >= s_cfg->nlayers || k < 0 || k >= nkeys())
+        return MKBD_TRANS;
+    return s_cfg->layers[layer * nkeys() + k];
+}
+
 extern "C" int matrix_kbd_key_count(void)
 {
     return s_cfg ? nkeys() : 0;
@@ -260,6 +354,7 @@ extern "C" uint64_t matrix_kbd_prepare_sleep(void)
     s_cb = NULL;
     s_stop = true;
     for (int i = 0; i < 100 && !s_stopped; i++) vTaskDelay(pdMS_TO_TICKS(5));
+    if (s_cfg->uart) return 0;   /* the controller cannot wake the chip */
 
     /* All columns low: any held key pulls its row low. */
     for (int c = 0; c < s_cfg->ncols; c++) {

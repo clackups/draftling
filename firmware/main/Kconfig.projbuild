@@ -320,6 +320,22 @@ config DRAFTLING_MODEL_MICROJOURNAL_REV8
         are in main/boards/microjournal_rev8.h.
         See https://github.com/unkyulee/micro-journal (rev.8/8.0).
 
+config DRAFTLING_MODEL_ZEROWRITER_INK
+    bool "Zerowriter Ink (ESP32, 5.2\" ED052TC4 e-paper, 1280x720, built-in keyboard)"
+    depends on IDF_TARGET_ESP32
+    help
+        Zerowriter Ink writerdeck: a Soldered Inkplate 5 Gen2 board
+        (ESP32-WROVER, 4 MB flash, 8 MB PSRAM of which 4 MB are mapped)
+        with a 5.2" 1280x720 ED052TC4 e-paper panel, driven by epdiy's
+        I2S output path through the in-tree board definition
+        components/display/epd_board_inkplate5v2.c (TPS65186 power IC
+        and PCAL6416A IO expander on I2C), MicroSD on SPI, and the
+        Zerowriter keyboard: an ESP32 of its own that scans the keys
+        and sends one byte per key over a UART (components/matrix_kbd,
+        UART source). No Bluetooth. Pins and the keymap are in
+        main/boards/zerowriter_ink.h.
+        See https://github.com/zerowriter/zerowriter_ink.
+
 config DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
     bool "Viewe UEDX24320028E-WB-A board + UEED035HV-RX40-L001 3.5\" transflective display (ESP32-S3, ST7365, 480x320, touch)"
     depends on IDF_TARGET_ESP32S3
@@ -1229,6 +1245,7 @@ config DRAFTLING_DISPLAY_EPD
     default y if DRAFTLING_MODEL_ONEPAGE_C61
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
     default n
 
 # DRAFTLING_DISPLAY_EPDIY is set automatically when the selected
@@ -1245,6 +1262,7 @@ config DRAFTLING_DISPLAY_EPDIY
     bool
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default y if DRAFTLING_MODEL_M5STACK_PAPERS3
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
     default n
 
 # DRAFTLING_DISPLAY_H752_EPD selects the original LilyGO H752
@@ -1494,6 +1512,16 @@ config DRAFTLING_EPDIY_BOARD_PAPERS3
     default y if DRAFTLING_MODEL_M5STACK_PAPERS3
     default n
 
+# DRAFTLING_EPDIY_BOARD_INKPLATE5V2 selects the in-tree Soldered
+# Inkplate 5 Gen2 board definition (components/display/
+# epd_board_inkplate5v2.c, the Zerowriter Ink): epdiy's I2S output on
+# the ESP32, a TPS65186 at 0x48 and a PCAL6416A at 0x20 on I2C, and the
+# 5.2" ED052TC4 panel.
+config DRAFTLING_EPDIY_BOARD_INKPLATE5V2
+    bool
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
+    default n
+
 # DRAFTLING_DISPLAY_HAS_BACKLIGHT is set automatically on boards
 # whose display backend drives a controllable backlight GPIO via
 # LEDC PWM. The editor exposes a "Backlight" entry in the F1
@@ -1659,6 +1687,7 @@ config DRAFTLING_HAS_BATTERY
     bool
     default y if DRAFTLING_MODEL_WAVESHARE_RLCD42
     default y if DRAFTLING_MODEL_M5STACK_PAPERS3
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
     default y if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
     # LilyGO T5 E-Paper S3 Pro / Pro Lite: battery is monitored via a
     # BQ27220 fuel gauge on I2C (driver in components/battery,
@@ -1853,18 +1882,31 @@ config DRAFTLING_NO_BLUETOOTH
     # Bluetooth keyboard host.
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    # Zerowriter Ink: the built-in keyboard; internal RAM is short on
+    # the ESP32 next to epdiy and WiFi.
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
     # Linux, web browser: the computer's own keyboard, no BLE stack.
     default y if DRAFTLING_MODEL_LINUX
     default y if DRAFTLING_MODEL_WEB
     default n
 
 # DRAFTLING_HAS_MATRIX_KBD builds components/matrix_kbd: a keyboard
-# matrix wired straight to GPIO pins, with the pins and keymap in the
-# board header.
+# matrix wired straight to GPIO pins, or a keyboard controller that
+# sends key numbers over a UART (Zerowriter Ink), with the pins and
+# keymap in the board header.
 config DRAFTLING_HAS_MATRIX_KBD
     bool
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
+    default n
+
+config DRAFTLING_KBD_KEYMAP_ZEROWRITER
+    bool
+    # The user's keymap file of the built-in keyboard is the Zerowriter
+    # firmware's keymap.json (matrix_kbd_json.h) instead of the Micro
+    # Journal keyboard.json.
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
     default n
 
 config DRAFTLING_HAS_USB_HOST
@@ -1986,7 +2028,7 @@ config DRAFTLING_FW_UPDATE_OFFER
         Shows F1 -> System & Storage -> "Update firmware from SD
         card..." and "Update firmware over WiFi..." when the partition
         table has a spare OTA slot. Set by the board presets that want
-        it (MicroJournal Rev.7). Off for the boards whose second slot is
+        it (MicroJournal Rev.7, Zerowriter Ink). Off for the boards whose second slot is
         kept for another firmware (the reTerminal Sticky and the Xteink
         X4 boards dual-boot Crosspoint): an update would overwrite it.
         The Draftling app description is in every image either way.
@@ -2000,6 +2042,59 @@ config DRAFTLING_FW_UPDATE_MANIFEST_URL
         this manifest and installs the app image of the newest release
         listed for this board and language pack. Image paths in it are
         relative to the manifest's folder.
+
+config DRAFTLING_FW_UPDATE_STAGED
+    bool
+    depends on DRAFTLING_HAS_FW_UPDATE
+    # Zerowriter Ink: 4 MB of flash hold one Draftling slot only. An
+    # update is stored on the SD card, and the updater app in the
+    # partition DRAFTLING_FW_UPDATE_UPDATER_LABEL (misc/sd_updater)
+    # writes it into Draftling's slot (components/fw_update).
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
+    default n
+
+config DRAFTLING_FW_UPDATE_UPDATER_LABEL
+    string
+    depends on DRAFTLING_FW_UPDATE_STAGED
+    default "updater"
+
+config DRAFTLING_FW_STOCK
+    bool
+    depends on DRAFTLING_FW_UPDATE_STAGED
+    # F1 -> System & Storage -> "Install the original firmware...": the
+    # updater writes the device maker's firmware and flash layout.
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
+    default n
+
+config DRAFTLING_FW_STOCK_NAME
+    string
+    depends on DRAFTLING_FW_STOCK
+    default "Zerowriter" if DRAFTLING_MODEL_ZEROWRITER_INK
+
+config DRAFTLING_FW_STOCK_PAGE_URL
+    string
+    depends on DRAFTLING_FW_STOCK
+    # The maker's download page; the first link whose file name starts
+    # with DRAFTLING_FW_STOCK_ZIP_PREFIX is the firmware (a zip holding
+    # firmware.bin), else DRAFTLING_FW_STOCK_ZIP_URL.
+    default "https://zerowriter.ink/pages/optional-updates-tools" if DRAFTLING_MODEL_ZEROWRITER_INK
+
+config DRAFTLING_FW_STOCK_ZIP_PREFIX
+    string
+    depends on DRAFTLING_FW_STOCK
+    # "zw-ink-324.zip" (Zerowriter Ink), not "zw-inkplus-324.zip" (Ink+).
+    default "zw-ink-" if DRAFTLING_MODEL_ZEROWRITER_INK
+
+config DRAFTLING_FW_STOCK_ZIP_URL
+    string
+    depends on DRAFTLING_FW_STOCK
+    default "https://cdn.shopify.com/s/files/1/0757/8347/1339/files/zw-ink-324.zip" if DRAFTLING_MODEL_ZEROWRITER_INK
+
+config DRAFTLING_FW_STOCK_APP_MAX
+    hex
+    depends on DRAFTLING_FW_STOCK
+    # The app slots of the maker's layout.
+    default 0x140000 if DRAFTLING_MODEL_ZEROWRITER_INK
 
 config DRAFTLING_USB_MSC_IDLE_TIMEOUT_SEC
     int
@@ -2116,6 +2211,9 @@ config DRAFTLING_WAKEUP_GPIO
     int
     default 18 if DRAFTLING_MODEL_WAVESHARE_RLCD42
     default 0  if DRAFTLING_MODEL_M5STACK_PAPERS3
+    # Zerowriter Ink: the Inkplate's WAKE button (GPIO36, external
+    # pull-up; input only, no internal pull-ups on the ESP32).
+    default 36 if DRAFTLING_MODEL_ZEROWRITER_INK
     default 0  if DRAFTLING_MODEL_WAVESHARE_TOUCH_LCD_349
     default 0  if DRAFTLING_MODEL_GUITION_JC3248W535
     default 0  if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
@@ -2604,6 +2702,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 400 if DRAFTLING_MODEL_WAVESHARE_RLCD42
     default 400 if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default 960 if DRAFTLING_MODEL_M5STACK_PAPERS3
+    default 1280 if DRAFTLING_MODEL_ZEROWRITER_INK
     default 960 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default 960 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
     default 960 if DRAFTLING_MODEL_LILYGO_T5_47_S3
@@ -2666,6 +2765,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 300 if DRAFTLING_MODEL_WAVESHARE_RLCD42
     default 300 if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default 540 if DRAFTLING_MODEL_M5STACK_PAPERS3
+    default 720 if DRAFTLING_MODEL_ZEROWRITER_INK
     default 540 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default 540 if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
     default 540 if DRAFTLING_MODEL_LILYGO_T5_47_S3
@@ -2764,6 +2864,7 @@ config DRAFTLING_DISPLAY_PORTRAIT_EXTRA_ROTATE
 config DRAFTLING_DISPLAY_HIDPI
     bool
     default y if DRAFTLING_MODEL_M5STACK_PAPERS3
+    default y if DRAFTLING_MODEL_ZEROWRITER_INK
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO
     default y if DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752
     default y if DRAFTLING_MODEL_LILYGO_T5_47_S3

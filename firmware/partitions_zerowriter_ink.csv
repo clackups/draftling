@@ -1,0 +1,15 @@
+# Zerowriter Ink (4 MB flash): one Draftling slot and a small updater
+# slot. Draftling is too large for two OTA slots in 4 MB, so an update
+# goes through the SD card: Draftling stores the new image there and
+# restarts into the updater (misc/sd_updater), which writes it into
+# ota_0 and starts it. The updater also installs the original
+# Zerowriter firmware (Zerowriter's own layout: app0 0x10000, app1
+# 0x150000, each 0x140000): it lies inside that layout's app0 slot, so
+# writing the Zerowriter firmware into app1 never overwrites it.
+# Name,   Type, SubType,  Offset,   Size, Flags
+nvs,      data, nvs,      0x9000,   0x6000,
+otadata,  data, ota,      0xf000,   0x2000,
+phy_init, data, phy,      0x11000,  0x1000,
+nvs_keys, data, nvs_keys, 0x12000,  0x1000,
+updater,  app,  ota_1,    0x20000,  0x70000,
+ota_0,    app,  ota_0,    0x90000,  0x360000,

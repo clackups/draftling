@@ -30,3 +30,29 @@ if(CONFIG_DRAFTLING_HAS_FW_UPDATE)
     # collected, as esp_app_format does with esp_app_desc.
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-u draftling_custom_desc")
 endif()
+
+# Boards with one Draftling slot (CONFIG_DRAFTLING_FW_UPDATE_STAGED):
+# build the SD card updater (misc/sd_updater) for this board, as
+# ESP-IDF builds the bootloader, and embed it; fw_update.c writes it
+# into its slot (CONFIG_DRAFTLING_FW_UPDATE_UPDATER_LABEL) when that
+# slot does not hold this copy.
+if(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+    include(ExternalProject)
+    idf_build_get_property(idf_path IDF_PATH)
+    idf_build_get_property(idf_target IDF_TARGET)
+    idf_build_get_property(python PYTHON)
+    get_filename_component(sdup_src "${CMAKE_CURRENT_LIST_DIR}/../../../misc/sd_updater" ABSOLUTE)
+    set(sdup_dir "${CMAKE_BINARY_DIR}/sd_updater")
+    set(sdup_bin "${sdup_dir}/sd_updater.bin")
+    externalproject_add(sd_updater
+        SOURCE_DIR "${sdup_src}"
+        BINARY_DIR "${sdup_dir}"
+        CMAKE_ARGS -DSDKCONFIG=${sdup_dir}/sdkconfig -DIDF_PATH=${idf_path}
+                   -DIDF_TARGET=${idf_target} -DPYTHON_DEPS_CHECKED=1 -DPYTHON=${python}
+                   -DSDUP_BOARD=${draftling_board_id}
+        INSTALL_COMMAND ""
+        BUILD_ALWAYS 1
+        BUILD_BYPRODUCTS "${sdup_bin}")
+    target_add_binary_data(${COMPONENT_LIB} "${sdup_bin}" BINARY)
+    add_dependencies(${COMPONENT_LIB} sd_updater)
+endif()

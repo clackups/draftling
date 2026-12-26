@@ -13,6 +13,19 @@ in the git log.
   internal flash. With the fast refresh, the default, new letters
   appear while earlier ones finish darkening; Ctrl+R clears ghosting.
 
+- **Zerowriter Ink.** Draftling now runs on the Zerowriter Ink
+  writerdeck (a Soldered Inkplate 5 Gen2 with the Zerowriter keyboard):
+  the 5.2" e-paper screen, the built-in keyboard (Meta gives Esc, F1 -
+  F12, Delete, Home / End and Page Up / Down), the MicroSD card, the
+  battery level and the WAKE button. Your own key map from the
+  Zerowriter firmware's keymap.json works too (F1 -> Settings -> Editor
+  -> "Use keymap.json"). Only the default language pack fits its 4 MB
+  flash. After the first install over USB, Draftling updates itself
+  over WiFi or from the SD card (F1 -> System & Storage), and "Install
+  the original Zerowriter firmware..." in the same menu puts
+  Zerowriter's own firmware back, downloaded from zerowriter.ink. How
+  to install it: docs/zerowriter.md.
+
 - **Factory reset image for ESP32-S3 boards.** `misc/s3_factory_reset`
   builds a small firmware that erases every Draftling setting (WiFi
   and Bluetooth pairings included) without touching documents, for

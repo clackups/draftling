@@ -111,6 +111,8 @@
 #include "boards/microjournal_rev6.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_MICROJOURNAL_REV8)
 #include "boards/microjournal_rev8.h"
+#elif defined(CONFIG_DRAFTLING_MODEL_ZEROWRITER_INK)
+#include "boards/zerowriter_ink.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV)
 #include "boards/viewe_uedx24320028_ueed035hv.h"
 #elif defined(CONFIG_DRAFTLING_MODEL_XTEINK_X4_PRO)

@@ -43,6 +43,8 @@ void editor_ui_show_fatal(const char *msg);
  * rolled_back the one that did not start. CONFIG_DRAFTLING_HAS_FW_UPDATE
  * builds only. */
 void editor_ui_firmware_update_notice(bool rolled_back, const char *ver);
+/* The updater could not install a staged update (why). */
+void editor_ui_firmware_update_failed(const char *why);
 
 /* The built-in keyboard (CONFIG_DRAFTLING_HAS_MATRIX_KBD builds): with
  * F1 -> Settings -> Editor -> "Use keyboard.json" on, read the keymap
