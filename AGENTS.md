@@ -29,10 +29,10 @@ they differ. Never commit under any other identity.
 
 This branch, `draftek-exp002` (PR #158, the Draftek experiments), is
 experimental and will not be merged into `main` as a whole. The
-dual-display feature (`DRAFTLING_DISPLAY_DUAL`, see "Two displays")
-will eventually be moved to `main`. So keep that feature independent of
-the experiment boards, and its changes in commits of their own where
-possible. Leave this section out of what is moved to `main`.
+dual-display feature (`DRAFTLING_DISPLAY_DUAL`, see "Two displays") is
+in `main`, without a board that uses it: make changes to it there and
+merge `main` into this branch. Leave this section out of whatever moves
+to `main`.
 
 ## Code Style
 
