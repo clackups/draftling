@@ -35,6 +35,11 @@ in the git log.
   you type a space after them, and the line becomes a heading. Press
   Ctrl+Z right away to keep the numero signs.
 
+- **Keyboard layout remembered for each file.** Turn on F1 ->
+  Settings -> Editor -> "Remember keyboard layout per file", and every
+  file opens with the layout you last used in it. On a split screen the
+  layout switches when you move between the panes. Off by default.
+
 ### Changed
 
 - **Lower power use on ESP32-S3 boards.** The processor now slows down

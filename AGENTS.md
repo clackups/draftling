@@ -2283,7 +2283,9 @@ Editor...     Base font size, Append-only editing, Suggest character
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
               save; a reload of the file a document shows keeps its
-              cursor), Auto-save when typing pauses (off / 2 / 10 /
+              cursor), Remember keyboard layout per file (NVS
+              `filelayout`, off by default; see components/kb_layout/),
+              Auto-save when typing pauses (off / 2 / 10 /
               30 / 60 s, NVS `autosave`, off by default: every key,
               `process_key_event()` -> `autosave_note_input()`,
               restarts `s_autosave_timer`; when it fires,
@@ -3032,6 +3034,17 @@ stores the layout's short name (`kb_layout_name()`, NVS key
 `curlayout`; a name, since ids differ between packs), and
 `editor_ui_init()` restores it with `kb_layout_select()` after the
 active set is loaded.
+With "Remember keyboard layout per file" on, `file_layout_sync()` in
+`editor_ui.cpp` runs before and after every key, on
+`editor_ui_show_editor()` and around a tap in a pane: when the focused
+document (`editor_doc_t *` and `editor_doc_epoch()`) is another one than
+at the last call it selects the document's layout, else it notes a
+changed layout as the document's (`editor_doc_set_layout()`, a name,
+`layout=` in the sidecar, kept as read also when the setting is off or
+the layout is not in the build). Automatic switches are not saved to
+`curlayout`; books, the name prompt's Latin layout and keyboard.json
+are left out. Host test of the sidecar:
+`components/editor/test/meta/run.sh`.
 While the name prompt (the save-as overlay, every `save_mode_t`) is
 open, `save_prompt_force_latin()` switches to a Latin layout with
 `kb_layout_force_latin()` (the current one if Latin, else the next

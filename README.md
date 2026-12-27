@@ -193,6 +193,13 @@ load the firmware quickly without having to compile it.
   start with a dot) and are ignored by Git sync (which only commits
   `*.md`, `*.fountain` and `*.txt` files).
 
+- **Keyboard layout per file**: with F1 -> Settings -> Editor ->
+  "Remember keyboard layout per file" on (off by default), each file
+  opens with the keyboard layout you last used in it, and on a split
+  screen the layout follows the focus from pane to pane. It is kept in
+  the same `.meta` file. A file without a remembered layout, or whose
+  layout is no longer among the active ones, keeps the current layout.
+
 - **Color themes** On color LCD boards the editor offers a
   runtime-selectable color theme (F1 -> Settings -> Display -> Color theme):
   green on black (default), amber on dark red, amber on black,
@@ -635,7 +642,8 @@ alone in the default pack). Turn the others on in F1 -> Settings ->
 Keyboard -> Active layouts; **Ctrl+L** (or **Win+Space**) cycles
 through the active ones, and so does the keyboard layout entry of the
 **F1 menu**. The current layout is shown in the title bar when more
-than one is active.
+than one is active. Draftling can also remember the layout of each file:
+F1 -> Settings -> Editor -> "Remember keyboard layout per file".
 
 The **default language pack** has these 31 layouts:
 

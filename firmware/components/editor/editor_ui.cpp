@@ -1219,6 +1219,34 @@ static void save_current_layout_to_nvs(void)
     }
 }
 
+/* ---- Keyboard layout of each file ----
+ * F1 -> Settings -> Editor -> "Remember keyboard layout per file", NVS,
+ * off by default: every document keeps the layout last used in it (in
+ * its sidecar, by name); opening it, or moving the focus to its pane,
+ * selects that layout. See file_layout_sync(). */
+#define NVS_KEY_FILE_LAYOUT "filelayout"
+static bool s_file_layout = false;
+
+static void load_file_layout_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_FILE_LAYOUT, &v) == ESP_OK) s_file_layout = (v != 0);
+        nvs_close(h);
+    }
+}
+
+static void save_file_layout_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_FILE_LAYOUT, s_file_layout ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 /* ---- Screen margins ----
  * Pixels of physical panel hidden under an opaque bezel/enclosure
  * cover on each edge (main/app_config.h's DISPLAY_LOGICAL_WIDTH/
@@ -3226,6 +3254,56 @@ static void pane_bind(int idx)
 
 /* Bind the focused pane (the one that receives keyboard input). */
 static void pane_bind_focus(void) { pane_bind(s_focus); }
+
+/* "Remember keyboard layout per file": when the focused document is
+ * another one than at the last call (a file opened, the focus moved),
+ * select its layout; otherwise note a layout the user has switched to
+ * as the document's. Called before and after every key, when the editor
+ * screen comes up and around a tap that moves the focus. The switch is
+ * not saved to NVS, which keeps the layout the user picked last. A book
+ * keeps the current layout, and so does a document without a known
+ * layout, or with one that is not active. */
+static void file_layout_sync(void)
+{
+    static editor_doc_t  *s_doc;      /* the document and layout at the */
+    static uint32_t       s_epoch;    /* last call */
+    static kb_layout_id_t s_layout = KB_LAYOUT_COUNT;
+
+    if (!s_editor_screen_active) return;
+    /* A name prompt's Latin layout is not the document's. */
+    if (s_save_layout_forced) return;
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+    if (s_kbd_json) return;   /* forced to US */
+#endif
+    editor_doc_t *d = s_panes[s_focus].doc;
+    if (!d) return;
+    uint32_t epoch = editor_doc_epoch(d);
+    bool other = d != s_doc || epoch != s_epoch;
+    kb_layout_id_t cur = kb_layout_get();
+    bool changed = cur != s_layout;
+    s_doc = d;
+    s_epoch = epoch;
+    s_layout = cur;
+    if (!s_file_layout || editor_doc_is_read_only(d)) return;
+
+    const char *name = editor_doc_get_layout(d);
+    if (!name[0] || (!other && changed)) {
+        editor_doc_set_layout(d, kb_layout_name(cur));
+        return;
+    }
+    if (!other || strcmp(name, kb_layout_name(cur)) == 0) return;
+    for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
+        kb_layout_id_t id = (kb_layout_id_t)i;
+        if (strcmp(kb_layout_name(id), name) != 0) continue;
+        if (!kb_layout_select(id)) return;
+        s_layout = id;
+        if (s_scr && lv_screen_active() == s_scr) {
+            bars_show();          /* the title bar names the layout */
+            editor_ui_refresh();  /* an empty line follows its direction */
+        }
+        return;
+    }
+}
 
 static void invalidate_render_cache(void)
 {
@@ -5805,6 +5883,7 @@ static void editor_touch_event_cb(lv_event_t *e)
         /* A genuine tap places the caret -> move keyboard focus to the
          * tapped pane and bind it so the pane-local coordinate math and
          * caret update below operate on that pane's document. */
+        file_layout_sync();
         s_focus = pane_idx;
         pane_bind_focus();
 
@@ -5838,6 +5917,7 @@ static void editor_touch_event_cb(lv_event_t *e)
         }
         ensure_cursor_visible();
         editor_ui_refresh();
+        file_layout_sync();   /* last: it may bring the bars back */
         standby_reset_timer();
         return;
     }
@@ -6862,6 +6942,7 @@ extern "C" void editor_ui_show_editor(void)
 {
     s_editor_screen_active = true;
     s_menu_from_inpane = false;
+    file_layout_sync();
     /* The default text names the focused document's project. */
     if (!s_status_clear_timer) restore_default_status();
     sync_battery_labels();
@@ -7811,6 +7892,7 @@ enum settings_item_t {
     SET_ITEM_SCENE_CAPS,
     SET_ITEM_KBD_JSON,       /* HAS_MATRIX_KBD */
     SET_ITEM_OPEN_POS,
+    SET_ITEM_FILE_LAYOUT,
     SET_ITEM_AUTOSAVE,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
@@ -7931,6 +8013,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Cursor on opening: %s",
                  OPEN_POS_LABELS[s_open_pos]);
         settings_add(SET_ITEM_OPEN_POS, buf);
+        /* Each file opens with the layout last used in it */
+        snprintf(buf, sizeof(buf), "Remember keyboard layout per file: %s",
+                 s_file_layout ? "on" : "off");
+        settings_add(SET_ITEM_FILE_LAYOUT, buf);
         /* Save open documents once typing pauses */
         snprintf(buf, sizeof(buf), "Auto-save when typing pauses: %s",
                  autosave_label(s_autosave_s));
@@ -8507,6 +8593,15 @@ static bool settings_cycle_item(int row, int dir)
         s_open_pos = (editor_open_pos_t)oi;
         save_open_pos_to_nvs();
         editor_set_open_position(s_open_pos);
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_FILE_LAYOUT) {
+        s_file_layout = !s_file_layout;
+        save_file_layout_to_nvs();
+        /* The open document's layout is the one in use now, whatever its
+         * sidecar said. */
+        if (s_file_layout && s_editor_screen_active && s_panes[s_focus].doc)
+            editor_doc_set_layout(s_panes[s_focus].doc, kb_layout_name(kb_layout_get()));
         refresh_settings_items();
         return true;
     } else if (idx == SET_ITEM_AUTOSAVE) {
@@ -18574,6 +18669,7 @@ static void process_key_event(const kb_event_t *ev)
     /* Caps Lock toggles, as on a PC; kb_layout_translate() applies
      * it. The LEDs of the keyboards are set to match. On Colemak the
      * key is Backspace. */
+    file_layout_sync();
     caps_lock_check_layout();   /* the layout may have changed by touch */
     if (norm.keycode == KB_KEYCODE_CAPS_LOCK) {
         if (!kb_layout_caps_is_backspace()) {
@@ -18630,6 +18726,7 @@ static void process_key_event(const kb_event_t *ev)
     } else {
         handle_browser_key(e);
     }
+    file_layout_sync();   /* a file opened, the focus moved, Ctrl+L */
     caps_lock_check_layout();
 }
 
@@ -21015,6 +21112,7 @@ extern "C" void editor_ui_init(void)
     load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
     load_scene_caps_from_nvs();
+    load_file_layout_from_nvs();
     load_open_pos_from_nvs();
     load_hide_bars_from_nvs();
     load_autosave_from_nvs();

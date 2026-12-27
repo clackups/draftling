@@ -120,6 +120,11 @@ struct editor_doc_s {
     long   saved_cursor;
     long   saved_scroll;
 
+    /* Keyboard layout last used in the document, by its short name
+     * (the sidecar's layout=), "" = not known. The UI owns the meaning;
+     * it is kept as read when it names a layout this build lacks. */
+    char   layout[EDITOR_LAYOUT_NAME_MAX];
+
     /* Undo history: undo[0 .. undo_pos) applied, oldest first, and
      * undo[undo_pos .. undo_n) undone (redoable). undo_open: the last
      * applied action may take more operations; undo_expect: where the
@@ -576,6 +581,7 @@ static void doc_reset_empty(editor_doc_t *d)
     d->scroll_line = 0;
     d->sel_anchor  = -1;
     d->saved_cursor = d->saved_scroll = -1;
+    d->layout[0] = '\0';
     doc_invalidate_caches(d);
 }
 
@@ -772,11 +778,14 @@ static void meta_path_for(const char *file_path, char *out, size_t out_sz)
 }
 
 /* The sidecar's cursor, scroll line, (books) chapter and the cursor /
- * scroll line of the last save; -1 = not there. False when there is no
- * sidecar. */
+ * scroll line of the last save; -1 = not there. layout (may be NULL)
+ * gets the keyboard layout's name, "" = not there. False when there is
+ * no sidecar. */
 static bool meta_read(const char *path, long *cursor, long *scroll, long *chapter,
-                      long *saved_cursor, long *saved_scroll)
+                      long *saved_cursor, long *saved_scroll,
+                      char layout[EDITOR_LAYOUT_NAME_MAX])
 {
+    if (layout) layout[0] = '\0';
     *cursor = *scroll = *chapter = *saved_cursor = *saved_scroll = -1;
     if (!path || path[0] == '\0') return false;
     char meta[320];
@@ -817,6 +826,9 @@ static bool meta_read(const char *path, long *cursor, long *scroll, long *chapte
             *saved_cursor = strtol(vbuf, NULL, 10);
         } else if (key_len == 12 && memcmp(data + line_start, "saved_scroll", 12) == 0) {
             *saved_scroll = strtol(vbuf, NULL, 10);
+        } else if (layout && key_len == 6 && memcmp(data + line_start, "layout", 6) == 0 &&
+                   val_len < EDITOR_LAYOUT_NAME_MAX) {
+            memcpy(layout, vbuf, val_len + 1);
         }
     }
     free(data);
@@ -855,7 +867,8 @@ extern "C" void editor_set_open_position(editor_open_pos_t pos) { s_open_pos = p
 static void editor_load_meta(void)
 {
     long cursor, scroll, chapter, sc, ss;
-    bool have = meta_read(s_path, &cursor, &scroll, &chapter, &sc, &ss);
+    bool have = meta_read(s_path, &cursor, &scroll, &chapter, &sc, &ss,
+                          s_active->layout);
     s_active->saved_cursor = sc;
     s_active->saved_scroll = ss;
     switch (s_open_pos) {
@@ -879,7 +892,7 @@ extern "C" void editor_save_meta(void)
     meta_path_for(s_path, meta, sizeof(meta));
     if (meta[0] == '\0') return;
 
-    char body[128];
+    char body[192];
     /* A book has no cursor: its position is the top line of the view. */
     size_t top_off = 0, top_len = 0;
     if (s_active->book) editor_get_line_off(s_scroll_line, &top_len, &top_off);
@@ -891,6 +904,10 @@ extern "C" void editor_save_meta(void)
                    s_active->saved_cursor, s_active->saved_scroll);
     if (n <= 0) return;
     if ((size_t)n >= sizeof(body)) n = (int)sizeof(body) - 1;
+    if (!s_active->book && s_active->layout[0]) {
+        int m = snprintf(body + n, sizeof(body) - n, "layout=%s\n", s_active->layout);
+        if (m > 0 && (size_t)m < sizeof(body) - n) n += m;
+    }
     sd_card_write_file(meta, body, (size_t)n);
 }
 
@@ -1032,7 +1049,7 @@ static esp_err_t open_book(const char *path)
     strncpy(s_path, path, sizeof(s_path) - 1);
     s_path[sizeof(s_path) - 1] = '\0';
     long cursor, scroll, chapter, sc, ss;
-    meta_read(path, &cursor, &scroll, &chapter, &sc, &ss);
+    meta_read(path, &cursor, &scroll, &chapter, &sc, &ss, NULL);
     if (chapter < 0 || chapter >= epub_chapter_count(book)) {
         chapter = 0;
         cursor = scroll = -1;
@@ -1465,6 +1482,7 @@ extern "C" void editor_new_file(void)
     s_scroll_line = 0;
     s_sel_anchor = -1;
     s_active->saved_cursor = s_active->saved_scroll = -1;
+    s_active->layout[0] = '\0';
     invalidate_caches();
 }
 
@@ -1481,6 +1499,7 @@ extern "C" void editor_close_file(void)
     s_scroll_line = 0;
     s_sel_anchor = -1;
     s_active->saved_cursor = s_active->saved_scroll = -1;
+    s_active->layout[0] = '\0';
     invalidate_caches();
 }
 
@@ -1505,6 +1524,17 @@ extern "C" const char *editor_doc_get_path(const editor_doc_t *doc)
 extern "C" bool editor_doc_is_modified(const editor_doc_t *doc)
 {
     return doc && doc->modified;
+}
+
+extern "C" const char *editor_doc_get_layout(const editor_doc_t *doc)
+{
+    return doc ? doc->layout : "";
+}
+
+extern "C" void editor_doc_set_layout(editor_doc_t *doc, const char *name)
+{
+    if (!doc || !name || strlen(name) >= sizeof(doc->layout)) return;
+    strcpy(doc->layout, name);
 }
 
 /* ---- Books ---- */

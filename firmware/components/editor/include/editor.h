@@ -199,6 +199,12 @@ bool editor_dir_has_open_doc(const char *dir);
  * sidecar next to the currently-open file. No-op if no file is
  * open. Safe to call repeatedly. */
 void editor_save_meta(void);
+
+/* Name of the keyboard layout last used in a document ("" = not known),
+ * kept in the same sidecar. Written with the next metadata save. */
+#define EDITOR_LAYOUT_NAME_MAX 16
+const char *editor_doc_get_layout(const editor_doc_t *doc);
+void editor_doc_set_layout(editor_doc_t *doc, const char *name);
 const char *editor_get_file_path(void);
 bool editor_is_modified(void);
 size_t editor_get_cursor(void);
