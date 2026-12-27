@@ -72,7 +72,7 @@ static void enter(bool shift = false)
 
 static void key(const char *k)
 {
-    if (!F.typed(k)) editor_insert_text(k, strlen(k));
+    if (!F.typed(k, false)) editor_insert_text(k, strlen(k));
 }
 
 static void bs(bool fwd = false)

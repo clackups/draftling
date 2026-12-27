@@ -123,7 +123,10 @@ load the firmware quickly without having to compile it.
   blockquotes, code fences, horizontal rules, inline **bold**,
   *italic*, `code` and ~~strikethrough~~ are displayed styled, with
   the markup characters hidden. The line holding the cursor keeps its
-  markup visible so it can be edited.
+  markup visible so it can be edited. On a keyboard layout without `#`
+  (such as Ukrainian), type one to four numero signs (U+2116) and a
+  space at the start of a line: they become the hashes of a heading.
+  Ctrl+Z right after that brings the numero signs back.
 
 - **Support for large files** PSRAM on the ESP32 MCU is efficiently
   utilized to allow multi-megabyte file editing.

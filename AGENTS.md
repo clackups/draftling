@@ -1829,7 +1829,12 @@ The largest component. Contains:
   under the cursor (`s_sugg_panel`); while it is open Up / Down / Enter
   / Tab / Esc go to `suggest_handle_key()`, and any other key closes or
   refreshes it. Gated on F1 -> Settings -> Editor -> "Suggest character
-  names" (`s_name_suggest`, NVS key `namesugg`, on by default). The
+  names" (`s_name_suggest`, NVS key `namesugg`, on by default). Markdown's
+  `typed` hook (`md_typed()`) turns one to four numero signs (U+2116)
+  at the start of a line into `#`s when a space is typed after them
+  (layouts without `#`, e.g. Ukrainian; not in a code block; also in
+  append-only editing), as an undo action of its own; host test
+  `test/md_edit/run.sh`. The
   plain-text format classifies every line as a
   paragraph (or empty) with no spans, markers or decorations, so the
   text displays exactly as typed (tabs still expand to four cells).

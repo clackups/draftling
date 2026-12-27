@@ -17015,8 +17015,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
             }
             bool tag_fixed = false;
             const editor_format_t *tf = editor_format_active();
-            if (!s_append_only && tf->typed && tf->typed(text)) {
-                /* the format put it in, changed (NEO's typing aids) */
+            if (tf->typed && tf->typed(text, s_append_only)) {
+                /* the format put it in, changed (NEO's typing aids,
+                 * Markdown's numero signs) */
                 tag_fixed = true;
             } else if (!editor_insert_text(text, strlen(text))) {
                 editor_ui_set_status("Buffer full -- increase editor size in menuconfig");

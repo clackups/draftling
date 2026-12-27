@@ -29,6 +29,12 @@ in the git log.
   the Colemak letters, and the Caps Lock key is Backspace, as standard
   on Colemak.
 
+- **Markdown headings on keyboards without a hash sign.** Some layouts,
+  such as Ukrainian, have a numero sign (U+2116) but no `#`. One to
+  four numero signs at the start of a line now turn into hashes when
+  you type a space after them, and the line becomes a heading. Press
+  Ctrl+Z right away to keep the numero signs.
+
 ### Changed
 
 - **Lower power use on ESP32-S3 boards.** The processor now slows down
