@@ -58,6 +58,13 @@ in the git log.
 
 ### Fixed
 
+- **Quit and sleep ask about both panes.** With a split screen, "Quit
+  Draftling", Ctrl+P, "Sleep now" and the Power button only asked about
+  unsaved changes in the pane you were typing in and saved the other
+  one silently. They now ask whenever any open document has unsaved
+  changes, and "without saving" applies to all of them. If a document
+  cannot be saved, Draftling stays open.
+
 - **Esc closes a file in a split screen.** The file came back when the
   file selector was left with Ctrl+Tab, also after "Exit without
   saving". A file open in both panes is now closed in the focused one

@@ -259,7 +259,7 @@ load the firmware quickly without having to compile it.
 | Ctrl+L | Cycle through the active keyboard layouts (see [Keyboard Layouts](#keyboard-layouts)) |
 | Win+Space | Cycle keyboard layout (same as Ctrl+L) |
 | Ctrl+M | Menu (same as F1) |
-| Ctrl+P | Enter deep sleep. With unsaved changes, a dialog offers Save and sleep / Sleep without saving / Cancel |
+| Ctrl+P | Enter deep sleep. With unsaved changes in any open document, a dialog offers Save and sleep / Sleep without saving / Cancel |
 | Ctrl+G | Git sync of the current project (commit, fetch, rebase/merge, push); with unsaved changes it asks to save them first |
 | Ctrl+W | Toggle WiFi (connect / disconnect) |
 | Ctrl+F | Find |
@@ -520,9 +520,10 @@ it; on a few boards only the RESET button wakes it (see
 An automatic (timeout) sleep always saves any unsaved changes first; a
 new document that was never saved gets a name of the form
 `draft_001.md` in the project you worked in last. A sleep you trigger
-yourself asks what to do when the open document has unsaved changes --
-**Save and sleep**, **Sleep without saving** (the edits are dropped), or
-**Cancel**.
+yourself asks what to do when an open document has unsaved changes, in
+either pane of a split screen -- **Save and sleep**, **Sleep without
+saving** (the edits are dropped, in both panes), or **Cancel**. A new
+document asks for its name first; then trigger the sleep again.
 
 After waking, Draftling starts in the file browser, in the project
 you worked in last. When a book was being read at the time it went to

@@ -320,7 +320,7 @@ pre-sleep hook and blank the window (`display_sleep()`), and
 `standby_enter_sleep()` returns; the next input wakes it
 (`linux_standby_wake()`, the waking input is swallowed).
 `DRAFTLING_HAS_QUIT` adds F1 -> "Quit Draftling" (`MENU_ITEM_QUIT`,
-letter `Q`; with unsaved changes the leave prompt with
+letter `Q`; with unsaved changes in any open document the leave prompt with
 `EXIT_PURPOSE_QUIT`), which calls `standby_quit()`.
 `make` builds the Linux-only `all` language pack
 (`DRAFTLING_LANG_PACK_ALL`, see "Language packs") with every I/O
@@ -667,9 +667,8 @@ saved to its file, an untitled one with text under a new
 `draft_NNN.<ext>` name in the last project (`generate_default_name()`;
 deep sleep and restarts are reboots, nothing else would keep it), and
 every sidecar is written. A user-initiated sleep that chose "Sleep
-without saving" first calls `editor_discard_changes()` on the focused
-document, the one the prompt asked about, so this callback has nothing
-of it to save (the other pane's document is still saved); an automatic
+without saving" first calls `editor_discard_all_changes()`, so this
+callback has nothing to save; an automatic
 (inactivity-timeout) sleep never discards. It also calls
 `editor_ui_save_session()`, which stores the path of a book the
 focused pane shows (NVS `editor` / `lastbook`, erased otherwise); the
@@ -2494,19 +2493,21 @@ The keyboard layout is cycled with `Ctrl+L` or, equivalently, with
 `kb_layout_next()` from `handle_editor_key()`.
 
 `Ctrl+P` (and the F1 menu's "Sleep now" item) enters deep sleep via
-`standby_enter_sleep()`. When the active document has unsaved changes it
-first raises the exit/sleep overlay (`show_sleep_prompt()`; the same
-LVGL objects as the Esc prompt, with `s_exit_purpose = EXIT_PURPOSE_SLEEP`
-and relabelled rows). "Sleep without saving" calls
-`editor_discard_changes()` on the focused document -- reloaded from the
-SD card when titled, cleared when untitled -- so the pre-sleep auto-save
-has nothing of it to persist; it still saves every other open
-document (`editor_ui_save_all_docs()`, untitled ones as drafts). From the F1 menu
-the item first `close_menu()`s so the overlay is drawn on the editor
-screen it belongs to. `Ctrl+P` also works from the full-screen file
-browser (`handle_browser_key()`); there it just calls
-`standby_enter_sleep()` (no editor screen to prompt on -- the pre-sleep
-auto-save covers any open document).
+`standby_enter_sleep()` through `leave_or_ask()`, "Quit Draftling"
+`standby_quit()` the same way: when any open document has unsaved
+changes (`unsaved_doc_count()`, both panes and a document left open by
+Ctrl+1) the exit/sleep overlay comes first (`show_leave_all_prompt()`;
+the LVGL objects of the Esc prompt, relabelled, saying when it is not
+only the focused document). "Save" (`leave_save_all()`) saves every
+titled document; an untitled one in a pane gets the focus and the name
+prompt, and the user repeats the action; one no pane shows becomes a
+draft. When a save fails nothing is left. "Without saving" calls
+`editor_discard_all_changes()`, so the pre-sleep auto-save has nothing
+to persist. From the F1 menu the item first `close_menu()`s so the
+overlay is drawn on the screen below. `Ctrl+P` works the same in the
+full-screen file browser. The Power button (`editor_ui_request_sleep()`)
+asks only in the editor: elsewhere there may be no keyboard to answer
+with, and the pre-sleep auto-save covers the documents.
 
 The editor UI supports a two-pane **split screen** built
 on the multi-document engine. `editor_ui.cpp` wraps the per-pane UI

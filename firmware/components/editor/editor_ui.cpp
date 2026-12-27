@@ -2127,6 +2127,10 @@ static void (*s_gate_fn)(void) = NULL;
 static void (*s_gate_cancel)(void) = NULL;
 static bool save_before(const char *go_label, void (*fn)(void),
                         void (*cancel)(void));
+static int  unsaved_doc_count(void);
+static void leave_or_ask(exit_purpose_t purpose);
+static void leave_prompt_proceed(exit_purpose_t purpose);
+static void show_save_prompt(void);
 
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
 static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
@@ -11673,27 +11677,15 @@ static void menu_activate_item(int row)
         break;
     case MENU_ITEM_SLEEP:
         /* Leave the menu first so, if we prompt about unsaved changes,
-         * the dialog is drawn on the editor screen it lives on. With no
-         * unsaved changes (or if the menu was opened from the file
-         * browser) go straight to deep sleep. */
+         * the dialog is drawn on the screen the menu came from. */
         close_menu();
-        if (s_editor_screen_active && editor_is_modified()) {
-            show_sleep_prompt();
-        } else {
-            standby_enter_sleep();
-        }
+        leave_or_ask(EXIT_PURPOSE_SLEEP);
         break;
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
     case MENU_ITEM_QUIT:
-        /* As "Sleep now": ask about unsaved changes in the editor;
-         * otherwise quit (the pre-sleep hook saves every titled
-         * document). */
+        /* As "Sleep now". */
         close_menu();
-        if (s_editor_screen_active && editor_is_modified()) {
-            show_leave_prompt(EXIT_PURPOSE_QUIT);
-        } else {
-            standby_quit();
-        }
+        leave_or_ask(EXIT_PURPOSE_QUIT);
         break;
 #endif
     default:
@@ -14739,7 +14731,83 @@ static bool save_before(const char *go_label, void (*fn)(void),
 }
 
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
-static void show_sleep_prompt(void) { show_leave_prompt(EXIT_PURPOSE_SLEEP); }
+
+static int unsaved_doc_count(void)
+{
+    int n = 0;
+    editor_doc_foreach(unsaved_doc_cb, &n);
+    return n;
+}
+
+/* The sleep and quit prompts ask about every open document: when it is
+ * not just the focused one that is unsaved, say so. */
+static void show_leave_all_prompt(exit_purpose_t purpose)
+{
+    if (!s_exit_panel) return;
+    show_leave_prompt(purpose);
+    const char *verb = (purpose == EXIT_PURPOSE_SLEEP) ? "sleep" : "quit";
+    int n = unsaved_doc_count(), focused = 0;
+    if (s_editor_screen_active && s_panes[s_focus].doc)
+        unsaved_doc_cb(s_panes[s_focus].doc, &focused);
+    char buf[64];
+    if (n > 1) {
+        snprintf(buf, sizeof(buf), "%d unsaved documents -- %s anyway?", n, verb);
+        lv_label_set_text(s_exit_hdr_lbl, buf);
+        snprintf(buf, sizeof(buf), "Save all and %s", verb);
+        lv_label_set_text(s_exit_opt_lbl[EXIT_OPT_SAVE], buf);
+    } else if (!focused) {
+        snprintf(buf, sizeof(buf), "%s unsaved -- %s anyway?",
+                 s_editor_screen_active && s_pane_count > 1 ? "Other pane" : "Open document",
+                 verb);
+        lv_label_set_text(s_exit_hdr_lbl, buf);
+    }
+}
+
+static void show_sleep_prompt(void) { show_leave_all_prompt(EXIT_PURPOSE_SLEEP); }
+
+/* The user asked to sleep or to quit: do it, or ask first when any open
+ * document, in whichever pane, has unsaved changes. */
+static void leave_or_ask(exit_purpose_t purpose)
+{
+    if (unsaved_doc_count() > 0) show_leave_all_prompt(purpose);
+    else leave_prompt_proceed(purpose);
+}
+
+static void save_titled_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && !editor_doc_is_read_only(doc) &&
+        editor_doc_get_path(doc) && editor_doc_save(doc) != ESP_OK)
+        (*(int *)ctx)++;
+}
+
+/* "Save and sleep / quit": save every open document. True when nothing
+ * is unsaved any more; false when a save failed, or when an untitled
+ * document's pane was focused to ask for its name -- the user then
+ * repeats the action. An untitled document no pane shows gets a draft
+ * name. */
+static bool leave_save_all(void)
+{
+    int failed = 0;
+    editor_doc_foreach(save_titled_cb, &failed);
+    if (!failed && s_editor_screen_active && !s_inpane_browser_open) {
+        for (int i = 0; i < s_pane_count; i++) {
+            int p = (s_focus + i) % s_pane_count;   /* the focused one first */
+            editor_doc_t *d = s_panes[p].doc;
+            int n = 0;
+            if (d) unsaved_doc_cb(d, &n);
+            if (!n) continue;
+            s_focus = p;
+            pane_bind_focus();
+            editor_ui_refresh();
+            show_save_prompt();
+            return false;
+        }
+    }
+    if (!failed) failed = editor_ui_save_all_docs();
+    if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+    if (failed) editor_ui_set_status("Save failed!");
+    return failed == 0;
+}
 
 static editor_doc_t *open_into_pane(int target, const char *path);
 
@@ -14780,7 +14848,7 @@ static void leave_prompt_proceed(exit_purpose_t purpose)
          * reloaded the document from disk while the display was off, so
          * wipe every pane's render cache and repaint from scratch. */
         invalidate_all_render_caches();
-        editor_ui_refresh();
+        if (s_editor_screen_active) editor_ui_refresh();
     } else {
         close_focused_split_doc();
         editor_ui_show_file_browser();
@@ -14833,7 +14901,9 @@ static void exit_prompt_activate(void)
     switch (s_exit_sel) {
     case EXIT_OPT_SAVE:
         close_exit_prompt();
-        if (editor_get_file_path()) {
+        if (purpose != EXIT_PURPOSE_BROWSER) {
+            if (leave_save_all()) leave_prompt_proceed(purpose);
+        } else if (editor_get_file_path()) {
             /* Known filename -- save in place, then leave. */
             if (editor_save_file() == ESP_OK) {
                 leave_prompt_proceed(purpose);
@@ -14842,29 +14912,27 @@ static void exit_prompt_activate(void)
             }
         } else {
             /* Untitled document -- ask for a filename first. The user
-             * stays in the editor; once saved, repeating the action
-             * (Esc / Ctrl+P) goes straight through. */
+             * stays in the editor; once saved, repeating Esc goes
+             * straight through. */
             show_save_prompt();
         }
         return;
     case EXIT_OPT_DISCARD:
         close_exit_prompt();
         if (purpose == EXIT_PURPOSE_SLEEP || purpose == EXIT_PURPOSE_QUIT) {
-            /* Really drop the edits of the document the prompt asked
-             * about: reload it from disk so the pre-sleep auto-save has
-             * nothing of it to write. The other pane's document was not
-             * asked about, so the auto-save keeps its changes. (The
-             * Esc/browser path closes the document, which drops them:
-             * leave_prompt_proceed().) */
+            /* Really drop the edits, of every document the prompt asked
+             * about: reload them from disk so the pre-sleep auto-save
+             * has nothing to write. (The Esc/browser path closes the
+             * document, which drops them: leave_prompt_proceed().) */
             pane_bind_focus();
-            editor_discard_changes();
+            editor_discard_all_changes();
         }
         leave_prompt_proceed(purpose);
         return;
     case EXIT_OPT_CANCEL:
     default:
         close_exit_prompt();
-        editor_ui_set_status(
+        editor_ui_set_status(!s_editor_screen_active ? "Cancelled" :
             "F1:Menu Ctrl+S:Save Ctrl+L:Layout Ctrl+G:Git Esc:Files");
         return;
     }
@@ -16833,14 +16901,10 @@ static void handle_editor_key_main(const kb_event_t *ev)
             show_menu();
             return;
         case 'p':
-            /* Ctrl+P: enter deep sleep. With unsaved changes in the
-             * active document, ask first (save / discard / cancel);
+            /* Ctrl+P: enter deep sleep. With unsaved changes in any
+             * open document, ask first (save / discard / cancel);
              * otherwise sleep straight away. */
-            if (editor_is_modified()) {
-                show_sleep_prompt();
-            } else {
-                standby_enter_sleep();
-            }
+            leave_or_ask(EXIT_PURPOSE_SLEEP);
             return;
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
         case 'b': {
@@ -18306,9 +18370,9 @@ static void handle_browser_key(const kb_event_t *ev)
         }
 
         if (ck == 'p') {
-            /* Ctrl+P: deep sleep. No editor screen to prompt on here;
-             * the standby pre-sleep hook auto-saves any open document. */
-            standby_enter_sleep();
+            /* Ctrl+P: deep sleep, as in the editor (a split collapsed
+             * with Ctrl+1 may have left an unsaved document open). */
+            leave_or_ask(EXIT_PURPOSE_SLEEP);
             return;
         }
         if (ck == 'g') {
@@ -18966,7 +19030,9 @@ static void apply_pending_sleep_request(void)
     s_sleep_requested = false;
 
     if (s_msg_open && s_msg_busy) return;
-    if (!s_editor_screen_active || !editor_is_modified()) {
+    /* Not in the editor there may be no keyboard to answer with (the
+     * Bluetooth prompt): the pre-sleep hook saves what is open. */
+    if (!s_editor_screen_active || unsaved_doc_count() == 0) {
         standby_enter_sleep();
         return;
     }

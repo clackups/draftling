@@ -15,7 +15,7 @@ void editor_ui_show_editor(void);
 void editor_ui_set_status(const char *msg);
 
 /* Ask the editor to enter deep sleep, as Ctrl+P does: with unsaved
- * changes in the open document the Save / Discard / Cancel prompt is
+ * changes in an open document the Save / Discard / Cancel prompt is
  * shown instead. For a hardware Power button. Safe to call from any
  * task; the request is handled by the UI task. */
 void editor_ui_request_sleep(void);
