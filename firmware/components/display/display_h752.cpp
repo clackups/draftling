@@ -118,6 +118,7 @@ static int s_clip_y1 = -1;
  * "full" one, the touch-up its touchup_cb().
  */
 #define PULSE_DRIVES         CONFIG_DRAFTLING_EPD_T5_47_PULSE_DRIVES
+#define PULSE_DRIVES_WHITE   CONFIG_DRAFTLING_EPD_T5_47_PULSE_DRIVES_WHITE
 #define PULSE_US             CONFIG_DRAFTLING_EPD_T5_47_PULSE_US
 #define PULSE_SETTLE_DRIVES  2          /* as long as touchup_cb()'s pass */
 #define PULSE_SETTLE_MS      1000
@@ -154,7 +155,7 @@ static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
     s_pulse_t0 = t0;
     s_pulse_units = units;
     const int64_t len = (int64_t)units * PULSE_US;
-    const bool long_work = units >= PULSE_DRIVES && units > 1;
+    const bool long_work = units > 1 && 23000 + work_us > len;
     int64_t now = t0, scan_us;
     do {
         const int64_t t = now;
@@ -195,8 +196,12 @@ static int pulse_units(size_t pending)
     s_pulse_work_us = 1500 + (int)(pending * 11 / 10);
     int units = 1;
     if (pending > 2500) {
-        while (units < PULSE_DRIVES &&
-               (PULSE_DRIVES % units || units * PULSE_US < 2 * 23000 + s_pulse_work_us)) units++;
+        /* The shortest that fits, or the longest that divides both. */
+        for (int u = 1; u <= PULSE_DRIVES; u++) {
+            if (PULSE_DRIVES % u || PULSE_DRIVES_WHITE % u) continue;
+            units = u;
+            if (u * PULSE_US >= 2 * 23000 + s_pulse_work_us) break;
+        }
     }
     s_pulse_next = units;
     return units;
@@ -236,6 +241,7 @@ static bool pulse_start(void)
     ops.width = PANEL_WIDTH;
     ops.height = PANEL_HEIGHT;
     ops.drives = PULSE_DRIVES;
+    ops.drives_white = PULSE_DRIVES_WHITE;
     ops.row_align = 1;
     ops.own_core = true;
     ops.clean_large = true;

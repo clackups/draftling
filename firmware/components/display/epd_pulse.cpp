@@ -130,7 +130,8 @@ static void clean(void)
 static size_t retarget(int y0, int y1)
 {
     const size_t end = (size_t)(y1 + 1) * s_stride;
-    const uint16_t drives = (uint16_t)s_ops.drives;
+    const uint16_t black = (uint16_t)s_ops.drives;
+    const uint16_t white = (uint16_t)(s_ops.drives_white ? s_ops.drives_white : s_ops.drives);
     size_t changed = 0;
     for (size_t i = (size_t)y0 * s_stride; i < end; i++) {
         if (skip4(s_snap, s_cur, i)) { i += 3; continue; }
@@ -142,7 +143,8 @@ static size_t retarget(int y0, int y1)
             if (!(diff & (0x80 >> b))) continue;
             uint16_t *p = &s_px[px0 + b];
             if ((*p & PX_LEFT_MASK) == 0) s_pending++;
-            *p = (uint16_t)((*p & ~PX_LEFT_MASK) | drives);
+            *p = (uint16_t)((*p & ~PX_LEFT_MASK) |
+                            ((s_snap[i] & (0x80 >> b)) ? white : black));
         }
         s_drv[i] |= diff;
         if (i < s_lo) s_lo = i;
@@ -306,7 +308,7 @@ static void pulse_task(void *)
         if (fresh && s_baseline && !do_clean) {
             size_t changed = retarget(y0, y1);
             if (changed) {
-                const int limit = CLEAN_EVERY * s_ops.drives;
+                const int limit = CLEAN_EVERY * std::max(s_ops.drives, s_ops.drives_white);
                 s_age++;
                 s_settle_age++;
                 if (s_ops.settle && s_ops.settle_frames > 0 &&

@@ -4778,7 +4778,8 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   `DRAFTLING_EPD_T5_47_PULSE_US` (16 ms) apart, on core 1 above the LVGL
   task's priority (`own_core`), and a neutral scan ends each burst
   before the rails go off. A changed pixel gets
-  `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives; with many pixels
+  `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives, one that turns white
+  `_DRIVES_WHITE` (18: with 12, erased text left ghosts); with many pixels
   changing, one activation counts as several drives (`pulse_units()`),
   since updating their budgets takes longer than a scan. The touch-up
   (`settle`) runs 1 s after typing pauses or every 32 changed frames;
@@ -5343,7 +5344,7 @@ in C / C++ code:
 | DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | OnePage Reader (4), M5Stack PaperMono (8) |
 | DRAFTLING_EPD_STICKY_PULSE        | Compiles the fast method of `display_reterminal_sticky.cpp`: SolarOS's pulse mode on the SSD1677 (`DRAFTLING_EPD_SSD1677_PULSE`) and the SSD2677 | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1677_PULSE       | Compiles `epd_ssd1677_pulse.cpp`, SolarOS's SSD1677 pulse mode, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_SSD1677_PULSE_DRIVES` is the number of drives a changed pixel gets | Seeed reTerminal Sticky (5), Waveshare ESP32-S3-ePaper-3.97 (5), Xteink X4 Pro / X4 Classic (SSD1677 units, 3) |
-| DRAFTLING_EPD_T5_47_PULSE         | Compiles the fast method into `display_h752.cpp`: the pulse engine on a panel the chip scans itself; `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives of `DRAFTLING_EPD_T5_47_PULSE_US` (16000) microseconds per changed pixel | LilyGO T5 4.7" S3 / MicroJournal Rev.7 |
+| DRAFTLING_EPD_T5_47_PULSE         | Compiles the fast method into `display_h752.cpp`: the pulse engine on a panel the chip scans itself; `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12; `_DRIVES_WHITE`, 18, for pixels that turn white) drives of `DRAFTLING_EPD_T5_47_PULSE_US` (16000) microseconds per changed pixel | LilyGO T5 4.7" S3 / MicroJournal Rev.7 |
 | DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the three flags above and `DRAFTLING_DISPLAY_SSD2683` | LilyGO T5 4.7" S3, Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic, ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |

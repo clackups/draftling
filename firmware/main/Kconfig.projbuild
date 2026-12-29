@@ -1441,6 +1441,12 @@ config DRAFTLING_EPD_T5_47_PULSE_DRIVES
     depends on DRAFTLING_EPD_T5_47_PULSE
     default 12
 
+# For a pixel that turns white: with 12 drives erased text left ghosts.
+config DRAFTLING_EPD_T5_47_PULSE_DRIVES_WHITE
+    int
+    depends on DRAFTLING_EPD_T5_47_PULSE
+    default 18
+
 config DRAFTLING_EPD_T5_47_PULSE_US
     int
     depends on DRAFTLING_EPD_T5_47_PULSE

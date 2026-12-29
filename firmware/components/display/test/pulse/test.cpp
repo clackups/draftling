@@ -320,11 +320,34 @@ static void test_units()
     CHECK(activations == 2 + DRIVES && memcmp(glass, f.data(), BYTES) == 0);
 }
 
+/* Pixels that turn white get drives_white, also when they reverse. */
+static void test_white()
+{
+    full = false;
+    epd_pulse_ops_t ops = {};
+    ops.width = W; ops.height = H; ops.row_align = 1;
+    ops.drives = DRIVES; ops.drives_white = DRIVES + 3;
+    ops.load = p_load; ops.write_mask = p_write; ops.activate = p_activate;
+    ops.power_off = p_off; ops.clean = p_clean;
+    CHECK(epd_pulse_start(&ops));
+    std::vector<uint8_t> f(BYTES, 0xFF);
+    f[5] = 0;
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return cleans == 1; });
+    f[5] = 0xFF; f[6] = 0;
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return offs == 1; });
+    CHECK(activations == DRIVES + 3 && memcmp(glass, f.data(), BYTES) == 0);
+    for (int i = 0; i < W * H; i++)
+        CHECK(drives[i] == (i / 8 == 5 ? DRIVES + 3 : i / 8 == 6 ? DRIVES : 0));
+}
+
 int main(int argc, char **argv)
 {
     const std::string mode = argc > 1 ? argv[1] : "";
     if (mode == "codes") test_codes();
     else if (mode == "drain") test_drain_idle();
+    else if (mode == "white") test_white();
     else if (mode == "units") test_units();
     else if (mode == "settle") test_settle();
     else test_engine(mode == "full");
