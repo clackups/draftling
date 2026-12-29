@@ -296,6 +296,7 @@ static void test_units()
         std::lock_guard<std::mutex> l(mu);
         return unit = n > 100 ? DRIVES / 2 : 1;
     };
+    ops.clean_large = true;
     ops.load = p_load; ops.write_mask = p_write; ops.activate = p_activate;
     ops.power_off = p_off; ops.clean = p_clean;
     CHECK(epd_pulse_start(&ops));
@@ -312,6 +313,11 @@ static void test_units()
     CHECK(activations == 2 + DRIVES && memcmp(glass, f.data(), BYTES) == 0);
     for (int i = 0; i < W * H; i++)
         CHECK(drives[i] == (f[i / 8] ? 0 : DRIVES));
+    /* clean_large: over 1/6 of the frame, a clean refresh instead. */
+    for (int i = 0; i < 60; i++) f[i] ^= 0xFF;
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return cleans == 2; });
+    CHECK(activations == 2 + DRIVES && memcmp(glass, f.data(), BYTES) == 0);
 }
 
 int main(int argc, char **argv)

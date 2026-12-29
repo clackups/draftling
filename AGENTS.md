@@ -4782,7 +4782,10 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   changing, one activation counts as several drives (`pulse_units()`),
   since updating their budgets takes longer than a scan. The touch-up
   (`settle`) runs 1 s after typing pauses or every 32 changed frames;
-  the clean refresh is the standard method's "full" one. Hack fonts (HIDPI), MicroSD
+  the clean refresh is the standard method's "full" one.
+  With `clean_large` every change of more than 1/6 of the frame is shown
+  with it (320 ms): driving only the changed pixels left ghosts of the
+  old text when a full screen was erased. Hack fonts (HIDPI), MicroSD
   on SPI3 (CS=42, MOSI=15, SCK=11, MISO=16), user button IO21 as the
   wake source; no touch, front-light or battery level yet (touch on
   I2C 18/17 INT 47; the GPIO14 battery divider is reported to be live

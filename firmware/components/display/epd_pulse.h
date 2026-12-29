@@ -44,6 +44,9 @@ typedef struct {
      * panel the CPU scans itself, where a preempted scan is a longer
      * drive. Its activate() must sleep now and then. */
     bool own_core;
+    /* Show every large change (over 1/6 of the frame) with a clean
+     * refresh, not only when one is due. */
+    bool clean_large;
     /* Optional: settle() runs once settle_ms after the last drive, or
      * after settle_frames changed frames without such a pause (0: only
      * after a pause). */

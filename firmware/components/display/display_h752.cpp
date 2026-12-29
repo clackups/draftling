@@ -153,6 +153,8 @@ static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
     if (s_pulse_on) ESP_LOGD(TAG, "pulse %d us", (int)(t0 - s_pulse_t0));
     s_pulse_t0 = t0;
     s_pulse_units = units;
+    const int64_t len = (int64_t)units * PULSE_US;
+    const bool long_work = units >= PULSE_DRIVES && units > 1;
     int64_t now = t0, scan_us;
     do {
         const int64_t t = now;
@@ -160,8 +162,16 @@ static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
         now = esp_timer_get_time();
         scan_us = now - t;
         ESP_LOGD(TAG, "scan %d us", (int)scan_us);
-    } while (now - t0 + scan_us + work_us <= (int64_t)units * PULSE_US);
+    } while (now - t0 + scan_us + (long_work ? 0 : work_us) <= len);
     s_pulse_on = true;
+    if (long_work) {
+        /* The work would stretch the last scan's drive, or leave no time
+         * for more than one: let go of the pixels first. */
+        pulse_pace();
+        s_pulse_t0 = esp_timer_get_time();
+        s_pulse_units = 1;
+        return s_epd->maskScan(NULL, NULL, 0, -1) == BBEP_SUCCESS;
+    }
     return true;
 }
 
@@ -178,14 +188,15 @@ static void pulse_write_mask(const uint8_t *cur, const uint8_t *drv,
 }
 
 /* The engine takes about 1.1 us per driven pixel, a scan with many of
- * them 23 ms instead of 11 (the mask comes from PSRAM). */
+ * them 23 ms instead of 11 (the mask comes from PSRAM). Leave room for
+ * two scans: a pixel's charge leaks away between them. */
 static int pulse_units(size_t pending)
 {
     s_pulse_work_us = 1500 + (int)(pending * 11 / 10);
     int units = 1;
     if (pending > 2500) {
         while (units < PULSE_DRIVES &&
-               (PULSE_DRIVES % units || units * PULSE_US < 23000 + s_pulse_work_us)) units++;
+               (PULSE_DRIVES % units || units * PULSE_US < 2 * 23000 + s_pulse_work_us)) units++;
     }
     s_pulse_next = units;
     return units;
@@ -227,6 +238,7 @@ static bool pulse_start(void)
     ops.drives = PULSE_DRIVES;
     ops.row_align = 1;
     ops.own_core = true;
+    ops.clean_large = true;
     ops.settle_ms = PULSE_SETTLE_MS;
     ops.settle_frames = PULSE_SETTLE_FRAMES;
     ops.load = pulse_load;

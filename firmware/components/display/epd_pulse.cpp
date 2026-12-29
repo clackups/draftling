@@ -311,7 +311,7 @@ static void pulse_task(void *)
                 s_settle_age++;
                 if (s_ops.settle && s_ops.settle_frames > 0 &&
                     s_settle_age >= s_ops.settle_frames) settle = true;
-                bool due  = s_age >= CLEAN_AGE || s_peak >= limit;
+                bool due  = s_ops.clean_large || s_age >= CLEAN_AGE || s_peak >= limit;
                 bool over = s_age >= 2 * CLEAN_AGE || s_peak >= 2 * limit;
                 if (over || (due && changed > s_bytes / 6)) do_clean = true;
             }
