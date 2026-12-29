@@ -903,6 +903,22 @@ static void process_keyboard_report(const uint8_t *data, int len,
 
     /* ---- First-time format detection ---- */
 
+    /* A report without any key (all keys up, or only modifiers) fits
+     * every format, so it must not decide one, and there is nothing to
+     * dispatch: wait for the first report with a key in it.  The
+     * Logitech Pebble Keys 2 K380s appears to send an empty report
+     * right after connecting; deciding on it made its key-array
+     * reports be read as an NKRO bitmap (Q typed "a"). */
+    bool any_key = false;
+    for (int i = 1; i < len; i++) {
+        if (data[i] != 0) { any_key = true; break; }
+    }
+    if (!any_key) {
+        ESP_LOGD(TAG, "No key in report (%d bytes): format not decided yet",
+                 len);
+        return;
+    }
+
     /* Case: exactly 8 bytes with reserved byte == 0 -> boot protocol */
     if (len == 8 && data[1] == 0) {
         s_report_fmt = REPORT_FMT_BOOT;
@@ -937,8 +953,9 @@ static void process_keyboard_report(const uint8_t *data, int len,
      * a first-report heuristic.  A key-array byte for common keys
      * (like 0x11=N) naturally has multiple bits set.
      *
-     * If all non-zero bytes have exactly 1 bit set, it is ambiguous.
-     * Default to NKRO bitmap to preserve backward compatibility. */
+     * If all non-zero bytes have exactly 1 bit set, it is ambiguous:
+     * a report of up to 8 bytes is taken as a key-array, a longer one
+     * as an NKRO bitmap. */
     {
         bool has_low_value = false;  /* any byte 0x01-0x03 */
         bool has_multi_bit = false;  /* any byte with >1 bit set */
@@ -967,8 +984,16 @@ static void process_keyboard_report(const uint8_t *data, int len,
             process_key_array(&data[1], len - 1, modifier);
             return;
         }
-        /* Ambiguous: all non-zero bytes are power-of-two values >= 4.
-         * Default to NKRO bitmap for backward compatibility. */
+        /* Ambiguous: all non-zero bytes are power-of-two values >= 4
+         * (as a keycode: A, E, M, 3, F7).  Up to 8 bytes are too short
+         * for an NKRO bitmap, whose 7 bytes would end at keycode 55,
+         * before the F-keys and arrows. */
+        if (len <= 8) {
+            s_report_fmt = REPORT_FMT_BOOT_EXT;
+            ESP_LOGI(TAG, "Assuming key-array format (%d bytes)", len);
+            process_key_array(&data[1], len - 1, data[0]);
+            return;
+        }
         s_report_fmt = REPORT_FMT_NKRO_BM;
         ESP_LOGI(TAG, "Assuming NKRO bitmap format (%d bytes)", len);
         process_nkro_report(data, len);
