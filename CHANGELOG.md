@@ -87,6 +87,12 @@ in the git log.
   the keyboard input even when a device offers more than ten Bluetooth
   services. It reuses the saved pairing when reconnecting.
 
+- **Wrong letters from the Logitech Pebble Keys 2 K380s.** After
+  connecting, this Bluetooth keyboard could type wrong characters or
+  nothing at all (Q gave "a", Enter gave "b"). Draftling now waits for
+  the first key press before it works out how a keyboard sends its
+  keys.
+
 - **Linux: no more crash when a maximized or fullscreen window is
   resized under Wayland.** Draftling kept drawing at the old size for a
   moment after the window changed size, which some compositors (such as
