@@ -898,7 +898,11 @@ HID last). The component's `CMakeLists.txt` compiles the file into the
 is not edited and other GATT clients are not affected. The wrappers
 bound the counts and, when the service list overflows, look up HID,
 battery, device information and generic access by UUID, in that order;
-characteristics past the 20th of a service are still ignored. After an
+characteristics past the 20th of a service are still ignored. The same
+way `esp_ble_gattc_write_char_descr()` is redirected to send Write
+Requests: `ble_hidh.c` subscribes with Write Commands, which a keyboard
+may ignore for a CCC descriptor without telling, while Bluedroid
+reports success (issue #166). After an
 ESP-IDF update check that `ble_hidh.c` still makes these calls that way,
 or drop the file once ESP-IDF handles it. Host test:
 `test/discovery/run.sh` (stand-in GATT cache, ASan / UBSan); run it

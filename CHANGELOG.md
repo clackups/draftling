@@ -66,6 +66,13 @@ in the git log.
 
 ### Fixed
 
+- **Bluetooth keyboards that connect but type nothing.** Draftling now
+  subscribes to a keyboard's keys the way the Bluetooth standard asks
+  for; some keyboards may have ignored the old request without any
+  error. And a keyboard that no longer remembers its pairing (after a
+  reset, for example) is paired again instead of being shown as
+  connected without typing.
+
 - **Quit and sleep ask about both panes.** With a split screen, "Quit
   Draftling", Ctrl+P, "Sleep now" and the Power button only asked about
   unsaved changes in the pane you were typing in and saved the other

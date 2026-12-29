@@ -8,6 +8,7 @@
 #undef esp_ble_gattc_get_service
 #undef esp_ble_gattc_get_all_char
 #undef esp_ble_gattc_get_all_descr
+#undef esp_ble_gattc_write_char_descr
 #include <esp_gattc_api.h>
 
 esp_gatt_status_t draftling_hid_get_service(
@@ -64,4 +65,18 @@ esp_gatt_status_t draftling_hid_get_all_descr(
                                                           out, count, offset);
     if (*count > capacity) *count = capacity;
     return status;
+}
+
+/* esp_hid subscribes to the reports with Write Commands
+ * (ESP_GATT_WRITE_TYPE_NO_RSP). A Client Characteristic Configuration
+ * descriptor takes a Write Request only: a keyboard may ignore the
+ * command without telling, and then connects but never sends a key.
+ * esp_hid waits for the write event either way. */
+esp_err_t draftling_hid_write_char_descr(
+    esp_gatt_if_t iface, uint16_t conn, uint16_t handle, uint16_t len,
+    uint8_t *value, esp_gatt_write_type_t type, esp_gatt_auth_req_t auth)
+{
+    (void)type;
+    return esp_ble_gattc_write_char_descr(iface, conn, handle, len, value,
+                                          ESP_GATT_WRITE_TYPE_RSP, auth);
 }
