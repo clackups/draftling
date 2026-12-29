@@ -134,8 +134,8 @@ different board.
 - Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
   to apply): fast, the default, drives only the pixels that change, in
   short pulses, and keys typed meanwhile join the next pulse; the
-  screen is lightened a little when typing pauses, and Ctrl+R redraws
-  all of it. Standard finishes each update before the next one starts.
+  paper is kept white while you type and once more when you pause, and
+  Ctrl+R redraws the whole screen. Standard finishes each update before the next one starts.
 - MicroSD card slot on the back of the board.
 - The user button (IO21) wakes the device and forgets the paired
   keyboards on a 2 s hold. The BOOT button is not used: its line also

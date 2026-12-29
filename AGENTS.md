@@ -4780,16 +4780,19 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   before the rails go off. A changed pixel gets
   `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives; with many pixels
   changing, one activation counts as several drives (`pulse_units()`),
-  since updating their budgets takes longer than a scan. The touch-up
-  (`settle`) lightens all white pixels, 3 drives every 12 changed frames
-  and 5 once typing has paused for 1 s. Measured with a camera: without
-  it typing darkens the paper by 16 %, and text erased meanwhile, being
-  freshly driven, stays visible as lighter ghosts (more white drives
-  for the erased pixels do not help). A rarer, stronger touch-up during
-  typing shows as flicker (jumps of 8 - 14 %);
-  the clean refresh is the standard method's "full" one.
+  since updating their budgets takes longer than a scan. Every
+  `PULSE_WHITE_EVERY` (5th) scan also lightens all white pixels
+  (`maskScan()` with `bAllWhite`), and the touch-up (`settle`) does so
+  for 5 drives once typing has paused for 1 s. Measured with a camera:
+  typing darkens the paper by up to 16 %, less where text was erased
+  before, so old text reappears as lighter traces even far from the
+  line being typed; a separate touch-up every 6 - 32 frames, at any
+  strength, left more of them and flickered, and longer drives for the
+  changed pixels did not help;
+  the clean refresh is the standard method's "full" one with 12 passes
+  instead of 8, which left dark traces.
   With `clean_large` every change of more than 1/6 of the frame is shown
-  with it (320 ms): driving only the changed pixels left ghosts of the
+  with it (about 450 ms): driving only the changed pixels left ghosts of the
   old text when a full screen was erased. Hack fonts (HIDPI), MicroSD
   on SPI3 (CS=42, MOSI=15, SCK=11, MISO=16), user button IO21 as the
   wake source; no touch, front-light or battery level yet (touch on

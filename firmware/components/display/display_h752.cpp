@@ -119,14 +119,15 @@ static int s_clip_y1 = -1;
  */
 #define PULSE_DRIVES         CONFIG_DRAFTLING_EPD_T5_47_PULSE_DRIVES
 #define PULSE_US             CONFIG_DRAFTLING_EPD_T5_47_PULSE_US
-/* The touch-up, measured with a camera: typing darkens the paper by 7 to
- * 16 %, and text erased meanwhile stands out lighter. A small touch-up
- * every few frames keeps it within about 2 % without visible steps; a
- * larger, rarer one flickers. */
-#define PULSE_SETTLE_DRIVES  3          /* while typing */
-#define PULSE_PAUSE_DRIVES   5          /* once typing pauses */
+/* Typing darkens the white pixels all over the panel, unevenly where
+ * text was erased before, so old text reappears as lighter traces.
+ * Every few scans therefore also lighten all of them, while the changed
+ * pixels keep their drive. Measured with a camera: a separate touch-up
+ * between scans, at any strength, left more traces and flickered. */
+#define PULSE_WHITE_EVERY    5          /* scans */
+#define PULSE_SETTLE_DRIVES  5          /* once typing pauses */
 #define PULSE_SETTLE_MS      1000
-#define PULSE_SETTLE_FRAMES  12
+#define PULSE_CLEAN_PASSES   12         /* 8 left dark traces */
 
 static bool           s_pulse = false;
 static bool           s_pulse_on = false;     /* rails on, a drive latched */
@@ -149,9 +150,9 @@ static void pulse_pace(void)
 }
 
 /* Drives the mask for `units` drives; work_us of the last one are left
- * to the caller. */
+ * to the caller. white: and every white pixel towards white. */
 static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
-                       int units, int work_us)
+                       int units, int work_us, bool white = false)
 {
     pulse_pace();
     const int64_t t0 = esp_timer_get_time();
@@ -163,7 +164,7 @@ static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
     int64_t now = t0, scan_us;
     do {
         const int64_t t = now;
-        if (s_epd->maskScan(cur, drv, y0, y1) != BBEP_SUCCESS) return false;
+        if (s_epd->maskScan(cur, drv, y0, y1, white) != BBEP_SUCCESS) return false;
         now = esp_timer_get_time();
         scan_us = now - t;
         ESP_LOGD(TAG, "scan %d us", (int)scan_us);
@@ -209,8 +210,11 @@ static int pulse_units(size_t pending)
 
 static bool pulse_activate(void)
 {
+    static int n = 0;
+    const bool white = ++n >= PULSE_WHITE_EVERY;
+    if (white) n = 0;
     return pulse_scan(s_pulse_cur, s_pulse_drv, s_pulse_y0, s_pulse_y1,
-                      s_pulse_next, s_pulse_work_us);
+                      s_pulse_next, s_pulse_work_us, white);
 }
 
 static void pulse_power_off(void)
@@ -230,14 +234,14 @@ static void pulse_clean(const uint8_t *frame)
 }
 
 /* A short drive towards white for the white pixels, see touchup_cb(). */
-static void pulse_settle(const uint8_t *frame, bool pause)
+static void pulse_settle(const uint8_t *frame)
 {
-    pulse_scan(frame, frame, 0, PANEL_HEIGHT - 1,
-               pause ? PULSE_PAUSE_DRIVES : PULSE_SETTLE_DRIVES, 0);
+    pulse_scan(frame, frame, 0, PANEL_HEIGHT - 1, PULSE_SETTLE_DRIVES, 0);
 }
 
 static bool pulse_start(void)
 {
+    s_epd->setPasses(PULSE_CLEAN_PASSES);
     epd_pulse_ops_t ops = {};
     ops.width = PANEL_WIDTH;
     ops.height = PANEL_HEIGHT;
@@ -246,7 +250,6 @@ static bool pulse_start(void)
     ops.own_core = true;
     ops.clean_large = true;
     ops.settle_ms = PULSE_SETTLE_MS;
-    ops.settle_frames = PULSE_SETTLE_FRAMES;
     ops.load = pulse_load;
     ops.write_mask = pulse_write_mask;
     ops.units = pulse_units;

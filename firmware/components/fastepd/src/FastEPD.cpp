@@ -393,9 +393,9 @@ int FASTEPD::partialUpdate(bool bKeepOn, int iStartLine, int iEndLine)
 {
     return bbepPartialUpdate(&_state, bKeepOn, iStartLine, iEndLine);
 } /* partialUpdate() */
-int FASTEPD::maskScan(const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow)
+int FASTEPD::maskScan(const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow, bool bAllWhite)
 {
-    return bbepMaskScan(&_state, pCur, pDrv, iStartRow, iEndRow);
+    return bbepMaskScan(&_state, pCur, pDrv, iStartRow, iEndRow, bAllWhite);
 } /* maskScan() */
 int FASTEPD::smoothUpdate(bool bKeepOn, uint8_t u8Color)
 {

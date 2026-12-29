@@ -73,7 +73,7 @@ static std::mutex mu;                       /* the panel, below */
 static uint8_t ram_cur[BYTES], ram_drv[BYTES], glass[BYTES];
 static int drives[W * H];                   /* per pixel, since reset */
 static int activations, cleans, offs, writes, fail_next;
-static int settles, pauses, unit = 1;
+static int settles, unit = 1;
 static Clock::time_point last_settle;
 static bool full, loaded, on, fresh_mask;
 static Clock::time_point last_drive, last_off;
@@ -241,24 +241,23 @@ static void test_drain_idle()
     CHECK(!on && offs == 1 && Clock::now() - t0 < std::chrono::seconds(2));
 }
 
-static void p_settle(const uint8_t *f, bool pause)
+static void p_settle(const uint8_t *f)
 {
     std::lock_guard<std::mutex> l(mu);
     for (size_t i = 0; i < BYTES; i++) CHECK(f[i] == ram_cur[i] || on || ram_drv[i] == 0);
     on = true;
     settles++;
-    if (pause) pauses++;
     last_settle = Clock::now();
 }
 
-/* The touch-up: once after a pause, during long typing every
- * settle_frames frames, not before sleep; rails off afterwards. */
+/* The touch-up: once after a pause, not while typing nor before sleep;
+ * rails off afterwards. */
 static void test_settle()
 {
     full = false;
     epd_pulse_ops_t ops = {};
     ops.width = W; ops.height = H; ops.drives = DRIVES; ops.row_align = 1;
-    ops.own_core = true; ops.settle_ms = 100; ops.settle_frames = 5;
+    ops.own_core = true; ops.settle_ms = 100;
     ops.load = p_load; ops.write_mask = p_write; ops.activate = p_activate;
     ops.power_off = p_off; ops.clean = p_clean; ops.settle = p_settle;
     CHECK(epd_pulse_start(&ops));
@@ -279,11 +278,11 @@ static void test_settle()
         epd_pulse_submit(f.data(), false);
         sleep_ms(30);
     }
-    { std::lock_guard<std::mutex> l(mu); CHECK(settles == 3 && pauses == 1); }
+    { std::lock_guard<std::mutex> l(mu); CHECK(settles == 1); }
     f[40] = 0;
     epd_pulse_submit(f.data(), false);
     epd_pulse_drain();
-    CHECK(!on && settles == 3 && memcmp(glass, f.data(), BYTES) == 0);
+    CHECK(!on && settles == 1 && memcmp(glass, f.data(), BYTES) == 0);
 }
 
 /* Large changes count as several drives per activation; every pixel

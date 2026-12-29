@@ -258,9 +258,10 @@ class FASTEPD
     // Draftling: one scan of the panel with a 1-bpp drive mask. A pixel
     // with drv = 1 is driven towards cur (1 = white), the others and the
     // rows outside iStartRow..iEndRow not at all (drv NULL: every row
-    // neutral). Powers the panel on; the pixels keep their drive until
+    // neutral); with bAllWhite, every pixel that is white in pCur is
+    // driven too. Powers the panel on; the pixels keep their drive until
     // the next scan, so end with a neutral one before einkPower(0).
-    int maskScan(const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow);
+    int maskScan(const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow, bool bAllWhite = false);
     int setRotation(int iAngle);
     int getRotation(void) { return _state.rotation;}
     void backupPlane(void);

@@ -86,7 +86,6 @@ static bool      s_mask_dirty = true;
 static bool      s_rails_on = false;   /* waiting for idle_ms to pass */
 static TickType_t s_last_drive = 0;
 static bool      s_settle_due = false; /* driven since the last settle() */
-static int       s_settle_age = 0;     /* changed frames since then */
 static bool      s_win_valid = false;  /* RAM holds a drive mask */
 static bool      s_win_has = false;    /* ... with pixels in s_win_* */
 static int       s_win_c0, s_win_c1, s_win_y0, s_win_y1;
@@ -117,7 +116,6 @@ static void clean(void)
     s_age = 0;
     s_peak = 0;
     s_settle_due = false;
-    s_settle_age = 0;
     s_baseline = true;
     s_loaded = false;
     s_win_valid = false;
@@ -299,8 +297,7 @@ static void pulse_task(void *)
         }
         do_clean = s_clean_req;
         s_clean_req = false;
-        const bool pause = !s_pending && !fresh && settle_left() == 0;
-        bool settle = pause;
+        bool settle = !s_pending && !fresh && settle_left() == 0;
         s_busy = fresh || do_clean || s_pending || s_rails_on || settle;
         xSemaphoreGive(s_mtx);
 
@@ -309,9 +306,6 @@ static void pulse_task(void *)
             if (changed) {
                 const int limit = CLEAN_EVERY * s_ops.drives;
                 s_age++;
-                s_settle_age++;
-                if (s_ops.settle && s_ops.settle_frames > 0 &&
-                    s_settle_age >= s_ops.settle_frames) settle = true;
                 bool due  = s_ops.clean_large || s_age >= CLEAN_AGE || s_peak >= limit;
                 bool over = s_age >= 2 * CLEAN_AGE || s_peak >= 2 * limit;
                 if (over || (due && changed > s_bytes / 6)) do_clean = true;
@@ -322,10 +316,9 @@ static void pulse_task(void *)
             settle = false;
         }
         if (settle) {
-            s_ops.settle(s_cur, pause);
+            s_ops.settle(s_cur);
             s_rails_on = true;
             s_settle_due = false;
-            s_settle_age = 0;
         }
 
         if (s_pending && !cycle()) {

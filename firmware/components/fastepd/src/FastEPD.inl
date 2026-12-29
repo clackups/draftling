@@ -2149,7 +2149,7 @@ static int bbepLcdDmaChannel(void)
     return -1;
 }
 
-int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow)
+int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow, bool bAllWhite)
 {
     // 4 mask bits -> 4 two-bit codes: 01 = darken, shifted left 10 = lighten
     static const uint8_t u8Expand[16] = {
@@ -2168,7 +2168,15 @@ int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv,
     for (int y = 0; y < pState->native_height; y++) {
         // two ping-pong halves: one is on the bus while the other is filled
         uint8_t *row = &pState->dma_buf[(y & 1) * iBytes * 2], *d = row;
-        if (pDrv && y >= iStartRow && y <= iEndRow) {
+        if (pDrv && bAllWhite) {
+            // the mask, and every white pixel lightened
+            const uint8_t *c = &pCur[y * iBytes], *m = &pDrv[y * iBytes];
+            for (int n = 0; n < iBytes; n++, d += 2) {
+                uint8_t w = c[n], b = m[n] & ~w;
+                d[0] = (u8Expand[w >> 4] << 1) | u8Expand[b >> 4];
+                d[1] = (u8Expand[w & 15] << 1) | u8Expand[b & 15];
+            }
+        } else if (pDrv && y >= iStartRow && y <= iEndRow) {
             const uint8_t *c = &pCur[y * iBytes], *m = &pDrv[y * iBytes];
             for (int n = 0; n < iBytes; n++, d += 2) {
                 uint8_t w = m[n] & c[n], b = m[n] & ~c[n];
@@ -2201,7 +2209,7 @@ int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv,
     return BBEP_SUCCESS;
 } /* bbepMaskScan() */
 #else
-int bbepMaskScan(FASTEPDSTATE *, const uint8_t *, const uint8_t *, int, int)
+int bbepMaskScan(FASTEPDSTATE *, const uint8_t *, const uint8_t *, int, int, bool)
 {
     return BBEP_ERROR_BAD_PARAMETER;
 }

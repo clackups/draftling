@@ -47,11 +47,8 @@ typedef struct {
     /* Show every large change (over 1/6 of the frame) with a clean
      * refresh, not only when one is due. */
     bool clean_large;
-    /* Optional: settle() runs once settle_ms after the last drive, or
-     * after settle_frames changed frames without such a pause (0: only
-     * after a pause). */
+    /* Optional: settle() runs once settle_ms after the last drive. */
     int settle_ms;
-    int settle_frames;
     /* Loads the custom waveform (after a clean refresh, which leaves
      * the controller with its OTP one). */
     void (*load)(void);
@@ -78,8 +75,7 @@ typedef struct {
     void (*clean)(const uint8_t *frame);
     /* Touches up the panel, which shows (or is being driven to) frame;
      * may leave the rails on, power_off() follows. */
-    /* pause: after a typing pause, not between frames. */
-    void (*settle)(const uint8_t *frame, bool pause);
+    void (*settle)(const uint8_t *frame);
 } epd_pulse_ops_t;
 
 /* Allocates the engine's buffers (PSRAM) and starts the worker. False
