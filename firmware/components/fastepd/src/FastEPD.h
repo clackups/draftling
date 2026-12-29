@@ -255,6 +255,15 @@ class FASTEPD
     void setPasses(uint8_t iPartialPasses, uint8_t iFullPasses = 5);
     // Draftling: hold each partialUpdate() pass for at least this long
     void setPartialPassTime(uint32_t u32MinUs) { _state.u32PartialPassMinUs = u32MinUs; }
+    // Draftling: one scan of rows iStartRow..iEndRow with a 1-bpp drive
+    // mask. A pixel with drv = 1 is driven towards cur (1 = white), the
+    // others not at all (drv NULL: neutral); with iWhiteStep, every pixel
+    // that is white in pCur is driven too, in every iWhiteStep-th row,
+    // from row iWhitePhase on. The rows below are not opened, those above
+    // only stepped over. Powers the panel on; the pixels keep their drive
+    // until the next scan of their row, so end with a neutral one of the
+    // rows driven before einkPower(0). pCur must hold the whole frame.
+    int maskScan(const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow, int iWhiteStep = 0, int iWhitePhase = 0);
     int setRotation(int iAngle);
     int getRotation(void) { return _state.rotation;}
     void backupPlane(void);

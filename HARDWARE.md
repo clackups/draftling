@@ -131,6 +131,11 @@ different board.
 - 4.7" 960x540 e-paper panel.
 - No touch (the touch panel of the touch version is not used yet), no
   front-light, no battery level.
+- Two refresh methods, F1 -> Settings -> Display -> "Refresh" (restart
+  to apply): fast, the default, drives only the pixels that change, in
+  short pulses, and keys typed meanwhile join the next pulse; the
+  paper is kept white while you type and once more when you pause, and
+  Ctrl+R redraws the whole screen. Standard finishes each update before the next one starts.
 - MicroSD card slot on the back of the board.
 - The user button (IO21) wakes the device and forgets the paired
   keyboards on a 2 s hold. The BOOT button is not used: its line also
@@ -159,6 +164,8 @@ All Micro Journal revisions, for users:
 - The knobs send Page Up / Page Down. Their clicks (F5 and Pause in the
   stock keymap) do nothing in Draftling yet; they can be remapped with
   Vial.
+- The fast and standard refresh methods of the T5 4.7" above (fast by
+  default).
 - Documents are stored on a MicroSD card in the T5's slot, which can be
   reached in the assembled device. (The stock Rev.7 firmware keeps them
   in the internal flash instead and needs no card.)

@@ -1389,8 +1389,9 @@ Per-board display backends behind a single C API:
   task (up to 15 s) and suspends it. The controller is reached through
   `epd_pulse_ops_t` callbacks (load the waveform, write the mask,
   activate, rails off, clean), only from that task. Users:
-  `epd_ssd1677_pulse.cpp`, the Sticky's SSD2677 and
-  `display_ssd2683.cpp`. Host test: `test/pulse/run.sh` (the engine on
+  `epd_ssd1677_pulse.cpp`, the Sticky's SSD2677, `display_ssd2683.cpp`
+  and the LilyGO T5 4.7" S3 (`display_h752.cpp`, the only user of
+  `own_core`, `units`, `settle` and `epd_pulse_submit_rows()`). Host test: `test/pulse/run.sh` (the engine on
   a simulated panel, ASan / UBSan; also `epd_ssd26xx.h`); run it after
   changing either. (The CrowPanel
   5.79" keeps its own copy of the method in `display_ssd1683.cpp`,
@@ -4765,7 +4766,40 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   black, so every white pixel is lightened and the black ones are left
   alone; after every keystroke it flickered. FastEPD can also step the
   gate driver through rows outside the update without sending them
-  (`T547_SKIP_ROWS`, off: several times faster, but more darkening). Hack fonts (HIDPI), MicroSD
+  (`T547_SKIP_ROWS`, off: several times faster, but more darkening).
+  That is the standard method; the fast one, the default
+  (`DRAFTLING_EPD_T5_47_PULSE`), is the pulse engine `epd_pulse.cpp`
+  with one scan of the panel as an activation: `FASTEPD::maskScan()`
+  (a Draftling addition) sends the engine's drive mask, starting the LCD
+  peripheral and its DMA channel by itself between two transactions of
+  esp_lcd's i80 driver, whose queue and interrupt handler cost about
+  45 us per row (34 ms for the whole panel, 11 ms this way). A pixel keeps its
+  drive until the next scan, so scans start
+  `DRAFTLING_EPD_T5_47_PULSE_US` (16 ms) apart, on core 1 above the LVGL
+  task's priority (`own_core`), and a neutral scan ends each burst
+  before the rails go off. A changed pixel gets
+  `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives; with many pixels
+  changing, one activation counts as several drives (`pulse_units()`),
+  since updating their budgets takes longer than a scan. Found with
+  a camera: every scan darkens the white pixels of all rows it opens,
+  driven or not (28 neutral scans of the whole panel: 27 %; the neutral
+  level is not VCOM), which showed as ghosts of old text and, with
+  lightening scans against it, as flicker. So `maskScan()` opens only
+  the changed rows: it steps over the rows above with CKV pulses of
+  about 0.1 us (`T547_SKIP_HIGH`; much shorter ones are not counted),
+  and ends the scan by switching the gate driver's MODE off, which also
+  resets its row counter. The short pulses still darken a little near
+  the gate drivers, so each scan opens every `T547_REFRESH_ROWS`-th (8th)
+  of those rows in full, lightens its white pixels and sets it back to
+  neutral in the next scan. Within the changed rows each scan lightens
+  the white pixels of a fifth of them (`PULSE_WHITE_ROWS`), and the
+  touch-up (`settle`) those of all rows used, for 5 drives, once typing
+  has paused for 1 s;
+  the clean refresh is the standard method's "full" one with 12 passes
+  instead of 8, which left dark traces.
+  With `clean_large` every change of more than 1/6 of the frame is shown
+  with it (about 450 ms): driving only the changed pixels left ghosts of the
+  old text when a full screen was erased. Hack fonts (HIDPI), MicroSD
   on SPI3 (CS=42, MOSI=15, SCK=11, MISO=16), user button IO21 as the
   wake source; no touch, front-light or battery level yet (touch on
   I2C 18/17 INT 47; the GPIO14 battery divider is reported to be live
@@ -5318,12 +5352,13 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_SSD2683         | Selects `display_ssd2683.cpp` (3-wire SPI, pulse refresh or OTP partial) | ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1683_PULSE       | Compiles the fast method into `display_ssd1683.cpp`: SolarOS's pulse mode with the Fastwave SSD1683 waveform, on a task of its own | Elecrow CrowPanel 5.79" |
-| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_SSD1677_PULSE`, `_UC8179_QUICK`, `_SSD1683_PULSE` and `_STICKY_PULSE` boards and the SSD2683, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_SSD1677_PULSE, DRAFTLING_EPD_UC8179_QUICK, DRAFTLING_EPD_SSD1683_PULSE or DRAFTLING_EPD_STICKY_PULSE board (Xteink: SSD1677 and UC8179 units), ZECTRIX NOTE4 |
+| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_SSD1677_PULSE`, `_UC8179_QUICK`, `_SSD1683_PULSE`, `_STICKY_PULSE` and `_T5_47_PULSE` boards and the SSD2683, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_SSD1677_PULSE, DRAFTLING_EPD_UC8179_QUICK, DRAFTLING_EPD_SSD1683_PULSE, DRAFTLING_EPD_STICKY_PULSE or DRAFTLING_EPD_T5_47_PULSE board (Xteink: SSD1677 and UC8179 units), ZECTRIX NOTE4 |
 | DRAFTLING_EPD_UC8179_QUICK        | Compiles `epd_uc8179_quick.cpp`, XType's UC8179 quick refresh, as the fast method of a UC8179 backend; `DRAFTLING_EPD_UC8179_QUICK_FRAMES` (12) is the typing waveform's length (frames of about 5 ms) | Xteink X4 Pro / X4 Classic (UC8179 units), Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit |
 | DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | OnePage Reader (4), M5Stack PaperMono (8) |
 | DRAFTLING_EPD_STICKY_PULSE        | Compiles the fast method of `display_reterminal_sticky.cpp`: SolarOS's pulse mode on the SSD1677 (`DRAFTLING_EPD_SSD1677_PULSE`) and the SSD2677 | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1677_PULSE       | Compiles `epd_ssd1677_pulse.cpp`, SolarOS's SSD1677 pulse mode, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_SSD1677_PULSE_DRIVES` is the number of drives a changed pixel gets | Seeed reTerminal Sticky (5), Waveshare ESP32-S3-ePaper-3.97 (5), Xteink X4 Pro / X4 Classic (SSD1677 units, 3) |
-| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the two flags above and `DRAFTLING_DISPLAY_SSD2683` | Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic, ZECTRIX NOTE4 |
+| DRAFTLING_EPD_T5_47_PULSE         | Compiles the fast method into `display_h752.cpp`: the pulse engine on a panel the chip scans itself; `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives of `DRAFTLING_EPD_T5_47_PULSE_US` (16000) microseconds per changed pixel | LilyGO T5 4.7" S3 / MicroJournal Rev.7 |
+| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the three flags above and `DRAFTLING_DISPLAY_SSD2683` | LilyGO T5 4.7" S3, Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic, ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |
 | DRAFTLING_DISPLAY_ILI9341         | Selects `display_ili9341.cpp` (shared ILI9341/ST7796 SPI backend) with the ILI9341 init sequence | Freenove FNK0104A / FNK0104B, MicroJournal Rev 5 / Rev.6 |
