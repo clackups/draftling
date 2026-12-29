@@ -81,7 +81,8 @@ typedef struct {
     void (*clean)(const uint8_t *frame);
     /* Touches up the panel, which shows (or is being driven to) frame;
      * may leave the rails on, power_off() follows. */
-    void (*settle)(const uint8_t *frame);
+    /* pause: after a typing pause, not between frames. */
+    void (*settle)(const uint8_t *frame, bool pause);
 } epd_pulse_ops_t;
 
 /* Allocates the engine's buffers (PSRAM) and starts the worker. False

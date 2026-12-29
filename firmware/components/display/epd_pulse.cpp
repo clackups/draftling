@@ -301,7 +301,8 @@ static void pulse_task(void *)
         }
         do_clean = s_clean_req;
         s_clean_req = false;
-        bool settle = !s_pending && !fresh && settle_left() == 0;
+        const bool pause = !s_pending && !fresh && settle_left() == 0;
+        bool settle = pause;
         s_busy = fresh || do_clean || s_pending || s_rails_on || settle;
         xSemaphoreGive(s_mtx);
 
@@ -323,7 +324,7 @@ static void pulse_task(void *)
             settle = false;
         }
         if (settle) {
-            s_ops.settle(s_cur);
+            s_ops.settle(s_cur, pause);
             s_rails_on = true;
             s_settle_due = false;
             s_settle_age = 0;

@@ -120,9 +120,14 @@ static int s_clip_y1 = -1;
 #define PULSE_DRIVES         CONFIG_DRAFTLING_EPD_T5_47_PULSE_DRIVES
 #define PULSE_DRIVES_WHITE   CONFIG_DRAFTLING_EPD_T5_47_PULSE_DRIVES_WHITE
 #define PULSE_US             CONFIG_DRAFTLING_EPD_T5_47_PULSE_US
-#define PULSE_SETTLE_DRIVES  2          /* as long as touchup_cb()'s pass */
+/* The touch-up, measured with a camera: typing darkens the paper by 7 to
+ * 16 %, and text erased meanwhile stands out lighter. A small touch-up
+ * every few frames keeps it within about 2 % without visible steps; a
+ * larger, rarer one flickers. */
+#define PULSE_SETTLE_DRIVES  3          /* while typing */
+#define PULSE_PAUSE_DRIVES   5          /* once typing pauses */
 #define PULSE_SETTLE_MS      1000
-#define PULSE_SETTLE_FRAMES  32
+#define PULSE_SETTLE_FRAMES  12
 
 static bool           s_pulse = false;
 static bool           s_pulse_on = false;     /* rails on, a drive latched */
@@ -230,9 +235,10 @@ static void pulse_clean(const uint8_t *frame)
 }
 
 /* A short drive towards white for the white pixels, see touchup_cb(). */
-static void pulse_settle(const uint8_t *frame)
+static void pulse_settle(const uint8_t *frame, bool pause)
 {
-    pulse_scan(frame, frame, 0, PANEL_HEIGHT - 1, PULSE_SETTLE_DRIVES, 0);
+    pulse_scan(frame, frame, 0, PANEL_HEIGHT - 1,
+               pause ? PULSE_PAUSE_DRIVES : PULSE_SETTLE_DRIVES, 0);
 }
 
 static bool pulse_start(void)

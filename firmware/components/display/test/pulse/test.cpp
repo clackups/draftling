@@ -73,7 +73,7 @@ static std::mutex mu;                       /* the panel, below */
 static uint8_t ram_cur[BYTES], ram_drv[BYTES], glass[BYTES];
 static int drives[W * H];                   /* per pixel, since reset */
 static int activations, cleans, offs, writes, fail_next;
-static int settles, unit = 1;
+static int settles, pauses, unit = 1;
 static Clock::time_point last_settle;
 static bool full, loaded, on, fresh_mask;
 static Clock::time_point last_drive, last_off;
@@ -241,12 +241,13 @@ static void test_drain_idle()
     CHECK(!on && offs == 1 && Clock::now() - t0 < std::chrono::seconds(2));
 }
 
-static void p_settle(const uint8_t *f)
+static void p_settle(const uint8_t *f, bool pause)
 {
     std::lock_guard<std::mutex> l(mu);
     for (size_t i = 0; i < BYTES; i++) CHECK(f[i] == ram_cur[i] || on || ram_drv[i] == 0);
     on = true;
     settles++;
+    if (pause) pauses++;
     last_settle = Clock::now();
 }
 
@@ -278,7 +279,7 @@ static void test_settle()
         epd_pulse_submit(f.data(), false);
         sleep_ms(30);
     }
-    { std::lock_guard<std::mutex> l(mu); CHECK(settles == 3); }
+    { std::lock_guard<std::mutex> l(mu); CHECK(settles == 3 && pauses == 1); }
     f[40] = 0;
     epd_pulse_submit(f.data(), false);
     epd_pulse_drain();

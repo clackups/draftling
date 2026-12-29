@@ -4782,7 +4782,12 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   `_DRIVES_WHITE` (18: with 12, erased text left ghosts); with many pixels
   changing, one activation counts as several drives (`pulse_units()`),
   since updating their budgets takes longer than a scan. The touch-up
-  (`settle`) runs 1 s after typing pauses or every 32 changed frames;
+  (`settle`) lightens all white pixels, 3 drives every 12 changed frames
+  and 5 once typing has paused for 1 s. Measured with a camera: without
+  it typing darkens the paper by 16 %, and text erased meanwhile, being
+  freshly driven, stays visible as lighter ghosts (more white drives
+  for the erased pixels do not help). A rarer, stronger touch-up during
+  typing shows as flicker (jumps of 8 - 14 %);
   the clean refresh is the standard method's "full" one.
   With `clean_large` every change of more than 1/6 of the frame is shown
   with it (320 ms): driving only the changed pixels left ghosts of the
