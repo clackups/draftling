@@ -108,7 +108,7 @@ static int s_clip_y1 = -1;
 /*
  * Fast refresh method ("Refresh: fast", display_refresh_mode.h): the
  * pulse engine (epd_pulse.h) on a panel without a controller. One
- * activation is one scan of the whole panel with the engine's drive
+ * activation is one scan of the changed rows with the engine's drive
  * mask (FASTEPD::maskScan()). A pixel keeps its drive until the next
  * scan reaches its row, so the time from one scan to the next is the
  * pulse length: the scans, the closing neutral one included, start at
@@ -119,12 +119,12 @@ static int s_clip_y1 = -1;
  */
 #define PULSE_DRIVES         CONFIG_DRAFTLING_EPD_T5_47_PULSE_DRIVES
 #define PULSE_US             CONFIG_DRAFTLING_EPD_T5_47_PULSE_US
-/* Typing darkens the white pixels all over the panel, unevenly where
- * text was erased before, so old text reappears as lighter traces.
- * Every few scans therefore also lighten all of them, while the changed
- * pixels keep their drive. Measured with a camera: a separate touch-up
- * between scans, at any strength, left more traces and flickered. */
-#define PULSE_WHITE_EVERY    5          /* scans */
+/* A scan darkens the white pixels of every row it opens, driven or not:
+ * the neutral level is not exactly VCOM. maskScan() therefore opens only
+ * the rows with changes, and there every scan also lightens the white
+ * pixels of a fifth of the rows, in turn (all rows in every fifth scan
+ * flickered). */
+#define PULSE_WHITE_ROWS     5
 #define PULSE_SETTLE_DRIVES  5          /* once typing pauses */
 #define PULSE_SETTLE_MS      1000
 #define PULSE_CLEAN_PASSES   12         /* 8 left dark traces */
@@ -137,6 +137,8 @@ static int            s_pulse_work_us = 0;    /* the engine's work after it */
 static int            s_pulse_next = 1;       /* units of the next one */
 static const uint8_t *s_pulse_cur, *s_pulse_drv;
 static int            s_pulse_y0, s_pulse_y1;
+static int            s_band_y0 = 0, s_band_y1 = -1;  /* rows the last scan drove */
+static int            s_used_y0 = PANEL_HEIGHT, s_used_y1 = -1;  /* ... since the touch-up */
 
 /* Waits until the last activation has lasted its PULSE_US. Always sleeps
  * at least a tick: the worker outranks core 1's idle task. */
@@ -150,11 +152,21 @@ static void pulse_pace(void)
 }
 
 /* Drives the mask for `units` drives; work_us of the last one are left
- * to the caller. white: and every white pixel towards white. */
+ * to the caller. white_phase: and the white
+ * pixels of every PULSE_WHITE_ROWS-th row from there on towards white. */
 static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
-                       int units, int work_us, bool white = false)
+                       int units, int work_us, int white_phase = -1)
 {
     pulse_pace();
+    /* Also the rows of the last scan, or they would keep its drive. */
+    const int b0 = y0, b1 = y1;
+    if (s_pulse_on && s_band_y1 >= s_band_y0) {
+        const bool none = y1 < y0;
+        y0 = none ? s_band_y0 : std::min(y0, s_band_y0);
+        y1 = none ? s_band_y1 : std::max(y1, s_band_y1);
+    }
+    s_band_y0 = b0;
+    s_band_y1 = b1;
     const int64_t t0 = esp_timer_get_time();
     if (s_pulse_on) ESP_LOGD(TAG, "pulse %d us", (int)(t0 - s_pulse_t0));
     s_pulse_t0 = t0;
@@ -164,7 +176,8 @@ static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
     int64_t now = t0, scan_us;
     do {
         const int64_t t = now;
-        if (s_epd->maskScan(cur, drv, y0, y1, white) != BBEP_SUCCESS) return false;
+        if (s_epd->maskScan(cur, drv, y0, y1, white_phase >= 0 ? PULSE_WHITE_ROWS : 0,
+                            white_phase) != BBEP_SUCCESS) return false;
         now = esp_timer_get_time();
         scan_us = now - t;
         ESP_LOGD(TAG, "scan %d us", (int)scan_us);
@@ -176,7 +189,8 @@ static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
         pulse_pace();
         s_pulse_t0 = esp_timer_get_time();
         s_pulse_units = 1;
-        return s_epd->maskScan(NULL, NULL, 0, -1) == BBEP_SUCCESS;
+        s_band_y1 = -1;
+        return s_epd->maskScan(NULL, NULL, y0, y1) == BBEP_SUCCESS;
     }
     return true;
 }
@@ -191,6 +205,8 @@ static void pulse_write_mask(const uint8_t *cur, const uint8_t *drv,
     s_pulse_drv = drv;
     s_pulse_y0 = y0;
     s_pulse_y1 = y1;
+    s_used_y0 = std::min(s_used_y0, y0);
+    s_used_y1 = std::max(s_used_y1, y1);
 }
 
 /* The engine takes about 1.1 us per driven pixel, a scan with many of
@@ -210,11 +226,10 @@ static int pulse_units(size_t pending)
 
 static bool pulse_activate(void)
 {
-    static int n = 0;
-    const bool white = ++n >= PULSE_WHITE_EVERY;
-    if (white) n = 0;
+    static int phase = 0;
+    phase = (phase + 1) % PULSE_WHITE_ROWS;
     return pulse_scan(s_pulse_cur, s_pulse_drv, s_pulse_y0, s_pulse_y1,
-                      s_pulse_next, s_pulse_work_us, white);
+                      s_pulse_next, s_pulse_work_us, phase);
 }
 
 static void pulse_power_off(void)
@@ -231,12 +246,17 @@ static void pulse_clean(const uint8_t *frame)
     memcpy(cur, frame, FRAMEBUFFER_BYTES);
     for (int i = 0; i < FRAMEBUFFER_BYTES; i++) prev[i] = (uint8_t)~frame[i];
     s_epd->partialUpdate(false, 0, PANEL_HEIGHT - 1);
+    s_used_y0 = PANEL_HEIGHT;
+    s_used_y1 = -1;
 }
 
-/* A short drive towards white for the white pixels, see touchup_cb(). */
+/* A short drive towards white for the white pixels of the rows used since
+ * the last one, see touchup_cb(). */
 static void pulse_settle(const uint8_t *frame)
 {
-    pulse_scan(frame, frame, 0, PANEL_HEIGHT - 1, PULSE_SETTLE_DRIVES, 0);
+    pulse_scan(frame, frame, s_used_y0, s_used_y1, PULSE_SETTLE_DRIVES, 0);
+    s_used_y0 = PANEL_HEIGHT;
+    s_used_y1 = -1;
 }
 
 static bool pulse_start(void)

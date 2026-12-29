@@ -2141,6 +2141,8 @@ int bbepPartialUpdate(FASTEPDSTATE *pState, bool bKeepOn, int iStartLine, int iE
 // row leaves the event pending again. The driver must have sent a row
 // before (any update).
 //
+#define T547_SKIP_HIGH 2 // x 8 NOPs
+#define T547_REFRESH_ROWS 8
 static int bbepLcdDmaChannel(void)
 {
     for (int ch = 0; ch < (int)(sizeof(GDMA.channel) / sizeof(GDMA.channel[0])); ch++) {
@@ -2149,7 +2151,7 @@ static int bbepLcdDmaChannel(void)
     return -1;
 }
 
-int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow, bool bAllWhite)
+int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow, int iWhiteStep, int iWhitePhase)
 {
     // 4 mask bits -> 4 two-bit codes: 01 = darken, shifted left 10 = lighten
     static const uint8_t u8Expand[16] = {
@@ -2162,34 +2164,13 @@ int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv,
 
     if (pState->mode != BB_MODE_1BPP || ch < 0 || bSlowSPH || pState->panelDef.bus_width != 8 ||
         (pState->iFlags & (BB_PANEL_FLAG_MIRROR_X | BB_PANEL_FLAG_MIRROR_Y))) return BBEP_ERROR_BAD_PARAMETER;
+    if (iStartRow < 0) iStartRow = 0;
+    if (iEndRow >= pState->native_height) iEndRow = pState->native_height - 1;
     if (bbepEinkPower(pState, 1) != BBEP_SUCCESS) return BBEP_IO_ERROR;
-    while (!dma_is_done) { }
-    bbepRowControl(pState, ROW_START);
-    for (int y = 0; y < pState->native_height; y++) {
-        // two ping-pong halves: one is on the bus while the other is filled
-        uint8_t *row = &pState->dma_buf[(y & 1) * iBytes * 2], *d = row;
-        if (pDrv && bAllWhite) {
-            // the mask, and every white pixel lightened
-            const uint8_t *c = &pCur[y * iBytes], *m = &pDrv[y * iBytes];
-            for (int n = 0; n < iBytes; n++, d += 2) {
-                uint8_t w = c[n], b = m[n] & ~w;
-                d[0] = (u8Expand[w >> 4] << 1) | u8Expand[b >> 4];
-                d[1] = (u8Expand[w & 15] << 1) | u8Expand[b & 15];
-            }
-        } else if (pDrv && y >= iStartRow && y <= iEndRow) {
-            const uint8_t *c = &pCur[y * iBytes], *m = &pDrv[y * iBytes];
-            for (int n = 0; n < iBytes; n++, d += 2) {
-                uint8_t w = m[n] & c[n], b = m[n] & ~c[n];
-                d[0] = (u8Expand[w >> 4] << 1) | u8Expand[b >> 4];
-                d[1] = (u8Expand[w & 15] << 1) | u8Expand[b & 15];
-            }
-        } else {
-            memset(d, 0, iBytes * 2);
-        }
-        while (!(lcd_ll_get_interrupt_status(&LCD_CAM) & LCD_LL_EVENT_TRANS_DONE)) { }
-        lcd_ll_reset(&LCD_CAM);
-        lcd_ll_fifo_reset(&LCD_CAM);
-        gdma_ll_tx_reset_channel(&GDMA, ch);
+    if (iStartRow > iEndRow) return BBEP_SUCCESS;
+    const gpio_num_t ckv = (gpio_num_t)pState->panelDef.ioCKV;
+    // Sends one row to the source drivers; it waits for the one before.
+    auto send = [&](uint8_t *row) {
         desc.dw0.size = desc.dw0.length = iBytes * 2;
         desc.dw0.suc_eof = 1;
         desc.dw0.owner = 1; // DMA
@@ -2198,18 +2179,101 @@ int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv,
         __asm__ __volatile__("memw");
         gdma_ll_tx_set_desc_addr(&GDMA, ch, (uint32_t)&desc);
         gdma_ll_tx_start(&GDMA, ch);
-        if (y) bbepRowControl(pState, ROW_STEP); // latch the previous row
-        else delayMicroseconds(4); // the DMA needs a moment to fetch data
-        gpio_set_level((gpio_num_t)pState->panelDef.ioCKV, 1); // CKV on
+    };
+    auto go = []() {
         lcd_ll_clear_interrupt_status(&LCD_CAM, LCD_LL_EVENT_TRANS_DONE);
         lcd_ll_start(&LCD_CAM);
+    };
+    auto wait = [&]() {
+        while (!(lcd_ll_get_interrupt_status(&LCD_CAM) & LCD_LL_EVENT_TRANS_DONE)) { }
+        lcd_ll_reset(&LCD_CAM);
+        lcd_ll_fifo_reset(&LCD_CAM);
+        gdma_ll_tx_reset_channel(&GDMA, ch);
+    };
+    while (!dma_is_done) { }
+    bbepRowControl(pState, ROW_START);
+    // The rows above are stepped over, each opened for a fraction of a
+    // microsecond only. Near the gate drivers that still charges their
+    // pixels a little, and the neutral level darkens (it is not exactly
+    // VCOM). So every T547_REFRESH_ROWS-th of them, others in every scan,
+    // is opened in full with its white pixels lightened, and set back to
+    // neutral by the next scan. The phase counts down: the neutral row
+    // follows the lightened one, and so the outputs are neutral for the
+    // rows stepped over after them.
+    static int iPhase = 0, iCharged = -1;
+    auto single = [&](const uint8_t *c) { // open one row; NULL: neutral
+        wait();
+        for (int n = 0; n < iBytes; n++) {
+            pState->dma_buf[n * 2] = c ? u8Expand[c[n] >> 4] << 1 : 0;
+            pState->dma_buf[n * 2 + 1] = c ? u8Expand[c[n] & 15] << 1 : 0;
+        }
+        send(pState->dma_buf);
+        delayMicroseconds(4); // the DMA needs a moment to fetch data
+        go();
+        while (!(lcd_ll_get_interrupt_status(&LCD_CAM) & LCD_LL_EVENT_TRANS_DONE)) { }
+        bbepRowControl(pState, ROW_STEP); // latch it; CKV is low now
+    };
+    const int iLighten = pDrv ? iPhase : -1;
+    single(NULL);
+    for (int y = 0; y < iStartRow; y++) {
+        const int r = y % T547_REFRESH_ROWS;
+        const bool full = r == iLighten || r == iCharged;
+        if (full) single(r == iLighten ? &pCur[y * iBytes] : NULL);
+        gpio_ll_set_level(&GPIO, ckv, 1);
+        if (full) delayMicroseconds(15);
+        else for (int k = 0; k < T547_SKIP_HIGH; k++) T547_NOPS();
+        gpio_ll_set_level(&GPIO, ckv, 0);
+        delayMicroseconds(1);
     }
-    while (!(lcd_ll_get_interrupt_status(&LCD_CAM) & LCD_LL_EVENT_TRANS_DONE)) { }
+    iCharged = iLighten;
+    if (pDrv) iPhase = (iPhase + T547_REFRESH_ROWS - 1) % T547_REFRESH_ROWS;
+    for (int y = iStartRow; y <= iEndRow; y++) {
+        // two ping-pong halves: one is on the bus while the other is filled
+        uint8_t *row = &pState->dma_buf[(y & 1) * iBytes * 2], *d = row;
+        if (pDrv) {
+            const uint8_t *c = &pCur[y * iBytes], *m = &pDrv[y * iBytes];
+            const uint8_t all = (iWhiteStep > 0 && y % iWhiteStep == iWhitePhase) ? 0xff : 0;
+            for (int n = 0; n < iBytes; n++, d += 2) {
+                uint8_t w = (m[n] | all) & c[n], b = m[n] & ~c[n];
+                d[0] = (u8Expand[w >> 4] << 1) | u8Expand[b >> 4];
+                d[1] = (u8Expand[w & 15] << 1) | u8Expand[b & 15];
+            }
+        } else {
+            memset(d, 0, iBytes * 2);
+        }
+        wait();
+        send(row);
+        if (y > iStartRow) { // latch the previous row and open it
+            bbepRowControl(pState, ROW_STEP);
+            gpio_set_level(ckv, 1);
+        } else {
+            delayMicroseconds(4);
+        }
+        go();
+    }
+    wait();
     bbepRowControl(pState, ROW_STEP); // latch the last row
+    gpio_set_level(ckv, 1);
+    delayMicroseconds(15);
+    gpio_set_level(ckv, 0);
+    // Gate outputs off; this also forgets the row, so the rows below are
+    // not opened and the next scan starts at the top.
+    pState->shift_data &= ~0x40;
+    bbepSendShiftData(pState);
+    delayMicroseconds(1);
+    gpio_set_level(ckv, 1);
+    delayMicroseconds(1);
+    gpio_set_level(ckv, 0);
+    // The i80 driver expects its "done" event pending.
+    memset(pState->dma_buf, 0, iBytes * 2);
+    send(pState->dma_buf);
+    delayMicroseconds(4);
+    go();
+    while (!(lcd_ll_get_interrupt_status(&LCD_CAM) & LCD_LL_EVENT_TRANS_DONE)) { }
     return BBEP_SUCCESS;
 } /* bbepMaskScan() */
 #else
-int bbepMaskScan(FASTEPDSTATE *, const uint8_t *, const uint8_t *, int, int, bool)
+int bbepMaskScan(FASTEPDSTATE *, const uint8_t *, const uint8_t *, int, int, int, int)
 {
     return BBEP_ERROR_BAD_PARAMETER;
 }

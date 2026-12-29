@@ -4773,22 +4773,28 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   (a Draftling addition) sends the engine's drive mask, starting the LCD
   peripheral and its DMA channel by itself between two transactions of
   esp_lcd's i80 driver, whose queue and interrupt handler cost about
-  45 us per row (a scan takes 11 ms instead of 34). A pixel keeps its
+  45 us per row (34 ms for the whole panel, 11 ms this way). A pixel keeps its
   drive until the next scan, so scans start
   `DRAFTLING_EPD_T5_47_PULSE_US` (16 ms) apart, on core 1 above the LVGL
   task's priority (`own_core`), and a neutral scan ends each burst
   before the rails go off. A changed pixel gets
   `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives; with many pixels
   changing, one activation counts as several drives (`pulse_units()`),
-  since updating their budgets takes longer than a scan. Every
-  `PULSE_WHITE_EVERY` (5th) scan also lightens all white pixels
-  (`maskScan()` with `bAllWhite`), and the touch-up (`settle`) does so
-  for 5 drives once typing has paused for 1 s. Measured with a camera:
-  typing darkens the paper by up to 16 %, less where text was erased
-  before, so old text reappears as lighter traces even far from the
-  line being typed; a separate touch-up every 6 - 32 frames, at any
-  strength, left more of them and flickered, and longer drives for the
-  changed pixels did not help;
+  since updating their budgets takes longer than a scan. Found with
+  a camera: every scan darkens the white pixels of all rows it opens,
+  driven or not (28 neutral scans of the whole panel: 27 %; the neutral
+  level is not VCOM), which showed as ghosts of old text and, with
+  lightening scans against it, as flicker. So `maskScan()` opens only
+  the changed rows: it steps over the rows above with CKV pulses of
+  about 0.1 us (`T547_SKIP_HIGH`; much shorter ones are not counted),
+  and ends the scan by switching the gate driver's MODE off, which also
+  resets its row counter. The short pulses still darken a little near
+  the gate drivers, so each scan opens every `T547_REFRESH_ROWS`-th (8th)
+  of those rows in full, lightens its white pixels and sets it back to
+  neutral in the next scan. Within the changed rows each scan lightens
+  the white pixels of a fifth of them (`PULSE_WHITE_ROWS`), and the
+  touch-up (`settle`) those of all rows used, for 5 drives, once typing
+  has paused for 1 s;
   the clean refresh is the standard method's "full" one with 12 passes
   instead of 8, which left dark traces.
   With `clean_large` every change of more than 1/6 of the frame is shown
