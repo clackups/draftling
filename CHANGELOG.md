@@ -42,6 +42,14 @@ in the git log.
 
 ### Changed
 
+- **Faster, smoother typing on the LilyGO T5 4.7" (ESP32-S3) and the
+  MicroJournal Rev.7.** Letters start to appear at once and keep
+  darkening while you type on; before, the screen finished one update
+  before it started the next. Only the pixels that change are driven.
+  This fast refresh is the default; F1 -> Settings -> Display ->
+  "Refresh: standard" brings the previous method back (restart to
+  apply). Ctrl+R redraws the whole screen.
+
 - **Lower power use on ESP32-S3 boards.** The processor now slows down
   to 80 MHz whenever it has nothing to do and returns to full speed for
   typing, screen updates and syncing. Some boards already did this. The

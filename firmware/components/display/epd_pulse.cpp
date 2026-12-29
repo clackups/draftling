@@ -29,6 +29,7 @@
  *     frames or one pixel CLEAN_EVERY * drives drives (SolarOS's
  *     adaptive cleanup), the next large change, or any change past
  *     twice those.
+ *   - A backend may touch the panel up once typing pauses (settle()).
  *   - When an activation gets no answer, the frame is shown with a
  *     clean refresh rather than guessing the panel's state.
  */
@@ -62,6 +63,8 @@ static SemaphoreHandle_t s_mtx = NULL;
 static TaskHandle_t      s_task = NULL;
 static uint8_t          *s_target = NULL;  /* latest frame, under s_mtx */
 static uint32_t          s_target_seq = 0; /* bumped per frame, under s_mtx */
+/* Rows of s_target newer than s_snap; none when y1 < y0. Under s_mtx. */
+static int               s_new_y0 = 0, s_new_y1 = -1;
 static bool              s_clean_req = false;  /* under s_mtx */
 static volatile bool     s_busy = false;   /* worker has work in hand */
 static volatile bool     s_draining = false;   /* do not wait idle_ms */
@@ -71,6 +74,8 @@ static uint8_t  *s_snap = NULL;    /* the frame being driven to */
 static uint8_t  *s_cur  = NULL;    /* each pixel's current target */
 static uint8_t  *s_drv  = NULL;    /* 1 = pixel has drives left */
 static uint16_t *s_px   = NULL;    /* per-pixel drives left / history */
+/* Every set byte of s_drv is within [s_lo, s_hi]. */
+static size_t    s_lo = SIZE_MAX, s_hi = 0;
 static uint32_t  s_seen_seq = 0;
 static size_t    s_pending = 0;    /* pixels with drives left */
 static int       s_age = 0;        /* changed frames since the last clean */
@@ -80,9 +85,23 @@ static bool      s_loaded = false;     /* custom waveform loaded */
 static bool      s_mask_dirty = true;
 static bool      s_rails_on = false;   /* waiting for idle_ms to pass */
 static TickType_t s_last_drive = 0;
+static bool      s_settle_due = false; /* driven since the last settle() */
+static int       s_settle_age = 0;     /* changed frames since then */
 static bool      s_win_valid = false;  /* RAM holds a drive mask */
 static bool      s_win_has = false;    /* ... with pixels in s_win_* */
 static int       s_win_c0, s_win_c1, s_win_y0, s_win_y1;
+
+/* True when the four bytes at i (aligned) are zero in a ^ b, so the
+ * loops over the frame can skip them: the buffers are in PSRAM and few
+ * pixels are active at a time. */
+static inline bool skip4(const uint8_t *a, const uint8_t *b, size_t i)
+{
+    if ((i & 3) || i + 4 > s_bytes) return false;
+    uint32_t va, vb = 0;
+    memcpy(&va, a + i, 4);
+    if (b) memcpy(&vb, b + i, 4);
+    return va == vb;
+}
 
 static void clean(void)
 {
@@ -92,9 +111,13 @@ static void clean(void)
     memcpy(s_cur, s_snap, s_bytes);
     memset(s_drv, 0, s_bytes);
     memset(s_px, 0, (size_t)s_ops.width * s_ops.height * sizeof(uint16_t));
+    s_lo = SIZE_MAX;
+    s_hi = 0;
     s_pending = 0;
     s_age = 0;
     s_peak = 0;
+    s_settle_due = false;
+    s_settle_age = 0;
     s_baseline = true;
     s_loaded = false;
     s_win_valid = false;
@@ -103,12 +126,14 @@ static void clean(void)
 }
 
 /* Give every pixel whose target changed a fresh set of drives.
- * Returns the number of frame bytes that changed. */
-static size_t retarget(void)
+ * Looks at rows [y0, y1]; returns the number of bytes that changed. */
+static size_t retarget(int y0, int y1)
 {
+    const size_t end = (size_t)(y1 + 1) * s_stride;
     const uint16_t drives = (uint16_t)s_ops.drives;
     size_t changed = 0;
-    for (size_t i = 0; i < s_bytes; i++) {
+    for (size_t i = (size_t)y0 * s_stride; i < end; i++) {
+        if (skip4(s_snap, s_cur, i)) { i += 3; continue; }
         uint8_t diff = (uint8_t)(s_snap[i] ^ s_cur[i]);
         if (!diff) continue;
         changed++;
@@ -120,6 +145,8 @@ static size_t retarget(void)
             *p = (uint16_t)((*p & ~PX_LEFT_MASK) | drives);
         }
         s_drv[i] |= diff;
+        if (i < s_lo) s_lo = i;
+        if (i > s_hi) s_hi = i;
         s_cur[i] = s_snap[i];
     }
     if (changed) s_mask_dirty = true;
@@ -130,19 +157,20 @@ static size_t retarget(void)
 static bool active_box(int *c0, int *c1, int *y0, int *y1)
 {
     int cc0 = s_stride, cc1 = -1, yy0 = -1, yy1 = -1;
-    for (int y = 0; y < s_ops.height; y++) {
-        const uint8_t *r = s_drv + (size_t)y * s_stride;
-        bool any = false;
-        for (int c = 0; c < s_stride; c++) {
-            if (!r[c]) continue;
-            any = true;
-            if (c < cc0) cc0 = c;
-            if (c > cc1) cc1 = c;
-        }
-        if (!any) continue;
+    size_t lo = SIZE_MAX, hi = 0;
+    for (size_t i = s_lo & ~(size_t)3; i <= s_hi && i < s_bytes; i++) {
+        if (skip4(s_drv, NULL, i)) { i += 3; continue; }
+        if (!s_drv[i]) continue;
+        if (lo == SIZE_MAX) lo = i;
+        hi = i;
+        const int y = (int)(i / s_stride), c = (int)(i % s_stride);
+        if (c < cc0) cc0 = c;
+        if (c > cc1) cc1 = c;
         if (yy0 < 0) yy0 = y;
         yy1 = y;
     }
+    s_lo = lo;
+    s_hi = hi;
     if (yy0 < 0) return false;
     *c0 = cc0; *c1 = cc1; *y0 = yy0; *y1 = yy1;
     return true;
@@ -185,6 +213,7 @@ static void write_mask(void)
  * False when the panel did not answer. */
 static bool cycle(void)
 {
+    const unsigned units = s_ops.units ? (unsigned)s_ops.units(s_pending) : 1;
     if (!s_loaded) {
         s_ops.load();
         s_loaded = true;
@@ -196,7 +225,9 @@ static bool cycle(void)
     if (!s_ops.activate()) return false;
     s_rails_on = true;
     s_last_drive = xTaskGetTickCount();
-    for (size_t i = 0; i < s_bytes; i++) {
+    s_settle_due = s_ops.settle != NULL;
+    for (size_t i = s_lo & ~(size_t)3; i <= s_hi && i < s_bytes; i++) {
+        if (skip4(s_drv, NULL, i)) { i += 3; continue; }
         uint8_t m = s_drv[i];
         if (!m) continue;
         size_t px0 = (i / s_stride) * s_ops.width + (i % s_stride) * 8;
@@ -206,9 +237,9 @@ static bool cycle(void)
             uint16_t *p = &s_px[px0 + b];
             unsigned hist = *p >> PX_HIST_SHIFT;
             unsigned left = *p & PX_LEFT_MASK;
-            if (hist < PX_HIST_MAX) hist++;
+            hist = std::min<unsigned>(hist + units, PX_HIST_MAX);
             if ((int)hist > s_peak) s_peak = (int)hist;
-            if (left) left--;
+            left -= std::min(left, units);
             *p = (uint16_t)((hist << PX_HIST_SHIFT) | left);
             if (left == 0) {
                 s_drv[i] &= (uint8_t)~bit;
@@ -229,35 +260,72 @@ static TickType_t idle_left(void)
     return gone < idle ? idle - gone : 0;
 }
 
+/* How long until the touch-up after a typing pause; 0: now. */
+static TickType_t settle_left(void)
+{
+    if (!s_settle_due || s_draining) return portMAX_DELAY;
+    const TickType_t wait = pdMS_TO_TICKS(s_ops.settle_ms);
+    const TickType_t gone = xTaskGetTickCount() - s_last_drive;
+    return gone < wait ? wait - gone : 0;
+}
+
 static void pulse_task(void *)
 {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, s_pending ? 0 :
-                                 s_rails_on ? idle_left() : portMAX_DELAY);
+                                 s_rails_on ? idle_left() : settle_left());
 
         bool do_clean = false, fresh = false;
-        xSemaphoreTake(s_mtx, portMAX_DELAY);
+        int y0 = 0, y1 = -1;
+        /* Do not hold a drive up while a frame is being copied in: it
+         * joins at the next one. */
+        if (xSemaphoreTake(s_mtx, s_pending ? 0 : portMAX_DELAY) != pdTRUE) {
+            if (!cycle()) {
+                ESP_LOGW(TAG, "no answer from the panel, clean refresh");
+                clean();
+            }
+            continue;
+        }
         if (s_target_seq != s_seen_seq) {
-            memcpy(s_snap, s_target, s_bytes);
+            y0 = s_new_y0;
+            y1 = s_new_y1;
+            s_new_y1 = -1;
+            if (y1 >= y0) {
+                const size_t o = (size_t)y0 * s_stride;
+                memcpy(s_snap + o, s_target + o, (size_t)(y1 - y0 + 1) * s_stride);
+            }
             s_seen_seq = s_target_seq;
             fresh = true;
         }
         do_clean = s_clean_req;
         s_clean_req = false;
-        s_busy = fresh || do_clean || s_pending || s_rails_on;
+        bool settle = !s_pending && !fresh && settle_left() == 0;
+        s_busy = fresh || do_clean || s_pending || s_rails_on || settle;
         xSemaphoreGive(s_mtx);
 
         if (fresh && s_baseline && !do_clean) {
-            size_t changed = retarget();
+            size_t changed = retarget(y0, y1);
             if (changed) {
                 const int limit = CLEAN_EVERY * s_ops.drives;
                 s_age++;
+                s_settle_age++;
+                if (s_ops.settle && s_ops.settle_frames > 0 &&
+                    s_settle_age >= s_ops.settle_frames) settle = true;
                 bool due  = s_age >= CLEAN_AGE || s_peak >= limit;
                 bool over = s_age >= 2 * CLEAN_AGE || s_peak >= 2 * limit;
                 if (over || (due && changed > s_bytes / 6)) do_clean = true;
             }
         }
-        if (do_clean || (fresh && !s_baseline)) clean();
+        if (do_clean || (fresh && !s_baseline)) {
+            clean();
+            settle = false;
+        }
+        if (settle) {
+            s_ops.settle(s_cur);
+            s_rails_on = true;
+            s_settle_due = false;
+            s_settle_age = 0;
+        }
 
         if (s_pending && !cycle()) {
             ESP_LOGW(TAG, "no answer from the panel, clean refresh");
@@ -285,13 +353,17 @@ extern "C" bool epd_pulse_start(const epd_pulse_ops_t *ops)
     s_drv    = (uint8_t *)heap_caps_calloc(1, s_bytes, MALLOC_CAP_SPIRAM);
     s_px     = (uint16_t *)heap_caps_calloc(px, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_mtx    = xSemaphoreCreateMutex();
+    s_new_y1 = -1;
     if (!s_target || !s_snap || !s_cur || !s_drv || !s_px || !s_mtx) {
         ESP_LOGE(TAG, "out of memory, standard refresh");
         return false;
     }
     /* Internal-RAM stack; below the LVGL task (5), which only hands
-     * frames over. */
-    if (xTaskCreate(pulse_task, "epd_pulse", 4096, NULL, 4, &s_task) != pdPASS) {
+     * frames over, unless the backend scans the panel itself. */
+    BaseType_t ok = s_ops.own_core
+        ? xTaskCreatePinnedToCore(pulse_task, "epd_pulse", 4096, NULL, 6, &s_task, 1)
+        : xTaskCreate(pulse_task, "epd_pulse", 4096, NULL, 4, &s_task);
+    if (ok != pdPASS) {
         ESP_LOGE(TAG, "no task, standard refresh");
         return false;
     }
@@ -301,8 +373,21 @@ extern "C" bool epd_pulse_start(const epd_pulse_ops_t *ops)
 
 extern "C" void epd_pulse_submit(const uint8_t *fb, bool clean_req)
 {
+    epd_pulse_submit_rows(fb, clean_req, 0, s_ops.height - 1);
+}
+
+extern "C" void epd_pulse_submit_rows(const uint8_t *fb, bool clean_req, int y0, int y1)
+{
+    y0 = std::max(y0, 0);
+    y1 = std::min(y1, s_ops.height - 1);
     xSemaphoreTake(s_mtx, portMAX_DELAY);
-    memcpy(s_target, fb, s_bytes);
+    if (y1 >= y0) {
+        const size_t o = (size_t)y0 * s_stride;
+        memcpy(s_target + o, fb + o, (size_t)(y1 - y0 + 1) * s_stride);
+        const bool none = s_new_y1 < s_new_y0;
+        s_new_y0 = none ? y0 : std::min(s_new_y0, y0);
+        s_new_y1 = none ? y1 : std::max(s_new_y1, y1);
+    }
     s_target_seq++;
     if (clean_req) s_clean_req = true;
     s_busy = true;

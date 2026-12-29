@@ -40,6 +40,15 @@ typedef struct {
     /* Keep the analog rails on for this long after the last drive, so
      * the next key does not wait for them (0: off at once). */
     int idle_ms;
+    /* Run the worker on core 1 above the LVGL task's priority: for a
+     * panel the CPU scans itself, where a preempted scan is a longer
+     * drive. Its activate() must sleep now and then. */
+    bool own_core;
+    /* Optional: settle() runs once settle_ms after the last drive, or
+     * after settle_frames changed frames without such a pause (0: only
+     * after a pause). */
+    int settle_ms;
+    int settle_frames;
     /* Loads the custom waveform (after a clean refresh, which leaves
      * the controller with its OTP one). */
     void (*load)(void);
@@ -49,6 +58,12 @@ typedef struct {
      * valid until the next callback. */
     void (*write_mask)(const uint8_t *cur, const uint8_t *drv,
                        int c0, int c1, int y0, int y1);
+    /* Optional: how many drives the next activation counts as (1 if
+     * NULL), with `pending` pixels to drive: when updating their
+     * budgets takes longer than a drive, a few long activations are
+     * quicker than many short ones. activate() must then drive that
+     * long; a divisor of drives fits best. */
+    int (*units)(size_t pending);
     /* One drive of the mask in RAM; waits for it. False when the panel
      * did not answer (its power state is then unknown: forget it). */
     bool (*activate)(void);
@@ -58,6 +73,9 @@ typedef struct {
      * leaving both RAM planes (or the previous-frame buffer) holding
      * it. The frame stays valid until the next callback. */
     void (*clean)(const uint8_t *frame);
+    /* Touches up the panel, which shows (or is being driven to) frame;
+     * may leave the rails on, power_off() follows. */
+    void (*settle)(const uint8_t *frame);
 } epd_pulse_ops_t;
 
 /* Allocates the engine's buffers (PSRAM) and starts the worker. False
@@ -66,6 +84,10 @@ bool epd_pulse_start(const epd_pulse_ops_t *ops);
 
 /* Hands fb over (copied); clean: show it with a clean refresh. */
 void epd_pulse_submit(const uint8_t *fb, bool clean);
+
+/* The same when only rows [y0, y1] changed since the last submit: the
+ * others are neither copied nor compared. */
+void epd_pulse_submit_rows(const uint8_t *fb, bool clean, int y0, int y1);
 
 /* Waits until every frame handed over is on the glass and the rails
  * are off, then stops the worker (before deep sleep). */

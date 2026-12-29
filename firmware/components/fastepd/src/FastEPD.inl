@@ -19,6 +19,15 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_log.h>
 #include "hal/gpio_ll.h"
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32S3 // bbepMaskScan()
+#include "esp_attr.h"
+#include "hal/dma_types.h"
+#include "hal/gdma_channel.h"
+#include "hal/gdma_ll.h"
+#include "hal/lcd_ll.h"
+#include "soc/soc_caps.h"
+#endif
 #include "esp_timer.h"
 #if PSRAM != enabled && !defined(CONFIG_ESP32_SPIRAM_SUPPORT) && !defined(CONFIG_ESP32S3_SPIRAM_SUPPORT)
 #error "Please enable PSRAM support"
@@ -2117,6 +2126,86 @@ int bbepPartialUpdate(FASTEPDSTATE *pState, bool bKeepOn, int iStartLine, int iE
 #endif // SHOW_TIME
     return BBEP_SUCCESS;
 } /* bbepPartialUpdate() */
+#if CONFIG_IDF_TARGET_ESP32S3
+//
+// Draftling: one scan with a drive mask, see FASTEPD::maskScan().
+// Unmirrored panels with an 8-bit bus and a hardware SPH (CS) only.
+//
+// esp_lcd's i80 driver spends about 45 us per row on its queues and its
+// interrupt handler for 12 us of data (a scan took 34 ms). So the rows
+// go out without it: between two transactions the driver leaves its
+// interrupt off with the "done" event pending and the LCD peripheral
+// and its DMA channel idle, set up as for the last row it sent. Each
+// row here re-arms the DMA channel, which fetches the row while the
+// previous one is being latched, and starts the peripheral; the last
+// row leaves the event pending again. The driver must have sent a row
+// before (any update).
+//
+static int bbepLcdDmaChannel(void)
+{
+    for (int ch = 0; ch < (int)(sizeof(GDMA.channel) / sizeof(GDMA.channel[0])); ch++) {
+        if (GDMA.channel[ch].out.peri_sel.sel == SOC_GDMA_TRIG_PERIPH_LCD0) return ch;
+    }
+    return -1;
+}
+
+int bbepMaskScan(FASTEPDSTATE *pState, const uint8_t *pCur, const uint8_t *pDrv, int iStartRow, int iEndRow)
+{
+    // 4 mask bits -> 4 two-bit codes: 01 = darken, shifted left 10 = lighten
+    static const uint8_t u8Expand[16] = {
+        0x00, 0x01, 0x04, 0x05, 0x10, 0x11, 0x14, 0x15,
+        0x40, 0x41, 0x44, 0x45, 0x50, 0x51, 0x54, 0x55
+    };
+    static DMA_ATTR dma_descriptor_t desc;
+    const int iBytes = pState->native_width / 8;
+    const int ch = bbepLcdDmaChannel();
+
+    if (pState->mode != BB_MODE_1BPP || ch < 0 || bSlowSPH || pState->panelDef.bus_width != 8 ||
+        (pState->iFlags & (BB_PANEL_FLAG_MIRROR_X | BB_PANEL_FLAG_MIRROR_Y))) return BBEP_ERROR_BAD_PARAMETER;
+    if (bbepEinkPower(pState, 1) != BBEP_SUCCESS) return BBEP_IO_ERROR;
+    while (!dma_is_done) { }
+    bbepRowControl(pState, ROW_START);
+    for (int y = 0; y < pState->native_height; y++) {
+        // two ping-pong halves: one is on the bus while the other is filled
+        uint8_t *row = &pState->dma_buf[(y & 1) * iBytes * 2], *d = row;
+        if (pDrv && y >= iStartRow && y <= iEndRow) {
+            const uint8_t *c = &pCur[y * iBytes], *m = &pDrv[y * iBytes];
+            for (int n = 0; n < iBytes; n++, d += 2) {
+                uint8_t w = m[n] & c[n], b = m[n] & ~c[n];
+                d[0] = (u8Expand[w >> 4] << 1) | u8Expand[b >> 4];
+                d[1] = (u8Expand[w & 15] << 1) | u8Expand[b & 15];
+            }
+        } else {
+            memset(d, 0, iBytes * 2);
+        }
+        while (!(lcd_ll_get_interrupt_status(&LCD_CAM) & LCD_LL_EVENT_TRANS_DONE)) { }
+        lcd_ll_reset(&LCD_CAM);
+        lcd_ll_fifo_reset(&LCD_CAM);
+        gdma_ll_tx_reset_channel(&GDMA, ch);
+        desc.dw0.size = desc.dw0.length = iBytes * 2;
+        desc.dw0.suc_eof = 1;
+        desc.dw0.owner = 1; // DMA
+        desc.buffer = row;
+        desc.next = NULL;
+        __asm__ __volatile__("memw");
+        gdma_ll_tx_set_desc_addr(&GDMA, ch, (uint32_t)&desc);
+        gdma_ll_tx_start(&GDMA, ch);
+        if (y) bbepRowControl(pState, ROW_STEP); // latch the previous row
+        else delayMicroseconds(4); // the DMA needs a moment to fetch data
+        gpio_set_level((gpio_num_t)pState->panelDef.ioCKV, 1); // CKV on
+        lcd_ll_clear_interrupt_status(&LCD_CAM, LCD_LL_EVENT_TRANS_DONE);
+        lcd_ll_start(&LCD_CAM);
+    }
+    while (!(lcd_ll_get_interrupt_status(&LCD_CAM) & LCD_LL_EVENT_TRANS_DONE)) { }
+    bbepRowControl(pState, ROW_STEP); // latch the last row
+    return BBEP_SUCCESS;
+} /* bbepMaskScan() */
+#else
+int bbepMaskScan(FASTEPDSTATE *, const uint8_t *, const uint8_t *, int, int)
+{
+    return BBEP_ERROR_BAD_PARAMETER;
+}
+#endif
 //
 // Copy the current pixels to the previous
 // This facilitates doing partial updates after the power is lost
