@@ -1,0 +1,21 @@
+# CMakePresets.json board defaults: Zerowriter Ink (Soldered Inkplate 5
+# Gen2, ESP32-WROVER, 5.2" ED052TC4 e-paper, Zerowriter keyboard on a
+# UART). Sets the hardware model and IDF target used by the
+# "zerowriter_ink" preset.
+
+CONFIG_IDF_TARGET="esp32"
+CONFIG_DRAFTLING_MODEL_ZEROWRITER_INK=y
+
+# 4 MB flash: the default language pack only. One Draftling slot and
+# the SD card updater (misc/sd_updater), see partitions_zerowriter_ink.csv.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_zerowriter_ink.csv"
+
+# Built-in keyboard; no Bluetooth keyboard host
+# (CONFIG_DRAFTLING_NO_BLUETOOTH).
+CONFIG_BT_ENABLED=n
+
+# F1 -> System & Storage -> "Update firmware from SD card..." / "over
+# WiFi..." (through the updater, misc/sd_updater) and "Install the
+# original Zerowriter firmware...".
+CONFIG_DRAFTLING_FW_UPDATE_OFFER=y

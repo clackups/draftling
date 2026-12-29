@@ -20,6 +20,13 @@
 #include "esp_ota_ops.h"
 #include "nvs.h"
 #include "sdkconfig.h"
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+#include <errno.h>
+#include "esp_partition.h"
+#include "esp_rom_crc.h"
+#include "miniz.h"
+#include "psa/crypto.h"
+#endif
 
 static const char *TAG = "fw_update";
 
@@ -63,9 +70,27 @@ const __attribute__((section(".rodata_custom_desc"))) draftling_desc_t draftling
 const char *fw_update_board_id(void) { return draftling_custom_desc.board; }
 const char *fw_update_lang_pack(void) { return draftling_custom_desc.pack; }
 
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+/* The updater's slot; the image goes into the running (only) slot. */
+static const esp_partition_t *updater_part(void)
+{
+    return esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY,
+                                     CONFIG_DRAFTLING_FW_UPDATE_UPDATER_LABEL);
+}
+static const esp_partition_t *target_part(void)
+{
+    return updater_part() ? esp_ota_get_running_partition() : NULL;
+}
+#else
+static const esp_partition_t *target_part(void)
+{
+    return esp_ota_get_next_update_partition(NULL);
+}
+#endif
+
 bool fw_update_supported(void)
 {
-    return esp_ota_get_next_update_partition(NULL) != NULL;
+    return target_part() != NULL;
 }
 
 /* The start of an image file: everything check_header() reads. */
@@ -103,9 +128,13 @@ static const char *check_header(const void *buf, size_t n, size_t size,
     if (strncmp(head.drf.board, draftling_custom_desc.board, sizeof(head.drf.board)) != 0)
         return "the image is for another board";
 
-    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    const esp_partition_t *part = target_part();
     if (!part) return "no spare firmware slot";
     if (size < sizeof(head) || size > part->size) return "the image is too large";
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+    /* The updater checks the SHA-256 before it erases anything. */
+    if (head.hdr.hash_appended != 1) return "the image has no checksum";
+#endif
 
     img->size = size;
     snprintf(img->version, sizeof(img->version), "%.*s",
@@ -170,6 +199,7 @@ esp_err_t fw_update_find(const char *dir, fw_update_image_t *img, const char **w
 /* Fill buf with exactly n bytes; false on an error or an early end. */
 typedef bool (*src_read_fn)(void *src, char *buf, size_t n);
 
+__attribute__((unused))
 static esp_err_t install_from(const fw_update_image_t *img, src_read_fn rd, void *src,
                               const char *read_error,
                               fw_update_progress_cb_t cb, void *ctx, const char **why)
@@ -241,6 +271,179 @@ out:
     return err;
 }
 
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+/* ---- Staged updates: through the SD card and the updater ----
+ *
+ * See fw_update.h. The image is checked (header, then its SHA-256 over
+ * the whole file) and, coming from the network, saved on the card;
+ * then the updater is written into its slot if that does not hold the
+ * copy embedded here, the stage file is written and the bootloader is
+ * pointed at the updater. */
+
+#define STAGE_APP   FW_UPDATE_STAGE_DIR "/draftling.bin"
+#define STAGE_ZIP   FW_UPDATE_STAGE_DIR "/stock.zip"
+#define STAGE_STOCK FW_UPDATE_STAGE_DIR "/stock.bin"
+#define NVS_FAIL    "fail"
+
+extern const uint8_t sd_updater_bin_start[] asm("_binary_sd_updater_bin_start");
+extern const uint8_t sd_updater_bin_end[]   asm("_binary_sd_updater_bin_end");
+
+/* The updater's slot holds the embedded copy (compared by the image's
+ * SHA-256), or gets it. */
+static esp_err_t ensure_updater(const char **why)
+{
+    const esp_partition_t *part = updater_part();
+    size_t len = (size_t)(sd_updater_bin_end - sd_updater_bin_start);
+    if (!part || len < 64 || len > part->size) {
+        *why = "the updater does not fit its slot";
+        return ESP_ERR_INVALID_SIZE;
+    }
+    const uint8_t *want = sd_updater_bin_start + (len - 32);
+    uint8_t have[32];
+    if (esp_partition_get_sha256(part, have) == ESP_OK && memcmp(have, want, 32) == 0)
+        return ESP_OK;
+
+    ESP_LOGI(TAG, "Writing the updater into %s (%u bytes)", part->label, (unsigned)len);
+    esp_err_t err = esp_partition_erase_range(part, 0, (len + 0xfff) & ~(size_t)0xfff);
+    /* Through internal RAM: the source is in flash. */
+    uint8_t *buf = (uint8_t *)heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!buf) err = ESP_ERR_NO_MEM;
+    for (size_t off = 0; err == ESP_OK && off < len; off += 4096) {
+        size_t n = len - off < 4096 ? len - off : 4096;
+        memcpy(buf, sd_updater_bin_start + off, n);
+        err = esp_partition_write(part, off, buf, n);
+    }
+    free(buf);
+    if (err == ESP_OK &&
+        (esp_partition_get_sha256(part, have) != ESP_OK || memcmp(have, want, 32) != 0))
+        err = ESP_ERR_INVALID_CRC;
+    if (err != ESP_OK) *why = "cannot write the updater";
+    return err;
+}
+
+static void make_stage_dir(void)
+{
+    if (mkdir(FW_UPDATE_STAGE_DIR, 0777) != 0 && errno != EEXIST)
+        ESP_LOGW(TAG, "mkdir %s failed", FW_UPDATE_STAGE_DIR);
+}
+
+/* Hand over to the updater: "<kind> <path>" in the stage file, the
+ * updater's slot made current, the bootloader pointed at it. The
+ * caller restarts. */
+static esp_err_t stage(const char *kind, const char *path, const char *new_version,
+                       const char **why)
+{
+    esp_err_t err = ensure_updater(why);
+    if (err != ESP_OK) return err;
+    make_stage_dir();
+    char tmp[sizeof(FW_UPDATE_STAGE_FILE) + 4];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", FW_UPDATE_STAGE_FILE);
+    FILE *f = fopen(tmp, "w");
+    bool ok = f && fprintf(f, "%s %s\n", kind, path) > 0;
+    if (f && fclose(f) != 0) ok = false;
+    remove(FW_UPDATE_STAGE_FILE);
+    if (!ok || rename(tmp, FW_UPDATE_STAGE_FILE) != 0) {
+        remove(tmp);
+        *why = "cannot write to the SD card";
+        return ESP_FAIL;
+    }
+    nvs_handle_t nh;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &nh) == ESP_OK) {
+        nvs_erase_key(nh, NVS_FAIL);
+        if (new_version) {
+            nvs_set_str(nh, NVS_PREV, esp_app_get_description()->version);
+            nvs_set_str(nh, NVS_NEW, new_version);
+        }
+        nvs_commit(nh);
+        nvs_close(nh);
+    }
+    err = esp_ota_set_boot_partition(updater_part());
+    if (err != ESP_OK) {
+        remove(FW_UPDATE_STAGE_FILE);
+        *why = "cannot start the updater";
+        return err;
+    }
+    ESP_LOGI(TAG, "Staged %s %s; the updater installs it after the restart", kind, path);
+    return ESP_OK;
+}
+
+/* Read the image (size bytes) from a source, copying it to copy_to
+ * when not NULL, and check its SHA-256; progress 0..100 % times scale. */
+static esp_err_t read_and_check(const fw_update_image_t *img, src_read_fn rd, void *src,
+                                const char *read_error, const char *copy_to,
+                                fw_update_progress_cb_t cb, void *ctx, int pct_from,
+                                int pct_to, const char **why)
+{
+    const size_t chunk = 4096;
+    char *buf = (char *)malloc(chunk);
+    if (!buf) { *why = "out of memory"; return ESP_ERR_NO_MEM; }
+    FILE *out = NULL;
+    if (copy_to) {
+        make_stage_dir();
+        out = fopen(copy_to, "wb");
+        if (!out) { free(buf); *why = "cannot write to the SD card"; return ESP_FAIL; }
+    }
+    psa_crypto_init();
+    psa_hash_operation_t op = psa_hash_operation_init();
+    esp_err_t err = psa_hash_setup(&op, PSA_ALG_SHA_256) == PSA_SUCCESS ? ESP_OK : ESP_FAIL;
+    if (err != ESP_OK) *why = "no SHA-256";
+    uint8_t tail[32];
+    size_t done = 0, body = img->size - 32;
+    int last = -1;
+    while (err == ESP_OK && done < img->size) {
+        size_t want = img->size - done < chunk ? img->size - done : chunk;
+        if (!rd(src, buf, want)) { err = ESP_FAIL; *why = read_error; break; }
+        if (done == 0) {
+            fw_update_image_t again;
+            const char *bad = check_header(buf, want, img->size, &again);
+            if (!bad && strcmp(again.version, img->version) != 0)
+                bad = "the image changed while it was being installed";
+            if (bad) { err = ESP_ERR_INVALID_VERSION; *why = bad; break; }
+        }
+        if (out && fwrite(buf, 1, want, out) != want) {
+            err = ESP_FAIL; *why = "cannot write to the SD card"; break;
+        }
+        for (size_t i = 0; i < want; i++)       /* the last 32 bytes */
+            if (done + i >= body) tail[done + i - body] = (uint8_t)buf[i];
+        size_t h = done < body ? (body - done < want ? body - done : want) : 0;
+        if (h) psa_hash_update(&op, (const uint8_t *)buf, h);
+        done += want;
+        int pct = pct_from + (int)((uint64_t)done * (pct_to - pct_from) / img->size);
+        if (cb && pct != last) { cb(pct, ctx); last = pct; }
+    }
+    uint8_t got[32];
+    size_t gl = 0;
+    if (err == ESP_OK) {
+        if (psa_hash_finish(&op, got, sizeof(got), &gl) != PSA_SUCCESS || gl != 32 ||
+            memcmp(got, tail, 32) != 0) {
+            err = ESP_ERR_INVALID_CRC;
+            *why = "the image is damaged";
+        }
+    } else {
+        psa_hash_abort(&op);
+    }
+    if (out && fclose(out) != 0 && err == ESP_OK) {
+        err = ESP_FAIL;
+        *why = "cannot write to the SD card";
+    }
+    if (err != ESP_OK && copy_to) remove(copy_to);
+    free(buf);
+    return err;
+}
+
+static esp_err_t stage_from(const fw_update_image_t *img, src_read_fn rd, void *src,
+                            const char *read_error, const char *copy_to,
+                            fw_update_progress_cb_t cb, void *ctx, const char **why)
+{
+    esp_err_t err = read_and_check(img, rd, src, read_error, copy_to, cb, ctx, 0, 100, why);
+    if (err == ESP_OK)
+        err = stage("app", copy_to ? copy_to : img->path, img->version, why);
+    if (err != ESP_OK)
+        ESP_LOGE(TAG, "Update failed: %s (%s)", *why, esp_err_to_name(err));
+    return err;
+}
+#endif /* CONFIG_DRAFTLING_FW_UPDATE_STAGED */
+
 static bool file_read(void *src, char *buf, size_t n)
 {
     return fread(buf, 1, n, (FILE *)src) == n;
@@ -253,6 +456,13 @@ esp_err_t fw_update_install(const fw_update_image_t *img,
     *why = NULL;
     FILE *f = fopen(img->path, "rb");
     if (!f) { *why = "cannot read the file"; return ESP_ERR_NOT_FOUND; }
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+    /* Installed from where it is; the updater renames it. */
+    esp_err_t err = stage_from(img, file_read, f, "read error on the SD card", NULL,
+                               cb, ctx, why);
+    fclose(f);
+    return err;
+#else
     esp_err_t err = install_from(img, file_read, f, "read error on the SD card",
                                  cb, ctx, why);
     fclose(f);
@@ -265,6 +475,7 @@ esp_err_t fw_update_install(const fw_update_image_t *img,
             ESP_LOGW(TAG, "Could not rename %s", img->path);
     }
     return err;
+#endif
 }
 
 /* ---- Over the network: the web flasher's manifest ----
@@ -701,11 +912,360 @@ esp_err_t fw_update_net_install(const fw_update_image_t *img,
         *why = "the image changed on the update server, try again";
         return ESP_ERR_INVALID_SIZE;
     }
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+    esp_err_t err = stage_from(img, net_read, c, "the download broke off", STAGE_APP,
+                               cb, ctx, why);
+#else
     esp_err_t err = install_from(img, net_read, c, "the download broke off",
                                  cb, ctx, why);
+#endif
     net_close(c);
     return err;
 }
+
+#if defined(CONFIG_DRAFTLING_FW_STOCK)
+/* ---- The maker's original firmware ---- */
+
+bool fw_update_stock_supported(void)
+{
+    return updater_part() != NULL;
+}
+
+#define STOCK_PAGE_MAX (1024 * 1024)
+
+/* The first link on the page whose file name starts with the prefix
+ * and ends in .zip. */
+static bool page_find_zip(const char *start, const char *end, char *url, size_t url_size,
+                          char *name, size_t name_size)
+{
+    const char *p = start;
+    const char *pre = CONFIG_DRAFTLING_FW_STOCK_ZIP_PREFIX;
+    size_t pl = strlen(pre);
+    for (; p + pl < end; p++) {
+        if (p[0] != '/' || memcmp(p + 1, pre, pl) != 0) continue;
+        const char *b = p, *e = p + 1;
+        while (b > start && b[-1] != '"' && b[-1] != '\'' && b[-1] != '(' &&
+               b[-1] != ' ' && b[-1] != '>' && b[-1] != '=')
+            b--;
+        while (e < end && *e != '"' && *e != '\'' && *e != ')' && *e != ' ' && *e != '<')
+            e++;
+        const char *q = p + 1;
+        size_t nl = 0;
+        while (q + nl < e && q[nl] != '?' && q[nl] != '#') nl++;
+        if (nl < 5 || strncasecmp(q + nl - 4, ".zip", 4) != 0) continue;
+        const char *scheme = "";
+        if (e - b > 2 && b[0] == '/' && b[1] == '/') scheme = "https:";
+        else if (strncmp(b, "https://", 8) != 0) continue;
+        if (snprintf(url, url_size, "%s%.*s", scheme, (int)(e - b), b) >= (int)url_size)
+            continue;
+        snprintf(name, name_size, "%.*s", (int)nl, q);
+        return true;
+    }
+    return false;
+}
+
+esp_err_t fw_update_stock_find(char *url, size_t url_size, char *name, size_t name_size,
+                               const char **why)
+{
+    *why = NULL;
+    if (!fw_update_stock_supported()) {
+        *why = "this device's partition table has no updater";
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    esp_http_client_handle_t c = net_open(CONFIG_DRAFTLING_FW_STOCK_PAGE_URL, NULL, NULL);
+    bool found = false;
+    if (c) {
+        int64_t len = esp_http_client_fetch_headers(c);
+        if (esp_http_client_get_status_code(c) == 200) {
+            size_t cap = (len > 0 && len < STOCK_PAGE_MAX) ? (size_t)len : STOCK_PAGE_MAX;
+            char *buf = (char *)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!buf) buf = (char *)malloc(cap);
+            if (buf) {
+                size_t n = 0;
+                while (n < cap) {
+                    int r = esp_http_client_read(c, buf + n, (int)(cap - n));
+                    if (r <= 0) break;
+                    n += (size_t)r;
+                }
+                found = page_find_zip(buf, buf + n, url, url_size, name, name_size);
+                free(buf);
+            }
+        }
+        net_close(c);
+    }
+    if (!found) {
+        /* The page moved or changed: the release known at build time. */
+        ESP_LOGW(TAG, "No firmware link on %s", CONFIG_DRAFTLING_FW_STOCK_PAGE_URL);
+        const char *u = CONFIG_DRAFTLING_FW_STOCK_ZIP_URL;
+        const char *n = strrchr(u, '/');
+        snprintf(url, url_size, "%s", u);
+        snprintf(name, name_size, "%s", n ? n + 1 : u);
+    }
+    ESP_LOGI(TAG, "Original firmware: %s", url);
+    return ESP_OK;
+}
+
+static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* firmware.bin (in any folder) out of the zip at zip_path into
+ * out_path; stored or deflated. */
+static esp_err_t zip_extract_firmware(const char *zip_path, const char *out_path,
+                                      size_t *out_size, const char **why)
+{
+    *why = "the download is not a firmware archive";
+    FILE *f = fopen(zip_path, "rb");
+    if (!f) { *why = "cannot read the SD card"; return ESP_FAIL; }
+    fseek(f, 0, SEEK_END);
+    long zsize = ftell(f);
+    /* The end-of-central-directory record, within the last 64 KB. */
+    long tail_n = zsize < 65536 + 22 ? zsize : 65536 + 22;
+    uint8_t *tail = (uint8_t *)malloc((size_t)tail_n);
+    esp_err_t err = ESP_FAIL;
+    uint32_t method = 0, crc = 0, csize = 0, usize = 0, lho = 0;
+    bool found = false;
+    if (!tail || tail_n < 22) goto out;
+    fseek(f, zsize - tail_n, SEEK_SET);
+    if (fread(tail, 1, (size_t)tail_n, f) != (size_t)tail_n) goto out;
+    for (long i = tail_n - 22; i >= 0 && !found; i--) {
+        if (rd32(tail + i) != 0x06054b50u) continue;
+        uint32_t cd_size = rd32(tail + i + 12), cd_off = rd32(tail + i + 16);
+        uint16_t entries = rd16(tail + i + 10);
+        if ((long)cd_off + (long)cd_size > zsize || cd_size > 1024 * 1024) goto out;
+        uint8_t *cd = (uint8_t *)malloc(cd_size ? cd_size : 1);
+        if (!cd) goto out;
+        fseek(f, (long)cd_off, SEEK_SET);
+        if (fread(cd, 1, cd_size, f) != cd_size) { free(cd); goto out; }
+        size_t at = 0;
+        for (uint16_t k = 0; k < entries && at + 46 <= cd_size; k++) {
+            const uint8_t *e = cd + at;
+            if (rd32(e) != 0x02014b50u) break;
+            uint16_t nl = rd16(e + 28), xl = rd16(e + 30), cl = rd16(e + 32);
+            if (at + 46 + nl > cd_size) break;
+            const char *nm = (const char *)e + 46;
+            const char *base = nm;
+            for (uint16_t q = 0; q < nl; q++) if (nm[q] == '/') base = nm + q + 1;
+            size_t bl = (size_t)(nm + nl - base);
+            if (bl == 12 && strncasecmp(base, "firmware.bin", 12) == 0 && !(rd16(e + 8) & 1)) {
+                method = rd16(e + 10);
+                crc = rd32(e + 16);
+                csize = rd32(e + 20);
+                usize = rd32(e + 24);
+                lho = rd32(e + 42);
+                found = true;
+                break;
+            }
+            at += 46u + nl + xl + cl;
+        }
+        free(cd);
+    }
+    if (!found) { *why = "the archive holds no firmware.bin"; goto out; }
+    if ((method != 0 && method != 8) || usize > CONFIG_DRAFTLING_FW_STOCK_APP_MAX ||
+        (method == 0 && csize != usize)) {
+        *why = "the firmware in the archive cannot be used";
+        goto out;
+    }
+    uint8_t lh[30];
+    fseek(f, (long)lho, SEEK_SET);
+    if (fread(lh, 1, 30, f) != 30 || rd32(lh) != 0x04034b50u) goto out;
+    fseek(f, (long)lho + 30 + rd16(lh + 26) + rd16(lh + 28), SEEK_SET);
+
+    FILE *o = fopen(out_path, "wb");
+    if (!o) { *why = "cannot write to the SD card"; goto out; }
+    uint32_t got_crc = 0;
+    size_t written = 0;
+    bool ok = true;
+    if (method == 0) {
+        uint8_t buf[1024];
+        for (uint32_t left = csize; ok && left;) {
+            size_t n = left < sizeof(buf) ? left : sizeof(buf);
+            ok = fread(buf, 1, n, f) == n && fwrite(buf, 1, n, o) == n;
+            got_crc = esp_rom_crc32_le(got_crc, buf, n);
+            written += n;
+            left -= n;
+        }
+    } else {
+        /* Raw deflate through a 32 KB wrapping window (PSRAM). */
+        typedef struct {
+            tinfl_decompressor d;
+            uint8_t win[TINFL_LZ_DICT_SIZE];
+            uint8_t in[4096];
+        } inf_t;
+        inf_t *z = (inf_t *)heap_caps_malloc(sizeof(inf_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!z) z = (inf_t *)malloc(sizeof(inf_t));
+        if (!z) { fclose(o); *why = "out of memory"; err = ESP_ERR_NO_MEM; goto out; }
+        tinfl_init(&z->d);
+        size_t in_pos = 0, in_have = 0, win_pos = 0;
+        uint32_t left = csize;
+        for (;;) {
+            if (in_pos == in_have && left) {
+                size_t n = left < sizeof(z->in) ? left : sizeof(z->in);
+                in_have = fread(z->in, 1, n, f);
+                in_pos = 0;
+                if (in_have != n) { ok = false; break; }
+                left -= (uint32_t)n;
+            }
+            size_t ib = in_have - in_pos, ob = TINFL_LZ_DICT_SIZE - win_pos;
+            tinfl_status st = tinfl_decompress(&z->d, z->in + in_pos, &ib, z->win,
+                                               z->win + win_pos, &ob,
+                                               left ? TINFL_FLAG_HAS_MORE_INPUT : 0);
+            in_pos += ib;
+            if (ob) {
+                if (written + ob > usize || fwrite(z->win + win_pos, 1, ob, o) != ob) {
+                    ok = false;
+                    break;
+                }
+                got_crc = esp_rom_crc32_le(got_crc, z->win + win_pos, ob);
+                written += ob;
+                win_pos = (win_pos + ob) & (TINFL_LZ_DICT_SIZE - 1);
+            }
+            if (st == TINFL_STATUS_DONE) break;
+            if (st < TINFL_STATUS_DONE ||
+                (st == TINFL_STATUS_NEEDS_MORE_INPUT && !left && in_pos == in_have)) {
+                ok = false;
+                break;
+            }
+        }
+        free(z);
+    }
+    if (fclose(o) != 0) ok = false;
+    if (!ok || written != usize || got_crc != crc) {
+        remove(out_path);
+        *why = "the downloaded archive is damaged";
+        goto out;
+    }
+    *out_size = written;
+    err = ESP_OK;
+out:
+    free(tail);
+    fclose(f);
+    return err;
+}
+
+/* An application image for this chip that fits the maker's slot, with
+ * an intact SHA-256. */
+static const char *check_stock_file(const char *path, size_t size)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return "cannot read the SD card";
+    image_head_t head;
+    const char *bad = NULL;
+    if (size < sizeof(head) || fread(&head, 1, sizeof(head), f) != sizeof(head) ||
+        head.hdr.magic != ESP_IMAGE_HEADER_MAGIC ||
+        head.app.magic_word != ESP_APP_DESC_MAGIC_WORD)
+        bad = "the archive holds no firmware image";
+    else if (head.hdr.chip_id != CONFIG_IDF_FIRMWARE_CHIP_ID)
+        bad = "the firmware is for another device";
+    else if (size > CONFIG_DRAFTLING_FW_STOCK_APP_MAX)
+        bad = "the firmware is too large";
+    else if (head.hdr.hash_appended != 1)
+        bad = "the firmware has no checksum";
+    fclose(f);
+    if (bad) return bad;
+    /* The SHA-256 through read_and_check() would want a Draftling
+     * header: hash here. */
+    f = fopen(path, "rb");
+    if (!f) return "cannot read the SD card";
+    psa_crypto_init();
+    psa_hash_operation_t op = psa_hash_operation_init();
+    char *buf = (char *)malloc(4096);
+    if (!buf || psa_hash_setup(&op, PSA_ALG_SHA_256) != PSA_SUCCESS) {
+        free(buf);
+        fclose(f);
+        return "out of memory";
+    }
+    for (size_t left = size - 32; left && !bad;) {
+        size_t n = left < 4096 ? left : 4096;
+        if (fread(buf, 1, n, f) != n) bad = "cannot read the SD card";
+        else psa_hash_update(&op, (const uint8_t *)buf, n);
+        left -= n;
+    }
+    uint8_t want[32], got[32];
+    size_t gl = 0;
+    if (!bad && fread(want, 1, 32, f) != 32) bad = "cannot read the SD card";
+    if (!bad) {
+        if (psa_hash_finish(&op, got, 32, &gl) != PSA_SUCCESS || gl != 32 ||
+            memcmp(want, got, 32) != 0)
+            bad = "the firmware is damaged";
+    } else {
+        psa_hash_abort(&op);
+    }
+    free(buf);
+    fclose(f);
+    return bad;
+}
+
+esp_err_t fw_update_stock_install(const char *url, fw_update_progress_cb_t cb, void *ctx,
+                                  const char **why)
+{
+    *why = NULL;
+    make_stage_dir();
+    esp_http_client_handle_t c = net_open(url, NULL, NULL);
+    if (!c) { *why = "cannot connect to the download server"; return ESP_FAIL; }
+    int64_t len = esp_http_client_fetch_headers(c);
+    if (esp_http_client_get_status_code(c) != 200) {
+        net_close(c);
+        *why = "the download server does not have the firmware";
+        return ESP_ERR_NOT_FOUND;
+    }
+    esp_err_t err = ESP_OK;
+    FILE *o = fopen(STAGE_ZIP, "wb");
+    char *buf = (char *)malloc(4096);
+    if (!o || !buf) { err = ESP_FAIL; *why = "cannot write to the SD card"; }
+    size_t done = 0;
+    int last = -1;
+    while (err == ESP_OK) {
+        int r = esp_http_client_read(c, buf, 4096);
+        if (r < 0) { err = ESP_FAIL; *why = "the download broke off"; break; }
+        if (r == 0) {
+            if (!esp_http_client_is_complete_data_received(c) ||
+                (len > 0 && done != (size_t)len)) {
+                err = ESP_FAIL;
+                *why = "the download broke off";
+            }
+            break;
+        }
+        if (done + (size_t)r > 2 * CONFIG_DRAFTLING_FW_STOCK_APP_MAX) {
+            err = ESP_ERR_INVALID_SIZE;
+            *why = "the download is too large";
+            break;
+        }
+        if (fwrite(buf, 1, (size_t)r, o) != (size_t)r) {
+            err = ESP_FAIL;
+            *why = "cannot write to the SD card";
+            break;
+        }
+        done += (size_t)r;
+        int pct = len > 0 ? (int)((uint64_t)done * 80 / (uint64_t)len) : 0;
+        if (cb && pct != last) { cb(pct, ctx); last = pct; }
+    }
+    net_close(c);
+    free(buf);
+    if (o && fclose(o) != 0 && err == ESP_OK) {
+        err = ESP_FAIL;
+        *why = "cannot write to the SD card";
+    }
+    size_t size = 0;
+    if (err == ESP_OK) err = zip_extract_firmware(STAGE_ZIP, STAGE_STOCK, &size, why);
+    remove(STAGE_ZIP);
+    if (err == ESP_OK && cb) cb(90, ctx);
+    if (err == ESP_OK) {
+        const char *bad = check_stock_file(STAGE_STOCK, size);
+        if (bad) { *why = bad; err = ESP_ERR_INVALID_VERSION; }
+    }
+    if (err == ESP_OK) err = stage("stock", STAGE_STOCK, NULL, why);
+    if (err != ESP_OK) {
+        remove(STAGE_STOCK);
+        ESP_LOGE(TAG, "Original firmware not installed: %s (%s)", *why, esp_err_to_name(err));
+    } else if (cb) {
+        cb(100, ctx);
+    }
+    return err;
+}
+#endif /* CONFIG_DRAFTLING_FW_STOCK */
 
 fw_update_boot_t fw_update_boot_done(char *ver, size_t ver_size)
 {
@@ -720,7 +1280,28 @@ fw_update_boot_t fw_update_boot_done(char *ver, size_t ver_size)
     if (ver && ver_size) ver[0] = '\0';
     fw_update_boot_t res = FW_UPDATE_BOOT_NORMAL;
     nvs_handle_t nh;
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+    /* Scratch files of an update that never reached the updater. */
+    struct stat st_stage;
+    if (stat(FW_UPDATE_STAGE_FILE, &st_stage) != 0) {
+        remove(STAGE_APP);
+        remove(STAGE_ZIP);
+        remove(STAGE_STOCK);
+    }
+#endif
     if (nvs_open(NVS_NS, NVS_READWRITE, &nh) != ESP_OK) return res;
+#if defined(CONFIG_DRAFTLING_FW_UPDATE_STAGED)
+    /* The updater could not install it (and erased "new" / "prev"). */
+    char fail[96] = "";
+    size_t lf = sizeof(fail);
+    if (nvs_get_str(nh, NVS_FAIL, fail, &lf) == ESP_OK) {
+        if (ver) snprintf(ver, ver_size, "%s", fail);
+        nvs_erase_key(nh, NVS_FAIL);
+        nvs_commit(nh);
+        nvs_close(nh);
+        return FW_UPDATE_BOOT_FAILED;
+    }
+#endif
     char prev[32] = "", want[32] = "";
     size_t lp = sizeof(prev), lw = sizeof(want);
     if (nvs_get_str(nh, NVS_NEW, want, &lw) == ESP_OK) {

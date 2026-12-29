@@ -5,8 +5,9 @@
 ## epdiy-based backends (LilyGO T5 E-Paper S3 Pro / Pro Lite via
 ## the built-in epd_board_v7, M5Stack PaperS3 via the in-tree
 ## epd_board_papers3.c) depend on the vroland/epdiy managed
-## component, gated on `target == esp32s3` because epdiy ships
-## Xtensa-only LX6/LX7 board headers.
+## component, gated on the Xtensa targets (ESP32-S3, and the ESP32 of
+## the Zerowriter Ink, via the in-tree epd_board_inkplate5v2.c)
+## because epdiy ships Xtensa-only LX6/LX7 board headers.
 ##
 ## See:
 ##   https://components.espressif.com/components/vroland/epdiy
@@ -50,7 +51,9 @@ dependencies:
     git: "https://github.com/vroland/epdiy.git"
     version: "7c3078092479d9eabcf1dadcd928b5f3e446284e"
     rules:
-      - if: "target == esp32s3"
+      ## ESP32: the Zerowriter Ink (Soldered Inkplate 5 Gen2), on
+      ## epdiy's I2S output path.
+      - if: "target in [esp32s3, esp32]"
     require: public
   ## espressif/m5stack_tab5 BSP, pulled in only for the ESP32-P4
   ## M5Stack Tab5 build. Handles MIPI-DSI PHY LDO power-up,

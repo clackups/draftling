@@ -48,6 +48,7 @@ load the firmware quickly without having to compile it.
   * [OnePage Reader](https://github.com/MoveCall/onepage-reader) (ESP32-C61, 4.26" e-paper, open hardware)
   * [M5Stack PaperS3](https://docs.m5stack.com/en/core/papers3) (discontinued)
   * [MicroJournal Rev.5, 6, 7 and 8](docs/microjournal.md)
+  * [Zerowriter Ink](docs/zerowriter.md) (5.2" e-paper writerdeck with a built-in keyboard)
 
 * DIY boards
   * [ZECTRIX NOTE4 Developer Kit](HARDWARE.md#zectrix-note4) (monochrome 4.2" e-paper with pulse refresh, Bluetooth keyboard, documents in internal flash)

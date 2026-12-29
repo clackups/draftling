@@ -106,7 +106,7 @@ static std::string read_file(const char *path)
 static bool apply_json(const std::string &json, std::string *err = NULL)
 {
     char e[128] = "";
-    int rc = matrix_kbd_json_apply(json.data(), json.size(), e, sizeof(e));
+    int rc = matrix_kbd_json_apply(json.data(), json.size(), MATRIX_KBD_JSON_MICROJOURNAL, e, sizeof(e));
     if (err) *err = e;
     return rc == 0;
 }
@@ -138,7 +138,7 @@ int main()
     static const matrix_kbd_config_t cfg = {
         KBD_ROW_PINS, KBD_COL_PINS, KBD_ROWS, KBD_COLS,
         &KBD_LAYERS[0][0], (uint8_t)(sizeof(KBD_LAYERS) / sizeof(KBD_LAYERS[0])),
-        KBD_SHIFT_LAYER,
+        KBD_SHIFT_LAYER, NULL,
     };
     if (matrix_kbd_init(&cfg) != 0) { printf("FAIL: init\n"); return 1; }
     matrix_kbd_set_callback(on_event);

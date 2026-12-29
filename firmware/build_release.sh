@@ -41,6 +41,7 @@ DEP_GROUPS=(
     "microjournal_rev6 microjournal_rev6_n8r2"
     "m5stack_tab5"
     "onepage_c61"
+    "zerowriter_ink"
 )
 
 NCPU=$(nproc)

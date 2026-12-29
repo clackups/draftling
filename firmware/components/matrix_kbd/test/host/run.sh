@@ -1,6 +1,8 @@
 #!/bin/bash
 # Host test of the key matrix driver with the MicroJournal Rev.8 keymap
-# (see test_rev8.cpp), and of keyboard.json on the Rev.6 and Rev.8
+# (see test_rev8.cpp), of its UART source with the Zerowriter Ink
+# keymap and the Zerowriter keymap.json (test_zerowriter.cpp, with the
+# Zerowriter firmware's default zw_default_keymap.json), and of keyboard.json on the Rev.6 and Rev.8
 # (test_json.cpp, with the upstream default keymaps and the example of
 # docs/microjournal.md). kb_layout is built against the Linux program's
 # sdkconfig.h, which has every layout: run `make` in linux/ first.
@@ -23,6 +25,12 @@ g++ -Wall -Wextra -Werror -std=gnu++17 -fsanitize=address,undefined \
     -I"$C/../kb_layout/include" -I"$F/main/boards" -I"$SDK" \
     "$H/test_rev8.cpp" "$C/../kb_layout/kb_layout.cpp" -o "$OUT/test_rev8"
 "$OUT/test_rev8"
+g++ -Wall -Wextra -Werror -std=gnu++17 -fsanitize=address,undefined \
+    -I"$H/stub" -I"$C/include" -I"$C/../ble_keyboard/include" \
+    -I"$C/../kb_layout/include" -I"$F/main/boards" -I"$SDK" -DJSON_DIR="\"$H\"" \
+    "$H/test_zerowriter.cpp" "$C/../kb_layout/kb_layout.cpp" -o "$OUT/test_zerowriter"
+echo "== Zerowriter Ink keyboard (UART) and keymap.json"
+"$OUT/test_zerowriter"
 for b in rev6 rev8; do
     g++ -Wall -Wextra -Werror -std=gnu++17 -fsanitize=address,undefined \
         -I"$H/stub" -I"$C/include" -I"$C/../ble_keyboard/include" \

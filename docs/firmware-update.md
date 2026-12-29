@@ -6,6 +6,14 @@ USB cable: from the SD card, or downloaded from the web flasher over
 WiFi. The menu items are F1 -> System & Storage -> "Update firmware
 from SD card..." and "Update firmware over WiFi...".
 
+The Zerowriter Ink offers the same two items. Its flash holds one
+copy of Draftling only, so the new image goes through the SD card and
+a small updater program: see [docs/zerowriter.md](zerowriter.md),
+"Updating Draftling". Everything below applies to it too, except that
+the image is saved on the card first (about 3 MB free needed) and the
+device restarts twice; a failed update is reported after the next
+start instead of rolling back.
+
 The Seeed reTerminal Sticky and the Xteink X4 Pro / X4 Classic also
 have two app slots, but they keep the second one for another firmware
 (Crosspoint, side by side with Draftling), which an update would

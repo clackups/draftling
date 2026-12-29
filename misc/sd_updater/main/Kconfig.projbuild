@@ -1,0 +1,14 @@
+menu "Draftling SD card updater"
+
+choice SDUP_BOARD
+    prompt "Board"
+    help
+        The board the updater runs on (selected by
+        sdkconfig.defaults.<board>).
+
+config SDUP_BOARD_ZEROWRITER_INK
+    bool "Zerowriter Ink"
+    depends on IDF_TARGET_ESP32
+endchoice
+
+endmenu

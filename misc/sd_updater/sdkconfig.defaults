@@ -1,0 +1,16 @@
+# Common settings of the SD card updater (every board).
+
+# Only the app: Draftling's build makes the bootloader.
+CONFIG_APP_BUILD_BOOTLOADER=n
+
+# The original-firmware install writes the partition table at 0x8000.
+CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y
+
+# Long file names on the card (Draftling's update file names).
+CONFIG_FATFS_LFN_HEAP=y
+
+# Small and quiet.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_BT_ENABLED=n
+CONFIG_ESP_TASK_WDT_EN=n
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

@@ -546,7 +546,8 @@ extern "C" void app_main(void)
     /* vroland/epdiy backend. Owns all panel GPIOs via its board
      * definition (epdiy's built-in epd_board_v7 on the LilyGO T5
      * E-Paper S3 Pro / Pro Lite, the in-tree epd_board_papers3 on
-     * the M5Stack PaperS3). Pin parameters are ignored. */
+     * the M5Stack PaperS3, epd_board_inkplate5v2 on the Zerowriter
+     * Ink). Pin parameters are ignored. */
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_H752_EPD) || defined(CONFIG_DRAFTLING_DISPLAY_T5_47_EPD)
     /* Shift-register EPD47 backend (original LilyGO H752, LilyGO T5
@@ -970,19 +971,34 @@ extern "C" void app_main(void)
      * up but idle); the USB disconnect handler in usb_kbd.cpp or F1 ->
      * Connectivity -> Bluetooth -> "Scan for keyboard" calls
      * ble_keyboard_enable(), which starts them and scans. */
-    /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6, Rev.8):
-     * pins and keymap from the board header. Like the Tab5 keyboard it
+    /* Keyboard matrix wired to GPIO pins (MicroJournal Rev.6, Rev.8)
+     * or a keyboard controller on a UART (Zerowriter Ink): pins and
+     * keymap from the board header. Like the Tab5 keyboard it
      * is always there, so the file browser comes up at once (both
      * MicroJournal boards build without Bluetooth). */
     bool matrix_kbd_present = false;
 #if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
     {
+#if defined(KBD_UART_RX_PIN)
+        /* A keyboard controller on a UART (Zerowriter Ink). */
+        static const matrix_kbd_uart_t kuart = {
+            KBD_UART_NUM, KBD_UART_RX_PIN, KBD_UART_BAUD,
+            { KBD_KEY_SHIFT, KBD_KEY_CTRL, KBD_KEY_ALT, KBD_KEY_META },
+        };
+        static const matrix_kbd_config_t kcfg = {
+            NULL, NULL, KBD_ROWS, KBD_COLS,
+            &KBD_LAYERS[0][0],
+            (uint8_t)(sizeof(KBD_LAYERS) / sizeof(KBD_LAYERS[0])),
+            KBD_SHIFT_LAYER, &kuart,
+        };
+#else
         static const matrix_kbd_config_t kcfg = {
             KBD_ROW_PINS, KBD_COL_PINS, KBD_ROWS, KBD_COLS,
             &KBD_LAYERS[0][0],
             (uint8_t)(sizeof(KBD_LAYERS) / sizeof(KBD_LAYERS[0])),
-            KBD_SHIFT_LAYER,
+            KBD_SHIFT_LAYER, NULL,
         };
+#endif
         matrix_kbd_present = matrix_kbd_init(&kcfg) == 0;
         /* The user's keymap (keyboard.json), when chosen in Settings. */
         if (matrix_kbd_present && draftling_lvgl_port_lock(-1)) {
@@ -1165,9 +1181,11 @@ extern "C" void app_main(void)
      * back to the old one at the next reset), and tell the user how
      * an update before this boot went. */
     {
-        char ver[32];
+        char ver[96];   /* a version, or why the updater failed */
         fw_update_boot_t r = fw_update_boot_done(ver, sizeof(ver));
-        if (r != FW_UPDATE_BOOT_NORMAL)
+        if (r == FW_UPDATE_BOOT_FAILED)
+            editor_ui_firmware_update_failed(ver);
+        else if (r != FW_UPDATE_BOOT_NORMAL)
             editor_ui_firmware_update_notice(r == FW_UPDATE_BOOT_ROLLED_BACK, ver);
     }
 #endif
