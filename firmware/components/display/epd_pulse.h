@@ -30,9 +30,6 @@ typedef struct {
     int height;
     /* Drives each pixel whose target changes gets (1..31). */
     int drives;
-    /* The same for a pixel that turns white, when the panel needs more
-     * to erase than to draw (0: drives). */
-    int drives_white;
     /* The drive-mask window's rows start and end on multiples of this
      * (1 or 8). */
     int row_align;
@@ -68,7 +65,7 @@ typedef struct {
      * NULL), with `pending` pixels to drive: when updating their
      * budgets takes longer than a drive, a few long activations are
      * quicker than many short ones. activate() must then drive that
-     * long; a divisor of drives (and drives_white) fits best. */
+     * long; a divisor of drives fits best. */
     int (*units)(size_t pending);
     /* One drive of the mask in RAM; waits for it. False when the panel
      * did not answer (its power state is then unknown: forget it). */
