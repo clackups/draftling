@@ -13,6 +13,13 @@ in the git log.
   writing stays the lowest one, right above the status bar, and the
   text moves up as you write.
 
+### Changed
+
+- **Longer battery life with a Bluetooth keyboard.** On all ESP32-S3
+  boards the Bluetooth radio now switches off between the keyboard's
+  packets. On one board with an e-paper screen this took the
+  consumption between key presses from 65 mA to 50 mA.
+
 ## [1.0.37] - 2026-12-30
 
 ### Added
