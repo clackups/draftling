@@ -1288,9 +1288,13 @@ Per-board display backends behind a single C API:
   and OTP waveforms from GoodDisplay's sample code, PSR 0x2F with rows
   top to bottom from GxEPD2. The fast method, the default, is
   `epd_pulse.cpp` with the Sticky's SSD2677 waveform and the mask in a
-  0x83 window; a drive takes 77 ms on this panel (60 ms on the Sticky:
-  the 0x62 line timing is longer), so 6 drives, and `idle_ms` 2000. The
-  standard method is the OTP partial waveform over the whole screen
+  0x83 window, tuned with a camera for a short delay after a key: 3
+  frames per drive (49 ms), 9 drives, `idle_ms` 5000, the Sticky's line
+  timing (0x62; GoodDisplay's takes 1.29 times as long, a shorter one
+  shows nothing or hangs the controller), only the drawn rows submitted
+  (`epd_pulse_submit_rows()`), and the 5 ms LVGL task sleep floor
+  (`lvgl_port.cpp`; the other e-paper boards have 50 ms). PLL (0x30)
+  codes 6 and 7 do not work. The standard method is the OTP partial waveform over the whole screen
   (0.65 s), with a full refresh (0.9 s) every
   `DRAFTLING_EPD_FULL_REFRESH_INTERVAL` updates. Unlike the SSD2683, the
   controller keeps its waveform while the rails are off, so only a change
@@ -1444,7 +1448,7 @@ Per-board display backends behind a single C API:
   activate, rails off, clean), only from that task. Users:
   `epd_ssd1677_pulse.cpp`, the Sticky's SSD2677, `display_ssd2677.cpp`,
   `display_ssd2683.cpp` and the LilyGO T5 4.7" S3 (`display_h752.cpp`, the only user of
-  `own_core`, `units`, `settle` and `epd_pulse_submit_rows()`). Host test: `test/pulse/run.sh` (the engine on
+  `own_core`, `units` and `settle`). Host test: `test/pulse/run.sh` (the engine on
   a simulated panel, ASan / UBSan; also `epd_ssd26xx.h`); run it after
   changing either. (The CrowPanel
   5.79" keeps its own copy of the method in `display_ssd1683.cpp`,
@@ -5017,7 +5021,8 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   GoodDisplay GDEH0576T81, a 5.76" 920x680 e-paper panel (SSD2677),
   through a DESPI-C02 adapter (RESE switch P3 at 2.2 ohm), driven by
   `display_ssd2677.cpp`: SDI=4, SCK=5, CS=6, D/C=7, RES=15, BUSY=16, no
-  supply switch. Hack fonts (HIDPI). MicroSD, battery, BOOT, WS2812,
+  supply switch. Hack fonts (HIDPI). Its defaults file sets 240 MHz and a
+  10 ms key timer for faster typing. MicroSD, battery, BOOT, WS2812,
   USB and the pre-sleep hook as on #001. *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_ZECTRIX_NOTE4** -- ZECTRIX NOTE4 Developer Kit,
   monochrome PCB v1.0 (`main/boards/zectrix_note4.h`). ESP32-S3 N16R8,

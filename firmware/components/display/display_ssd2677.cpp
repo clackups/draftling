@@ -8,16 +8,18 @@
  * SSD2677 units have their own panel settings and share their SPI bus
  * with the MicroSD card: display_reterminal_sticky.cpp.)
  *
- * The panel's register values and OTP waveform choice are those of
+ * Except for the line timing, the panel's register values and OTP waveform choice are those of
  * GoodDisplay's GDEH0576T81 sample code, the scan direction (PSR 0x2F,
  * rows top to bottom) GxEPD2's (GxEPD2_576_GDEH0576T81.cpp). Two
  * refresh methods (F1 -> Settings -> Display -> "Refresh"):
  *
  *   - fast, the default: the shared pulse engine (epd_pulse.h) with
- *     SolarOS's SSD2677 pulse waveform (epd_ssd26xx.h), 4 frames per
- *     drive. This panel's longer lines stretch a drive to 77 ms (60 ms
- *     on the Sticky), so 6 drives per changed pixel give it the drive
- *     time of the Sticky's 8. The voltages stay the panel's OTP ones.
+ *     SolarOS's SSD2677 pulse waveform (epd_ssd26xx.h), 3 frames per
+ *     drive (49 ms), 9 drives per changed pixel. A key waits for the
+ *     running drive, so drives are short; still shorter ones lose more
+ *     to the 13 ms each activation adds. Measured with a camera: black
+ *     reaches 47 / 74 / 87 % after 1 / 2 / 3 drives, white 20 / 53 /
+ *     75 %. The voltages stay the panel's OTP ones.
  *   - standard: the OTP partial waveform over the whole screen (the
  *     only one GoodDisplay supports) and a full refresh every
  *     DRAFTLING_EPD_FULL_REFRESH_INTERVAL updates.
@@ -54,12 +56,12 @@ constexpr int READ_HZ = 1000000;
 constexpr size_t CHUNK = STRIDE * 2 * 17;  // 17 full rows
 static_assert(WIDTH % 8 == 0 && CHUNK <= 4092 && SSD26XX_LUT_BYTES <= CHUNK);
 
-constexpr int PULSE_DRIVES = 6;
-constexpr int PULSE_FRAMES = 4;
+constexpr int PULSE_DRIVES = 9;
+constexpr int PULSE_FRAMES = 3;
 constexpr uint8_t PULSE_PLL = 0x05;        // the fastest rate
-/* Switching the rails on takes about 80 ms: keep them on between
- * keystrokes. */
-constexpr int PULSE_IDLE_MS = 2000;
+/* Switching the rails off and on again delays a key by about 130 ms:
+ * keep them on through short pauses. */
+constexpr int PULSE_IDLE_MS = 5000;
 
 /* The waveform the controller holds. Any other one starts with a
  * hardware reset. */
@@ -131,7 +133,10 @@ bool power_off()
 }
 
 /* Hardware reset and the panel's register set, common to every
- * waveform. */
+ * waveform. The line timing (0x62) is the reTerminal Sticky's, for as
+ * many gate lines: GoodDisplay's (0x98 0x98 0x98 0x75 0xCA 0xB2 0x98
+ * 0x7E) makes every frame 1.29 times as long. At 72 % of GoodDisplay's
+ * the panel shows nothing, below that the controller hangs. */
 bool init()
 {
     power_off();
@@ -147,7 +152,7 @@ bool init()
         cmd(0x30, {0x08}) &&                   // frame rate of the waveform
         cmd(0x50, {0x77}) &&                                    // border
         cmd(0x61, {WIDTH >> 8, WIDTH & 255, HEIGHT >> 8, HEIGHT & 255}) &&
-        cmd(0x62, {0x98, 0x98, 0x98, 0x75, 0xCA, 0xB2, 0x98, 0x7E}) &&   // line timing
+        cmd(0x62, {0x76, 0x76, 0x76, 0x5A, 0x9D, 0x8A, 0x76, 0x62}) &&
         cmd(0x65, {0, 0, 0, 0}) &&
         cmd(0xE9, {0x01}) && ready("init");
 }
@@ -411,8 +416,10 @@ void display_flush(void)
     if (s_stopped || (!s_clean && s_fb.x0 < 0)) return;
     const bool clean = s_clean;
     s_clean = false;
-    if (s_fast) epd_pulse_submit(s_fb.buf, clean);
-    else        show_standard(clean);
+    /* Only the rows drawn since the last frame need comparing. */
+    if (s_fast && clean) epd_pulse_submit(s_fb.buf, true);
+    else if (s_fast)     epd_pulse_submit_rows(s_fb.buf, false, s_fb.y0, s_fb.y1);
+    else                 show_standard(clean);
     epd_fb_clear_dirty(&s_fb);
 }
 
