@@ -48,6 +48,16 @@ esp_gatt_status_t esp_ble_gattc_get_all_descr(esp_gatt_if_t iface, uint16_t conn
     return ESP_GATT_OK;
 }
 
+static unsigned writes;
+esp_err_t esp_ble_gattc_write_char_descr(esp_gatt_if_t iface, uint16_t conn, uint16_t handle,
+        uint16_t len, uint8_t *value, esp_gatt_write_type_t type, esp_gatt_auth_req_t auth)
+{
+    assert(iface == 2 && conn == 3 && handle == 28 && len == 2 && value[0] == 1 && !value[1]);
+    assert(type == ESP_GATT_WRITE_TYPE_RSP && auth == ESP_GATT_AUTH_REQ_NO_MITM);
+    ++writes;
+    return 0;
+}
+
 static void check_services(const uint16_t *ids, unsigned n, const uint16_t *handles, unsigned expected)
 {
     esp_gattc_service_elem_t result[10];
@@ -107,5 +117,11 @@ int main(void)
         assert(nc == expected && nd == expected);
         assert(chars[nc - 1].char_handle == nc && descs[nd - 1].handle == nd);
     }
+
+    /* Subscriptions go out as Write Requests. */
+    uint8_t ccc[2] = {1, 0};
+    assert(draftling_hid_write_char_descr(2, 3, 28, 2, ccc, ESP_GATT_WRITE_TYPE_NO_RSP,
+                                          ESP_GATT_AUTH_REQ_NO_MITM) == 0);
+    assert(writes == 1);
     puts("BLE HID discovery bounds and service selection OK");
 }
