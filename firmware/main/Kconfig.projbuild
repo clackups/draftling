@@ -521,6 +521,20 @@ config DRAFTLING_MODEL_DRAFTEK_EXP004
         battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0) wakes the
         device. USB-C is the native USB.
 
+config DRAFTLING_MODEL_DRAFTEK_EXP005
+    bool "Draftek experiment #005 (LOLIN S3 Pro + GDEH0576T81 5.76\" e-paper, SSD2677, 920x680)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        Draftek experiment #005 (github.com/clackups/draftek,
+        experimental/005): a WEMOS LOLIN S3 Pro wired to a GoodDisplay
+        GDEH0576T81, a 5.76" 920x680 e-paper panel (SSD2677), through a
+        DESPI-C02 adapter board (RESE switch at 2.2 ohm), driven by
+        components/display/display_ssd2677.cpp with this board's pins
+        (main/boards/draftek_exp005.h: SDI 4, SCK 5, CS 6, D/C 7,
+        RES 15, BUSY 16). MicroSD on the LOLIN's own SPI slot (CS 46),
+        battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0) wakes the
+        device. USB-C is the native USB.
+
 config DRAFTLING_MODEL_ZECTRIX_NOTE4
     bool "ZECTRIX NOTE4 (ESP32-S3, SSD2683, 4.2\" e-paper, 400x300)"
     depends on IDF_TARGET_ESP32S3
@@ -1318,6 +1332,7 @@ config DRAFTLING_DISPLAY_EPD
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP005
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default n
 
@@ -1426,6 +1441,12 @@ config DRAFTLING_DISPLAY_SEEED_E1001
 config DRAFTLING_DISPLAY_SSD2683
     bool
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
+
+# DRAFTLING_DISPLAY_SSD2677 selects display_ssd2677.cpp: a monochrome
+# SSD2677 panel over 3-wire SPI (GDEH0576T81, 920x680).
+config DRAFTLING_DISPLAY_SSD2677
+    bool
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP005
 
 # DRAFTLING_DISPLAY_RETERMINAL_STICKY selects the from-scratch SPI
 # e-paper backend for the Seeed reTerminal Sticky
@@ -1539,10 +1560,12 @@ config DRAFTLING_EPD_T5_47_PULSE_US
     default 16000
 
 # DRAFTLING_EPD_PULSE compiles epd_pulse.cpp, the pulse engine shared
-# by the controllers above and the SSD2683 (display_ssd2683.cpp).
+# by the controllers above, the SSD2683 (display_ssd2683.cpp) and the
+# SSD2677 (display_ssd2677.cpp).
 config DRAFTLING_EPD_PULSE
     bool
     default y if DRAFTLING_DISPLAY_SSD2683
+    default y if DRAFTLING_DISPLAY_SSD2677
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
     default y if DRAFTLING_EPD_T5_47_PULSE
@@ -1562,6 +1585,7 @@ config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
     default y if DRAFTLING_DISPLAY_SSD2683
+    default y if DRAFTLING_DISPLAY_SSD2677
     default y if DRAFTLING_EPD_T5_47_PULSE
     default n
 
@@ -1576,6 +1600,7 @@ config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
     default y if DRAFTLING_DISPLAY_SSD2683
+    default y if DRAFTLING_DISPLAY_SSD2677
     default y if DRAFTLING_EPD_T5_47_PULSE
     default n
 
@@ -1813,6 +1838,7 @@ config DRAFTLING_HAS_BATTERY
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP005
     default y if DRAFTLING_MODEL_DRAFTEK_EXP003
     default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
@@ -2067,6 +2093,7 @@ config DRAFTLING_HAS_USB_MSC
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP005
     default y if DRAFTLING_MODEL_DRAFTEK_EXP003
     default y if DRAFTLING_MODEL_DRAFTEK_EXP004
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
@@ -2315,6 +2342,8 @@ config DRAFTLING_WAKEUP_GPIO
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP003
     # Draftek experiment #004: the same LOLIN S3 Pro BOOT button.
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP004
+    # Draftek experiment #005: the same LOLIN S3 Pro BOOT button.
+    default 0  if DRAFTLING_MODEL_DRAFTEK_EXP005
     # NOTE4: Down / Power cold-boots on battery and wakes on USB.
     default 18 if DRAFTLING_MODEL_ZECTRIX_NOTE4
 
@@ -2781,6 +2810,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 648 if DRAFTLING_MODEL_DRAFTEK_EXP002
     default 384 if DRAFTLING_MODEL_DRAFTEK_EXP003
     default 400 if DRAFTLING_MODEL_DRAFTEK_EXP004
+    default 920 if DRAFTLING_MODEL_DRAFTEK_EXP005
     default 400 if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 800 if DRAFTLING_MODEL_M5STACK_PAPERMONO
@@ -2836,6 +2866,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 480 if DRAFTLING_MODEL_DRAFTEK_EXP002
     default 160 if DRAFTLING_MODEL_DRAFTEK_EXP003
     default 300 if DRAFTLING_MODEL_DRAFTEK_EXP004
+    default 680 if DRAFTLING_MODEL_DRAFTEK_EXP005
     default 300 if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO
@@ -2931,6 +2962,7 @@ config DRAFTLING_DISPLAY_HIDPI
     default y if DRAFTLING_MODEL_SEEED_TRMNL_75_OG_DIY
     default y if DRAFTLING_MODEL_DRAFTEK_EXP001
     default y if DRAFTLING_MODEL_DRAFTEK_EXP002
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP005
 
     # Seeed reTerminal Sticky: same 3.97" 800x480 panel class as the
     # Waveshare ESP32-S3-ePaper-3.97 above (~235 DPI).

@@ -335,6 +335,15 @@
             }
         },
         {
+            "name": "draftek_exp005",
+            "displayName": "Draftek experiment #005 (LOLIN S3 Pro + GDEH0576T81 5.76in e-paper, SSD2677)",
+            "binaryDir": "build/draftek_exp005",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.draftek_exp005",
+                "SDKCONFIG": "build/draftek_exp005/sdkconfig"
+            }
+        },
+        {
             "name": "zectrix_note4",
             "displayName": "ZECTRIX NOTE4 (monochrome SSD2683, internal flash)",
             "binaryDir": "build/zectrix_note4",

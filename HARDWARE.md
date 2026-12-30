@@ -49,6 +49,7 @@ Features used in the table:
 | [Draftek experiment #002](#draftek-experiment-002) | `draftek_exp002` | 5.83" 648x480 e-paper | - | - | yes | yes |
 | [Draftek experiment #003](#draftek-experiment-003) | `draftek_exp003` | 5.1" 384x160 grey LCD | - | backlight | yes | yes |
 | [Draftek experiment #004](#draftek-experiment-004) | `draftek_exp004` | two 4.2" 400x300 reflective LCDs | - | - | yes | yes |
+| [Draftek experiment #005](#draftek-experiment-005) | `draftek_exp005` | 5.76" 920x680 e-paper | - | - | yes | yes |
 | [ZECTRIX NOTE4](#zectrix-note4) | `zectrix_note4` | 4.2" 400x300 e-paper, pulse refresh | - | - | yes | sync only |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
@@ -494,6 +495,34 @@ the displays are there:
 | Display 1 | 4 | 5 | 6 | 7 | 16 | 15 |
 | Display 2 | 4 | 5 | 6 | 7 | 18 | 17 |
 
+## Draftek experiment #005
+
+[Draftek experiment #005](https://github.com/clackups/draftek/tree/main/experimental/005):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+wired to a
+[GoodDisplay GDEH0576T81](https://www.good-display.com/product/702.html)
+e-paper panel through a
+[DESPI-C02](https://www.good-display.com/product/516.html) adapter
+board.
+
+- 5.76" 920x680 black and white e-paper (SSD2677), with two refresh
+  methods (F1 -> Settings -> Display -> "Refresh"): fast, the default,
+  shows typed text at once and darkens it over the next half second;
+  standard uses the panel's own partial refresh.
+- No touch, no front-light.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Battery level, once the "VBAT" solder jumper on the back of the
+  LOLIN S3 Pro is closed (it connects the battery to GPIO3).
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the adapter board to the LOLIN S3 Pro (3.3V to 3.3V, GND to
+GND). Set the adapter's P3 switch to 2.2:
+
+| DESPI-C02 | SDI | SCK | CS | D/C | RES | BUSY |
+| --- | --- | --- | --- | --- | --- | --- |
+| GPIO | 4 | 5 | 6 | 7 | 15 | 16 |
 
 ## ZECTRIX NOTE4
 

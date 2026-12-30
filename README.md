@@ -72,6 +72,7 @@ load the firmware quickly without having to compile it.
   * [Draftek experiment #002](HARDWARE.md#draftek-experiment-002): a WEMOS LOLIN S3 Pro with a 5.83" e-paper module
   * [Draftek experiment #003](HARDWARE.md#draftek-experiment-003): a WEMOS LOLIN S3 Pro with a 5.1" 384x160 grey LCD
   * [Draftek experiment #004](HARDWARE.md#draftek-experiment-004): a WEMOS LOLIN S3 Pro with two 4.2" reflective LCDs, one document on each
+  * [Draftek experiment #005](HARDWARE.md#draftek-experiment-005): a WEMOS LOLIN S3 Pro with a 5.76" 920x680 e-paper panel
 
 
 ## Features

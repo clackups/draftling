@@ -717,7 +717,7 @@ extern "C" void app_main(void)
         display_st7586_config(&lcd);
     }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
-#elif defined(CONFIG_DRAFTLING_DISPLAY_SSD2683)
+#elif defined(CONFIG_DRAFTLING_DISPLAY_SSD2683) || defined(CONFIG_DRAFTLING_DISPLAY_SSD2677)
     display_init(EPD_MOSI_PIN, EPD_SCK_PIN, EPD_DC_PIN, EPD_CS_PIN,
                  EPD_RST_PIN, EPD_BUSY_PIN, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_RETERMINAL_STICKY)
