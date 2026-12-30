@@ -701,8 +701,11 @@ scaling: max `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ`, min 80 MHz (not the
 40 MHz crystal, so the APB clock under SPI / I2C / LEDC / SDMMC stays
 at 80 MHz), light sleep off (it would stop the LEDC backlight PWM and
 the USB device). The Bluetooth controller holds an APB_FREQ_MAX lock
-while enabled, which on the ESP32-S3 means 80 MHz, so the CPU still
-idles at 80 MHz with BLE on.
+while its radio is on, which on the ESP32-S3 means 80 MHz, so the CPU
+still idles at 80 MHz with BLE on. The radio is off between connection
+events (modem sleep on the main crystal,
+`sdkconfig.defaults.bluetooth.esp32s3`): 65 -> 50 mA idle with a
+keyboard connected, measured on a LOLIN S3 Pro with an e-paper panel.
 
 `app_config.h` defines display-dimension and scale macros from Kconfig
 symbols and then delegates all board-specific pin constants to a thin
