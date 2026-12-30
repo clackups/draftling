@@ -118,10 +118,11 @@ typedef struct {
      * it changed the text. NULL when the format has none. */
     bool (*caps_fix_tag)(void);
     /* Called with the text of a typed key before it goes in (no
-     * selection, not in append-only editing): return true when the
-     * format has put it in itself, changed (NEO: dashes, quotation
-     * marks, capitals). NULL when the format has none. */
-    bool (*typed)(const char *text);
+     * selection; in append-only editing the cursor is at the end of the
+     * document): return true when the format has put it in itself,
+     * changed (NEO: dashes, quotation marks, capitals; Markdown: numero
+     * signs to heading hashes). NULL when the format has none. */
+    bool (*typed)(const char *text, bool append_only);
     /* Backspace (forward false) or Delete with no selection: return true
      * when the format handled it (NEO: a section break goes whole).
      * NULL when the format has none. */

@@ -5551,8 +5551,8 @@ static bool is_lower_letter(const char *s)
     return false;
 }
 
-/* Output of a key on one layer, or NULL. */
-static const char *key_lookup(const layout_table_t *lt, uint8_t keycode, int layer)
+/* A key's own entry on one layer, or NULL. */
+static const char *table_lookup(const layout_table_t *lt, uint8_t keycode, int layer)
 {
     int idx = keycode - KC_A;
     if (layer == L_NORMAL && idx < TABLE_KEYS) return lt->normal[idx];
@@ -5561,6 +5561,22 @@ static const char *key_lookup(const layout_table_t *lt, uint8_t keycode, int lay
         if (e->key == keycode && e->layer == layer) return e->str;
     }
     return NULL;
+}
+
+/* Output of a key on one layer, or NULL. The two keys an ISO keyboard
+ * has and the ANSI one lacks work on layouts that do not define them
+ * (US, Ukrainian, ...) too: the key left of Enter, when sent as 0x32,
+ * is the 0x31 key, and the key left of Z types \ and |, as on Windows. */
+static const char *key_lookup(const layout_table_t *lt, uint8_t keycode, int layer)
+{
+    if (keycode == KC_HASH && !table_lookup(lt, KC_HASH, L_NORMAL))
+        keycode = KC_BSLSH;
+    if (keycode == KC_ISO && !table_lookup(lt, KC_ISO, L_NORMAL)) {
+        if (layer == L_NORMAL) return "\\";
+        if (layer == L_SHIFT) return "|";
+        return NULL;
+    }
+    return table_lookup(lt, keycode, layer);
 }
 
 static const dead_key_t *dead_key_info(const char *dk)

@@ -1518,6 +1518,26 @@ config DRAFTLING_EPD_SSD1677_PULSE_DRIVES
     default 5 if DRAFTLING_DISPLAY_WS_EPD397
     default 3
 
+# DRAFTLING_EPD_T5_47_PULSE: the fast refresh method of the LilyGO T5
+# 4.7" S3 / MicroJournal Rev.7 (display_h752.cpp): the pulse engine on
+# a panel the chip scans itself. A changed pixel gets _DRIVES drives of
+# _US microseconds, the time from one scan of the panel to the next.
+config DRAFTLING_EPD_T5_47_PULSE
+    bool
+    depends on !DRAFTLING_TARGET_ONLINE_DEMO
+    default y if DRAFTLING_DISPLAY_T5_47_EPD
+    default n
+
+config DRAFTLING_EPD_T5_47_PULSE_DRIVES
+    int
+    depends on DRAFTLING_EPD_T5_47_PULSE
+    default 12
+
+config DRAFTLING_EPD_T5_47_PULSE_US
+    int
+    depends on DRAFTLING_EPD_T5_47_PULSE
+    default 16000
+
 # DRAFTLING_EPD_PULSE compiles epd_pulse.cpp, the pulse engine shared
 # by the controllers above and the SSD2683 (display_ssd2683.cpp).
 config DRAFTLING_EPD_PULSE
@@ -1525,6 +1545,7 @@ config DRAFTLING_EPD_PULSE
     default y if DRAFTLING_DISPLAY_SSD2683
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
+    default y if DRAFTLING_EPD_T5_47_PULSE
     default n
 
 # DRAFTLING_DISPLAY_FAST_REFRESH_OPTION: the e-paper backend has a
@@ -1541,6 +1562,7 @@ config DRAFTLING_DISPLAY_FAST_REFRESH_OPTION
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
     default y if DRAFTLING_DISPLAY_SSD2683
+    default y if DRAFTLING_EPD_T5_47_PULSE
     default n
 
 # DRAFTLING_EPD_FAST_REFRESH_DEFAULT: "Refresh: fast" is the default
@@ -1554,6 +1576,7 @@ config DRAFTLING_EPD_FAST_REFRESH_DEFAULT
     default y if DRAFTLING_EPD_STICKY_PULSE
     default y if DRAFTLING_EPD_SSD1677_PULSE
     default y if DRAFTLING_DISPLAY_SSD2683
+    default y if DRAFTLING_EPD_T5_47_PULSE
     default n
 
 # DRAFTLING_DISPLAY_M5_PAPERMONO selects the from-scratch SPI e-paper

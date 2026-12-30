@@ -73,6 +73,8 @@ static std::mutex mu;                       /* the panel, below */
 static uint8_t ram_cur[BYTES], ram_drv[BYTES], glass[BYTES];
 static int drives[W * H];                   /* per pixel, since reset */
 static int activations, cleans, offs, writes, fail_next;
+static int settles, unit = 1;
+static Clock::time_point last_settle;
 static bool full, loaded, on, fresh_mask;
 static Clock::time_point last_drive, last_off;
 
@@ -104,7 +106,7 @@ static bool p_activate()
     for (int i = 0; i < W * H; i++) {
         const uint8_t m = 0x80 >> (i % 8);
         if (!(ram_drv[i / 8] & m)) continue;
-        drives[i]++;
+        drives[i] += unit;
         glass[i / 8] = (glass[i / 8] & ~m) | (ram_cur[i / 8] & m);
     }
     last_drive = Clock::now();
@@ -188,8 +190,10 @@ static void test_engine(bool full_mask)
     /* Typing, reversals included, faster than the panel. */
     std::mt19937 rng(1);
     for (int i = 0; i < 200; i++) {
-        g[rng() % BYTES] ^= (uint8_t)rng();
-        epd_pulse_submit(g.data(), false);
+        const size_t at = rng() % BYTES;
+        g[at] ^= (uint8_t)rng();
+        if (i & 1) epd_pulse_submit(g.data(), false);
+        else epd_pulse_submit_rows(g.data(), false, at / STRIDE, at / STRIDE);
         if (i % 3 == 0) sleep_ms(rng() % 8);
     }
     wait_for([&] { return !on && memcmp(glass, g.data(), BYTES) == 0; });
@@ -237,11 +241,92 @@ static void test_drain_idle()
     CHECK(!on && offs == 1 && Clock::now() - t0 < std::chrono::seconds(2));
 }
 
+static void p_settle(const uint8_t *f)
+{
+    std::lock_guard<std::mutex> l(mu);
+    for (size_t i = 0; i < BYTES; i++) CHECK(f[i] == ram_cur[i] || on || ram_drv[i] == 0);
+    on = true;
+    settles++;
+    last_settle = Clock::now();
+}
+
+/* The touch-up: once after a pause, not while typing nor before sleep;
+ * rails off afterwards. */
+static void test_settle()
+{
+    full = false;
+    epd_pulse_ops_t ops = {};
+    ops.width = W; ops.height = H; ops.drives = DRIVES; ops.row_align = 1;
+    ops.own_core = true; ops.settle_ms = 100;
+    ops.load = p_load; ops.write_mask = p_write; ops.activate = p_activate;
+    ops.power_off = p_off; ops.clean = p_clean; ops.settle = p_settle;
+    CHECK(epd_pulse_start(&ops));
+    std::vector<uint8_t> f(BYTES, 0xFF);
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return cleans == 1; });
+    sleep_ms(200);
+    CHECK(settles == 0);
+    f[5] = 0;
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return settles == 1 && !on; });
+    CHECK(last_settle - last_drive >= std::chrono::milliseconds(95));
+    CHECK(activations == DRIVES);
+    sleep_ms(250);
+    CHECK(settles == 1);
+    for (int i = 0; i < 10; i++) {
+        f[20 + i] = 0;
+        epd_pulse_submit(f.data(), false);
+        sleep_ms(30);
+    }
+    { std::lock_guard<std::mutex> l(mu); CHECK(settles == 1); }
+    f[40] = 0;
+    epd_pulse_submit(f.data(), false);
+    epd_pulse_drain();
+    CHECK(!on && settles == 1 && memcmp(glass, f.data(), BYTES) == 0);
+}
+
+/* Large changes count as several drives per activation; every pixel
+ * still gets its DRIVES. */
+static void test_units()
+{
+    full = false;
+    epd_pulse_ops_t ops = {};
+    ops.width = W; ops.height = H; ops.drives = DRIVES; ops.row_align = 1;
+    ops.units = [](size_t n) {
+        std::lock_guard<std::mutex> l(mu);
+        return unit = n > 100 ? DRIVES / 2 : 1;
+    };
+    ops.clean_large = true;
+    ops.load = p_load; ops.write_mask = p_write; ops.activate = p_activate;
+    ops.power_off = p_off; ops.clean = p_clean;
+    CHECK(epd_pulse_start(&ops));
+    std::vector<uint8_t> f(BYTES, 0xFF);
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return cleans == 1; });
+    for (int i = 0; i < 50; i++) f[i] = 0;          /* 400 pixels */
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return offs == 1; });
+    CHECK(activations == 2 && memcmp(glass, f.data(), BYTES) == 0);
+    f[200] = 0;
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return offs == 2; });
+    CHECK(activations == 2 + DRIVES && memcmp(glass, f.data(), BYTES) == 0);
+    for (int i = 0; i < W * H; i++)
+        CHECK(drives[i] == (f[i / 8] ? 0 : DRIVES));
+    /* clean_large: over 1/6 of the frame, a clean refresh instead. */
+    for (int i = 0; i < 60; i++) f[i] ^= 0xFF;
+    epd_pulse_submit(f.data(), false);
+    wait_for([] { return cleans == 2; });
+    CHECK(activations == 2 + DRIVES && memcmp(glass, f.data(), BYTES) == 0);
+}
+
 int main(int argc, char **argv)
 {
     const std::string mode = argc > 1 ? argv[1] : "";
     if (mode == "codes") test_codes();
     else if (mode == "drain") test_drain_idle();
+    else if (mode == "units") test_units();
+    else if (mode == "settle") test_settle();
     else test_engine(mode == "full");
     printf("pulse %s OK\n", mode.c_str());
     fflush(stdout);

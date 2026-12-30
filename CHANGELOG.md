@@ -38,6 +38,15 @@ in the git log.
   Sync via browser. Both versions of the display module work;
   Ctrl+Alt+D switches between them. See HARDWARE.md for the wiring.
 
+- **Typewriter scroll at the bottom.** F1 -> Settings -> Editor ->
+  "Typewriter scroll" has a new choice, "bottom": the row you are
+  writing stays the lowest one, right above the status bar, and the
+  text moves up as you write.
+
+## [1.0.37] - 2026-12-30
+
+### Added
+
 - **ZECTRIX NOTE4 Developer Kit (monochrome).** Write on the 4.2"
   e-paper screen with a Bluetooth keyboard and save documents in
   internal flash. With the fast refresh, the default, new letters
@@ -59,7 +68,33 @@ in the git log.
   the Colemak letters, and the Caps Lock key is Backspace, as standard
   on Colemak.
 
+- **Markdown headings on keyboards without a hash sign.** Some layouts,
+  such as Ukrainian, have a numero sign (U+2116) but no `#`. One to
+  four numero signs at the start of a line now turn into hashes when
+  you type a space after them, and the line becomes a heading. Press
+  Ctrl+Z right away to keep the numero signs.
+
+- **Typewriter scroll.** F1 -> Settings -> Editor -> "Typewriter
+  scroll" keeps the row you are writing at a fixed height of the
+  screen, 30%, 50% or 70% from the top, and moves the text instead.
+  At the start of a document, also an empty one, the space above stays
+  blank. Drag the text on a touch screen to look elsewhere; the next
+  key brings the cursor's row back. Off by default.
+
+- **Keyboard layout remembered for each file.** Turn on F1 ->
+  Settings -> Editor -> "Remember keyboard layout per file", and every
+  file opens with the layout you last used in it. On a split screen the
+  layout switches when you move between the panes. Off by default.
+
 ### Changed
+
+- **Faster, smoother typing on the LilyGO T5 4.7" (ESP32-S3) and the
+  MicroJournal Rev.7.** Letters start to appear at once and keep
+  darkening while you type on; before, the screen finished one update
+  before it started the next. Only the pixels that change are driven.
+  This fast refresh is the default; F1 -> Settings -> Display ->
+  "Refresh: standard" brings the previous method back (restart to
+  apply). Ctrl+R redraws the whole screen.
 
 - **Lower power use on ESP32-S3 boards.** The processor now slows down
   to 80 MHz whenever it has nothing to do and returns to full speed for
@@ -77,6 +112,27 @@ in the git log.
 
 ### Fixed
 
+- **Bluetooth keyboards that connect but type nothing.** Draftling now
+  subscribes to a keyboard's keys the way the Bluetooth standard asks
+  for; some keyboards may have ignored the old request without any
+  error. And a keyboard that no longer remembers its pairing (after a
+  reset, for example) is paired again instead of being shown as
+  connected without typing.
+
+- **ISO keyboards: the two extra keys work on every layout.** On US,
+  Ukrainian and other layouts without a character of their own for it,
+  the key left of Z did nothing; it now types `\` and, with Shift, `|`.
+  The key left of Enter types the layout's backslash-key character
+  (Ukrainian: ghe with upturn) also on keyboards that send it with the
+  separate ISO key code.
+
+- **Quit and sleep ask about both panes.** With a split screen, "Quit
+  Draftling", Ctrl+P, "Sleep now" and the Power button only asked about
+  unsaved changes in the pane you were typing in and saved the other
+  one silently. They now ask whenever any open document has unsaved
+  changes, and "without saving" applies to all of them. If a document
+  cannot be saved, Draftling stays open.
+
 - **Esc closes a file in a split screen.** The file came back when the
   file selector was left with Ctrl+Tab, also after "Exit without
   saving". A file open in both panes is now closed in the focused one
@@ -90,6 +146,12 @@ in the git log.
 - **Bluetooth typing on the ZSA Wireless Voyager.** Draftling finds
   the keyboard input even when a device offers more than ten Bluetooth
   services. It reuses the saved pairing when reconnecting.
+
+- **Wrong letters from the Logitech Pebble Keys 2 K380s.** After
+  connecting, this Bluetooth keyboard could type wrong characters or
+  nothing at all (Q gave "a", Enter gave "b"). Draftling now waits for
+  the first key press before it works out how a keyboard sends its
+  keys.
 
 - **Linux: no more crash when a maximized or fullscreen window is
   resized under Wayland.** Draftling kept drawing at the old size for a

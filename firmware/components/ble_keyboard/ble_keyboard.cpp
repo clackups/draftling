@@ -381,6 +381,22 @@ static void bonded_add(const esp_bd_addr_t bda,
              (s_last_bonded >= 0) ? s_bonded[s_last_bonded].name : "");
 }
 
+/* Forget a keyboard whose stored key is no longer valid */
+static void bonded_remove(const esp_bd_addr_t bda)
+{
+    int idx = bonded_find(bda);
+    if (idx < 0) return;
+    memmove(&s_bonded[idx], &s_bonded[idx + 1],
+            (size_t)(s_bonded_count - idx - 1) * sizeof(bonded_dev_t));
+    s_bonded_count--;
+    if (s_last_bonded == idx) {
+        s_last_bonded = -1;
+    } else if (s_last_bonded > idx) {
+        s_last_bonded--;
+    }
+    bonded_save();
+}
+
 /* ---- State ---- */
 
 static kb_event_callback_t  s_callback = NULL;
@@ -446,7 +462,8 @@ static esp_bd_addr_t  s_stack_bonds[MAX_STACK_BONDS];
 static int            s_stack_bond_count = 0;
 
 /* Reconnect backoff. Defaults to RECONN_DEFAULT_MS, but is extended
- * when the peer reports SMP_REPEATED_ATTEMPTS (0x61) in
+ * when the peer reports SMP_REPEATED_ATTEMPTS (0x56) or encryption
+ * fails (0x61) in
  * ESP_GAP_BLE_AUTH_CMPL_EVT -- many keyboards (e.g. NuPhy Air60)
  * rate-limit pairing on their side, and hammering them at the
  * default 1 s interval just keeps reproducing the failure (and the
@@ -655,6 +672,16 @@ static volatile bool s_force_close_on_open = false;
 /* Why the last esp_hidh_dev_open() failed, shown in the status text
  * so a user without a serial console can report it. */
 static char s_open_fail_detail[40] = "";
+
+/* The service search of the current open is over: from here until
+ * esp_hidh_dev_open() returns, esp_hid builds its device record and the
+ * link must not be cut under it. */
+static volatile bool s_search_done = false;
+
+/* The bonded keyboard being opened no longer has our key (it was reset
+ * or paired elsewhere). The link stays up unencrypted, on which no
+ * report ever arrives, so this open must not count as a connection. */
+static volatile bool s_key_lost = false;
 static bool s_hid_svc_seen = false;
 
 /* The link layer connection came up during the current open (GATTC
@@ -903,6 +930,22 @@ static void process_keyboard_report(const uint8_t *data, int len,
 
     /* ---- First-time format detection ---- */
 
+    /* A report without any key (all keys up, or only modifiers) fits
+     * every format, so it must not decide one, and there is nothing to
+     * dispatch: wait for the first report with a key in it.  The
+     * Logitech Pebble Keys 2 K380s appears to send an empty report
+     * right after connecting; deciding on it made its key-array
+     * reports be read as an NKRO bitmap (Q typed "a"). */
+    bool any_key = false;
+    for (int i = 1; i < len; i++) {
+        if (data[i] != 0) { any_key = true; break; }
+    }
+    if (!any_key) {
+        ESP_LOGD(TAG, "No key in report (%d bytes): format not decided yet",
+                 len);
+        return;
+    }
+
     /* Case: exactly 8 bytes with reserved byte == 0 -> boot protocol */
     if (len == 8 && data[1] == 0) {
         s_report_fmt = REPORT_FMT_BOOT;
@@ -937,8 +980,9 @@ static void process_keyboard_report(const uint8_t *data, int len,
      * a first-report heuristic.  A key-array byte for common keys
      * (like 0x11=N) naturally has multiple bits set.
      *
-     * If all non-zero bytes have exactly 1 bit set, it is ambiguous.
-     * Default to NKRO bitmap to preserve backward compatibility. */
+     * If all non-zero bytes have exactly 1 bit set, it is ambiguous:
+     * a report of up to 8 bytes is taken as a key-array, a longer one
+     * as an NKRO bitmap. */
     {
         bool has_low_value = false;  /* any byte 0x01-0x03 */
         bool has_multi_bit = false;  /* any byte with >1 bit set */
@@ -967,8 +1011,16 @@ static void process_keyboard_report(const uint8_t *data, int len,
             process_key_array(&data[1], len - 1, modifier);
             return;
         }
-        /* Ambiguous: all non-zero bytes are power-of-two values >= 4.
-         * Default to NKRO bitmap for backward compatibility. */
+        /* Ambiguous: all non-zero bytes are power-of-two values >= 4
+         * (as a keycode: A, E, M, 3, F7).  Up to 8 bytes are too short
+         * for an NKRO bitmap, whose 7 bytes would end at keycode 55,
+         * before the F-keys and arrows. */
+        if (len <= 8) {
+            s_report_fmt = REPORT_FMT_BOOT_EXT;
+            ESP_LOGI(TAG, "Assuming key-array format (%d bytes)", len);
+            process_key_array(&data[1], len - 1, data[0]);
+            return;
+        }
         s_report_fmt = REPORT_FMT_NKRO_BM;
         ESP_LOGI(TAG, "Assuming NKRO bitmap format (%d bytes)", len);
         process_nkro_report(data, len);
@@ -1037,6 +1089,10 @@ static void hidh_callback(void *handler_args, esp_event_base_t base,
                 }
                 break;
             }
+            /* Without the key nothing can be read or subscribed;
+             * connect_task() closes the device once
+             * esp_hidh_dev_open() has returned. */
+            if (s_key_lost) break;
             /* A late open after the watchdog fired is still a good
              * open -- keep it (see the s_open_watchdog_timer doc). */
             if (force_close) {
@@ -1514,6 +1570,8 @@ static void connect_task(void *arg)
     s_open_fail_detail[0] = '\0';
     s_hid_svc_seen = false;
     s_link_up = false;
+    s_search_done = false;
+    s_key_lost = false;
     /* Mark the open as in flight BEFORE we ask the controller to
      * negotiate connection parameters. The UPDATE_CONN_PARAMS_EVT
      * handler keys off this flag to decide whether to pin the
@@ -1565,6 +1623,11 @@ static void connect_task(void *arg)
                 ESP_LOGW(TAG, "BLE disabled mid-open; closing device");
                 esp_hidh_dev_close(dev);
                 dev = NULL;
+            } else if (s_key_lost && (s_connecting || s_connected)) {
+                /* The CLOSE event starts the next attempt, which
+                 * pairs from scratch. */
+                ESP_LOGW(TAG, "Keyboard lost its pairing; closing");
+                esp_hidh_dev_close(dev);
             }
             break;
         }
@@ -1776,6 +1839,7 @@ static void gattc_event_handler(esp_gattc_cb_event_t event,
         break;
 
     case ESP_GATTC_SEARCH_CMPL_EVT:
+        s_search_done = true;
         if (param->search_cmpl.status != ESP_GATT_OK) {
             snprintf(s_open_fail_detail, sizeof(s_open_fail_detail),
                      "service search 0x%x",
@@ -1899,6 +1963,7 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
      * round-trip. All other events are suppressed when disabled. */
     /* Before the s_disabled early return: a held OPEN must always be
      * released, or esp_hidh_dev_open() would never return. */
+    const bool was_pairing = s_pair_pending;
     if (event == ESP_GAP_BLE_AUTH_CMPL_EVT) {
         if (!param->ble_security.auth_cmpl.success && s_open_in_flight) {
             snprintf(s_open_fail_detail, sizeof(s_open_fail_detail),
@@ -2203,11 +2268,23 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
             uint8_t reason = param->ble_security.auth_cmpl.fail_reason;
             ESP_LOGE(TAG, "BLE authentication failed, reason: 0x%x",
                      reason);
-            /* Any auth failure except plain rate-limit (0x61) means
-             * Bluedroid has just discarded the bond for this address
-             * (see BT_APPL: bta_dm_ble_smp_cback remove bond,rsn 99). */
-            if (reason != 0x61) {
-                stack_bonds_refresh();
+            /* Bluedroid has usually just discarded the bond for this
+             * address (BT_APPL: bta_dm_ble_smp_cback remove bond). */
+            stack_bonds_refresh();
+            /* A bonded keyboard that cannot resume encryption has lost
+             * our key. Drop the bond from our own list too and end the
+             * link, so that the next attempt pairs it as a new one. */
+            if (reason == ESP_AUTH_SMP_ENC_FAIL && !was_pairing) {
+                uint8_t *bda = param->ble_security.auth_cmpl.bd_addr;
+                ESP_LOGW(TAG, "Keyboard no longer has our key; "
+                              "pairing again");
+                bonded_remove(bda);
+                s_key_lost = true;
+                if (!s_search_done || s_open_returned) {
+                    snprintf(s_open_fail_detail, sizeof(s_open_fail_detail),
+                             "pairing lost");
+                    esp_ble_gap_disconnect(bda);
+                }
             }
             if (s_passkey_cb) {
                 s_passkey_cb(BLE_PASSKEY_DISMISS);
@@ -2226,13 +2303,14 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
             if (s_connect_cb) {
                 s_connect_cb(false);
             }
-            /* SMP_REPEATED_ATTEMPTS (0x61): the peer is rate-limiting
-             * pairing. Hammering it at the default 1 s interval just
+            /* The peer is rate-limiting pairing, or encryption failed
+             * (0x61, seen with keyboards that do so). Hammering it at the default 1 s interval just
              * keeps reproducing the failure (and the resulting
              * post-fail BLE-bus storm keeps stressing the EPD rail).
              * Back off exponentially up to RECONN_SMP_MAX_MS. Reset
              * on a successful auth above. */
-            if (reason == 0x61) {
+            if (reason == ESP_AUTH_SMP_REPEATED_ATTEMPT ||
+                reason == ESP_AUTH_SMP_ENC_FAIL) {
                 if (s_smp_repeat_attempts < 30) {
                     s_smp_repeat_attempts++;
                 }

@@ -19,3 +19,5 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror $san $inc \
 "$out_dir/test_pulse" window
 "$out_dir/test_pulse" full
 "$out_dir/test_pulse" drain
+"$out_dir/test_pulse" settle
+"$out_dir/test_pulse" units

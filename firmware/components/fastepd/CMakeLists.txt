@@ -24,7 +24,7 @@ endif()
 idf_component_register(
     SRCS ${fastepd_srcs}
     INCLUDE_DIRS "src"
-    REQUIRES driver esp_driver_gpio esp_lcd esp_timer
+    REQUIRES driver esp_driver_gpio esp_lcd esp_timer esp_hal_dma esp_hal_lcd
 )
 
 if(CONFIG_DRAFTLING_DISPLAY_H752_EPD OR CONFIG_DRAFTLING_DISPLAY_T5_47_EPD)

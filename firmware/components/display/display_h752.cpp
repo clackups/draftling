@@ -24,6 +24,9 @@
 #include <driver/ledc.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <FastEPD.h>
 #include "lvgl.h"
@@ -32,6 +35,8 @@
 #include "bl_ledc.h"
 #include "epd_fb.h"
 #include "display_margins.h"
+#include "display_refresh_mode.h"
+#include "epd_pulse.h"
 
 static const char *TAG = "DisplayEPD47";
 
@@ -98,6 +103,188 @@ static int s_clip_x0 = -1;
 static int s_clip_y0 = -1;
 static int s_clip_x1 = -1;
 static int s_clip_y1 = -1;
+
+#if defined(CONFIG_DRAFTLING_EPD_T5_47_PULSE)
+/*
+ * Fast refresh method ("Refresh: fast", display_refresh_mode.h): the
+ * pulse engine (epd_pulse.h) on a panel without a controller. One
+ * activation is one scan of the changed rows with the engine's drive
+ * mask (FASTEPD::maskScan()). A pixel keeps its drive until the next
+ * scan reaches its row, so the time from one scan to the next is the
+ * pulse length: the scans, the closing neutral one included, start at
+ * least PULSE_US apart. While many pixels change, updating their
+ * budgets takes longer than that; an activation then counts as several
+ * drives (pulse_units()) and repeats the scan for as long. The clean refresh is the standard method's
+ * "full" one, the touch-up its touchup_cb().
+ */
+#define PULSE_DRIVES         CONFIG_DRAFTLING_EPD_T5_47_PULSE_DRIVES
+#define PULSE_US             CONFIG_DRAFTLING_EPD_T5_47_PULSE_US
+/* A scan darkens the white pixels of every row it opens, driven or not:
+ * the neutral level is not exactly VCOM. maskScan() therefore opens only
+ * the rows with changes, and there every scan also lightens the white
+ * pixels of a fifth of the rows, in turn (all rows in every fifth scan
+ * flickered). */
+#define PULSE_WHITE_ROWS     5
+#define PULSE_SETTLE_DRIVES  5          /* once typing pauses */
+#define PULSE_SETTLE_MS      1000
+#define PULSE_CLEAN_PASSES   12         /* 8 left dark traces */
+
+static bool           s_pulse = false;
+static bool           s_pulse_on = false;     /* rails on, a drive latched */
+static int64_t        s_pulse_t0 = 0;         /* start of the last activation */
+static int            s_pulse_units = 1;      /* its length in PULSE_US */
+static int            s_pulse_work_us = 0;    /* the engine's work after it */
+static int            s_pulse_next = 1;       /* units of the next one */
+static const uint8_t *s_pulse_cur, *s_pulse_drv;
+static int            s_pulse_y0, s_pulse_y1;
+static int            s_band_y0 = 0, s_band_y1 = -1;  /* rows the last scan drove */
+static int            s_used_y0 = PANEL_HEIGHT, s_used_y1 = -1;  /* ... since the touch-up */
+
+/* Waits until the last activation has lasted its PULSE_US. Always sleeps
+ * at least a tick: the worker outranks core 1's idle task. */
+static void pulse_pace(void)
+{
+    if (!s_pulse_on) return;
+    const int64_t len = (int64_t)s_pulse_units * PULSE_US;
+    int64_t left = len - (esp_timer_get_time() - s_pulse_t0);
+    vTaskDelay(left >= 2000 ? pdMS_TO_TICKS(left / 1000) : 1);
+    while (esp_timer_get_time() - s_pulse_t0 < len) { }
+}
+
+/* Drives the mask for `units` drives; work_us of the last one are left
+ * to the caller. white_phase: and the white
+ * pixels of every PULSE_WHITE_ROWS-th row from there on towards white. */
+static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
+                       int units, int work_us, int white_phase = -1)
+{
+    pulse_pace();
+    /* Also the rows of the last scan, or they would keep its drive. */
+    const int b0 = y0, b1 = y1;
+    if (s_pulse_on && s_band_y1 >= s_band_y0) {
+        const bool none = y1 < y0;
+        y0 = none ? s_band_y0 : std::min(y0, s_band_y0);
+        y1 = none ? s_band_y1 : std::max(y1, s_band_y1);
+    }
+    s_band_y0 = b0;
+    s_band_y1 = b1;
+    const int64_t t0 = esp_timer_get_time();
+    if (s_pulse_on) ESP_LOGD(TAG, "pulse %d us", (int)(t0 - s_pulse_t0));
+    s_pulse_t0 = t0;
+    s_pulse_units = units;
+    const int64_t len = (int64_t)units * PULSE_US;
+    const bool long_work = units >= PULSE_DRIVES && units > 1;
+    int64_t now = t0, scan_us;
+    do {
+        const int64_t t = now;
+        if (s_epd->maskScan(cur, drv, y0, y1, white_phase >= 0 ? PULSE_WHITE_ROWS : 0,
+                            white_phase) != BBEP_SUCCESS) return false;
+        now = esp_timer_get_time();
+        scan_us = now - t;
+        ESP_LOGD(TAG, "scan %d us", (int)scan_us);
+    } while (now - t0 + scan_us + (long_work ? 0 : work_us) <= len);
+    s_pulse_on = true;
+    if (long_work) {
+        /* The work would stretch the last scan's drive, or leave no time
+         * for more than one: let go of the pixels first. */
+        pulse_pace();
+        s_pulse_t0 = esp_timer_get_time();
+        s_pulse_units = 1;
+        s_band_y1 = -1;
+        return s_epd->maskScan(NULL, NULL, y0, y1) == BBEP_SUCCESS;
+    }
+    return true;
+}
+
+static void pulse_load(void) { }
+
+/* cur and drv stay valid, and change only together with a new call. */
+static void pulse_write_mask(const uint8_t *cur, const uint8_t *drv,
+                             int, int, int y0, int y1)
+{
+    s_pulse_cur = cur;
+    s_pulse_drv = drv;
+    s_pulse_y0 = y0;
+    s_pulse_y1 = y1;
+    s_used_y0 = std::min(s_used_y0, y0);
+    s_used_y1 = std::max(s_used_y1, y1);
+}
+
+/* The engine takes about 1.1 us per driven pixel, a scan with many of
+ * them 23 ms instead of 11 (the mask comes from PSRAM). Leave room for
+ * two scans: a pixel's charge leaks away between them. */
+static int pulse_units(size_t pending)
+{
+    s_pulse_work_us = 1500 + (int)(pending * 11 / 10);
+    int units = 1;
+    if (pending > 2500) {
+        while (units < PULSE_DRIVES &&
+               (PULSE_DRIVES % units || units * PULSE_US < 2 * 23000 + s_pulse_work_us)) units++;
+    }
+    s_pulse_next = units;
+    return units;
+}
+
+static bool pulse_activate(void)
+{
+    static int phase = 0;
+    phase = (phase + 1) % PULSE_WHITE_ROWS;
+    return pulse_scan(s_pulse_cur, s_pulse_drv, s_pulse_y0, s_pulse_y1,
+                      s_pulse_next, s_pulse_work_us, phase);
+}
+
+static void pulse_power_off(void)
+{
+    if (!s_pulse_on) return;
+    pulse_scan(NULL, NULL, 0, -1, 1, PULSE_US);
+    s_pulse_on = false;
+    s_epd->einkPower(0);
+}
+
+static void pulse_clean(const uint8_t *frame)
+{
+    uint8_t *cur = s_epd->currentBuffer(), *prev = s_epd->previousBuffer();
+    memcpy(cur, frame, FRAMEBUFFER_BYTES);
+    for (int i = 0; i < FRAMEBUFFER_BYTES; i++) prev[i] = (uint8_t)~frame[i];
+    s_epd->partialUpdate(false, 0, PANEL_HEIGHT - 1);
+    s_used_y0 = PANEL_HEIGHT;
+    s_used_y1 = -1;
+}
+
+/* A short drive towards white for the white pixels of the rows used since
+ * the last one, see touchup_cb(). */
+static void pulse_settle(const uint8_t *frame)
+{
+    pulse_scan(frame, frame, s_used_y0, s_used_y1, PULSE_SETTLE_DRIVES, 0);
+    s_used_y0 = PANEL_HEIGHT;
+    s_used_y1 = -1;
+}
+
+static bool pulse_start(void)
+{
+    s_epd->setPasses(PULSE_CLEAN_PASSES);
+    epd_pulse_ops_t ops = {};
+    ops.width = PANEL_WIDTH;
+    ops.height = PANEL_HEIGHT;
+    ops.drives = PULSE_DRIVES;
+    ops.row_align = 1;
+    ops.own_core = true;
+    ops.clean_large = true;
+    ops.settle_ms = PULSE_SETTLE_MS;
+    ops.load = pulse_load;
+    ops.write_mask = pulse_write_mask;
+    ops.units = pulse_units;
+    ops.activate = pulse_activate;
+    ops.power_off = pulse_power_off;
+    ops.clean = pulse_clean;
+    ops.settle = pulse_settle;
+    return epd_pulse_start(&ops);
+}
+
+extern "C" bool display_fast_refresh_supported(void)
+{
+    return true;
+}
+#endif /* CONFIG_DRAFTLING_EPD_T5_47_PULSE */
 
 static void backlight_pwm_init(void)
 {
@@ -190,6 +377,9 @@ extern "C" void display_init(int, int, int, int, int, int, int width, int height
     s_force_full = true;
     epd_fb_clear_dirty(&s_epdfb);
     s_initialized = true;
+#if defined(CONFIG_DRAFTLING_EPD_T5_47_PULSE)
+    if (display_refresh_fast()) s_pulse = pulse_start();
+#endif
 
     ESP_LOGI(TAG, "EPD47 display initialized (%dx%d panel)", s_width, s_height);
 }
@@ -271,6 +461,18 @@ extern "C" void display_flush(void)
     if (!s_initialized || !s_fb) return;
     if (!ensure_epd()) return;
     if (s_dirty_x0 < 0) return;
+
+#if defined(CONFIG_DRAFTLING_EPD_T5_47_PULSE)
+    if (s_pulse) {
+        /* The engine compares the rows with the glass. */
+        const int y0 = s_dirty_y0, y1 = s_dirty_y1;
+        epd_fb_clear_dirty(&s_epdfb);
+        s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
+        epd_pulse_submit_rows(s_fb, s_force_full, y0, y1);
+        s_force_full = false;
+        return;
+    }
+#endif
 
     int x0 = s_dirty_x0;
     int y0 = s_dirty_y0;
@@ -431,6 +633,9 @@ extern "C" void display_deep_sleep_prepare(void)
     gpio_hold_en((gpio_num_t)H752_BL_PIN);
 #endif
 
+#if defined(CONFIG_DRAFTLING_EPD_T5_47_PULSE)
+    if (s_pulse && s_initialized) epd_pulse_drain();
+#endif
     if (s_epd) {
         s_epd->deInit();
         delete s_epd;

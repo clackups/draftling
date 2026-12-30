@@ -50,8 +50,9 @@ caron, `3` circumflex, `4` breve, `5` ring, `6` ogonek, `8` dot above,
 - **Caps Lock** gives capital letters, including accented and Cyrillic
   ones; digits and symbols stay as they are. "CAPS" shows in the title
   bar while it is on. On Colemak the key is Backspace.
-- The key left of Z on European keyboards (`<` `>`) works on all
-  layouts.
+- The key left of Z on European keyboards works on all layouts. Where
+  the layout has no character for it (US, Ukrainian, Hebrew, Polish,
+  ...) it types `\` and, with Shift, `|`.
 - **Hebrew** is written right to left; Left / Right move the cursor
   the way the arrows point. Caps Lock types Latin capitals, as on
   Windows.

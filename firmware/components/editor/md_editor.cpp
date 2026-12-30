@@ -139,9 +139,52 @@ static bool md_tab(bool append_only)
     return false;
 }
 
+/* Some keyboard layouts (Ukrainian) have no "#" but a numero sign
+ * (U+2116): a space typed after one to four of them at the start of a
+ * line turns them into the hashes of a heading. */
+#define NUMERO     "\xE2\x84\x96"
+#define NUMERO_LEN (sizeof(NUMERO) - 1)
+
+static bool md_typed(const char *text, bool append_only)
+{
+    (void)append_only;      /* the marker just typed, not older text */
+    if (strcmp(text, " ") != 0) return false;
+
+    char before[64];
+    size_t n = editor_peek_before(before, sizeof(before));
+    if (n == sizeof(before)) return false;      /* maybe not the line's start */
+    size_t i = 0;
+    while (i < n && (before[i] == ' ' || before[i] == '\t')) i++;
+    size_t marks = (n - i) / NUMERO_LEN;
+    if (marks < 1 || marks > 4 || (n - i) % NUMERO_LEN != 0) return false;
+    for (size_t k = i; k < n; k += NUMERO_LEN)
+        if (memcmp(before + k, NUMERO, NUMERO_LEN) != 0) return false;
+
+    /* Not in a code block, where "#" is no heading either. */
+    int line, col;
+    editor_get_cursor_pos(&line, &col);
+    bool in_code = false;
+    for (int l = 0; l < line; l++) {
+        size_t ll;
+        const char *lt = editor_get_line(l, &ll);
+        if (md_is_code_fence(lt, ll)) in_code = !in_code;
+    }
+    if (in_code) return false;
+
+    if (!editor_insert_text(" ", 1)) return false;
+    /* An undo action of its own: Ctrl+Z gives the numero signs back. */
+    editor_undo_seal();
+    static const char hashes[] = "#### ";
+    editor_replace_before(marks * NUMERO_LEN + 1, hashes + 4 - marks);
+    editor_undo_seal();
+    return true;
+}
+
 static const fmt_help_row_t md_help[] = {
     { "# Title",      "Heading 1" },
     { "## .. ####",   "Headings 2 to 4" },
+    { "",             "Without # on the keyboard: type " NUMERO " (up to four) "
+                      "and a space" },
     { "**bold**",     "Bold (also __bold__)" },
     { "*italic*",     "Italic (also _italic_)" },
     { "***both***",   "Bold italic" },
@@ -170,6 +213,6 @@ extern const editor_format_t md_editor_format = {
     NULL,
     NULL,
     NULL,
-    NULL,
+    md_typed,
     NULL,
 };

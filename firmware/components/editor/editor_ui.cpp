@@ -992,6 +992,46 @@ static void save_scene_caps_to_nvs(void)
     }
 }
 
+/* ---- Typewriter scroll ----
+ * F1 -> Settings -> Editor, persisted in NVS; off (0) by default. The
+ * row with the cursor stays at this height of the text area, in
+ * percent, or as its lowest row (TYPEWRITER_BOTTOM), and the text
+ * moves under it: see typewriter_target(). */
+#define NVS_KEY_TYPEWRITER "typewriter"
+#define TYPEWRITER_BOTTOM 100
+static uint8_t s_typewriter_pct = 0;
+static const uint8_t TYPEWRITER_OPTIONS[] = { 0, 30, 50, 70, TYPEWRITER_BOTTOM };
+#define TYPEWRITER_OPTION_COUNT 5
+
+static int find_typewriter_option(uint8_t pct)
+{
+    for (int i = 0; i < TYPEWRITER_OPTION_COUNT; i++)
+        if (TYPEWRITER_OPTIONS[i] == pct) return i;
+    return 0;
+}
+
+static void load_typewriter_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_TYPEWRITER, &v) == ESP_OK) {
+            s_typewriter_pct = TYPEWRITER_OPTIONS[find_typewriter_option(v)];
+        }
+        nvs_close(h);
+    }
+}
+
+static void save_typewriter_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_TYPEWRITER, s_typewriter_pct);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 /* ---- Cursor position on opening a document ----
  * F1 -> Settings -> Editor, persisted in NVS: where the last session
  * left it (the default), where it was at the last save, or the end of
@@ -1216,6 +1256,34 @@ static void save_current_layout_to_nvs(void)
         if (nvs_set_str(h, NVS_KEY_CUR_LAYOUT, kb_layout_name(cur)) == ESP_OK &&
             nvs_commit(h) == ESP_OK)
             s_saved = cur;
+        nvs_close(h);
+    }
+}
+
+/* ---- Keyboard layout of each file ----
+ * F1 -> Settings -> Editor -> "Remember keyboard layout per file", NVS,
+ * off by default: every document keeps the layout last used in it (in
+ * its sidecar, by name); opening it, or moving the focus to its pane,
+ * selects that layout. See file_layout_sync(). */
+#define NVS_KEY_FILE_LAYOUT "filelayout"
+static bool s_file_layout = false;
+
+static void load_file_layout_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_FILE_LAYOUT, &v) == ESP_OK) s_file_layout = (v != 0);
+        nvs_close(h);
+    }
+}
+
+static void save_file_layout_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_FILE_LAYOUT, s_file_layout ? 1 : 0);
+        nvs_commit(h);
         nvs_close(h);
     }
 }
@@ -2100,6 +2168,10 @@ static void (*s_gate_fn)(void) = NULL;
 static void (*s_gate_cancel)(void) = NULL;
 static bool save_before(const char *go_label, void (*fn)(void),
                         void (*cancel)(void));
+static int  unsaved_doc_count(void);
+static void leave_or_ask(exit_purpose_t purpose);
+static void leave_prompt_proceed(exit_purpose_t purpose);
+static void show_save_prompt(void);
 
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
 static const char *const QUIT_OPT_LABELS[EXIT_OPT_COUNT] = {
@@ -2967,6 +3039,13 @@ typedef struct {
     int           lead_line;
     editor_doc_t *lead_doc;
 
+    /* Typewriter scroll: a touch drag moved the view away from the
+     * cursor. It stays there until the cursor moves (tw_hold_cursor)
+     * or the pane shows another document. */
+    bool          tw_hold;
+    size_t        tw_hold_cursor;
+    editor_doc_t *tw_hold_doc;
+
     /* The format's scan state (Markdown code fence, Fountain element)
      * after lines 0..scan_ck_line-1 of scan_ck_doc, so a refresh does
      * not re-parse every line above the screen. Valid while nothing
@@ -3054,6 +3133,73 @@ static int pane_lead_px(void)
     if (s_rp->lead_doc != s_rp->doc ||
         s_rp->lead_line != editor_get_scroll_line()) return 0;
     return s_rp->lead_px;
+}
+
+/* Show the pane from line `scroll`: `top` pixels of it hidden above the
+ * pane's top edge, or `lead` blank pixels above it. */
+static void pane_set_view(int scroll, int top, int lead)
+{
+    editor_set_scroll_line(scroll);
+    s_rp->top_px      = top;
+    s_rp->top_px_line = scroll;
+    s_rp->top_px_doc  = s_rp->doc;
+    s_rp->top_px_free = true;
+    s_rp->lead_px     = lead;
+    s_rp->lead_line   = scroll;
+    s_rp->lead_doc    = s_rp->doc;
+}
+
+/* Typewriter scroll applies to the current pane (a book has no cursor). */
+static bool typewriter_active(void)
+{
+    return s_typewriter_pct > 0 && !editor_is_read_only();
+}
+
+/* The current pane was dragged away from the cursor (pane_t::tw_hold). */
+static bool typewriter_held(void)
+{
+    return s_rp->tw_hold && s_rp->tw_hold_doc == s_rp->doc &&
+           s_rp->tw_hold_cursor == editor_get_cursor();
+}
+
+static void recalc_pane_geometry(void);
+
+/* Where typewriter scroll keeps the top of the cursor's row (row_h
+ * high), relative to the current pane. Measured on the pane as it is
+ * with the status bars shown, so the row does not move on screen when
+ * they hide or come back. */
+static int typewriter_target(int row_h)
+{
+    int y = s_rp->y, h = s_rp->h;
+    if (s_bars_hidden) {
+        struct { int x, y, w, h; } keep[EDITOR_MAX_PANES];
+        for (int p = 0; p < EDITOR_MAX_PANES; p++)
+            keep[p] = { s_panes[p].x, s_panes[p].y, s_panes[p].w, s_panes[p].h };
+        s_bars_hidden = false;
+        recalc_pane_geometry();
+        s_bars_hidden = true;
+        y = s_rp->y;
+        h = s_rp->h;
+        for (int p = 0; p < EDITOR_MAX_PANES; p++) {
+            s_panes[p].x = keep[p].x;
+            s_panes[p].y = keep[p].y;
+            s_panes[p].w = keep[p].w;
+            s_panes[p].h = keep[p].h;
+        }
+    }
+    if (s_typewriter_pct == TYPEWRITER_BOTTOM) {
+        /* The last whole row above the status bar (or the divider). */
+        int t = y + h - row_h - s_rp->y;
+        if (t > s_rp->h - row_h) t = s_rp->h - row_h;
+        return t > 0 ? t : 0;
+    }
+    int t = y + h * s_typewriter_pct / 100 - row_h / 2 - s_rp->y;
+    /* In a very low pane keep a row in view above and below. */
+    int lo = row_h + 2, hi = s_rp->h - 2 * row_h - 4;
+    if (hi < lo) lo = hi = (s_rp->h - row_h) / 2;
+    if (t < lo) t = lo;
+    if (t > hi) t = hi;
+    return t > 0 ? t : 0;
 }
 
 /* Set while bars_relayout() renders a pane only to measure a line:
@@ -3227,6 +3373,56 @@ static void pane_bind(int idx)
 
 /* Bind the focused pane (the one that receives keyboard input). */
 static void pane_bind_focus(void) { pane_bind(s_focus); }
+
+/* "Remember keyboard layout per file": when the focused document is
+ * another one than at the last call (a file opened, the focus moved),
+ * select its layout; otherwise note a layout the user has switched to
+ * as the document's. Called before and after every key, when the editor
+ * screen comes up and around a tap that moves the focus. The switch is
+ * not saved to NVS, which keeps the layout the user picked last. A book
+ * keeps the current layout, and so does a document without a known
+ * layout, or with one that is not active. */
+static void file_layout_sync(void)
+{
+    static editor_doc_t  *s_doc;      /* the document and layout at the */
+    static uint32_t       s_epoch;    /* last call */
+    static kb_layout_id_t s_layout = KB_LAYOUT_COUNT;
+
+    if (!s_editor_screen_active) return;
+    /* A name prompt's Latin layout is not the document's. */
+    if (s_save_layout_forced) return;
+#if defined(CONFIG_DRAFTLING_HAS_MATRIX_KBD)
+    if (s_kbd_json) return;   /* forced to US */
+#endif
+    editor_doc_t *d = s_panes[s_focus].doc;
+    if (!d) return;
+    uint32_t epoch = editor_doc_epoch(d);
+    bool other = d != s_doc || epoch != s_epoch;
+    kb_layout_id_t cur = kb_layout_get();
+    bool changed = cur != s_layout;
+    s_doc = d;
+    s_epoch = epoch;
+    s_layout = cur;
+    if (!s_file_layout || editor_doc_is_read_only(d)) return;
+
+    const char *name = editor_doc_get_layout(d);
+    if (!name[0] || (!other && changed)) {
+        editor_doc_set_layout(d, kb_layout_name(cur));
+        return;
+    }
+    if (!other || strcmp(name, kb_layout_name(cur)) == 0) return;
+    for (int i = 0; i < KB_LAYOUT_COUNT; i++) {
+        kb_layout_id_t id = (kb_layout_id_t)i;
+        if (strcmp(kb_layout_name(id), name) != 0) continue;
+        if (!kb_layout_select(id)) return;
+        s_layout = id;
+        if (s_scr && lv_screen_active() == s_scr) {
+            bars_show();          /* the title bar names the layout */
+            editor_ui_refresh();  /* an empty line follows its direction */
+        }
+        return;
+    }
+}
 
 static void invalidate_render_cache(void)
 {
@@ -4611,6 +4807,12 @@ static void refresh_active_pane(bool draw_cursor)
     int cur_h = LINE_H;  /* cursor height (matches font of cursor line) */
     bool cur_rendered = false;  /* cursor line was laid out this pass */
 
+    /* Typewriter scroll: the lines from tw_from up to the cursor line
+     * are tw_have pixels high, and the cursor's row starts tw_off
+     * pixels into its line (-1 = not measured yet). */
+    int  tw_off = -1, tw_have = 0, tw_from = 0, tw_target = 0;
+    bool tw_placed = false;
+
     /* Render visible lines.  Wrapped lines consume more vertical space
      * than a single LINE_H row, so the cursor may be pushed off-screen
      * even though ensure_cursor_visible() thought it was in range.
@@ -4797,19 +4999,19 @@ static void refresh_active_pane(bool draw_cursor)
                 }
             }
 
-            /* Fast path: when the visible text, markdown style, and y
-             * position for this slot all match the previous refresh
+            /* Fast path: when the visible text and markdown style
+             * for this slot match the previous refresh
              * AND no selection touches this line (now or last time),
              * we can leave the LVGL label untouched -- which means no
              * dirty rectangle for this slot and the e-paper backend
              * issues a tight partial refresh covering only the line
-             * that actually changed. */
+             * that actually changed. A line that only moved up or down
+             * (the view shifted by pixels) keeps its layout too. */
             bool can_skip = s_line_labels[i] != NULL &&
                             s_prev_line_visible[i] &&
                             !line_intersects_sel &&
                             !s_prev_line_was_selected[i] &&
                             s_prev_line_type[i] == (int)mi.type &&
-                            s_prev_line_y[i] == y_pos &&
                             s_prev_line_text[i] == tmp &&
                             view->flags == view_tmp.flags &&
                             view->hr == view_tmp.hr &&
@@ -4837,6 +5039,11 @@ static void refresh_active_pane(bool draw_cursor)
                  * is always refreshed. */
                 view->d2r.swap(view_tmp.d2r);
                 view->raw_len = view_tmp.raw_len;
+                if (s_prev_line_y[i] != y_pos) {
+                    lv_obj_set_pos(s_line_labels[i], 2, y_pos);
+                    lv_obj_update_layout(s_line_labels[i]);
+                    s_prev_line_y[i] = y_pos;
+                }
                 rendered_h = s_prev_line_h[i];
                 const lv_font_t *line_font = lv_obj_get_style_text_font(
                                                 s_line_labels[i], LV_PART_MAIN);
@@ -5032,6 +5239,48 @@ static void refresh_active_pane(bool draw_cursor)
          * line it is trying to bring into view. Use cur_y + cur_h to
          * ensure the full cursor row is visible. */
         if (s_no_autoscroll || book) break;
+
+        /* Typewriter scroll: put the cursor's row at its fixed height.
+         * The heights of the lines above it are needed for that; when
+         * this pass did not lay out enough of them, further passes
+         * start higher up until the space above the row is filled or
+         * the document begins (blank space above it then). While the
+         * row is in place, as in typing along it, one pass is all. */
+        if (typewriter_active()) {
+            if (tw_placed || typewriter_held()) break;
+            if (tw_off < 0) {
+                if (!cur_rendered) {
+                    pane_set_view(cur_line, 0, 0);
+                    continue;
+                }
+                tw_off    = cur_y - slot_top[cur_line - scroll];
+                tw_from   = cur_line;
+                tw_target = typewriter_target(cur_h);
+            }
+            if (scroll + n_slots < tw_from) {
+                /* Started too high: the known lines were not reached. */
+                pane_set_view(tw_from - (tw_from - scroll) / 2, 0, 0);
+                continue;
+            }
+            for (int j = 0; scroll + j < tw_from; j++) tw_have += slot_h[j];
+            tw_from = scroll;
+            int y = tw_target - tw_off - tw_have;   /* top of the scroll line */
+            if (y > 0 && scroll > 0) {
+                int avg = n_slots > 0 ? (y_pos - slot_top[0]) / n_slots : LINE_H;
+                if (avg < 1) avg = 1;
+                int up = y / avg + 1;
+                pane_set_view(up < scroll ? scroll - up : 0, 0, 0);
+                continue;
+            }
+            int j = 0;
+            while (scroll + j < cur_line && y + slot_h[j] <= 0) y += slot_h[j++];
+            int top = y < 0 ? -y : 0, lead = y > 0 ? y : 0;
+            if (j == 0 && top == top_px && lead == pane_lead_px()) break;
+            pane_set_view(scroll + j, top, lead);
+            tw_placed = true;
+            continue;
+        }
+
         if (scroll < cur_line &&
             (!cur_rendered || cur_y + cur_h > s_rp->h)) {
             /* Where the cursor row is now: drawn, or (not drawn) the
@@ -5180,6 +5429,8 @@ static void refresh_focused_pane_and_title(void)
 
 static void ensure_cursor_visible(void)
 {
+    /* refresh_active_pane() places the cursor's row itself. */
+    if (typewriter_active()) return;
     int cur_line, cur_col;
     (void)cur_col;
     editor_get_cursor_pos(&cur_line, &cur_col);
@@ -5227,6 +5478,9 @@ static bool ui_point_to_offset(int x, int y, size_t *out_off)
      * labels by editor_ui_refresh(), so s_prev_line_y[i] /
      * s_prev_line_h[i] describe the layout the user actually sees. */
     int slot = -1;
+    /* The blank space above the first line (pane_t::lead_px) belongs to
+     * its first row. */
+    if (s_prev_line_visible[0] && y < s_prev_line_y[0]) y = s_prev_line_y[0];
     for (int i = 0; i < MAX_LINE_LABELS; i++) {
         /* The first slot may start above the pane top (pane_t::top_px),
          * so a negative y is valid for a visible slot. */
@@ -5432,9 +5686,9 @@ static void editor_ui_move_visual(int direction)
         }
         if (direction < 0 && cur_line == 0) {
             /* First logical line: if the cursor is already on the
-             * first visual row (cy <= 0, nothing of the line hidden
-             * above the top edge), there is no row above. */
-            if (cy <= 0 && pane_top_px() == 0) return;
+             * first visual row (nothing of the line above it, at most
+             * blank space), there is no row above. */
+            if (cy <= pane_lead_px() && pane_top_px() == 0) return;
         }
     }
 
@@ -5677,6 +5931,33 @@ static void touch_select_word_at(size_t off)
  * Only the focused pane ever draws a caret (refresh_active_pane's
  * draw_cursor is true only when the touched pane is the focused one), so
  * panning an unfocused pane never makes a caret appear in it. */
+static void bars_shift_view(int delta, const int *heights, int n);
+
+/* touch_scroll_pane_by() with typewriter scroll on: the view moves by
+ * pixels, blank space above the text included, and stays there until
+ * the cursor moves (pane_t::tw_hold). The current pane is bound. */
+static void typewriter_pan(int delta_lines)
+{
+    int px = -delta_lines * LINE_H;
+    int last = editor_get_line_count() - 1 - editor_get_scroll_line();
+    int heights[MAX_LINE_LABELS];
+    for (int i = 0; i < MAX_LINE_LABELS; i++)
+        heights[i] = s_prev_line_visible[i] ? s_prev_line_h[i] : 0;
+    if (px < 0 && last >= 0 && last < MAX_LINE_LABELS && heights[last] > 0) {
+        /* Keep the document's last row in view. */
+        int room = s_prev_line_y[last] + heights[last] - LINE_H;
+        if (room < 0) room = 0;
+        if (px < -room) px = -room;
+    }
+    bars_shift_view(px, heights, MAX_LINE_LABELS);
+    /* No more blank space on top than with the cursor on line 1. */
+    int max_lead = typewriter_target(LINE_H);
+    if (pane_lead_px() > max_lead) s_rp->lead_px = max_lead;
+    s_rp->tw_hold        = true;
+    s_rp->tw_hold_doc    = s_rp->doc;
+    s_rp->tw_hold_cursor = editor_get_cursor();
+}
+
 static void touch_scroll_pane_by(int pane_idx, int delta_lines)
 {
     if (delta_lines == 0) return;
@@ -5684,6 +5965,14 @@ static void touch_scroll_pane_by(int pane_idx, int delta_lines)
 
     bool refocus = (pane_idx != s_focus);
     pane_bind(pane_idx);
+
+    if (typewriter_active()) {
+        typewriter_pan(delta_lines);
+        refresh_active_pane(pane_idx == s_focus);
+        standby_reset_timer();
+        if (refocus) pane_bind_focus();
+        return;
+    }
 
     int total      = editor_get_line_count();
     int scroll     = editor_get_scroll_line();
@@ -5806,6 +6095,7 @@ static void editor_touch_event_cb(lv_event_t *e)
         /* A genuine tap places the caret -> move keyboard focus to the
          * tapped pane and bind it so the pane-local coordinate math and
          * caret update below operate on that pane's document. */
+        file_layout_sync();
         s_focus = pane_idx;
         pane_bind_focus();
 
@@ -5830,6 +6120,9 @@ static void editor_touch_event_cb(lv_event_t *e)
 
         size_t off = 0;
         if (!touch_point_to_offset(lx, ly, &off)) return;
+        /* With typewriter scroll the first tap moved the text away from
+         * under the finger: the word is where it put the cursor. */
+        if (is_double && typewriter_active()) off = editor_get_cursor();
 
         if (is_double) {
             touch_select_word_at(off);
@@ -5839,6 +6132,7 @@ static void editor_touch_event_cb(lv_event_t *e)
         }
         ensure_cursor_visible();
         editor_ui_refresh();
+        file_layout_sync();   /* last: it may bring the bars back */
         standby_reset_timer();
         return;
     }
@@ -6863,6 +7157,7 @@ extern "C" void editor_ui_show_editor(void)
 {
     s_editor_screen_active = true;
     s_menu_from_inpane = false;
+    file_layout_sync();
     /* The default text names the focused document's project. */
     if (!s_status_clear_timer) restore_default_status();
     sync_battery_labels();
@@ -7811,7 +8106,9 @@ enum settings_item_t {
     SET_ITEM_NAME_SUGGEST,
     SET_ITEM_SCENE_CAPS,
     SET_ITEM_KBD_JSON,       /* HAS_MATRIX_KBD */
+    SET_ITEM_TYPEWRITER,
     SET_ITEM_OPEN_POS,
+    SET_ITEM_FILE_LAYOUT,
     SET_ITEM_AUTOSAVE,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
@@ -7843,7 +8140,7 @@ enum settings_item_t {
     SET_ITEM_BACK,
 };
 
-#define SETTINGS_MAX_ITEMS 12
+#define SETTINGS_MAX_ITEMS 14
 #define SETTINGS_MAX_DEPTH 4
 
 static settings_level_t s_settings_level = SET_LVL_ROOT;
@@ -7928,10 +8225,23 @@ static void refresh_settings_items(void)
                  !s_kbd_json ? "off" : s_kbd_json_loaded ? "on" : "on (not loaded)");
         settings_add(SET_ITEM_KBD_JSON, buf);
 #endif
+        /* The cursor's row stays at a fixed height of the screen */
+        if (s_typewriter_pct == TYPEWRITER_BOTTOM)
+            snprintf(buf, sizeof(buf), "Typewriter scroll: bottom");
+        else if (s_typewriter_pct)
+            snprintf(buf, sizeof(buf), "Typewriter scroll: %u%%",
+                     (unsigned)s_typewriter_pct);
+        else
+            snprintf(buf, sizeof(buf), "Typewriter scroll: off");
+        settings_add(SET_ITEM_TYPEWRITER, buf);
         /* Where the cursor is when a document is opened */
         snprintf(buf, sizeof(buf), "Cursor on opening: %s",
                  OPEN_POS_LABELS[s_open_pos]);
         settings_add(SET_ITEM_OPEN_POS, buf);
+        /* Each file opens with the layout last used in it */
+        snprintf(buf, sizeof(buf), "Remember keyboard layout per file: %s",
+                 s_file_layout ? "on" : "off");
+        settings_add(SET_ITEM_FILE_LAYOUT, buf);
         /* Save open documents once typing pauses */
         snprintf(buf, sizeof(buf), "Auto-save when typing pauses: %s",
                  autosave_label(s_autosave_s));
@@ -8503,11 +8813,33 @@ static bool settings_cycle_item(int row, int dir)
         save_scene_caps_to_nvs();
         refresh_settings_items();
         return true;
+    } else if (idx == SET_ITEM_TYPEWRITER) {
+        int oi = find_typewriter_option(s_typewriter_pct);
+        oi = (oi + dir + TYPEWRITER_OPTION_COUNT) % TYPEWRITER_OPTION_COUNT;
+        s_typewriter_pct = TYPEWRITER_OPTIONS[oi];
+        save_typewriter_to_nvs();
+        /* The next refresh places the text anew; without typewriter
+         * scroll no blank space stays above it. */
+        for (pane_t &p : s_panes) {
+            p.top_px = p.lead_px = 0;
+            p.tw_hold = false;
+        }
+        refresh_settings_items();
+        return true;
     } else if (idx == SET_ITEM_OPEN_POS) {
         int oi = ((int)s_open_pos + dir + OPEN_POS_COUNT) % OPEN_POS_COUNT;
         s_open_pos = (editor_open_pos_t)oi;
         save_open_pos_to_nvs();
         editor_set_open_position(s_open_pos);
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_FILE_LAYOUT) {
+        s_file_layout = !s_file_layout;
+        save_file_layout_to_nvs();
+        /* The open document's layout is the one in use now, whatever its
+         * sidecar said. */
+        if (s_file_layout && s_editor_screen_active && s_panes[s_focus].doc)
+            editor_doc_set_layout(s_panes[s_focus].doc, kb_layout_name(kb_layout_get()));
         refresh_settings_items();
         return true;
     } else if (idx == SET_ITEM_AUTOSAVE) {
@@ -11594,27 +11926,15 @@ static void menu_activate_item(int row)
         break;
     case MENU_ITEM_SLEEP:
         /* Leave the menu first so, if we prompt about unsaved changes,
-         * the dialog is drawn on the editor screen it lives on. With no
-         * unsaved changes (or if the menu was opened from the file
-         * browser) go straight to deep sleep. */
+         * the dialog is drawn on the screen the menu came from. */
         close_menu();
-        if (s_editor_screen_active && editor_is_modified()) {
-            show_sleep_prompt();
-        } else {
-            standby_enter_sleep();
-        }
+        leave_or_ask(EXIT_PURPOSE_SLEEP);
         break;
 #if defined(CONFIG_DRAFTLING_HAS_QUIT)
     case MENU_ITEM_QUIT:
-        /* As "Sleep now": ask about unsaved changes in the editor;
-         * otherwise quit (the pre-sleep hook saves every titled
-         * document). */
+        /* As "Sleep now". */
         close_menu();
-        if (s_editor_screen_active && editor_is_modified()) {
-            show_leave_prompt(EXIT_PURPOSE_QUIT);
-        } else {
-            standby_quit();
-        }
+        leave_or_ask(EXIT_PURPOSE_QUIT);
         break;
 #endif
     default:
@@ -14660,7 +14980,83 @@ static bool save_before(const char *go_label, void (*fn)(void),
 }
 
 static void show_exit_prompt(void)  { show_leave_prompt(EXIT_PURPOSE_BROWSER); }
-static void show_sleep_prompt(void) { show_leave_prompt(EXIT_PURPOSE_SLEEP); }
+
+static int unsaved_doc_count(void)
+{
+    int n = 0;
+    editor_doc_foreach(unsaved_doc_cb, &n);
+    return n;
+}
+
+/* The sleep and quit prompts ask about every open document: when it is
+ * not just the focused one that is unsaved, say so. */
+static void show_leave_all_prompt(exit_purpose_t purpose)
+{
+    if (!s_exit_panel) return;
+    show_leave_prompt(purpose);
+    const char *verb = (purpose == EXIT_PURPOSE_SLEEP) ? "sleep" : "quit";
+    int n = unsaved_doc_count(), focused = 0;
+    if (s_editor_screen_active && s_panes[s_focus].doc)
+        unsaved_doc_cb(s_panes[s_focus].doc, &focused);
+    char buf[64];
+    if (n > 1) {
+        snprintf(buf, sizeof(buf), "%d unsaved documents -- %s anyway?", n, verb);
+        lv_label_set_text(s_exit_hdr_lbl, buf);
+        snprintf(buf, sizeof(buf), "Save all and %s", verb);
+        lv_label_set_text(s_exit_opt_lbl[EXIT_OPT_SAVE], buf);
+    } else if (!focused) {
+        snprintf(buf, sizeof(buf), "%s unsaved -- %s anyway?",
+                 s_editor_screen_active && s_pane_count > 1 ? "Other pane" : "Open document",
+                 verb);
+        lv_label_set_text(s_exit_hdr_lbl, buf);
+    }
+}
+
+static void show_sleep_prompt(void) { show_leave_all_prompt(EXIT_PURPOSE_SLEEP); }
+
+/* The user asked to sleep or to quit: do it, or ask first when any open
+ * document, in whichever pane, has unsaved changes. */
+static void leave_or_ask(exit_purpose_t purpose)
+{
+    if (unsaved_doc_count() > 0) show_leave_all_prompt(purpose);
+    else leave_prompt_proceed(purpose);
+}
+
+static void save_titled_cb(editor_doc_t *doc, void *ctx)
+{
+    if (editor_doc_is_modified(doc) && !editor_doc_is_read_only(doc) &&
+        editor_doc_get_path(doc) && editor_doc_save(doc) != ESP_OK)
+        (*(int *)ctx)++;
+}
+
+/* "Save and sleep / quit": save every open document. True when nothing
+ * is unsaved any more; false when a save failed, or when an untitled
+ * document's pane was focused to ask for its name -- the user then
+ * repeats the action. An untitled document no pane shows gets a draft
+ * name. */
+static bool leave_save_all(void)
+{
+    int failed = 0;
+    editor_doc_foreach(save_titled_cb, &failed);
+    if (!failed && s_editor_screen_active && !s_inpane_browser_open) {
+        for (int i = 0; i < s_pane_count; i++) {
+            int p = (s_focus + i) % s_pane_count;   /* the focused one first */
+            editor_doc_t *d = s_panes[p].doc;
+            int n = 0;
+            if (d) unsaved_doc_cb(d, &n);
+            if (!n) continue;
+            s_focus = p;
+            pane_bind_focus();
+            editor_ui_refresh();
+            show_save_prompt();
+            return false;
+        }
+    }
+    if (!failed) failed = editor_ui_save_all_docs();
+    if (s_editor_screen_active) editor_ui_refresh();   /* title marks */
+    if (failed) editor_ui_set_status("Save failed!");
+    return failed == 0;
+}
 
 static editor_doc_t *open_into_pane(int target, const char *path);
 
@@ -14701,7 +15097,7 @@ static void leave_prompt_proceed(exit_purpose_t purpose)
          * reloaded the document from disk while the display was off, so
          * wipe every pane's render cache and repaint from scratch. */
         invalidate_all_render_caches();
-        editor_ui_refresh();
+        if (s_editor_screen_active) editor_ui_refresh();
     } else {
         close_focused_split_doc();
         editor_ui_show_file_browser();
@@ -14754,7 +15150,9 @@ static void exit_prompt_activate(void)
     switch (s_exit_sel) {
     case EXIT_OPT_SAVE:
         close_exit_prompt();
-        if (editor_get_file_path()) {
+        if (purpose != EXIT_PURPOSE_BROWSER) {
+            if (leave_save_all()) leave_prompt_proceed(purpose);
+        } else if (editor_get_file_path()) {
             /* Known filename -- save in place, then leave. */
             if (editor_save_file() == ESP_OK) {
                 leave_prompt_proceed(purpose);
@@ -14763,29 +15161,27 @@ static void exit_prompt_activate(void)
             }
         } else {
             /* Untitled document -- ask for a filename first. The user
-             * stays in the editor; once saved, repeating the action
-             * (Esc / Ctrl+P) goes straight through. */
+             * stays in the editor; once saved, repeating Esc goes
+             * straight through. */
             show_save_prompt();
         }
         return;
     case EXIT_OPT_DISCARD:
         close_exit_prompt();
         if (purpose == EXIT_PURPOSE_SLEEP || purpose == EXIT_PURPOSE_QUIT) {
-            /* Really drop the edits of the document the prompt asked
-             * about: reload it from disk so the pre-sleep auto-save has
-             * nothing of it to write. The other pane's document was not
-             * asked about, so the auto-save keeps its changes. (The
-             * Esc/browser path closes the document, which drops them:
-             * leave_prompt_proceed().) */
+            /* Really drop the edits, of every document the prompt asked
+             * about: reload them from disk so the pre-sleep auto-save
+             * has nothing to write. (The Esc/browser path closes the
+             * document, which drops them: leave_prompt_proceed().) */
             pane_bind_focus();
-            editor_discard_changes();
+            editor_discard_all_changes();
         }
         leave_prompt_proceed(purpose);
         return;
     case EXIT_OPT_CANCEL:
     default:
         close_exit_prompt();
-        editor_ui_set_status(
+        editor_ui_set_status(!s_editor_screen_active ? "Cancelled" :
             "F1:Menu Ctrl+S:Save Ctrl+L:Layout Ctrl+G:Git Esc:Files");
         return;
     }
@@ -15443,8 +15839,11 @@ struct RowClipGuard {
         int32_t bottom = LV_COORD_MAX;
         lv_area_t cc;
         lv_obj_get_content_coords(label, &cc);
+        /* The whole paragraph moved (the pane scrolled inside it): every
+         * row has to be drawn. */
+        if (cc.y1 != content.y1) return;
         if (cc.x1 == content.x1 && cc.x2 == content.x2 &&
-            cc.y1 == content.y1 && font) {
+            font) {
             lv_text_attributes_t attr = {};
             attr.text_flags   = row_clip_label_flags(label);
             attr.line_space   = lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
@@ -15656,14 +16055,7 @@ static void bars_shift_view(int delta, const int *heights, int n)
             scroll++;
         }
     }
-    editor_set_scroll_line(scroll);
-    s_rp->top_px      = top;
-    s_rp->top_px_line = scroll;
-    s_rp->top_px_doc  = s_rp->doc;
-    s_rp->top_px_free = true;
-    s_rp->lead_px     = lead;
-    s_rp->lead_line   = scroll;
-    s_rp->lead_doc    = s_rp->doc;
+    pane_set_view(scroll, top, lead);
 }
 
 /* The bars were hidden or shown: resize the panes to the new editor
@@ -15700,8 +16092,9 @@ static void bars_relayout(void)
             }
         }
         invalidate_render_cache();
-        /* A book has no cursor: its view stays where the pages put it. */
-        if (book) continue;
+        /* A book has no cursor: its view stays where the pages put it.
+         * Typewriter scroll places the cursor's row in the refresh. */
+        if (book || typewriter_active()) continue;
         int cur_line, cur_col;
         editor_get_cursor_pos(&cur_line, &cur_col);
         (void)cur_col;
@@ -15764,6 +16157,9 @@ static void editor_ui_swap_panes(void)
     std::swap(a.lead_px, b.lead_px);
     std::swap(a.lead_line, b.lead_line);
     std::swap(a.lead_doc, b.lead_doc);
+    std::swap(a.tw_hold, b.tw_hold);
+    std::swap(a.tw_hold_cursor, b.tw_hold_cursor);
+    std::swap(a.tw_hold_doc, b.tw_hold_doc);
     /* The format scan caches belong to the document they were made for. */
     std::swap(a.scan_ck_doc, b.scan_ck_doc);
     std::swap(a.scan_ck_fmt, b.scan_ck_fmt);
@@ -16433,6 +16829,12 @@ static void handle_editor_key_main(const kb_event_t *ev)
      * engine's active doc and the widget aliases point at it. */
     pane_bind_focus();
 
+    /* A view dragged away from the cursor returns to it first, so that
+     * Up / Down / Home / End find the cursor's row on screen. */
+    bool tw_returned = typewriter_active() && typewriter_held();
+    s_rp->tw_hold = false;
+    if (tw_returned) refresh_focused_pane();
+
     /* After a pause the next edit starts a new undo action. */
     static uint32_t s_last_key_tick;
     if (lv_tick_elaps(s_last_key_tick) > UNDO_PAUSE_MS) editor_undo_seal();
@@ -16451,6 +16853,8 @@ static void handle_editor_key_main(const kb_event_t *ev)
      * return path. */
     ClipGuard clip_guard;
     bool &fast_path_eligible = clip_guard.eligible;
+    /* The whole pane was just redrawn: no typing clip. */
+    if (tw_returned) clip_guard.pre_state.valid = false;
 #endif
 #if defined(DRAFTLING_ROW_CLIP)
     RowClipGuard row_clip;
@@ -16754,14 +17158,10 @@ static void handle_editor_key_main(const kb_event_t *ev)
             show_menu();
             return;
         case 'p':
-            /* Ctrl+P: enter deep sleep. With unsaved changes in the
-             * active document, ask first (save / discard / cancel);
+            /* Ctrl+P: enter deep sleep. With unsaved changes in any
+             * open document, ask first (save / discard / cancel);
              * otherwise sleep straight away. */
-            if (editor_is_modified()) {
-                show_sleep_prompt();
-            } else {
-                standby_enter_sleep();
-            }
+            leave_or_ask(EXIT_PURPOSE_SLEEP);
             return;
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
         case 'b': {
@@ -17031,8 +17431,9 @@ static void handle_editor_key_main(const kb_event_t *ev)
             }
             bool tag_fixed = false;
             const editor_format_t *tf = editor_format_active();
-            if (!s_append_only && tf->typed && tf->typed(text)) {
-                /* the format put it in, changed (NEO's typing aids) */
+            if (tf->typed && tf->typed(text, s_append_only)) {
+                /* the format put it in, changed (NEO's typing aids,
+                 * Markdown's numero signs) */
                 tag_fixed = true;
             } else if (!editor_insert_text(text, strlen(text))) {
                 editor_ui_set_status("Buffer full -- increase editor size in menuconfig");
@@ -18226,9 +18627,9 @@ static void handle_browser_key(const kb_event_t *ev)
         }
 
         if (ck == 'p') {
-            /* Ctrl+P: deep sleep. No editor screen to prompt on here;
-             * the standby pre-sleep hook auto-saves any open document. */
-            standby_enter_sleep();
+            /* Ctrl+P: deep sleep, as in the editor (a split collapsed
+             * with Ctrl+1 may have left an unsaved document open). */
+            leave_or_ask(EXIT_PURPOSE_SLEEP);
             return;
         }
         if (ck == 'g') {
@@ -18589,6 +18990,7 @@ static void process_key_event(const kb_event_t *ev)
     /* Caps Lock toggles, as on a PC; kb_layout_translate() applies
      * it. The LEDs of the keyboards are set to match. On Colemak the
      * key is Backspace. */
+    file_layout_sync();
     caps_lock_check_layout();   /* the layout may have changed by touch */
     if (norm.keycode == KB_KEYCODE_CAPS_LOCK) {
         if (!kb_layout_caps_is_backspace()) {
@@ -18645,6 +19047,7 @@ static void process_key_event(const kb_event_t *ev)
     } else {
         handle_browser_key(e);
     }
+    file_layout_sync();   /* a file opened, the focus moved, Ctrl+L */
     caps_lock_check_layout();
 }
 
@@ -18884,7 +19287,9 @@ static void apply_pending_sleep_request(void)
     s_sleep_requested = false;
 
     if (s_msg_open && s_msg_busy) return;
-    if (!s_editor_screen_active || !editor_is_modified()) {
+    /* Not in the editor there may be no keyboard to answer with (the
+     * Bluetooth prompt): the pre-sleep hook saves what is open. */
+    if (!s_editor_screen_active || unsaved_doc_count() == 0) {
         standby_enter_sleep();
         return;
     }
@@ -21030,6 +21435,8 @@ extern "C" void editor_ui_init(void)
     load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
     load_scene_caps_from_nvs();
+    load_typewriter_from_nvs();
+    load_file_layout_from_nvs();
     load_open_pos_from_nvs();
     load_hide_bars_from_nvs();
     load_autosave_from_nvs();

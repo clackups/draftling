@@ -471,8 +471,9 @@ static bool neo_delete(bool forward, bool append_only)
     return replace_at(end, end + 1 + nl.size(), "", end);
 }
 
-static bool neo_typed(const char *text)
+static bool neo_typed(const char *text, bool append_only)
 {
+    if (append_only) return false;
     return apply_typing_rule(text);
 }
 

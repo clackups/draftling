@@ -127,7 +127,10 @@ load the firmware quickly without having to compile it.
   blockquotes, code fences, horizontal rules, inline **bold**,
   *italic*, `code` and ~~strikethrough~~ are displayed styled, with
   the markup characters hidden. The line holding the cursor keeps its
-  markup visible so it can be edited.
+  markup visible so it can be edited. On a keyboard layout without `#`
+  (such as Ukrainian), type one to four numero signs (U+2116) and a
+  space at the start of a line: they become the hashes of a heading.
+  Ctrl+Z right after that brings the numero signs back.
 
 - **Support for large files** PSRAM on the ESP32 MCU is efficiently
   utilized to allow multi-megabyte file editing.
@@ -144,6 +147,13 @@ load the firmware quickly without having to compile it.
   after 30 seconds without a key press, or as soon as there is a
   message to show. Turn it off, or choose
   15, 30, 60 or 120 seconds, in F1 -> Settings -> Editor.
+
+- **Typewriter scroll**: F1 -> Settings -> Editor -> "Typewriter
+  scroll" (off by default) keeps the row you are writing at 30%, 50% or
+  70% of the screen height, or at the bottom, right above the status
+  bar, and moves the text under it. The space above
+  the first line of a document stays blank. On an e-paper screen every
+  new row then redraws the whole text area.
 
 - **Portrait or landscape**: F1 -> Settings -> Display -> "Orientation"
   turns the whole UI 90 degrees. Takes effect after a restart.
@@ -193,6 +203,13 @@ load the firmware quickly without having to compile it.
   saved the file, or the end of the document. The `.meta` files are hidden from the file browser (they
   start with a dot) and are ignored by Git sync (which only commits
   `*.md`, `*.fountain` and `*.txt` files).
+
+- **Keyboard layout per file**: with F1 -> Settings -> Editor ->
+  "Remember keyboard layout per file" on (off by default), each file
+  opens with the keyboard layout you last used in it, and on a split
+  screen the layout follows the focus from pane to pane. It is kept in
+  the same `.meta` file. A file without a remembered layout, or whose
+  layout is no longer among the active ones, keeps the current layout.
 
 - **Color themes** On color LCD boards the editor offers a
   runtime-selectable color theme (F1 -> Settings -> Display -> Color theme):
@@ -253,7 +270,7 @@ load the firmware quickly without having to compile it.
 | Ctrl+L | Cycle through the active keyboard layouts (see [Keyboard Layouts](#keyboard-layouts)) |
 | Win+Space | Cycle keyboard layout (same as Ctrl+L) |
 | Ctrl+M | Menu (same as F1) |
-| Ctrl+P | Enter deep sleep. With unsaved changes, a dialog offers Save and sleep / Sleep without saving / Cancel |
+| Ctrl+P | Enter deep sleep. With unsaved changes in any open document, a dialog offers Save and sleep / Sleep without saving / Cancel |
 | Ctrl+G | Git sync of the current project (commit, fetch, rebase/merge, push); with unsaved changes it asks to save them first |
 | Ctrl+W | Toggle WiFi (connect / disconnect) |
 | Ctrl+F | Find |
@@ -516,9 +533,10 @@ it; on a few boards only the RESET button wakes it (see
 An automatic (timeout) sleep always saves any unsaved changes first; a
 new document that was never saved gets a name of the form
 `draft_001.md` in the project you worked in last. A sleep you trigger
-yourself asks what to do when the open document has unsaved changes --
-**Save and sleep**, **Sleep without saving** (the edits are dropped), or
-**Cancel**.
+yourself asks what to do when an open document has unsaved changes, in
+either pane of a split screen -- **Save and sleep**, **Sleep without
+saving** (the edits are dropped, in both panes), or **Cancel**. A new
+document asks for its name first; then trigger the sleep again.
 
 After waking, Draftling starts in the file browser, in the project
 you worked in last. When a book was being read at the time it went to
@@ -655,7 +673,8 @@ alone in the default pack). Turn the others on in F1 -> Settings ->
 Keyboard -> Active layouts; **Ctrl+L** (or **Win+Space**) cycles
 through the active ones, and so does the keyboard layout entry of the
 **F1 menu**. The current layout is shown in the title bar when more
-than one is active.
+than one is active. Draftling can also remember the layout of each file:
+F1 -> Settings -> Editor -> "Remember keyboard layout per file".
 
 The **default language pack** has these 31 layouts:
 

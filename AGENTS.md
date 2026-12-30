@@ -336,7 +336,7 @@ pre-sleep hook and blank the window (`display_sleep()`), and
 `standby_enter_sleep()` returns; the next input wakes it
 (`linux_standby_wake()`, the waking input is swallowed).
 `DRAFTLING_HAS_QUIT` adds F1 -> "Quit Draftling" (`MENU_ITEM_QUIT`,
-letter `Q`; with unsaved changes the leave prompt with
+letter `Q`; with unsaved changes in any open document the leave prompt with
 `EXIT_PURPOSE_QUIT`), which calls `standby_quit()`.
 `make` builds the Linux-only `all` language pack
 (`DRAFTLING_LANG_PACK_ALL`, see "Language packs") with every I/O
@@ -683,9 +683,8 @@ saved to its file, an untitled one with text under a new
 `draft_NNN.<ext>` name in the last project (`generate_default_name()`;
 deep sleep and restarts are reboots, nothing else would keep it), and
 every sidecar is written. A user-initiated sleep that chose "Sleep
-without saving" first calls `editor_discard_changes()` on the focused
-document, the one the prompt asked about, so this callback has nothing
-of it to save (the other pane's document is still saved); an automatic
+without saving" first calls `editor_discard_all_changes()`, so this
+callback has nothing to save; an automatic
 (inactivity-timeout) sleep never discards. It also calls
 `editor_ui_save_session()`, which stores the path of a book the
 focused pane shows (NVS `editor` / `lastbook`, erased otherwise); the
@@ -916,7 +915,11 @@ HID last). The component's `CMakeLists.txt` compiles the file into the
 is not edited and other GATT clients are not affected. The wrappers
 bound the counts and, when the service list overflows, look up HID,
 battery, device information and generic access by UUID, in that order;
-characteristics past the 20th of a service are still ignored. After an
+characteristics past the 20th of a service are still ignored. The same
+way `esp_ble_gattc_write_char_descr()` is redirected to send Write
+Requests: `ble_hidh.c` subscribes with Write Commands, which a keyboard
+may ignore for a CCC descriptor without telling, while Bluedroid
+reports success (issue #166). After an
 ESP-IDF update check that `ble_hidh.c` still makes these calls that way,
 or drop the file once ESP-IDF handles it. Host test:
 `test/discovery/run.sh` (stand-in GATT cache, ASan / UBSan); run it
@@ -1422,8 +1425,9 @@ Per-board display backends behind a single C API:
   task (up to 15 s) and suspends it. The controller is reached through
   `epd_pulse_ops_t` callbacks (load the waveform, write the mask,
   activate, rails off, clean), only from that task. Users:
-  `epd_ssd1677_pulse.cpp`, the Sticky's SSD2677 and
-  `display_ssd2683.cpp`. Host test: `test/pulse/run.sh` (the engine on
+  `epd_ssd1677_pulse.cpp`, the Sticky's SSD2677, `display_ssd2683.cpp`
+  and the LilyGO T5 4.7" S3 (`display_h752.cpp`, the only user of
+  `own_core`, `units`, `settle` and `epd_pulse_submit_rows()`). Host test: `test/pulse/run.sh` (the engine on
   a simulated panel, ASan / UBSan; also `epd_ssd26xx.h`); run it after
   changing either. (The CrowPanel
   5.79" keeps its own copy of the method in `display_ssd1683.cpp`,
@@ -1867,7 +1871,12 @@ The largest component. Contains:
   under the cursor (`s_sugg_panel`); while it is open Up / Down / Enter
   / Tab / Esc go to `suggest_handle_key()`, and any other key closes or
   refreshes it. Gated on F1 -> Settings -> Editor -> "Suggest character
-  names" (`s_name_suggest`, NVS key `namesugg`, on by default). The
+  names" (`s_name_suggest`, NVS key `namesugg`, on by default). Markdown's
+  `typed` hook (`md_typed()`) turns one to four numero signs (U+2116)
+  at the start of a line into `#`s when a space is typed after them
+  (layouts without `#`, e.g. Ukrainian; not in a code block; also in
+  append-only editing), as an undo action of its own; host test
+  `test/md_edit/run.sh`. The
   plain-text format classifies every line as a
   paragraph (or empty) with no spans, markers or decorations, so the
   text displays exactly as typed (tabs still expand to four cells).
@@ -2311,12 +2320,15 @@ Editor...     Base font size, Append-only editing, Suggest character
               the cursor line classified with a letter inserted at the
               cursor -- says it would land in a Scene Heading), Use
               keyboard.json (HAS_MATRIX_KBD, NVS `kbdjson`, see
-              components/matrix_kbd/), Cursor
+              components/matrix_kbd/), Typewriter scroll (off / 30 /
+              50 / 70 % / bottom, NVS `typewriter`, see below), Cursor
               on opening (where left / where last saved /
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
               save; a reload of the file a document shows keeps its
-              cursor), Auto-save when typing pauses (off / 2 / 10 /
+              cursor), Remember keyboard layout per file (NVS
+              `filelayout`, off by default; see components/kb_layout/),
+              Auto-save when typing pauses (off / 2 / 10 /
               30 / 60 s, NVS `autosave`, off by default: every key,
               `process_key_event()` -> `autosave_note_input()`,
               restarts `s_autosave_timer`; when it fires,
@@ -2378,6 +2390,18 @@ show the sprint's count after the layout tag (`sprint_title_words()`,
 -1 = none; `ptimer_update_title()` from the tick) and keeps the bars
 from hiding while typing (`bars_may_hide()`). Code that sizes editor
 or browser widgets must use `CONTENT_W`, not `SCR_W`.
+
+**Typewriter scroll** (`s_typewriter_pct`): `refresh_active_pane()`
+puts the cursor's visual row at `typewriter_target()` (centred on that
+share of the pane, or with `TYPEWRITER_BOTTOM` its lowest whole row;
+measured on the pane as it is with the status bars shown, so it stays put
+when they hide) through `pane_set_view()`: `pane_t::top_px` within the
+scroll line, `lead_px` as blank space above line 0. When the pass did
+not lay out enough lines above the cursor it runs further passes from
+higher up to measure them. `ensure_cursor_visible()` does nothing
+while `typewriter_active()` (not in books). A touch drag pans by pixels
+(`typewriter_pan()`) and holds the view (`pane_t::tw_hold`) until the
+cursor moves or a key reaches the editor.
 
 **Hide status bars while typing** (`s_hide_bars`, NVS `hidebars`, on
 by default; idle seconds `s_bars_idle_s`, NVS `barsidle`, default 30):
@@ -2525,19 +2549,21 @@ The keyboard layout is cycled with `Ctrl+L` or, equivalently, with
 `kb_layout_next()` from `handle_editor_key()`.
 
 `Ctrl+P` (and the F1 menu's "Sleep now" item) enters deep sleep via
-`standby_enter_sleep()`. When the active document has unsaved changes it
-first raises the exit/sleep overlay (`show_sleep_prompt()`; the same
-LVGL objects as the Esc prompt, with `s_exit_purpose = EXIT_PURPOSE_SLEEP`
-and relabelled rows). "Sleep without saving" calls
-`editor_discard_changes()` on the focused document -- reloaded from the
-SD card when titled, cleared when untitled -- so the pre-sleep auto-save
-has nothing of it to persist; it still saves every other open
-document (`editor_ui_save_all_docs()`, untitled ones as drafts). From the F1 menu
-the item first `close_menu()`s so the overlay is drawn on the editor
-screen it belongs to. `Ctrl+P` also works from the full-screen file
-browser (`handle_browser_key()`); there it just calls
-`standby_enter_sleep()` (no editor screen to prompt on -- the pre-sleep
-auto-save covers any open document).
+`standby_enter_sleep()` through `leave_or_ask()`, "Quit Draftling"
+`standby_quit()` the same way: when any open document has unsaved
+changes (`unsaved_doc_count()`, both panes and a document left open by
+Ctrl+1) the exit/sleep overlay comes first (`show_leave_all_prompt()`;
+the LVGL objects of the Esc prompt, relabelled, saying when it is not
+only the focused document). "Save" (`leave_save_all()`) saves every
+titled document; an untitled one in a pane gets the focus and the name
+prompt, and the user repeats the action; one no pane shows becomes a
+draft. When a save fails nothing is left. "Without saving" calls
+`editor_discard_all_changes()`, so the pre-sleep auto-save has nothing
+to persist. From the F1 menu the item first `close_menu()`s so the
+overlay is drawn on the screen below. `Ctrl+P` works the same in the
+full-screen file browser. The Power button (`editor_ui_request_sleep()`)
+asks only in the editor: elsewhere there may be no keyboard to answer
+with, and the pre-sleep auto-save covers the documents.
 
 The editor UI supports a two-pane **split screen** built
 on the multi-document engine. `editor_ui.cpp` wraps the per-pane UI
@@ -3004,7 +3030,9 @@ counts as I for Ctrl / Alt shortcuts (`kb_layout_shortcut_char()`).
 the editor's Alt+I accepts only Left Alt on such layouts (AltGr + i
 types a letter on some of them); the file browser, which has no text
 entry, still accepts either Alt. The ISO key left of Enter is 0x32 in the HID spec
-but 0x31 on many keyboards, so ISO layouts put it on both. New layout
+but 0x31 on many keyboards, so ISO layouts put it on both. Layouts that
+define neither ISO key get them from `key_lookup()`: 0x32 acts as 0x31,
+and `KC_ISO` types `\` / `|` (host test `test/iso/run.sh`). New layout
 ids go after HE in `kb_layout_id_t`, so the bits of the existing
 layouts in the persisted active-layout mask do not move; new ones now
 go at the very end (as `BR`), which also keeps the `all` pack's bits.
@@ -3065,6 +3093,17 @@ stores the layout's short name (`kb_layout_name()`, NVS key
 `curlayout`; a name, since ids differ between packs), and
 `editor_ui_init()` restores it with `kb_layout_select()` after the
 active set is loaded.
+With "Remember keyboard layout per file" on, `file_layout_sync()` in
+`editor_ui.cpp` runs before and after every key, on
+`editor_ui_show_editor()` and around a tap in a pane: when the focused
+document (`editor_doc_t *` and `editor_doc_epoch()`) is another one than
+at the last call it selects the document's layout, else it notes a
+changed layout as the document's (`editor_doc_set_layout()`, a name,
+`layout=` in the sidecar, kept as read also when the setting is off or
+the layout is not in the build). Automatic switches are not saved to
+`curlayout`; books, the name prompt's Latin layout and keyboard.json
+are left out. Host test of the sidecar:
+`components/editor/test/meta/run.sh`.
 While the name prompt (the save-as overlay, every `save_mode_t`) is
 open, `save_prompt_force_latin()` switches to a Latin layout with
 `kb_layout_force_latin()` (the current one if Latin, else the next
@@ -4784,7 +4823,40 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   black, so every white pixel is lightened and the black ones are left
   alone; after every keystroke it flickered. FastEPD can also step the
   gate driver through rows outside the update without sending them
-  (`T547_SKIP_ROWS`, off: several times faster, but more darkening). Hack fonts (HIDPI), MicroSD
+  (`T547_SKIP_ROWS`, off: several times faster, but more darkening).
+  That is the standard method; the fast one, the default
+  (`DRAFTLING_EPD_T5_47_PULSE`), is the pulse engine `epd_pulse.cpp`
+  with one scan of the panel as an activation: `FASTEPD::maskScan()`
+  (a Draftling addition) sends the engine's drive mask, starting the LCD
+  peripheral and its DMA channel by itself between two transactions of
+  esp_lcd's i80 driver, whose queue and interrupt handler cost about
+  45 us per row (34 ms for the whole panel, 11 ms this way). A pixel keeps its
+  drive until the next scan, so scans start
+  `DRAFTLING_EPD_T5_47_PULSE_US` (16 ms) apart, on core 1 above the LVGL
+  task's priority (`own_core`), and a neutral scan ends each burst
+  before the rails go off. A changed pixel gets
+  `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives; with many pixels
+  changing, one activation counts as several drives (`pulse_units()`),
+  since updating their budgets takes longer than a scan. Found with
+  a camera: every scan darkens the white pixels of all rows it opens,
+  driven or not (28 neutral scans of the whole panel: 27 %; the neutral
+  level is not VCOM), which showed as ghosts of old text and, with
+  lightening scans against it, as flicker. So `maskScan()` opens only
+  the changed rows: it steps over the rows above with CKV pulses of
+  about 0.1 us (`T547_SKIP_HIGH`; much shorter ones are not counted),
+  and ends the scan by switching the gate driver's MODE off, which also
+  resets its row counter. The short pulses still darken a little near
+  the gate drivers, so each scan opens every `T547_REFRESH_ROWS`-th (8th)
+  of those rows in full, lightens its white pixels and sets it back to
+  neutral in the next scan. Within the changed rows each scan lightens
+  the white pixels of a fifth of them (`PULSE_WHITE_ROWS`), and the
+  touch-up (`settle`) those of all rows used, for 5 drives, once typing
+  has paused for 1 s;
+  the clean refresh is the standard method's "full" one with 12 passes
+  instead of 8, which left dark traces.
+  With `clean_large` every change of more than 1/6 of the frame is shown
+  with it (about 450 ms): driving only the changed pixels left ghosts of the
+  old text when a full screen was erased. Hack fonts (HIDPI), MicroSD
   on SPI3 (CS=42, MOSI=15, SCK=11, MISO=16), user button IO21 as the
   wake source; no touch, front-light or battery level yet (touch on
   I2C 18/17 INT 47; the GPIO14 battery divider is reported to be live
@@ -5389,12 +5461,13 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_SSD2683         | Selects `display_ssd2683.cpp` (3-wire SPI, pulse refresh or OTP partial) | ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_RETERMINAL_STICKY | Selects `display_reterminal_sticky.cpp` (plain SPI, SSD1677 or SSD2677 auto-detected by BUSY polarity, MISO wired since the MicroSD card shares this panel's bus) | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1683_PULSE       | Compiles the fast method into `display_ssd1683.cpp`: SolarOS's pulse mode with the Fastwave SSD1683 waveform, on a task of its own | Elecrow CrowPanel 5.79" |
-| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_SSD1677_PULSE`, `_UC8179_QUICK`, `_SSD1683_PULSE` and `_STICKY_PULSE` boards and the SSD2683, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_SSD1677_PULSE, DRAFTLING_EPD_UC8179_QUICK, DRAFTLING_EPD_SSD1683_PULSE or DRAFTLING_EPD_STICKY_PULSE board (Xteink: SSD1677 and UC8179 units), ZECTRIX NOTE4 |
+| DRAFTLING_DISPLAY_FAST_REFRESH_OPTION | The e-paper backend has a second, fast refresh method: F1 -> Settings -> Display -> "Refresh: standard / fast" (restart to apply; `display_refresh_mode.{h,cpp}`, NVS namespace `epdrefresh`, key `fast`, read by `display_refresh_mode_init()` before `display_init()`; without a saved choice fast where `DRAFTLING_EPD_FAST_REFRESH_DEFAULT` is set, the `DRAFTLING_EPD_SSD1677_QUICK`, `_SSD1677_PULSE`, `_UC8179_QUICK`, `_SSD1683_PULSE`, `_STICKY_PULSE` and `_T5_47_PULSE` boards and the SSD2683, else standard); the backend implements `display_fast_refresh_supported()`, and Ctrl+R calls `display_full_refresh()` in fast mode. Not in the online demo | every DRAFTLING_EPD_SSD1677_QUICK, DRAFTLING_EPD_SSD1677_PULSE, DRAFTLING_EPD_UC8179_QUICK, DRAFTLING_EPD_SSD1683_PULSE, DRAFTLING_EPD_STICKY_PULSE or DRAFTLING_EPD_T5_47_PULSE board (Xteink: SSD1677 and UC8179 units), ZECTRIX NOTE4 |
 | DRAFTLING_EPD_UC8179_QUICK        | Compiles `epd_uc8179_quick.cpp`, XType's UC8179 quick refresh, as the fast method of a UC8179 backend; `DRAFTLING_EPD_UC8179_QUICK_FRAMES` (12) is the typing waveform's length (frames of about 5 ms) | Xteink X4 Pro / X4 Classic (UC8179 units), Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002 |
 | DRAFTLING_EPD_SSD1677_QUICK       | Compiles `epd_ssd1677_quick.cpp`, XType's quick refresh, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_QUICK_FRAMES` is the typing waveform's length (frames of 20 ms) | OnePage Reader (4), M5Stack PaperMono (8) |
 | DRAFTLING_EPD_STICKY_PULSE        | Compiles the fast method of `display_reterminal_sticky.cpp`: SolarOS's pulse mode on the SSD1677 (`DRAFTLING_EPD_SSD1677_PULSE`) and the SSD2677 | Seeed reTerminal Sticky |
 | DRAFTLING_EPD_SSD1677_PULSE       | Compiles `epd_ssd1677_pulse.cpp`, SolarOS's SSD1677 pulse mode, as the fast method of the board's SSD1677 backend; `DRAFTLING_EPD_SSD1677_PULSE_DRIVES` is the number of drives a changed pixel gets | Seeed reTerminal Sticky (5), Waveshare ESP32-S3-ePaper-3.97 (5), Xteink X4 Pro / X4 Classic (SSD1677 units, 3) |
-| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the two flags above and `DRAFTLING_DISPLAY_SSD2683` | Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic, ZECTRIX NOTE4 |
+| DRAFTLING_EPD_T5_47_PULSE         | Compiles the fast method into `display_h752.cpp`: the pulse engine on a panel the chip scans itself; `DRAFTLING_EPD_T5_47_PULSE_DRIVES` (12) drives of `DRAFTLING_EPD_T5_47_PULSE_US` (16000) microseconds per changed pixel | LilyGO T5 4.7" S3 / MicroJournal Rev.7 |
+| DRAFTLING_EPD_PULSE               | Compiles `epd_pulse.cpp`, the pulse engine shared by the three flags above and `DRAFTLING_DISPLAY_SSD2683` | LilyGO T5 4.7" S3, Seeed reTerminal Sticky, Waveshare ESP32-S3-ePaper-3.97, Xteink X4 Pro / X4 Classic, ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_M5_PAPERMONO    | Selects `display_m5_papermono.cpp` (plain SPI, single SSD1677 controller; panel supply/reset on the M5IOE1, front-light on the M5PM1) | M5Stack PaperMono |
 | DRAFTLING_DISPLAY_AXS15231B       | Selects `display_axs15231b.cpp`   | Touch-LCD-3.49, JC3248W535 |
 | DRAFTLING_DISPLAY_ILI9341         | Selects `display_ili9341.cpp` (shared ILI9341/ST7796 SPI backend) with the ILI9341 init sequence | Freenove FNK0104A / FNK0104B, MicroJournal Rev 5 / Rev.6 |
