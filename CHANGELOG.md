@@ -73,6 +73,13 @@ in the git log.
   reset, for example) is paired again instead of being shown as
   connected without typing.
 
+- **ISO keyboards: the two extra keys work on every layout.** On US,
+  Ukrainian and other layouts without a character of their own for it,
+  the key left of Z did nothing; it now types `\` and, with Shift, `|`.
+  The key left of Enter types the layout's backslash-key character
+  (Ukrainian: ghe with upturn) also on keyboards that send it with the
+  separate ISO key code.
+
 - **Quit and sleep ask about both panes.** With a split screen, "Quit
   Draftling", Ctrl+P, "Sleep now" and the Power button only asked about
   unsaved changes in the pane you were typing in and saved the other

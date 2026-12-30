@@ -2979,7 +2979,9 @@ counts as I for Ctrl / Alt shortcuts (`kb_layout_shortcut_char()`).
 the editor's Alt+I accepts only Left Alt on such layouts (AltGr + i
 types a letter on some of them); the file browser, which has no text
 entry, still accepts either Alt. The ISO key left of Enter is 0x32 in the HID spec
-but 0x31 on many keyboards, so ISO layouts put it on both. New layout
+but 0x31 on many keyboards, so ISO layouts put it on both. Layouts that
+define neither ISO key get them from `key_lookup()`: 0x32 acts as 0x31,
+and `KC_ISO` types `\` / `|` (host test `test/iso/run.sh`). New layout
 ids go after HE in `kb_layout_id_t`, so the bits of the existing
 layouts in the persisted active-layout mask do not move; new ones now
 go at the very end (as `BR`), which also keeps the `all` pack's bits.
