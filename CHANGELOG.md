@@ -6,6 +6,8 @@ in the git log.
 
 ## [Unreleased]
 
+## [1.0.37] - 2026-12-30
+
 ### Added
 
 - **ZECTRIX NOTE4 Developer Kit (monochrome).** Write on the 4.2"
