@@ -35,6 +35,13 @@ in the git log.
   you type a space after them, and the line becomes a heading. Press
   Ctrl+Z right away to keep the numero signs.
 
+- **Typewriter scroll.** F1 -> Settings -> Editor -> "Typewriter
+  scroll" keeps the row you are writing at a fixed height of the
+  screen, 30%, 50% or 70% from the top, and moves the text instead.
+  At the start of a document, also an empty one, the space above stays
+  blank. Drag the text on a touch screen to look elsewhere; the next
+  key brings the cursor's row back. Off by default.
+
 - **Keyboard layout remembered for each file.** Turn on F1 ->
   Settings -> Editor -> "Remember keyboard layout per file", and every
   file opens with the layout you last used in it. On a split screen the

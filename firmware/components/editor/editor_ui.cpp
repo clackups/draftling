@@ -991,6 +991,44 @@ static void save_scene_caps_to_nvs(void)
     }
 }
 
+/* ---- Typewriter scroll ----
+ * F1 -> Settings -> Editor, persisted in NVS; off (0) by default. The
+ * row with the cursor stays at this height of the text area, in
+ * percent, and the text moves under it: see typewriter_target(). */
+#define NVS_KEY_TYPEWRITER "typewriter"
+static uint8_t s_typewriter_pct = 0;
+static const uint8_t TYPEWRITER_OPTIONS[] = { 0, 30, 50, 70 };
+#define TYPEWRITER_OPTION_COUNT 4
+
+static int find_typewriter_option(uint8_t pct)
+{
+    for (int i = 0; i < TYPEWRITER_OPTION_COUNT; i++)
+        if (TYPEWRITER_OPTIONS[i] == pct) return i;
+    return 0;
+}
+
+static void load_typewriter_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_TYPEWRITER, &v) == ESP_OK) {
+            s_typewriter_pct = TYPEWRITER_OPTIONS[find_typewriter_option(v)];
+        }
+        nvs_close(h);
+    }
+}
+
+static void save_typewriter_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_TYPEWRITER, s_typewriter_pct);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 /* ---- Cursor position on opening a document ----
  * F1 -> Settings -> Editor, persisted in NVS: where the last session
  * left it (the default), where it was at the last save, or the end of
@@ -2998,6 +3036,13 @@ typedef struct {
     int           lead_line;
     editor_doc_t *lead_doc;
 
+    /* Typewriter scroll: a touch drag moved the view away from the
+     * cursor. It stays there until the cursor moves (tw_hold_cursor)
+     * or the pane shows another document. */
+    bool          tw_hold;
+    size_t        tw_hold_cursor;
+    editor_doc_t *tw_hold_doc;
+
     /* The format's scan state (Markdown code fence, Fountain element)
      * after lines 0..scan_ck_line-1 of scan_ck_doc, so a refresh does
      * not re-parse every line above the screen. Valid while nothing
@@ -3085,6 +3130,67 @@ static int pane_lead_px(void)
     if (s_rp->lead_doc != s_rp->doc ||
         s_rp->lead_line != editor_get_scroll_line()) return 0;
     return s_rp->lead_px;
+}
+
+/* Show the pane from line `scroll`: `top` pixels of it hidden above the
+ * pane's top edge, or `lead` blank pixels above it. */
+static void pane_set_view(int scroll, int top, int lead)
+{
+    editor_set_scroll_line(scroll);
+    s_rp->top_px      = top;
+    s_rp->top_px_line = scroll;
+    s_rp->top_px_doc  = s_rp->doc;
+    s_rp->top_px_free = true;
+    s_rp->lead_px     = lead;
+    s_rp->lead_line   = scroll;
+    s_rp->lead_doc    = s_rp->doc;
+}
+
+/* Typewriter scroll applies to the current pane (a book has no cursor). */
+static bool typewriter_active(void)
+{
+    return s_typewriter_pct > 0 && !editor_is_read_only();
+}
+
+/* The current pane was dragged away from the cursor (pane_t::tw_hold). */
+static bool typewriter_held(void)
+{
+    return s_rp->tw_hold && s_rp->tw_hold_doc == s_rp->doc &&
+           s_rp->tw_hold_cursor == editor_get_cursor();
+}
+
+static void recalc_pane_geometry(void);
+
+/* Where typewriter scroll keeps the top of the cursor's row (row_h
+ * high), relative to the current pane. Measured on the pane as it is
+ * with the status bars shown, so the row does not move on screen when
+ * they hide or come back. */
+static int typewriter_target(int row_h)
+{
+    int y = s_rp->y, h = s_rp->h;
+    if (s_bars_hidden) {
+        struct { int x, y, w, h; } keep[EDITOR_MAX_PANES];
+        for (int p = 0; p < EDITOR_MAX_PANES; p++)
+            keep[p] = { s_panes[p].x, s_panes[p].y, s_panes[p].w, s_panes[p].h };
+        s_bars_hidden = false;
+        recalc_pane_geometry();
+        s_bars_hidden = true;
+        y = s_rp->y;
+        h = s_rp->h;
+        for (int p = 0; p < EDITOR_MAX_PANES; p++) {
+            s_panes[p].x = keep[p].x;
+            s_panes[p].y = keep[p].y;
+            s_panes[p].w = keep[p].w;
+            s_panes[p].h = keep[p].h;
+        }
+    }
+    int t = y + h * s_typewriter_pct / 100 - row_h / 2 - s_rp->y;
+    /* In a very low pane keep a row in view above and below. */
+    int lo = row_h + 2, hi = s_rp->h - 2 * row_h - 4;
+    if (hi < lo) lo = hi = (s_rp->h - row_h) / 2;
+    if (t < lo) t = lo;
+    if (t > hi) t = hi;
+    return t > 0 ? t : 0;
 }
 
 /* Set while bars_relayout() renders a pane only to measure a line:
@@ -4692,6 +4798,12 @@ static void refresh_active_pane(bool draw_cursor)
     int cur_h = LINE_H;  /* cursor height (matches font of cursor line) */
     bool cur_rendered = false;  /* cursor line was laid out this pass */
 
+    /* Typewriter scroll: the lines from tw_from up to the cursor line
+     * are tw_have pixels high, and the cursor's row starts tw_off
+     * pixels into its line (-1 = not measured yet). */
+    int  tw_off = -1, tw_have = 0, tw_from = 0, tw_target = 0;
+    bool tw_placed = false;
+
     /* Render visible lines.  Wrapped lines consume more vertical space
      * than a single LINE_H row, so the cursor may be pushed off-screen
      * even though ensure_cursor_visible() thought it was in range.
@@ -4878,19 +4990,19 @@ static void refresh_active_pane(bool draw_cursor)
                 }
             }
 
-            /* Fast path: when the visible text, markdown style, and y
-             * position for this slot all match the previous refresh
+            /* Fast path: when the visible text and markdown style
+             * for this slot match the previous refresh
              * AND no selection touches this line (now or last time),
              * we can leave the LVGL label untouched -- which means no
              * dirty rectangle for this slot and the e-paper backend
              * issues a tight partial refresh covering only the line
-             * that actually changed. */
+             * that actually changed. A line that only moved up or down
+             * (the view shifted by pixels) keeps its layout too. */
             bool can_skip = s_line_labels[i] != NULL &&
                             s_prev_line_visible[i] &&
                             !line_intersects_sel &&
                             !s_prev_line_was_selected[i] &&
                             s_prev_line_type[i] == (int)mi.type &&
-                            s_prev_line_y[i] == y_pos &&
                             s_prev_line_text[i] == tmp &&
                             view->flags == view_tmp.flags &&
                             view->hr == view_tmp.hr &&
@@ -4918,6 +5030,11 @@ static void refresh_active_pane(bool draw_cursor)
                  * is always refreshed. */
                 view->d2r.swap(view_tmp.d2r);
                 view->raw_len = view_tmp.raw_len;
+                if (s_prev_line_y[i] != y_pos) {
+                    lv_obj_set_pos(s_line_labels[i], 2, y_pos);
+                    lv_obj_update_layout(s_line_labels[i]);
+                    s_prev_line_y[i] = y_pos;
+                }
                 rendered_h = s_prev_line_h[i];
                 const lv_font_t *line_font = lv_obj_get_style_text_font(
                                                 s_line_labels[i], LV_PART_MAIN);
@@ -5113,6 +5230,48 @@ static void refresh_active_pane(bool draw_cursor)
          * line it is trying to bring into view. Use cur_y + cur_h to
          * ensure the full cursor row is visible. */
         if (s_no_autoscroll || book) break;
+
+        /* Typewriter scroll: put the cursor's row at its fixed height.
+         * The heights of the lines above it are needed for that; when
+         * this pass did not lay out enough of them, further passes
+         * start higher up until the space above the row is filled or
+         * the document begins (blank space above it then). While the
+         * row is in place, as in typing along it, one pass is all. */
+        if (typewriter_active()) {
+            if (tw_placed || typewriter_held()) break;
+            if (tw_off < 0) {
+                if (!cur_rendered) {
+                    pane_set_view(cur_line, 0, 0);
+                    continue;
+                }
+                tw_off    = cur_y - slot_top[cur_line - scroll];
+                tw_from   = cur_line;
+                tw_target = typewriter_target(cur_h);
+            }
+            if (scroll + n_slots < tw_from) {
+                /* Started too high: the known lines were not reached. */
+                pane_set_view(tw_from - (tw_from - scroll) / 2, 0, 0);
+                continue;
+            }
+            for (int j = 0; scroll + j < tw_from; j++) tw_have += slot_h[j];
+            tw_from = scroll;
+            int y = tw_target - tw_off - tw_have;   /* top of the scroll line */
+            if (y > 0 && scroll > 0) {
+                int avg = n_slots > 0 ? (y_pos - slot_top[0]) / n_slots : LINE_H;
+                if (avg < 1) avg = 1;
+                int up = y / avg + 1;
+                pane_set_view(up < scroll ? scroll - up : 0, 0, 0);
+                continue;
+            }
+            int j = 0;
+            while (scroll + j < cur_line && y + slot_h[j] <= 0) y += slot_h[j++];
+            int top = y < 0 ? -y : 0, lead = y > 0 ? y : 0;
+            if (j == 0 && top == top_px && lead == pane_lead_px()) break;
+            pane_set_view(scroll + j, top, lead);
+            tw_placed = true;
+            continue;
+        }
+
         if (scroll < cur_line &&
             (!cur_rendered || cur_y + cur_h > s_rp->h)) {
             /* Where the cursor row is now: drawn, or (not drawn) the
@@ -5261,6 +5420,8 @@ static void refresh_focused_pane_and_title(void)
 
 static void ensure_cursor_visible(void)
 {
+    /* refresh_active_pane() places the cursor's row itself. */
+    if (typewriter_active()) return;
     int cur_line, cur_col;
     (void)cur_col;
     editor_get_cursor_pos(&cur_line, &cur_col);
@@ -5308,6 +5469,9 @@ static bool ui_point_to_offset(int x, int y, size_t *out_off)
      * labels by editor_ui_refresh(), so s_prev_line_y[i] /
      * s_prev_line_h[i] describe the layout the user actually sees. */
     int slot = -1;
+    /* The blank space above the first line (pane_t::lead_px) belongs to
+     * its first row. */
+    if (s_prev_line_visible[0] && y < s_prev_line_y[0]) y = s_prev_line_y[0];
     for (int i = 0; i < MAX_LINE_LABELS; i++) {
         /* The first slot may start above the pane top (pane_t::top_px),
          * so a negative y is valid for a visible slot. */
@@ -5513,9 +5677,9 @@ static void editor_ui_move_visual(int direction)
         }
         if (direction < 0 && cur_line == 0) {
             /* First logical line: if the cursor is already on the
-             * first visual row (cy <= 0, nothing of the line hidden
-             * above the top edge), there is no row above. */
-            if (cy <= 0 && pane_top_px() == 0) return;
+             * first visual row (nothing of the line above it, at most
+             * blank space), there is no row above. */
+            if (cy <= pane_lead_px() && pane_top_px() == 0) return;
         }
     }
 
@@ -5758,6 +5922,33 @@ static void touch_select_word_at(size_t off)
  * Only the focused pane ever draws a caret (refresh_active_pane's
  * draw_cursor is true only when the touched pane is the focused one), so
  * panning an unfocused pane never makes a caret appear in it. */
+static void bars_shift_view(int delta, const int *heights, int n);
+
+/* touch_scroll_pane_by() with typewriter scroll on: the view moves by
+ * pixels, blank space above the text included, and stays there until
+ * the cursor moves (pane_t::tw_hold). The current pane is bound. */
+static void typewriter_pan(int delta_lines)
+{
+    int px = -delta_lines * LINE_H;
+    int last = editor_get_line_count() - 1 - editor_get_scroll_line();
+    int heights[MAX_LINE_LABELS];
+    for (int i = 0; i < MAX_LINE_LABELS; i++)
+        heights[i] = s_prev_line_visible[i] ? s_prev_line_h[i] : 0;
+    if (px < 0 && last >= 0 && last < MAX_LINE_LABELS && heights[last] > 0) {
+        /* Keep the document's last row in view. */
+        int room = s_prev_line_y[last] + heights[last] - LINE_H;
+        if (room < 0) room = 0;
+        if (px < -room) px = -room;
+    }
+    bars_shift_view(px, heights, MAX_LINE_LABELS);
+    /* No more blank space on top than with the cursor on line 1. */
+    int max_lead = typewriter_target(LINE_H);
+    if (pane_lead_px() > max_lead) s_rp->lead_px = max_lead;
+    s_rp->tw_hold        = true;
+    s_rp->tw_hold_doc    = s_rp->doc;
+    s_rp->tw_hold_cursor = editor_get_cursor();
+}
+
 static void touch_scroll_pane_by(int pane_idx, int delta_lines)
 {
     if (delta_lines == 0) return;
@@ -5765,6 +5956,14 @@ static void touch_scroll_pane_by(int pane_idx, int delta_lines)
 
     bool refocus = (pane_idx != s_focus);
     pane_bind(pane_idx);
+
+    if (typewriter_active()) {
+        typewriter_pan(delta_lines);
+        refresh_active_pane(pane_idx == s_focus);
+        standby_reset_timer();
+        if (refocus) pane_bind_focus();
+        return;
+    }
 
     int total      = editor_get_line_count();
     int scroll     = editor_get_scroll_line();
@@ -5912,6 +6111,9 @@ static void editor_touch_event_cb(lv_event_t *e)
 
         size_t off = 0;
         if (!touch_point_to_offset(lx, ly, &off)) return;
+        /* With typewriter scroll the first tap moved the text away from
+         * under the finger: the word is where it put the cursor. */
+        if (is_double && typewriter_active()) off = editor_get_cursor();
 
         if (is_double) {
             touch_select_word_at(off);
@@ -7895,6 +8097,7 @@ enum settings_item_t {
     SET_ITEM_NAME_SUGGEST,
     SET_ITEM_SCENE_CAPS,
     SET_ITEM_KBD_JSON,       /* HAS_MATRIX_KBD */
+    SET_ITEM_TYPEWRITER,
     SET_ITEM_OPEN_POS,
     SET_ITEM_FILE_LAYOUT,
     SET_ITEM_AUTOSAVE,
@@ -7928,7 +8131,7 @@ enum settings_item_t {
     SET_ITEM_BACK,
 };
 
-#define SETTINGS_MAX_ITEMS 12
+#define SETTINGS_MAX_ITEMS 14
 #define SETTINGS_MAX_DEPTH 4
 
 static settings_level_t s_settings_level = SET_LVL_ROOT;
@@ -8013,6 +8216,13 @@ static void refresh_settings_items(void)
                  !s_kbd_json ? "off" : s_kbd_json_loaded ? "on" : "on (not loaded)");
         settings_add(SET_ITEM_KBD_JSON, buf);
 #endif
+        /* The cursor's row stays at a fixed height of the screen */
+        if (s_typewriter_pct)
+            snprintf(buf, sizeof(buf), "Typewriter scroll: %u%%",
+                     (unsigned)s_typewriter_pct);
+        else
+            snprintf(buf, sizeof(buf), "Typewriter scroll: off");
+        settings_add(SET_ITEM_TYPEWRITER, buf);
         /* Where the cursor is when a document is opened */
         snprintf(buf, sizeof(buf), "Cursor on opening: %s",
                  OPEN_POS_LABELS[s_open_pos]);
@@ -8590,6 +8800,19 @@ static bool settings_cycle_item(int row, int dir)
         /* Only two states, so either direction toggles it. */
         s_scene_caps = !s_scene_caps;
         save_scene_caps_to_nvs();
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_TYPEWRITER) {
+        int oi = find_typewriter_option(s_typewriter_pct);
+        oi = (oi + dir + TYPEWRITER_OPTION_COUNT) % TYPEWRITER_OPTION_COUNT;
+        s_typewriter_pct = TYPEWRITER_OPTIONS[oi];
+        save_typewriter_to_nvs();
+        /* The next refresh places the text anew; without typewriter
+         * scroll no blank space stays above it. */
+        for (pane_t &p : s_panes) {
+            p.top_px = p.lead_px = 0;
+            p.tw_hold = false;
+        }
         refresh_settings_items();
         return true;
     } else if (idx == SET_ITEM_OPEN_POS) {
@@ -15590,8 +15813,11 @@ struct RowClipGuard {
         int32_t bottom = LV_COORD_MAX;
         lv_area_t cc;
         lv_obj_get_content_coords(label, &cc);
+        /* The whole paragraph moved (the pane scrolled inside it): every
+         * row has to be drawn. */
+        if (cc.y1 != content.y1) return;
         if (cc.x1 == content.x1 && cc.x2 == content.x2 &&
-            cc.y1 == content.y1 && font) {
+            font) {
             lv_text_attributes_t attr = {};
             attr.text_flags   = row_clip_label_flags(label);
             attr.line_space   = lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
@@ -15803,14 +16029,7 @@ static void bars_shift_view(int delta, const int *heights, int n)
             scroll++;
         }
     }
-    editor_set_scroll_line(scroll);
-    s_rp->top_px      = top;
-    s_rp->top_px_line = scroll;
-    s_rp->top_px_doc  = s_rp->doc;
-    s_rp->top_px_free = true;
-    s_rp->lead_px     = lead;
-    s_rp->lead_line   = scroll;
-    s_rp->lead_doc    = s_rp->doc;
+    pane_set_view(scroll, top, lead);
 }
 
 /* The bars were hidden or shown: resize the panes to the new editor
@@ -15847,8 +16066,9 @@ static void bars_relayout(void)
             }
         }
         invalidate_render_cache();
-        /* A book has no cursor: its view stays where the pages put it. */
-        if (book) continue;
+        /* A book has no cursor: its view stays where the pages put it.
+         * Typewriter scroll places the cursor's row in the refresh. */
+        if (book || typewriter_active()) continue;
         int cur_line, cur_col;
         editor_get_cursor_pos(&cur_line, &cur_col);
         (void)cur_col;
@@ -15911,6 +16131,9 @@ static void editor_ui_swap_panes(void)
     std::swap(a.lead_px, b.lead_px);
     std::swap(a.lead_line, b.lead_line);
     std::swap(a.lead_doc, b.lead_doc);
+    std::swap(a.tw_hold, b.tw_hold);
+    std::swap(a.tw_hold_cursor, b.tw_hold_cursor);
+    std::swap(a.tw_hold_doc, b.tw_hold_doc);
     /* The format scan caches belong to the document they were made for. */
     std::swap(a.scan_ck_doc, b.scan_ck_doc);
     std::swap(a.scan_ck_fmt, b.scan_ck_fmt);
@@ -16580,6 +16803,12 @@ static void handle_editor_key_main(const kb_event_t *ev)
      * engine's active doc and the widget aliases point at it. */
     pane_bind_focus();
 
+    /* A view dragged away from the cursor returns to it first, so that
+     * Up / Down / Home / End find the cursor's row on screen. */
+    bool tw_returned = typewriter_active() && typewriter_held();
+    s_rp->tw_hold = false;
+    if (tw_returned) refresh_focused_pane();
+
     /* After a pause the next edit starts a new undo action. */
     static uint32_t s_last_key_tick;
     if (lv_tick_elaps(s_last_key_tick) > UNDO_PAUSE_MS) editor_undo_seal();
@@ -16598,6 +16827,8 @@ static void handle_editor_key_main(const kb_event_t *ev)
      * return path. */
     ClipGuard clip_guard;
     bool &fast_path_eligible = clip_guard.eligible;
+    /* The whole pane was just redrawn: no typing clip. */
+    if (tw_returned) clip_guard.pre_state.valid = false;
 #endif
 #if defined(DRAFTLING_ROW_CLIP)
     RowClipGuard row_clip;
@@ -21178,6 +21409,7 @@ extern "C" void editor_ui_init(void)
     load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
     load_scene_caps_from_nvs();
+    load_typewriter_from_nvs();
     load_file_layout_from_nvs();
     load_open_pos_from_nvs();
     load_hide_bars_from_nvs();

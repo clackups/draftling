@@ -2282,7 +2282,8 @@ Editor...     Base font size, Append-only editing, Suggest character
               the cursor line classified with a letter inserted at the
               cursor -- says it would land in a Scene Heading), Use
               keyboard.json (HAS_MATRIX_KBD, NVS `kbdjson`, see
-              components/matrix_kbd/), Cursor
+              components/matrix_kbd/), Typewriter scroll (off / 30 /
+              50 / 70 %, NVS `typewriter`, see below), Cursor
               on opening (where left / where last saved /
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
@@ -2351,6 +2352,17 @@ show the sprint's count after the layout tag (`sprint_title_words()`,
 -1 = none; `ptimer_update_title()` from the tick) and keeps the bars
 from hiding while typing (`bars_may_hide()`). Code that sizes editor
 or browser widgets must use `CONTENT_W`, not `SCR_W`.
+
+**Typewriter scroll** (`s_typewriter_pct`): `refresh_active_pane()`
+puts the cursor's visual row at `typewriter_target()` (centred on that
+share of the pane as it is with the status bars shown, so it stays put
+when they hide) through `pane_set_view()`: `pane_t::top_px` within the
+scroll line, `lead_px` as blank space above line 0. When the pass did
+not lay out enough lines above the cursor it runs further passes from
+higher up to measure them. `ensure_cursor_visible()` does nothing
+while `typewriter_active()` (not in books). A touch drag pans by pixels
+(`typewriter_pan()`) and holds the view (`pane_t::tw_hold`) until the
+cursor moves or a key reaches the editor.
 
 **Hide status bars while typing** (`s_hide_bars`, NVS `hidebars`, on
 by default; idle seconds `s_bars_idle_s`, NVS `barsidle`, default 30):

@@ -144,6 +144,12 @@ load the firmware quickly without having to compile it.
   message to show. Turn it off, or choose
   15, 30, 60 or 120 seconds, in F1 -> Settings -> Editor.
 
+- **Typewriter scroll**: F1 -> Settings -> Editor -> "Typewriter
+  scroll" (off by default) keeps the row you are writing at 30%, 50% or
+  70% of the screen height and moves the text under it. The space above
+  the first line of a document stays blank. On an e-paper screen every
+  new row then redraws the whole text area.
+
 - **Portrait or landscape**: F1 -> Settings -> Display -> "Orientation"
   turns the whole UI 90 degrees. Takes effect after a restart.
 
