@@ -146,7 +146,8 @@ load the firmware quickly without having to compile it.
 
 - **Typewriter scroll**: F1 -> Settings -> Editor -> "Typewriter
   scroll" (off by default) keeps the row you are writing at 30%, 50% or
-  70% of the screen height and moves the text under it. The space above
+  70% of the screen height, or at the bottom, right above the status
+  bar, and moves the text under it. The space above
   the first line of a document stays blank. On an e-paper screen every
   new row then redraws the whole text area.
 

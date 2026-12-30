@@ -2283,7 +2283,7 @@ Editor...     Base font size, Append-only editing, Suggest character
               cursor -- says it would land in a Scene Heading), Use
               keyboard.json (HAS_MATRIX_KBD, NVS `kbdjson`, see
               components/matrix_kbd/), Typewriter scroll (off / 30 /
-              50 / 70 %, NVS `typewriter`, see below), Cursor
+              50 / 70 % / bottom, NVS `typewriter`, see below), Cursor
               on opening (where left / where last saved /
               end of document, NVS `openpos`, `editor_set_open_position()`:
               the sidecar's `cursor=` / `saved_cursor=`, written on every
@@ -2355,7 +2355,8 @@ or browser widgets must use `CONTENT_W`, not `SCR_W`.
 
 **Typewriter scroll** (`s_typewriter_pct`): `refresh_active_pane()`
 puts the cursor's visual row at `typewriter_target()` (centred on that
-share of the pane as it is with the status bars shown, so it stays put
+share of the pane, or with `TYPEWRITER_BOTTOM` its lowest whole row;
+measured on the pane as it is with the status bars shown, so it stays put
 when they hide) through `pane_set_view()`: `pane_t::top_px` within the
 scroll line, `lead_px` as blank space above line 0. When the pass did
 not lay out enough lines above the cursor it runs further passes from

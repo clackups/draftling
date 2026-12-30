@@ -994,11 +994,13 @@ static void save_scene_caps_to_nvs(void)
 /* ---- Typewriter scroll ----
  * F1 -> Settings -> Editor, persisted in NVS; off (0) by default. The
  * row with the cursor stays at this height of the text area, in
- * percent, and the text moves under it: see typewriter_target(). */
+ * percent, or as its lowest row (TYPEWRITER_BOTTOM), and the text
+ * moves under it: see typewriter_target(). */
 #define NVS_KEY_TYPEWRITER "typewriter"
+#define TYPEWRITER_BOTTOM 100
 static uint8_t s_typewriter_pct = 0;
-static const uint8_t TYPEWRITER_OPTIONS[] = { 0, 30, 50, 70 };
-#define TYPEWRITER_OPTION_COUNT 4
+static const uint8_t TYPEWRITER_OPTIONS[] = { 0, 30, 50, 70, TYPEWRITER_BOTTOM };
+#define TYPEWRITER_OPTION_COUNT 5
 
 static int find_typewriter_option(uint8_t pct)
 {
@@ -3183,6 +3185,12 @@ static int typewriter_target(int row_h)
             s_panes[p].w = keep[p].w;
             s_panes[p].h = keep[p].h;
         }
+    }
+    if (s_typewriter_pct == TYPEWRITER_BOTTOM) {
+        /* The last whole row above the status bar (or the divider). */
+        int t = y + h - row_h - s_rp->y;
+        if (t > s_rp->h - row_h) t = s_rp->h - row_h;
+        return t > 0 ? t : 0;
     }
     int t = y + h * s_typewriter_pct / 100 - row_h / 2 - s_rp->y;
     /* In a very low pane keep a row in view above and below. */
@@ -8217,7 +8225,9 @@ static void refresh_settings_items(void)
         settings_add(SET_ITEM_KBD_JSON, buf);
 #endif
         /* The cursor's row stays at a fixed height of the screen */
-        if (s_typewriter_pct)
+        if (s_typewriter_pct == TYPEWRITER_BOTTOM)
+            snprintf(buf, sizeof(buf), "Typewriter scroll: bottom");
+        else if (s_typewriter_pct)
             snprintf(buf, sizeof(buf), "Typewriter scroll: %u%%",
                      (unsigned)s_typewriter_pct);
         else

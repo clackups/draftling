@@ -6,6 +6,13 @@ in the git log.
 
 ## [Unreleased]
 
+### Added
+
+- **Typewriter scroll at the bottom.** F1 -> Settings -> Editor ->
+  "Typewriter scroll" has a new choice, "bottom": the row you are
+  writing stays the lowest one, right above the status bar, and the
+  text moves up as you write.
+
 ## [1.0.37] - 2026-12-30
 
 ### Added
