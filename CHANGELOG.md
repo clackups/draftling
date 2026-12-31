@@ -56,6 +56,13 @@ in the git log.
   packets. On one board with an e-paper screen this took the
   consumption between key presses from 65 mA to 50 mA.
 
+### Fixed
+
+- **No more standstill while typing fast in a long paragraph.** The
+  screen could stop following until typing paused, for several seconds
+  in a paragraph of 1500 characters or more. It now keeps up with what
+  you type, and more keys are kept waiting before any are lost.
+
 ## [1.0.37] - 2026-12-30
 
 ### Added

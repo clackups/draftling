@@ -3,7 +3,7 @@ menu "DRAFTLING Editor"
 config DRAFTLING_KEY_QUEUE_LEN
     int "Key event queue length"
     range 4 256
-    default 32
+    default 128
     help
         Size of the FreeRTOS queue that buffers key events from the BLE
         HID host task before they are drained by the LVGL GUI task.

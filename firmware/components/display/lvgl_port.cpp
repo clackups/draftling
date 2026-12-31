@@ -367,6 +367,10 @@ static void lvgl_task(void *arg)
         if (delay_ms > LVGL_TASK_MAX_DELAY_MS) delay_ms = LVGL_TASK_MAX_DELAY_MS;
         if (delay_ms < LVGL_TASK_MIN_DELAY_MS) delay_ms = LVGL_TASK_MIN_DELAY_MS;
 #if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+        /* With keys arriving faster than they are drawn, a notification
+         * is always waiting: give the idle task its turn all the same
+         * (task watchdog, light sleep). */
+        if (woken) vTaskDelay(pdMS_TO_TICKS(LVGL_TASK_MIN_DELAY_MS));
         woken = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(delay_ms)) > 0;
 #else
         vTaskDelay(pdMS_TO_TICKS(delay_ms));

@@ -316,7 +316,7 @@ HB_FLAGS := -Os $(ABI_FLAGS) -MMD -MP -DHB_TINY -DHB_NO_MT -fno-exceptions -fno-
 	-I$(COMPONENTS)/harfbuzz/config -I$(COMPONENTS)/harfbuzz/src -w
 
 LDFLAGS := $(OPT) -pthread $(if $(filter static,$(LINK)),-static-libgcc -static-libstdc++) \
-	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes -Wl,--wrap=lv_font_get_glyph_bitmap_internal -Wl,--as-needed
+	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_bidi_detect_base_dir -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes -Wl,--wrap=lv_font_get_glyph_bitmap_internal -Wl,--as-needed
 
 # (Commas in variables: $(if) would split them.)
 LD_STATIC  := -Wl,-Bstatic

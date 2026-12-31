@@ -25,7 +25,7 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 # running for the Bluetooth clock. A key wakes the editor at once, so
 # the key timer only serves connection changes and the like.
 # Sleeps are short, since the radio wakes the chip for every connection
-# event (30 ms, see ble_keyboard.cpp): faster entry, 3 ms are enough.
+# event (15 ms, see conn_interval.c): faster entry, 3 ms are enough.
 CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
 CONFIG_PM_SLP_IRAM_OPT=y
 CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3

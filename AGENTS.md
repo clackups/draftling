@@ -717,7 +717,9 @@ keep the chip awake. What it needs:
 - No short periodic timers: LVGL's tick comes from `esp_timer_get_time()`,
   a key wakes the LVGL task (`draftling_lvgl_port_wake()`, the hook makes
   the key drain timer due), the key-repeat timer pauses, and buttons are
-  polled every 100 ms.
+  polled every 100 ms. A woken LVGL task still sleeps
+  `LVGL_TASK_MIN_DELAY_MS` per pass: with keys arriving faster than they
+  are drawn it never blocked, and the task watchdog fired.
 - The board file calls `gpio_sleep_sel_dis()` on every pin in use:
   ESP-IDF isolates the others during sleep.
 - The USB pads are off in sleep, so a computer plugged in later does not
@@ -1624,6 +1626,8 @@ paragraph took 68 ms to measure instead of 10 ms on an 80 MHz S3, and
 typing in long paragraphs lagged). `text_has_rtl()` is the same test
 as a byte scan for the UTF-8 forms of LVGL's right-to-left set
 (`lv_bidi_letter_is_rtl()`); keep the two in step.
+`lv_bidi_detect_base_dir()` is wrapped the same way and answers with
+that scan, since a label asks it for every cursor position and drawing.
 
 **Anti-aliased text.** Every font is 1 bpp. `lv_glyph_aa.c` (in
 `lvgl__lvgl`, linked with

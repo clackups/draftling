@@ -19095,9 +19095,14 @@ static void poll_usb_msc_auto_off(void)
 static void apply_pending_passkey(void);
 static void apply_pending_sleep_request(void);
 
+/* Longest time to handle queued keys before the screen is redrawn. In a
+ * long paragraph a key can take longer than the time to the next one;
+ * without a limit the screen stood still until typing stopped. */
+#define KEY_DRAIN_MAX_MS  100
+
 static void key_drain_cb(lv_timer_t *timer)
 {
-    (void)timer;
+    static bool more = false;   /* the last call was cut short */
     kb_event_t ev;
 
     /* Drain any pending BLE connect/disconnect transition first.
@@ -19123,10 +19128,19 @@ static void key_drain_cb(lv_timer_t *timer)
         editor_ui_set_status("Paste failed: the clipboard did not answer");
     }
 
-    int drained = 0;
+    /* Keys of a cut-short call may not be on the screen yet: count them
+     * for the clip below. */
+    int drained = more ? 1 : 0;
+    more = false;
+    const uint32_t drain_start = lv_tick_get();
     while (xQueueReceive(s_key_queue, &ev, 0) == pdTRUE) {
         process_key_event(&ev);
         drained++;
+        if (lv_tick_elaps(drain_start) >= KEY_DRAIN_MAX_MS) {
+            more = true;
+            lv_timer_ready(timer);
+            break;
+        }
     }
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
