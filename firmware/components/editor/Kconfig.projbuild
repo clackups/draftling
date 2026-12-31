@@ -3,7 +3,7 @@ menu "DRAFTLING Editor"
 config DRAFTLING_KEY_QUEUE_LEN
     int "Key event queue length"
     range 4 256
-    default 32
+    default 128
     help
         Size of the FreeRTOS queue that buffers key events from the BLE
         HID host task before they are drained by the LVGL GUI task.
@@ -13,12 +13,15 @@ config DRAFTLING_KEY_QUEUE_LEN
 config DRAFTLING_KEY_DRAIN_PERIOD_MS
     int "Key event drain period (ms)"
     range 1 1000
+    default 100 if DRAFTLING_LIGHT_SLEEP
     default 20
     help
         Period of the LVGL timer that drains the BLE key event queue on
         the GUI task. The default of 20 ms gives a 50 Hz poll rate.
         Lower values reduce input latency at the cost of more CPU
         wakeups; higher values save power but feel less responsive.
+        With light sleep a key wakes the GUI task at once, so the timer
+        only serves connection changes and the like.
 
 endmenu
 

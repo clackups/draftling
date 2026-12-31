@@ -677,18 +677,57 @@ it (`resume_book_once()`, skipped while a start-up dialog is up) and
 reopens the book through `open_path_in_editor()`, at the position in
 its sidecar.
 
-With `CONFIG_PM_ENABLE=y` (every ESP32-S3 board, set in
-`sdkconfig.defaults.esp32s3`), `app_main()` calls
-`esp_pm_configure()` right after NVS init for dynamic frequency
-scaling: max `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ`, min 80 MHz (not the
-40 MHz crystal, so the APB clock under SPI / I2C / LEDC / SDMMC stays
-at 80 MHz), light sleep off (it would stop the LEDC backlight PWM and
-the USB device). The Bluetooth controller holds an APB_FREQ_MAX lock
-while its radio is on, which on the ESP32-S3 means 80 MHz, so the CPU
-still idles at 80 MHz with BLE on. The radio is off between connection
-events (modem sleep on the main crystal,
-`sdkconfig.defaults.bluetooth.esp32s3`): 65 -> 50 mA idle with a
-keyboard connected, measured on a LOLIN S3 Pro with an e-paper panel.
+With `CONFIG_PM_ENABLE=y` (every target but the ESP32-P4), `app_main()`
+calls `esp_pm_configure()` right after NVS init for dynamic frequency
+scaling: max `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ`, min
+`CONFIG_DRAFTLING_CPU_MIN_FREQ_MHZ` (derived): 80 MHz, not the 40 MHz
+crystal, so the clocks under SPI / I2C / LEDC / SDMMC stay the same; 160
+MHz on the ESP32-S31, whose memory bus, which the RGB panel reads the
+picture over, slows down below that. The Bluetooth controller switches
+its radio off between connection events (`sdkconfig.defaults.bluetooth.
+<target>`: modem sleep on the ESP32-S3, `BT_LE_SLEEP_ENABLE` on the C5 /
+C61, `BT_CTRL_SLEEP_ENABLE` on the S31, which otherwise holds the CPU at
+full speed), timed by the main crystal. On a LOLIN S3 Pro with an
+e-paper panel this took the idle current with a keyboard connected from
+65 to 50 mA.
+
+`DRAFTLING_LIGHT_SLEEP` (derived; the battery boards with e-paper or the
+reflective LCD and Bluetooth, the OnePage Reader included) adds automatic
+light sleep, 50 -> 31-33 mA on the same board. It selects the ESP-IDF
+options it needs (tickless idle, main crystal on during sleep, ...), and
+`light_sleep_start()` turns it on at the end of `app_main()`. What keeps
+the chip awake: a computer on the USB port
+(`CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION`), TinyUSB (`usb_keep_awake()` in
+`usb_msc.cpp` / `kermit_port.c`), WiFi, and `KeepAwake`
+(`components/display/keep_awake.h`): a PWM front-light that is on
+(`bl_ledc.h`) and a panel the chip scans itself (epdiy, FastEPD).
+ESP-IDF's SPI, I2C and SDMMC drivers hold locks of their own; code that
+drives a peripheral without one must use `KeepAwake`. What it needs:
+- No short periodic timers: LVGL's tick comes from `esp_timer_get_time()`,
+  a key wakes the LVGL task (`draftling_lvgl_port_wake()`, the hook makes
+  the key drain timer due), and the key-repeat timer pauses. A woken LVGL
+  task still sleeps `LVGL_TASK_MIN_DELAY_MS` per pass: with keys arriving
+  faster than they are drawn it never blocked, and the task watchdog
+  fired.
+- Board buttons are polled by one timer, `btn_poll_start()`
+  (`board_common.cpp`): every 60 ms, and every `BTN_POLL_PERIOD_MS` (30)
+  while one is pressed, which is what sample and hold counts mean.
+- `light_sleep_keep_pins()` keeps every pin but the flash's and the
+  PSRAM's as it is; ESP-IDF would isolate them all during sleep.
+- The USB pads are off in sleep, so a computer plugged in later does not
+  see the device until a button press keeps it awake for 10 s
+  (`light_sleep_pause_for_usb()`, `DRAFTLING_NATIVE_USB_PORT` boards).
+- `standby.cpp` turns light sleep off and clears its wake sources before
+  deep sleep: the timer left armed would wake the chip at once.
+
+The connection interval decides the saving, as every event wakes the
+chip, and the ESP32-S3's controller keeps the radio on when the gap is
+7.5 ms or less. Keyboards ask for 7.5 to 11.25 ms, so `conn_interval.c`
+(`components/ble_keyboard`, compiled into the `bt` library and linked
+with `-Wl,--wrap`) raises every interval Bluedroid sets to 15 ms, on
+every board, and scales the slave latency down with it. Idle current of
+the LOLIN S3 Pro with light sleep: 31-33 mA with three keyboards; without
+the longer interval 39 mA at 11.25 ms and over 60 mA at 7.5 and 8.75 ms.
 
 `app_config.h` defines display-dimension and scale macros from Kconfig
 symbols and then delegates all board-specific pin constants to a thin
@@ -720,7 +759,7 @@ picks the file by model; boards that need no code get
 (`lilygo_t5_radios.cpp`, `xteink_x4_common.cpp`) or one file
 (`freenove_fnk0104.cpp`). `board_common.cpp` has the helpers:
 `pre_sleep_autosave()`, `inject_key()`, `btn_update()`,
-`btn_keys_poll()`, `board_power_button_sleep()`. Drivers and choices
+`btn_poll_start()`, `btn_keys_poll()`, `board_power_button_sleep()`. Drivers and choices
 several boards can share stay in main.cpp behind derived feature flags.
 
 ### components/battery/
@@ -1538,6 +1577,8 @@ paragraph took 68 ms to measure instead of 10 ms on an 80 MHz S3, and
 typing in long paragraphs lagged). `text_has_rtl()` is the same test
 as a byte scan for the UTF-8 forms of LVGL's right-to-left set
 (`lv_bidi_letter_is_rtl()`); keep the two in step.
+`lv_bidi_detect_base_dir()` is wrapped the same way and answers with
+that scan, since a label asks it for every cursor position and drawing.
 
 **Anti-aliased text.** Every font is 1 bpp. `lv_glyph_aa.c` (in
 `lvgl__lvgl`, linked with
@@ -5424,6 +5465,9 @@ in C / C++ code:
 | DRAFTLING_BATTERY_M5PM1           | Selects the M5PM1 backend (`battery_init_m5pm1(shared_i2c_bus)`, called early in boot since the chip gates the board's rails); voltage-only, "charging" = on USB. Its PWM0 drives the front-light (`battery_m5pm1_set_frontlight()`) | M5Stack PaperMono |
 | DRAFTLING_HAS_WIFI_FILE_SERVER    | Builds the web file server into the editor (F1 -> Connectivity -> Web file server, `components/wifi_file_server/`) | every device build except the ESP32-C61 (not Linux, web or the online demo) |
 | DRAFTLING_TARGET_ONLINE_DEMO      | Set by `online_demo/tools/Kconfig.demo` only: the online demo, which reuses a device board's defaults, leaves hardware-only features out | online demo |
+| DRAFTLING_LIGHT_SLEEP             | Automatic light sleep between key presses and Bluetooth events (see "main/"); selects the ESP-IDF options it needs | RLCD-4.2, PaperS3, PaperMono, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3 (not as MicroJournal Rev.7), Xteink X4 Pro / X4 Classic, Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001 / Sticky, Seeed TRMNL 7.5" (OG) DIY Kit, ZECTRIX NOTE4, Elecrow CrowPanel 5.79", OnePage Reader |
+| DRAFTLING_NATIVE_USB_PORT         | The board's USB port is the chip's own, used as a device: a button press pauses light sleep for 10 s so that a computer finds it | every DRAFTLING_HAS_USB_MSC board, Seeed TRMNL 7.5" (OG) DIY Kit, OnePage Reader |
+| DRAFTLING_CPU_MIN_FREQ_MHZ        | `int`: the CPU's idle frequency with `CONFIG_PM_ENABLE` | 160 on the ESP32-S31, 80 elsewhere |
 | DRAFTLING_HAS_FW_UPDATE           | Builds `components/fw_update/` (the Draftling app description and the updater); F1 -> System & Storage -> "Update firmware from SD card..." / "over WiFi..." show only with a spare OTA slot; `DRAFTLING_FW_UPDATE_MANIFEST_URL` names the manifest the WiFi update reads | every device build (not Linux / web) |
 | DRAFTLING_FW_UPDATE_OFFER         | Prompted: F1 -> System & Storage offers "Update firmware from SD card..." / "over WiFi..." (with a spare OTA slot) | MicroJournal Rev.7 (`sdkconfig.defaults.microjournal_rev7`) |
 | DRAFTLING_HAS_KERMIT              | Builds `components/kermit/` and shows F1 -> Sync -> "Sync via browser" (Kermit file server on the serial console); only boards whose USB port is the ESP32-S3's native USB -- not boards with a USB-to-UART bridge, whose DTR / RTS auto-reset lines reset the chip when a computer opens the port | Every `DRAFTLING_HAS_USB_MSC` board |

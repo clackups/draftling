@@ -29,6 +29,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_pm.h"
 #include "esp_rom_sys.h"
 #include "esp_rom_serial_output.h"
 #include "kermit_port.h"
@@ -116,6 +117,21 @@ static void usb_rx_cb(int itf, cdcacm_event_t *event)
     if (s_usb_rx_sem) xSemaphoreGive(s_usb_rx_sem);
 }
 
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+/* TinyUSB does not keep the chip out of automatic light sleep, which
+ * stops the USB controller. */
+static void usb_keep_awake(bool on)
+{
+    static esp_pm_lock_handle_t lock = NULL;
+    if (!lock && esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "kermit_usb",
+                                    &lock) != ESP_OK) return;
+    if (on) esp_pm_lock_acquire(lock);
+    else    esp_pm_lock_release(lock);
+}
+#else
+static void usb_keep_awake(bool on) { (void)on; }
+#endif
+
 static esp_err_t usb_open(void)
 {
     if (!s_usb_rx_sem) s_usb_rx_sem = xSemaphoreCreateBinary();
@@ -143,6 +159,7 @@ static esp_err_t usb_open(void)
         return err;
     }
     s_usb_up = true;
+    usb_keep_awake(true);
     return ESP_OK;
 }
 
@@ -155,6 +172,7 @@ static void usb_close(void)
     tinyusb_cdcacm_deinit(TINYUSB_CDC_ACM_0);
     tinyusb_driver_uninstall();
     usb_serial_jtag_hal_phy_set_external(NULL, false);
+    usb_keep_awake(false);
 }
 #endif /* KPORT_HAS_USB */
 

@@ -25,6 +25,10 @@
  * from the row's start to the end of the label text. A Latin-only row
  * after the last Hebrew word of a paragraph therefore still counts as
  * left to right; it keeps LVGL's behaviour, off by its trailing space.
+ *
+ * lv_bidi_detect_base_dir() itself is wrapped as well, to answer with
+ * the byte scan below: a label asks it for every cursor position and
+ * drawing, each time over the whole paragraph.
  */
 
 #include "lvgl.h"
@@ -70,14 +74,21 @@ static bool text_has_rtl(const char *txt)
     return false;
 }
 
-static bool reads_rtl(const char *txt)
+lv_base_dir_t __real_lv_bidi_detect_base_dir(const char *txt);
+
+lv_base_dir_t __wrap_lv_bidi_detect_base_dir(const char *txt)
 {
-    if (text_has_rtl(txt)) return true;
+    if (text_has_rtl(txt)) return LV_BASE_DIR_RTL;
     /* Without a right-to-left character LVGL falls back to its default
      * direction, which is left to right unless configured otherwise. */
     if (LV_BIDI_BASE_DIR_DEF == LV_BASE_DIR_RTL)
-        return lv_bidi_detect_base_dir(txt) == LV_BASE_DIR_RTL;
-    return false;
+        return __real_lv_bidi_detect_base_dir(txt);
+    return LV_BASE_DIR_LTR;
+}
+
+static bool reads_rtl(const char *txt)
+{
+    return __wrap_lv_bidi_detect_base_dir(txt) == LV_BASE_DIR_RTL;
 }
 #endif
 

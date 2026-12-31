@@ -8,3 +8,9 @@ CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST=y
 # BLE 5.0 event, which those chips' controllers refuse after legacy
 # scanning. The keyboard host needs nothing from BLE 5.0.
 CONFIG_BT_BLE_50_FEATURES_SUPPORTED=n
+
+# The controller switches the radio off between connection events; the
+# main crystal keeps the time, as on the ESP32-S3. Without it the
+# controller also keeps the CPU at full speed.
+CONFIG_BT_CTRL_SLEEP_ENABLE=y
+CONFIG_BT_CTRL_LP_CLK_SRC_MAIN_XTAL=y

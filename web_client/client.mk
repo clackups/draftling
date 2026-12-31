@@ -246,7 +246,7 @@ LDFLAGS := $(OPT) -pthread -sPROXY_TO_PTHREAD=1 -sPTHREAD_POOL_SIZE=6 \
 	-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_web_input,_web_unsaved,_web_storage,_web_files_request \
 	-sEXPORTED_RUNTIME_METHODS=stringToNewUTF8 \
 	-Wno-pthreads-mem-growth --post-js src/glue.js \
-	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes -Wl,--wrap=lv_font_get_glyph_bitmap_internal
+	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_bidi_detect_base_dir -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes -Wl,--wrap=lv_font_get_glyph_bitmap_internal
 
 # ---- rules ------------------------------------------------------------------
 

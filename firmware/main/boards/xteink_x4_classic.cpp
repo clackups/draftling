@@ -4,7 +4,6 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <driver/gpio.h>
 
 #include "app_config.h"
@@ -110,19 +109,9 @@ static void xteink_x4_classic_btn_init(void)
     g.pull_down_en = GPIO_PULLDOWN_DISABLE;
     gpio_config(&g);
 
-    esp_timer_create_args_t pargs = {};
-    pargs.callback = xteink_x4_classic_power_key_poll_cb;
-    pargs.name     = "x4c_power";
-    esp_timer_handle_t pt = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&pargs, &pt));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(pt, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    btn_poll_start(xteink_x4_classic_power_key_poll_cb);
 
-    esp_timer_create_args_t nargs = {};
-    nargs.callback = xteink_x4_classic_nav_poll_cb;
-    nargs.name     = "x4c_nav";
-    esp_timer_handle_t nt = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&nargs, &nt));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(nt, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    btn_poll_start(xteink_x4_classic_nav_poll_cb);
 
     ESP_LOGI(TAG, "Xteink X4 Classic button pollers started "
                   "(Power=GPIO%d; Up=GPIO%d Down=GPIO%d Left=GPIO%d "

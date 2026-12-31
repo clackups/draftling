@@ -10,6 +10,11 @@
 #include <driver/spi_master.h>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+#include <esp_event.h>
+#include <esp_wifi.h>
+#include <esp_private/esp_gpio_reserve.h>
+#endif
 #include <driver/rmt_tx.h>
 #include <driver/i2c_master.h>
 #include "sdkconfig.h"
@@ -243,7 +248,6 @@ static void ws2812_off(void)
  */
 #if CONFIG_DRAFTLING_WAKEUP_GPIO >= 0
 
-/* Poll period BTN_POLL_PERIOD_MS ms; BTN_LONG_PRESS_TICKS ticks = 2 s hold. */
 #define WAKEUP_BTN_LONG_PRESS_TICKS BTN_LONG_PRESS_TICKS
 
 static void wakeup_btn_poll_cb(void *arg)
@@ -271,16 +275,7 @@ static void wakeup_btn_init(void)
     g.pull_down_en = GPIO_PULLDOWN_DISABLE;
     gpio_config(&g);
 
-    esp_timer_create_args_t targs = {};
-    targs.callback = wakeup_btn_poll_cb;
-    targs.name     = "wakeup_btn";
-    esp_timer_handle_t t = NULL;
-    if (esp_timer_create(&targs, &t) != ESP_OK ||
-        esp_timer_start_periodic(t, (uint64_t)BTN_POLL_PERIOD_MS * 1000) != ESP_OK) {
-        ESP_LOGW(TAG, "Wakeup button poller init failed (GPIO%d)",
-                 WAKEUP_GPIO_NUM);
-        return;
-    }
+    btn_poll_start(wakeup_btn_poll_cb);
 #if defined(CONFIG_DRAFTLING_NO_BLUETOOTH)
     ESP_LOGI(TAG, "Wakeup button poller started (GPIO%d, level now %d)",
 #else
@@ -332,21 +327,106 @@ static void sleep_button_init(void)
     g.pull_down_en = GPIO_PULLDOWN_DISABLE;
     gpio_config(&g);
 
-    esp_timer_create_args_t targs = {};
-    targs.callback = sleep_button_poll_cb;
-    targs.name     = "sleep_btn";
-    esp_timer_handle_t t = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&targs, &t));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(t, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    btn_poll_start(sleep_button_poll_cb);
     ESP_LOGI(TAG, "Sleep-button long-press poller started (GPIO%d, "
                   "hold 2 s to enter deep sleep)",
              CONFIG_DRAFTLING_SLEEP_BUTTON_GPIO);
 }
 #endif /* CONFIG_DRAFTLING_SLEEP_BUTTON_GPIO >= 0 */
 
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+/* ---- Automatic light sleep ----
+ *
+ * The chip sleeps whenever every task waits for at least
+ * CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP ticks; the Bluetooth controller
+ * wakes it for the keyboard's connection events. It stays awake while a
+ * computer is connected to the USB port
+ * (CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION), while TinyUSB owns the port
+ * (usb_msc.cpp, kermit_port.c) and while WiFi is on. */
+static esp_pm_lock_handle_t s_wifi_awake_lock = NULL;
+
+static void light_sleep_wifi_event(void *arg, esp_event_base_t base,
+                                   int32_t id, void *data)
+{
+    (void)arg; (void)base; (void)data;
+    if (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_AP_START)
+        esp_pm_lock_acquire(s_wifi_awake_lock);
+    else if (id == WIFI_EVENT_STA_STOP || id == WIFI_EVENT_AP_STOP)
+        esp_pm_lock_release(s_wifi_awake_lock);
+}
+
+/* ESP-IDF isolates every pin during light sleep. Keep them all as they
+ * are instead: the control lines of the panel, the card and the power
+ * switches would float, and the buttons would lose their pull-ups. Only
+ * the flash and PSRAM pins stay with ESP-IDF; at the start of app_main()
+ * no driver has reserved others yet. */
+static void light_sleep_keep_pins(void)
+{
+    for (int pin = 0; pin < GPIO_NUM_MAX; pin++) {
+        if (!GPIO_IS_VALID_GPIO(pin) || esp_gpio_is_reserved(BIT64(pin))) continue;
+#if CONFIG_IDF_TARGET_ESP32S3 && CONFIG_SPIRAM_MODE_OCT
+        if (pin >= 33 && pin <= 37) continue;   /* octal PSRAM D4-D7, DQS */
+#endif
+        gpio_sleep_sel_dis((gpio_num_t)pin);
+    }
+}
+
+#if defined(CONFIG_DRAFTLING_NATIVE_USB_PORT)
+/* ESP-IDF turns the USB pads off for every sleep, so a computer plugged
+ * in meanwhile cannot find the device: this keeps the chip awake long
+ * enough for it, and the connection then holds its own lock. Called when
+ * any button is pressed (btn_update()). */
+void light_sleep_pause_for_usb(void)
+{
+    static esp_pm_lock_handle_t lock = NULL;
+    static esp_timer_handle_t timer = NULL;
+    if (!timer) {
+        if (!lock && esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "usb_wait",
+                                        &lock) != ESP_OK) return;
+        esp_timer_create_args_t targs = {};
+        targs.callback = [](void *) { esp_pm_lock_release(lock); };
+        targs.name     = "usb_wait";
+        if (esp_timer_create(&targs, &timer) != ESP_OK) return;
+    }
+    if (esp_timer_is_active(timer)) return;
+    esp_pm_lock_acquire(lock);
+    esp_timer_start_once(timer, 10 * 1000 * 1000);
+}
+#endif
+
+/* At the end of app_main(), when the drivers have set up their pins. */
+static void light_sleep_start(void)
+{
+    esp_err_t err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "wifi_on",
+                                       &s_wifi_awake_lock);
+    if (err == ESP_OK) {
+        /* wifi_manager creates the loop only when WiFi is first used. */
+        err = esp_event_loop_create_default();
+        if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;   /* exists */
+    }
+    if (err == ESP_OK)
+        err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID,
+                                         light_sleep_wifi_event, NULL);
+    if (err == ESP_OK) {
+        esp_pm_config_t pm = {};
+        pm.max_freq_mhz       = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+        pm.min_freq_mhz       = CONFIG_DRAFTLING_CPU_MIN_FREQ_MHZ;
+        pm.light_sleep_enable = true;
+        err = esp_pm_configure(&pm);
+    }
+    if (err != ESP_OK)
+        ESP_LOGW(TAG, "Light sleep not enabled: %s", esp_err_to_name(err));
+    else
+        ESP_LOGI(TAG, "Automatic light sleep enabled");
+}
+#endif
+
 extern "C" void app_main(void)
 {
     if (board_ops.early_init) board_ops.early_init();
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    light_sleep_keep_pins();
+#endif
 
     ESP_LOGI(TAG, "Draftling - %s", BOARD_NAME);
 
@@ -391,15 +471,16 @@ extern "C" void app_main(void)
 
 #if CONFIG_PM_ENABLE
     /* Dynamic frequency scaling, on targets whose sdkconfig.defaults
-     * enable power management (the ESP32-S3): the CPU runs at full
-     * speed while there is work and drops to 80 MHz when idle. The floor is 80 MHz, not
-     * the 40 MHz crystal, so the APB clock (SPI, I2C, LEDC backlight
-     * PWM, SDMMC) stays at 80 MHz throughout. No automatic light
-     * sleep: it would stop the backlight PWM and the USB device. */
+     * enable power management (all but the ESP32-P4): the CPU runs at
+     * full speed while there is work and drops to
+     * DRAFTLING_CPU_MIN_FREQ_MHZ when idle. The floor is not the
+     * crystal's frequency, so the peripherals' clocks stay the same.
+     * Automatic light sleep, on boards that have it, only starts at the
+     * end of app_main(). */
     {
         esp_pm_config_t pm = {};
         pm.max_freq_mhz       = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
-        pm.min_freq_mhz       = 80;
+        pm.min_freq_mhz       = CONFIG_DRAFTLING_CPU_MIN_FREQ_MHZ;
         pm.light_sleep_enable = false;
         esp_err_t pm_err = esp_pm_configure(&pm);
         if (pm_err != ESP_OK) {
@@ -1170,6 +1251,10 @@ extern "C" void app_main(void)
         if (r != FW_UPDATE_BOOT_NORMAL)
             editor_ui_firmware_update_notice(r == FW_UPDATE_BOOT_ROLLED_BACK, ver);
     }
+#endif
+
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    light_sleep_start();
 #endif
 
 #if defined(CONFIG_DRAFTLING_NO_BLUETOOTH)

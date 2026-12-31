@@ -69,6 +69,12 @@ if(CONFIG_BT_BLUEDROID_ENABLED AND NOT CONFIG_DRAFTLING_NO_BLUETOOTH)
         esp_ble_gattc_get_all_char=draftling_hid_get_all_char
         esp_ble_gattc_get_all_descr=draftling_hid_get_all_descr
         esp_ble_gattc_write_char_descr=draftling_hid_write_char_descr)
+    # Raise the connection intervals Bluedroid sets, see conn_interval.c.
+    idf_component_get_property(bt_lib bt COMPONENT_LIB)
+    target_sources(${bt_lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/conn_interval.c")
+    target_link_options(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=btsnd_hcic_ble_upd_ll_conn_params"
+        "-Wl,--wrap=btsnd_hcic_ble_rc_param_req_reply")
     if(CONFIG_BT_CONTROLLER_DISABLED)
         idf_component_optional_requires(PRIVATE espressif__esp_hosted)
     endif()
