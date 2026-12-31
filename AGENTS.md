@@ -3439,6 +3439,11 @@ operations (mkdir, list).
 again; if that re-mount fails the card is released and the handle
 cleared.
 
+A card on SPI gets a permanent one-sector DMA buffer (`s_spi_sector`,
+`sdmmc_host_t::dma_aligned_buffer`): the driver otherwise allocates one
+for every transfer from or to PSRAM, which fails when internal RAM is
+used up.
+
 `sd_card_is_dir()`, `sd_card_copy_file()` (refuses an existing target)
 and `sd_card_remove_tree()` (a folder with everything in it, hidden
 files included; entries are unlinked while the folder is read) serve
@@ -5076,7 +5081,9 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   0x100); internal RAM is the tightest of any target, so WiFi uses 8
   static TX buffers, allocations above 4 KB go to PSRAM and the SPI
   master ISR runs from flash (esp_wifi_init() ran out of memory with
-  BLE up). *Requires ESP32-C61.*
+  BLE up); the WiFi sleep code runs from flash and the static data of
+  WiFi and LWIP is in PSRAM (31 KB; without that a Git sync with a
+  keyboard connected had not even 512 bytes left to read the SD card). *Requires ESP32-C61.*
 - **DRAFTLING_MODEL_WKS_S31_CB** -- WKS ESP32-S31 CB V1.1
   (`main/boards/wks_s31_cb.h`; github.com/zhing2006/esp-gbx
   `docs/boards/wks_s31_cb.md`): ESP32-S31-WROOM-3-N16R16V (16 MB flash,

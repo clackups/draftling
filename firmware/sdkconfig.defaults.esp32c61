@@ -51,3 +51,11 @@ CONFIG_SPI_MASTER_ISR_IN_IRAM=n
 # state would need a buffer in internal RAM, and the sleeps are only
 # milliseconds long.
 CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
+
+# Internal RAM ran out during a Git sync with a keyboard connected (WiFi,
+# TLS and BLE up; not even 512 bytes left to read the SD card). The WiFi
+# sleep code runs from flash (it takes 7.4 KB; the WiFi interrupt runs
+# from flash anyway, see above), and the static data of WiFi and LWIP
+# goes to PSRAM.
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=n
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y

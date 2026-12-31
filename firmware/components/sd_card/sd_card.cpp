@@ -48,6 +48,11 @@ static bool flash_mounted(void) { return false; }
 /* A file system is mounted at s_mount: a card or the flash partition. */
 static bool mounted(void) { return s_card != NULL || flash_mounted(); }
 static int  s_spi_host  = -1;     /* set when mounted via SPI, otherwise -1 */
+/* One sector of DMA memory, kept for good: a card on SPI reads and writes
+ * PSRAM buffers through it. Without it the driver allocates a sector for
+ * each transfer, which fails when WiFi and TLS have used up the internal
+ * RAM. FatFs locks the volume, so there is one transfer at a time. */
+static void *s_spi_sector = NULL;
 static bool s_spi_bus_owned = false;
 #if defined(CONFIG_DRAFTLING_DISPLAY_EPDIY)
 /* Permanent no-CS "keepalive" device kept on the shared SPI bus for the
@@ -240,6 +245,8 @@ extern "C" esp_err_t sd_card_init_spi(int spi_host, int miso, int mosi, int sck,
 
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = spi_host;
+    if (!s_spi_sector) s_spi_sector = heap_caps_malloc(512, MALLOC_CAP_DMA);
+    host.dma_aligned_buffer = s_spi_sector;
     /* SPI data-phase clock retry ladder. We start at the SDSPI
      * spec-default 20 MHz (SDMMC_FREQ_DEFAULT) and step down on any
      * mount / post-mount probe failure.

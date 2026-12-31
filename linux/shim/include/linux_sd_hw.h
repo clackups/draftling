@@ -45,6 +45,7 @@ esp_err_t spi_bus_free(spi_host_device_t host);
 typedef struct {
     int slot;
     int max_freq_khz;
+    void *dma_aligned_buffer;
 } sdmmc_host_t;
 #define SDMMC_HOST_DEFAULT() ((sdmmc_host_t){ 1, 40000 })
 #define SDSPI_HOST_DEFAULT() ((sdmmc_host_t){ 1, 20000 })

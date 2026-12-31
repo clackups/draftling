@@ -292,7 +292,10 @@ esp_err_t git_http_fetch_pack(const git_remote *r,
             total += (size_t)n;
         }
         if (n < 0 || total == 0) { ret = ESP_FAIL; goto cleanup; }
-        ESP_LOGI(TAG, "fetch response: %u bytes", (unsigned)total);
+        ESP_LOGI(TAG, "fetch response: %u bytes; internal RAM free %u, "
+                 "largest DMA block %u", (unsigned)total,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
