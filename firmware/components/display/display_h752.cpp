@@ -98,6 +98,8 @@ static FASTEPD *s_epd = nullptr;
 static bool s_initialized = false;
 static bool s_bl_inited = false;
 static bool s_force_full = true;
+/* The LCD peripheral scans the panel: no light sleep meanwhile. */
+static KeepAwake s_awake("fastepd");
 static int s_partial_count = 0;
 static int s_clip_x0 = -1;
 static int s_clip_y0 = -1;
@@ -157,6 +159,7 @@ static void pulse_pace(void)
 static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
                        int units, int work_us, int white_phase = -1)
 {
+    s_awake.hold(true);      /* until pulse_power_off() */
     pulse_pace();
     /* Also the rows of the last scan, or they would keep its drive. */
     const int b0 = y0, b1 = y1;
@@ -177,7 +180,10 @@ static bool pulse_scan(const uint8_t *cur, const uint8_t *drv, int y0, int y1,
     do {
         const int64_t t = now;
         if (s_epd->maskScan(cur, drv, y0, y1, white_phase >= 0 ? PULSE_WHITE_ROWS : 0,
-                            white_phase) != BBEP_SUCCESS) return false;
+                            white_phase) != BBEP_SUCCESS) {
+            s_awake.hold(false);
+            return false;
+        }
         now = esp_timer_get_time();
         scan_us = now - t;
         ESP_LOGD(TAG, "scan %d us", (int)scan_us);
@@ -234,10 +240,12 @@ static bool pulse_activate(void)
 
 static void pulse_power_off(void)
 {
-    if (!s_pulse_on) return;
-    pulse_scan(NULL, NULL, 0, -1, 1, PULSE_US);
-    s_pulse_on = false;
-    s_epd->einkPower(0);
+    if (s_pulse_on) {
+        pulse_scan(NULL, NULL, 0, -1, 1, PULSE_US);
+        s_pulse_on = false;
+        s_epd->einkPower(0);
+    }
+    s_awake.hold(false);
 }
 
 static void pulse_clean(const uint8_t *frame)
@@ -245,7 +253,9 @@ static void pulse_clean(const uint8_t *frame)
     uint8_t *cur = s_epd->currentBuffer(), *prev = s_epd->previousBuffer();
     memcpy(cur, frame, FRAMEBUFFER_BYTES);
     for (int i = 0; i < FRAMEBUFFER_BYTES; i++) prev[i] = (uint8_t)~frame[i];
+    s_awake.hold(true);
     s_epd->partialUpdate(false, 0, PANEL_HEIGHT - 1);
+    s_awake.hold(false);
     s_used_y0 = PANEL_HEIGHT;
     s_used_y1 = -1;
 }
@@ -435,7 +445,9 @@ static void touchup_cb(lv_timer_t *t)
     memset(prev, 0x00, FRAMEBUFFER_BYTES);
     s_epd->setPasses(EPD47_TOUCHUP_PASSES);
     s_epd->setPartialPassTime(0);
+    s_awake.hold(true);
     s_epd->partialUpdate(false, 0, s_height - 1);
+    s_awake.hold(false);
     s_epd->setPasses(EPD47_PARTIAL_PASSES);
     s_epd->setPartialPassTime(EPD47_PARTIAL_PASS_MIN_US);
 }
@@ -512,6 +524,7 @@ extern "C" void display_flush(void)
                    s_partial_count >= H752_FULL_REFRESH_INTERVAL;
 
     int rc;
+    s_awake.hold(true);
 #if defined(EPD47_PARTIAL_ONLY)
     /* Partial updates only, as on the SSD1677 boards
      * (display_ws_epd397.cpp): no flashing fullUpdate. A "full" refresh
@@ -573,6 +586,7 @@ extern "C" void display_flush(void)
         s_partial_count++;
     }
 #endif
+    s_awake.hold(false);
     s_clip_x0 = s_clip_y0 = s_clip_x1 = s_clip_y1 = -1;
     s_force_full = false;
 }

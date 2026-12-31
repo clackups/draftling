@@ -2,7 +2,6 @@
  * Waveshare ESP32-S3-ePaper-3.97: board code (hooks of board.h).
  */
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <driver/gpio.h>
 
 #include "app_config.h"
@@ -58,12 +57,7 @@ static void ws_epaper397_nav_init(void)
     g.pull_down_en = GPIO_PULLDOWN_DISABLE;
     gpio_config(&g);
 
-    esp_timer_create_args_t targs = {};
-    targs.callback = ws_epaper397_nav_poll_cb;
-    targs.name     = "ws397_nav";
-    esp_timer_handle_t t = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&targs, &t));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(t, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    btn_poll_start(ws_epaper397_nav_poll_cb);
     ESP_LOGI(TAG, "Waveshare ePaper-3.97 Up/Function/Down poller started "
                   "(Up=GPIO%d, Function=GPIO%d, Down=GPIO%d)",
              BTN_UP_PIN, BTN_FUNCTION_PIN, BTN_DOWN_PIN);

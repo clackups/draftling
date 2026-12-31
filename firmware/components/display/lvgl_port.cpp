@@ -322,22 +322,57 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *color_m
     lv_disp_flush_ready(disp);
 }
 
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+/* No periodic tick timer: it would end every light sleep after 5 ms. */
+static TaskHandle_t s_lvgl_task = NULL;
+static void (*s_wake_hook)(void) = NULL;
+
+static uint32_t tick_get_cb(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+extern "C" void draftling_lvgl_port_wake(void)
+{
+    if (s_lvgl_task) xTaskNotifyGive(s_lvgl_task);
+}
+
+extern "C" void draftling_lvgl_port_set_wake_hook(void (*hook)(void))
+{
+    s_wake_hook = hook;
+}
+#else
 static void tick_cb(void *arg)
 {
     lv_tick_inc(LVGL_TICK_PERIOD_MS);
 }
+#endif
 
 static void lvgl_task(void *arg)
 {
     uint32_t delay_ms = LVGL_TASK_MAX_DELAY_MS;
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    bool woken = false;
+#endif
     for (;;) {
         if (draftling_lvgl_port_lock(-1)) {
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+            if (woken && s_wake_hook) s_wake_hook();
+#endif
             delay_ms = lv_timer_handler();
             draftling_lvgl_port_unlock();
         }
         if (delay_ms > LVGL_TASK_MAX_DELAY_MS) delay_ms = LVGL_TASK_MAX_DELAY_MS;
         if (delay_ms < LVGL_TASK_MIN_DELAY_MS) delay_ms = LVGL_TASK_MIN_DELAY_MS;
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+        /* With keys arriving faster than they are drawn, a notification
+         * is always waiting: give the idle task its turn all the same
+         * (task watchdog, light sleep). */
+        if (woken) vTaskDelay(pdMS_TO_TICKS(LVGL_TASK_MIN_DELAY_MS));
+        woken = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(delay_ms)) > 0;
+#else
         vTaskDelay(pdMS_TO_TICKS(delay_ms));
+#endif
     }
 }
 
@@ -449,6 +484,9 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
     for (int i = 0; i < displays; i++) create_display(i, width, height);
     lv_display_set_default(s_disp[0]);
 
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    lv_tick_set_cb(tick_get_cb);
+#else
     /* Tick timer */
     esp_timer_create_args_t timer_args = {};
     timer_args.callback = tick_cb;
@@ -456,6 +494,7 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
     esp_timer_handle_t timer = NULL;
     ESP_ERROR_CHECK(esp_timer_create(&timer_args, &timer));
     ESP_ERROR_CHECK(esp_timer_start_periodic(timer, LVGL_TICK_PERIOD_MS * 1000));
+#endif
 
     /* The editor renders (and, with Devanagari, Bengali or Telugu, shapes text
      * through HarfBuzz: about 1.3 KB of stack per call) in this task. */
@@ -464,7 +503,11 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
 #else
     const uint32_t lvgl_stack = 8 * 1024;
 #endif
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    xTaskCreatePinnedToCore(lvgl_task, "LVGL", lvgl_stack, NULL, 5, &s_lvgl_task, 0);
+#else
     xTaskCreatePinnedToCore(lvgl_task, "LVGL", lvgl_stack, NULL, 5, NULL, 0);
+#endif
     ESP_LOGI(TAG, "LVGL port initialized (%d x %dx%d, rotation=%d, scale=%d)",
              displays, width, height, s_rotate_deg, s_scale);
 }

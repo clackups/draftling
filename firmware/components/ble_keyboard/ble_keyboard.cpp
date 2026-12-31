@@ -1140,6 +1140,11 @@ static void hidh_callback(void *handler_args, esp_event_base_t base,
 
             if (s_connect_cb) s_connect_cb(true);
 
+            /* A search started while the open was under way (e.g. after
+             * "forget all keyboards") would keep the radio busy until
+             * its time is up. */
+            if (s_scanning) esp_ble_gap_stop_scanning();
+
             /* connect_task() sets s_open_returned once
              * esp_hidh_dev_open() is back, i.e. the reports are
              * subscribed; the callback re-checks it. */
@@ -1584,6 +1589,8 @@ static void connect_task(void *arg)
      * suppress the steady-supervision-timeout request on the new
      * connection. */
     s_conn_update_pending = false;
+    s_cur_conn_int = 0;     /* the last keyboard's */
+    s_cur_conn_lat = 0;
     /* Belt-and-braces: hint the controller to negotiate a generous
      * supervision timeout from the start. The keyboard may renegotiate
      * post-pairing, in which case the ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT
@@ -2218,6 +2225,11 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
             memcpy(up.bda, p->bda, sizeof(esp_bd_addr_t));
             up.min_int = p->min_int;
             up.max_int = p->max_int;
+            /* min_int / max_int are what was asked for; where
+             * conn_interval.c raised it, the latency belongs to the
+             * interval the link really has. */
+            if (p->conn_int > up.max_int)
+                up.min_int = up.max_int = p->conn_int;
             up.latency = p->latency;
             up.timeout = target_to;
             esp_err_t uerr = request_conn_param_update(&up);

@@ -34,6 +34,9 @@
 #include <cinttypes>
 #include <esp_log.h>
 #include <esp_sleep.h>
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+#include <esp_pm.h>
+#endif
 #include <esp_timer.h>
 #include <esp_system.h>
 #include <nvs_flash.h>
@@ -459,6 +462,22 @@ static void enter_sleep(void)
 #endif
 
     gpio_num_t wake_gpio = resolve_wake_gpio();
+
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    /* End automatic light sleep and drop the wake sources it left armed:
+     * its timer would wake the chip from deep sleep at once. Isolate the
+     * pins in sleep again (light_sleep_keep_pins() in main.cpp), for the
+     * light sleep below. */
+    {
+        esp_pm_config_t pm = {};
+        pm.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+        pm.min_freq_mhz = CONFIG_DRAFTLING_CPU_MIN_FREQ_MHZ;
+        pm.light_sleep_enable = false;
+        esp_pm_configure(&pm);
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+        esp_sleep_enable_gpio_switch(true);
+    }
+#endif
 
 #if defined(CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752)
     /* Original H752: the only user key is GPIO48, which is not an

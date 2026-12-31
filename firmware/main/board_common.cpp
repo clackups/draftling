@@ -2,7 +2,9 @@
  * Helpers for the board files (main/boards/<board>.cpp) and main.cpp,
  * see board.h.
  */
+#include <assert.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <driver/gpio.h>
 
 #include "sdkconfig.h"
@@ -85,8 +87,39 @@ void pre_sleep_autosave(void)
 #endif
 }
 
+static void         (*s_polls[BTN_POLLERS_MAX])(void *);
+static volatile int   s_poll_count = 0;
+static bool           s_btn_busy = false;   /* a button is pressed */
+static esp_timer_handle_t s_poll_timer = NULL;
+
+static void btn_poll_timer_cb(void *arg)
+{
+    (void)arg;
+    static bool fast = false;
+    s_btn_busy = false;
+    for (int i = 0; i < s_poll_count; i++) s_polls[i](NULL);
+    if (s_btn_busy == fast || BTN_IDLE_PERIOD_MS == BTN_POLL_PERIOD_MS) return;
+    const uint64_t ms = s_btn_busy ? BTN_POLL_PERIOD_MS : BTN_IDLE_PERIOD_MS;
+    if (esp_timer_restart(s_poll_timer, ms * 1000) == ESP_OK) fast = s_btn_busy;
+}
+
+void btn_poll_start(void (*poll)(void *arg))
+{
+    assert(s_poll_count < BTN_POLLERS_MAX);
+    s_polls[s_poll_count] = poll;
+    s_poll_count = s_poll_count + 1;
+    if (s_poll_timer) return;
+    esp_timer_create_args_t args = {};
+    args.callback = btn_poll_timer_cb;
+    args.name     = "buttons";
+    ESP_ERROR_CHECK(esp_timer_create(&args, &s_poll_timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(s_poll_timer,
+                                             (uint64_t)BTN_IDLE_PERIOD_MS * 1000));
+}
+
 btn_event_t btn_update(btn_state_t *b, bool raw_down, int samples, int long_ticks)
 {
+    if (raw_down || b->down) s_btn_busy = true;
     if (raw_down == b->down) {
         b->stable = 0;
         if (b->down && long_ticks > 0 && !b->long_fired && ++b->hold >= long_ticks) {
@@ -101,6 +134,9 @@ btn_event_t btn_update(btn_state_t *b, bool raw_down, int samples, int long_tick
     bool was_long = b->long_fired;
     b->hold = 0;
     b->long_fired = false;
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP) && defined(CONFIG_DRAFTLING_NATIVE_USB_PORT)
+    if (b->down) light_sleep_pause_for_usb();
+#endif
     return (!b->down && !was_long) ? BTN_EV_SHORT : BTN_EV_NONE;
 }
 

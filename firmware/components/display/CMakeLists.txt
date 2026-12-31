@@ -38,6 +38,7 @@ target_link_libraries(${lvgl_lib} PRIVATE idf::esp_hw_support)
 # for the same reason as lv_mem_psram.c and for its private headers.
 target_sources(${lvgl_lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/lv_rtl_line_width.c")
 idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=lv_text_get_line_width" APPEND)
+idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=lv_bidi_detect_base_dir" APPEND)
 
 # Spaces typed at a word-wrap point hung past the right edge and the
 # next row dropped them (Space seemed dead at the end of a full row);

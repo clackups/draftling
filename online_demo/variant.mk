@@ -205,7 +205,7 @@ LDFLAGS := $(OPT) \
 	-sENVIRONMENT=web -sFORCE_FILESYSTEM=1 -lidbfs.js \
 	-sEXPORTED_FUNCTIONS=_main,_demo_key,_demo_pointer,_demo_button \
 	-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,HEAPU8,HEAPU16,addRunDependency,removeRunDependency \
-	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes -Wl,--wrap=lv_font_get_glyph_bitmap_internal \
+	-Wl,--wrap=lv_text_get_line_width -Wl,--wrap=lv_bidi_detect_base_dir -Wl,--wrap=lv_text_get_next_line -Wl,--wrap=lv_text_get_size_attributes -Wl,--wrap=lv_font_get_glyph_bitmap_internal \
 	--embed-file samples@/seed
 
 # ---- rules ------------------------------------------------------------------

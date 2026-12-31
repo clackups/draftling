@@ -13,6 +13,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <esp_log.h>
+#include <esp_pm.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 
@@ -120,6 +121,21 @@ extern "C" bool tud_msc_is_writable_cb(uint8_t lun)
     return s_mode == USB_MSC_MODE_READ_WRITE;
 }
 
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+/* TinyUSB does not keep the chip out of automatic light sleep, which
+ * stops the USB controller. */
+static void usb_keep_awake(bool on)
+{
+    static esp_pm_lock_handle_t lock = NULL;
+    if (!lock && esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "usb_msc",
+                                    &lock) != ESP_OK) return;
+    if (on) esp_pm_lock_acquire(lock);
+    else    esp_pm_lock_release(lock);
+}
+#else
+static void usb_keep_awake(bool on) { (void)on; }
+#endif
+
 /* Caller must hold s_lock. Tears down the TinyUSB MSC + device
  * drivers if they are currently installed, and hands the internal
  * FSLS PHY back to USB-Serial-JTAG (flashing, and usually the
@@ -191,6 +207,7 @@ static void teardown_locked(void)
      * at all. */
     usb_serial_jtag_hal_phy_set_external(NULL, false);
     s_host_connected = false;
+    usb_keep_awake(false);
 }
 
 static void idle_timer_cb(void *arg)
@@ -283,6 +300,7 @@ static esp_err_t bring_up_locked(void)
         esp_timer_start_periodic(s_idle_timer, IDLE_CHECK_PERIOD_US);
     }
 
+    usb_keep_awake(true);
     return ESP_OK;
 }
 
