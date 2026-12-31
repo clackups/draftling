@@ -149,6 +149,7 @@ card).
 | Draftek experiment #003 | WEMOS LOLIN S3 Pro + a JLX384160G-9805-PN module: 5.1" ST7586S LCD, 384x160, 4 grey levels, backlight, no touch, MicroSD on the LOLIN's SPI slot |
 | Draftek experiment #004 | WEMOS LOLIN S3 Pro + two YDP420H001-V3 modules: 4.2" ST7306 reflective LCDs, 2 x 400x300, one document on each (`DRAFTLING_DISPLAY_DUAL`), no touch, MicroSD on the LOLIN's SPI slot |
 | Draftek experiment #005 | WEMOS LOLIN S3 Pro + a GoodDisplay GDEH0576T81 on a DESPI-C02 adapter: 5.76" SSD2677 e-paper, 920x680, no touch, MicroSD on the LOLIN's SPI slot |
+| Draftek experiment #006 | WEMOS LOLIN S3 Pro + a Sipeed SPI2HDMI module: an HDMI monitor, 640x480 or 1280x720 with a 640x360 canvas (`DRAFTLING_DISPLAY_RESOLUTIONS`), no touch, MicroSD on the LOLIN's SPI slot |
 | ZECTRIX NOTE4 Developer Kit (monochrome) | 4.2-inch SSD2683 e-paper with pulse refresh, 400x300, no touch, documents in internal flash (16 MB) |
 | Seeed reTerminal Sticky | 3.97-inch e-paper (SSD1677/SSD2677, auto-detected), 800x480, GT911 touch |
 | M5Stack PaperMono / PaperMono-Lite | 3.97-inch e-paper (SSD1677), 800x480, FT6336G touch |
@@ -1208,6 +1209,20 @@ Per-board display backends behind a single C API:
   the changed rows at full width (about 0.2 ms a row, 33 ms a screen).
   Inversion is done while packing. `display_deep_sleep_prepare()` puts
   the controller to sleep and holds the backlight LOW.
+- **display_spi2hdmi.cpp** -- QSPI backend of the Sipeed SPI2HDMI module
+  (an FPGA with a framebuffer and an HDMI output; the Draftek experiment
+  #006), gated on `CONFIG_DRAFTLING_DISPLAY_SPI2HDMI`. ILI9341 commands
+  in the ST77922's QSPI framing, plus 0x8B (HDMI mode) and 0x88 (zoom),
+  from the module's wiki page and Sipeed's MIT drivers. IO3 HIGH while
+  RST is released selects QSPI. `MODES[]` are the resolutions, one per
+  display type (`DRAFTLING_DISPLAY_RESOLUTIONS`): 640x480, and 1280x720
+  with a 640x360 canvas (the module has no 1:1 canvas in 720p);
+  `display_spi2hdmi_config()` sets the panel size from the
+  type. Every row keeps its own changed columns; windows are at least
+  128 pixels wide, since narrow ones overflow the module's input FIFO,
+  which then drops the rest of the transfer. The module is write-only:
+  `display_init()` measures TE (60 or 30 Hz) and logs a warning when it
+  is silent or at the other mode's rate.
 - **display_xteink_epd.cpp** -- from-scratch SPI e-paper backend for
   the Xteink X4 Pro and X4 Classic, gated on
   `CONFIG_DRAFTLING_DISPLAY_XTEINK_EPD`. The two boards share the
@@ -1575,6 +1590,11 @@ Per-board display backends behind a single C API:
   before `display_init()`; `DISPLAY_WIDTH` / `DISPLAY_HEIGHT` and the
   editor's `SCR_W` / `SCR_H` read `display_panel_width()` /
   `display_panel_height()`.
+  With `CONFIG_DRAFTLING_DISPLAY_RESOLUTIONS` the types are resolutions
+  of one display: F1 -> Settings -> Display -> "Resolution"
+  (`SET_ITEM_RESOLUTION`, `display_type_select()` /
+  `display_type_get_pending()`, restart to apply), and the texts name
+  them with the backend's `display_resolution_name()`.
 
 **SSD1677 refresh method.** Every SSD1677 e-paper backend must use
 the method of
@@ -2405,7 +2425,8 @@ Editor...     Base font size, Append-only editing, Suggest character
               handed off, a Git sync runs or the leave / sleep prompt
               is open), Hide status bars while typing, Show status
               bars after idle (15 / 30 / 60 / 120 s, only while hiding)
-Display...    Backlight, Color theme, Anti-aliased text (color
+Display...    Backlight, Resolution (DRAFTLING_DISPLAY_RESOLUTIONS,
+              restart to apply), Color theme, Anti-aliased text (color
               builds, NVS `fontaa`, on by default on HIDPI builds, off
               on the others, applied at once:
               `glyph_aa_set_enabled()`), Orientation, Rotate 180
@@ -5075,6 +5096,14 @@ ESP32-S3-only (`depends on IDF_TARGET_ESP32S3`):
   supply switch. Hack fonts (HIDPI). Its defaults file sets 240 MHz and a
   10 ms key timer for faster typing. MicroSD, battery, BOOT, WS2812,
   USB and the pre-sleep hook as on #001. *Requires ESP32-S3.*
+- **DRAFTLING_MODEL_DRAFTEK_EXP006** -- Draftek experiment #006
+  (github.com/clackups/draftek `experimental/006`,
+  `main/boards/draftek_exp006.h`): the LOLIN S3 Pro of #001 wired to a
+  Sipeed SPI2HDMI module, driven by `display_spi2hdmi.cpp`: SCK=4, CS=5,
+  RST=6, IO0-IO3=7, 15, 16, 17, TE=18, QSPI at 40 MHz. Greybeard fonts,
+  color. The module needs 5 V, so the board runs from USB: no battery
+  level, no no-keyboard sleep, no light sleep. MicroSD, BOOT, WS2812,
+  USB and the pre-sleep hook as on #001. *Requires ESP32-S3.*
 - **DRAFTLING_MODEL_ZECTRIX_NOTE4** -- ZECTRIX NOTE4 Developer Kit,
   monochrome PCB v1.0 (`main/boards/zectrix_note4.h`). ESP32-S3 N16R8,
   400x300 SSD2683 with pulse refresh, no touch or MicroSD. Use the 16 MB internal storage
@@ -5294,7 +5323,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 792 (Elecrow CrowPanel 5.79"),
   480 (Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 648
-  (Draftek experiment #002), 384 (Draftek experiment #003), 400 (Draftek experiment #004, one display), 920 (Draftek experiment #005), 1024
+  (Draftek experiment #002), 384 (Draftek experiment #003), 400 (Draftek experiment #004, one display), 920 (Draftek experiment #005), 640 (Draftek experiment #006, 640x480 resolution), 1024
   (Waveshare Touch-LCD-7B; Linux and web, initial window). On boards with display modules of
   different sizes the board file replaces it at boot with
   `display_panel_set_size()` (`display_panel.h`), which
@@ -5305,7 +5334,7 @@ consumed in `main/app_config.h` as `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`:
   Waveshare ePaper-3.97, Seeed reTerminal Sticky, M5Stack PaperMono,
   Elecrow CrowPanel 5.0", VIEWE UEDX80480043E-WB), 272 (Elecrow CrowPanel 5.79",
   Guition JC4827W543C, WKS ESP32-S31 CB display type 1), 600 (Waveshare
-  Touch-LCD-7B), 480 (Draftek experiment #002), 160 (Draftek experiment #003), 300 (Draftek experiment #004, one display), 680 (Draftek experiment #005), 640 (Linux and web,
+  Touch-LCD-7B), 480 (Draftek experiment #002), 160 (Draftek experiment #003), 300 (Draftek experiment #004, one display), 680 (Draftek experiment #005), 480 (Draftek experiment #006), 640 (Linux and web,
   initial window).
 
 ### Screen margins (user-adjustable, not a Kconfig setting)
@@ -5532,7 +5561,7 @@ in C / C++ code:
 | DRAFTLING_RLCD_PANEL_YDP420       | `display_rlcd.cpp` uses the Osptek YDP420H001-V3 init sequence instead of the Waveshare panel's | MicroJournal Rev.8, Draftek experiment #004 |
 | DRAFTLING_RLCD_REV8_TYPE1         | Compiles the Rev.8 "type 1" module (own init sequence and RAM layout) into `display_rlcd.cpp`, next to the YDP420; display type 1 | MicroJournal Rev.8, Draftek experiment #004 |
 | DRAFTLING_RLCD_T1_OSPTEK_DRIVE    | The "type 1" module gets the gate / source voltages and EQ timing of Osptek's ST7306 demo, at 17 Hz, instead of Micro Journal's, with which it flickered (more so at 52 Hz) | Draftek experiment #004 |
-| DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), Draftek experiment #004 (2 types, default 1), WKS ESP32-S31 CB (4 types, default 1) |
+| DRAFTLING_DISPLAY_SWITCHABLE      | Several display modules in one image, chosen by the NVS-persisted display type (`display_type.cpp`); Ctrl+Alt+D stores the next type and restarts. `DRAFTLING_DISPLAY_TYPES` (count) and `DRAFTLING_DISPLAY_TYPE_DEFAULT` (first boot's type) go with it | MicroJournal Rev.8 (2 types, default 2), Draftek experiment #004 (2 types, default 1), WKS ESP32-S31 CB (4 types, default 1), Draftek experiment #006 (2 resolutions, default 1) |
 | DRAFTLING_MODEL_XTEINK_X4         | Common to the Xteink X4 Pro and X4 Classic (shared `display_xteink_epd.cpp` backend, CW2017 gauge, SDMMC slot, OTA partition table, GPIO1 peripheral-rail latch, GPIO3 Power/wake) | Xteink X4 Pro, Xteink X4 Classic |
 | DRAFTLING_DISPLAY_EPD             | Gates EPD-only options (BLACK_BACKGROUND, full-refresh interval) and the editor's no-blink cursor / 120 ms flush debounce | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite, LilyGO T5 4.7" S3, Xteink X4 Pro / X4 Classic, Elecrow CrowPanel 5.79", Waveshare ESP32-S3-ePaper-3.97, Seeed reTerminal E1001, Seeed TRMNL 7.5" (OG) DIY Kit, Draftek experiments #001 / #002 / #005, Seeed reTerminal Sticky, M5Stack PaperMono, ZECTRIX NOTE4 |
 | DRAFTLING_DISPLAY_EPDIY           | Selects `display_epdiy.cpp` (with `epd_board_v7` for LilyGO T5 or the in-tree `epd_board_papers3` for PaperS3) and pulls in the `vroland/epdiy` managed component | PaperS3, LilyGO T5 E-Paper S3 Pro / Pro Lite |
@@ -5560,6 +5589,8 @@ in C / C++ code:
 | DRAFTLING_DISPLAY_ST77922         | Selects `display_st77922.cpp` (ST77922 QSPI panel, native portrait, LVGL port rotates) | Freenove FNK0104N |
 | DRAFTLING_DISPLAY_NV3041A         | Selects `display_nv3041a.cpp` (NV3041A QSPI panel, native landscape; pins from the board header via `display_nv3041a_config()`) | Guition JC4827W543C |
 | DRAFTLING_DISPLAY_ST7586          | Selects `display_st7586.cpp` (ST7586S grey LCD over SPI; pins, voltages and backlight from the board header via `display_st7586_config()`) | Draftek experiment #003 |
+| DRAFTLING_DISPLAY_SPI2HDMI        | Selects `display_spi2hdmi.cpp` (Sipeed SPI2HDMI module over QSPI; pins from the board header via `display_spi2hdmi_config()`) | Draftek experiment #006 |
+| DRAFTLING_DISPLAY_RESOLUTIONS     | The display types are resolutions of one display: F1 -> Settings -> Display -> "Resolution"; the backend implements `display_resolution_name()`. Needs SWITCHABLE | Draftek experiment #006 |
 | DRAFTLING_DISPLAY_GRAY            | An LCD without colour that shows grey levels: PARTIAL render mode, no color themes and no anti-aliased text | Draftek experiment #003 |
 | DRAFTLING_DISPLAY_ST7365          | Selects `display_ili9341.cpp` with Viewe's ST7365 init table (pins, incl. RST and the IM0/IM1 interface-mode straps, come from the board header) | Viewe UEDX24320028E-WB-A + UEED035HV |
 | DRAFTLING_DISPLAY_ST7789          | Selects `display_ili9341.cpp` with an ST7789 init sequence: Adafruit_ST7789's with RGB-order landscape MADCTL 0xA0 by default | NiceMCU-C5E-DEV_2.8IPS, MicroJournal Rev 5 / Rev.6 |
@@ -5576,7 +5607,7 @@ in C / C++ code:
 | DRAFTLING_HAS_PCA9557             | Compiles in the PCA9557 IO-expander driver in the `io_expander` component (stubs otherwise); main.cpp resets the GT911 through it | Elecrow CrowPanel 5.0" |
 | DRAFTLING_HAS_M5IOE1              | Compiles in the M5IOE1 IO-expander driver in the `io_expander` component (stubs otherwise) | M5Stack PaperMono |
 | DRAFTLING_HAS_WS_IOEXT            | Compiles in the Waveshare IO EXTENSION expander driver in the `io_expander` component (stubs otherwise): touch / LCD reset, backlight enable and dimming, SD CS / D3, USB / CAN select, battery ADC | Waveshare Touch-LCD-7B |
-| DRAFTLING_DISPLAY_COLOR           | Enables the color-theme picker; PARTIAL render mode in `lvgl_port.cpp` | AXS15231B boards, Tab5, RGB boards (incl. Elecrow CrowPanel 5.0"), Freenove FNK0104 family, MicroJournal Rev 5 / Rev.6, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B |
+| DRAFTLING_DISPLAY_COLOR           | Enables the color-theme picker; PARTIAL render mode in `lvgl_port.cpp` | AXS15231B boards, Tab5, RGB boards (incl. Elecrow CrowPanel 5.0"), Freenove FNK0104 family, MicroJournal Rev 5 / Rev.6, NiceMCU-C5E-DEV_2.8IPS, Guition JC4827W543C, Linux, web client, WKS ESP32-S31 CB, Waveshare Touch-LCD-7B, Draftek experiment #006 |
 | DRAFTLING_DISPLAY_RESIZABLE       | The screen is a window that can change size: `editor_ui.cpp` reads `SCR_W` / `SCR_H` from the LVGL display, splits panes along the long axis, hides the orientation / rotate-180 / margin settings and offers `editor_ui_can_relayout()` / `editor_ui_relayout()` (needs COLOR) | Linux, web client |
 | DRAFTLING_HAS_QUIT                | Adds F1 -> "Quit Draftling", which calls `standby_quit()` (after the unsaved-changes prompt); the web client saves and the page closes its window (`Module.webQuit`, `window.close()`, else a "Draftling has quit" message) | Linux, web client |
 | DRAFTLING_LINUX_FLATPAK           | Prompted (Linux only, set by `linux/sdkconfig.defaults.flatpak`): the Flatpak build; turns off HAS_BACKLIGHT and HAS_BATTERY, sets NETWORK_HOST_MANAGED, Wayland app id `art.draftling.Draftling` | Linux Flatpak |
@@ -5822,7 +5853,7 @@ board (`waveshare_rlcd42`, `m5stack_papers3`, `lilygo_t5_epd_s3_pro`,
 `microjournal_rev6`, `microjournal_rev6_n8r2`, `microjournal_rev8`,
 `viewe_uedx24320028_ueed035hv`, `xteink_x4_pro`, `xteink_x4_classic`,
 `elecrow_crowpanel_579`, `waveshare_epaper_397`,
-`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `draftek_exp001`, `draftek_exp002`, `draftek_exp003`, `draftek_exp004`, `draftek_exp005`, `zectrix_note4`, `seeed_reterminal_sticky`,
+`seeed_reterminal_e1001`, `seeed_trmnl_75_og_diy`, `draftek_exp001`, `draftek_exp002`, `draftek_exp003`, `draftek_exp004`, `draftek_exp005`, `draftek_exp006`, `zectrix_note4`, `seeed_reterminal_sticky`,
 `m5stack_papermono`, `nicemcu_c5_28ips`, `onepage_c61`, `wks_s31_cb` --
 the ESP32-S31 is a preview target in ESP-IDF 6.1, so that preset needs
 `idf.py --preview --preset wks_s31_cb ...`). Each

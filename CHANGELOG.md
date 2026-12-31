@@ -44,6 +44,12 @@ in the git log.
   It sleeps for moments between key presses to save power. See
   HARDWARE.md for the wiring.
 
+- **Draftek experiment #006: write on an HDMI monitor.** A WEMOS LOLIN
+  S3 Pro wired to a Sipeed SPI2HDMI module (`draftek_exp006`), which
+  shows Draftling on a monitor or TV, with MicroSD, SD card via USB and
+  Sync via browser. F1 -> Settings -> Display -> "Resolution" offers
+  640x480 and 1280x720. See HARDWARE.md for the wiring.
+
 - **Typewriter scroll at the bottom.** F1 -> Settings -> Editor ->
   "Typewriter scroll" has a new choice, "bottom": the row you are
   writing stays the lowest one, right above the status bar, and the

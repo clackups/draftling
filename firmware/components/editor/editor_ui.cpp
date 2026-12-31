@@ -8116,6 +8116,7 @@ enum settings_item_t {
     SET_ITEM_BACKLIGHT,      /* HAS_BACKLIGHT && !BACKLIGHT_BINARY */
     SET_ITEM_THEME,          /* DISPLAY_COLOR */
     SET_ITEM_FONT_AA,        /* DISPLAY_COLOR */
+    SET_ITEM_RESOLUTION,     /* DISPLAY_RESOLUTIONS */
     SET_ITEM_ORIENTATION,
     SET_ITEM_ROTATE,         /* DISPLAY_CAN_ROTATE: live 180-degree flip */
     SET_ITEM_UPSIDE_DOWN,    /* otherwise: the same turn, after a restart */
@@ -8278,6 +8279,12 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Anti-aliased text: %s",
                  s_font_aa ? "on" : "off");
         settings_add(SET_ITEM_FONT_AA, buf);
+#endif
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESOLUTIONS)
+        /* The display type is the resolution (display_type.h). */
+        snprintf(buf, sizeof(buf), "Resolution: %s (restart to apply)",
+                 display_resolution_name(display_type_get_pending()));
+        settings_add(SET_ITEM_RESOLUTION, buf);
 #endif
 #if !defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
         /* Display orientation -- landscape (default) or portrait (the
@@ -8865,6 +8872,16 @@ static bool settings_cycle_item(int row, int dir)
         save_hide_bars_to_nvs();
         refresh_settings_items();
         return true;
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESOLUTIONS)
+    } else if (idx == SET_ITEM_RESOLUTION) {
+        /* The canvas size is fixed for the session: settings_go_back()
+         * offers a restart. */
+        const int n = display_type_count();
+        display_type_select((display_type_get_pending() - 1 + dir + n) % n + 1);
+        s_restart_needed = true;
+        refresh_settings_items();
+        return true;
+#endif
     } else if (idx == SET_ITEM_ORIENTATION) {
         /* Landscape <-> portrait. Only two states, so either direction
          * toggles. Persisted to NVS for the next boot; the LVGL
@@ -12216,7 +12233,11 @@ static void help_common_rows(std::string &out, int cols, int kc)
 #endif
     help_row(out, cols, kc, "Ctrl+P", "Sleep");
 #if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESOLUTIONS)
+    help_row(out, cols, kc, "Ctrl+Alt+D", "Next screen resolution (saves and restarts)");
+#else
     help_row(out, cols, kc, "Ctrl+Alt+D", "Next display type (saves and restarts)");
+#endif
 #endif
 #if defined(CONFIG_DRAFTLING_DISPLAY_HAS_BACKLIGHT) && !defined(CONFIG_DRAFTLING_DISPLAY_BACKLIGHT_BINARY)
 #if defined(CONFIG_DRAFTLING_WEB_PAGE)
@@ -12491,9 +12512,15 @@ static void build_hwinfo_text(std::string &out, int cols)
     help_heading(out, "Screen");
     help_row(out, cols, kc, "Controller", display_controller_name());
 #if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESOLUTIONS)
+    snprintf(buf, sizeof(buf), "%s (Ctrl+Alt+D)",
+             display_resolution_name(display_type_get()));
+    help_row(out, cols, kc, "Resolution", buf);
+#else
     snprintf(buf, sizeof(buf), "%d of %d (Ctrl+Alt+D)",
              display_type_get(), display_type_count());
     help_row(out, cols, kc, "Display type", buf);
+#endif
 #endif
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
 #if defined(CONFIG_DRAFTLING_DISPLAY_MIPI_DSI)
@@ -18843,6 +18870,17 @@ static void handle_inpane_browser_key(const kb_event_t *ev)
 }
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_SWITCHABLE)
+/* "display type 2 of 4", or "resolution 640x480" where the types are
+ * resolutions. */
+static void display_type_text(char *out, size_t size, int type)
+{
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESOLUTIONS)
+    snprintf(out, size, "resolution %s", display_resolution_name(type));
+#else
+    snprintf(out, size, "display type %d of %d", type, display_type_count());
+#endif
+}
+
 /* Ctrl+Alt+D on boards with several display modules the firmware
  * cannot tell apart (display_type.h): store the next display type and
  * restart, from any screen -- with the wrong type selected the screen
@@ -18861,10 +18899,9 @@ static void switch_display_type(void)
         return;
     }
     ESP_LOGW(TAG, "Display type %d -> %d, restarting", display_type_get(), next);
-    char text[96];
-    snprintf(text, sizeof(text),
-             "Switching to display type %d of %d.\nRestarting...",
-             next, display_type_count());
+    char what[48], text[96];
+    display_type_text(what, sizeof(what), next);
+    snprintf(text, sizeof(text), "Switching to %s.\nRestarting...", what);
     show_msg_popup("Display type", text, true);
     lv_refr_now(NULL);
     /* A restart skips the pre-sleep auto-save. Not while the card
@@ -18892,10 +18929,10 @@ static void display_type_notice_done_cb(lv_timer_t *t)
 
 static void show_display_type_notice(void)
 {
-    char text[128];
-    snprintf(text, sizeof(text), "Display type %d of %d\n%s",
-             display_type_get(), display_type_count(),
-             display_controller_name());
+    char what[48], text[128];
+    display_type_text(what, sizeof(what), display_type_get());
+    what[0] = (char)toupper((unsigned char)what[0]);
+    snprintf(text, sizeof(text), "%s\n%s", what, display_controller_name());
     lv_obj_t *box = lv_obj_create(lv_layer_top());
     lv_obj_set_size(box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(box, SCR_W - 20, 0);

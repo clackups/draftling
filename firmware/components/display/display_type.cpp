@@ -66,6 +66,22 @@ extern "C" int display_type_count(void)
     return TYPE_COUNT;
 }
 
+extern "C" int display_type_get_pending(void)
+{
+    return read_saved();
+}
+
+extern "C" bool display_type_select(int type)
+{
+    if (type < 1 || type > TYPE_COUNT) return false;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = nvs_set_u8(h, NVS_KEY_TYPE, (uint8_t)type) == ESP_OK &&
+              nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
 extern "C" int display_type_select_next(void)
 {
     int next = s_type % TYPE_COUNT + 1;

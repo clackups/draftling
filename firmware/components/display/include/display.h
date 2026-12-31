@@ -191,6 +191,23 @@ typedef struct {
  * display_init(); the structure is copied. */
 void display_st7586_config(const display_st7586_config_t *cfg);
 
+/*
+ * Board wiring for the SPI2HDMI module backend (display_spi2hdmi.cpp):
+ * QSPI, io[3] doubling as the mode strap while rst is released. te is -1
+ * when not wired.
+ */
+typedef struct {
+    int sclk, cs, rst;
+    int io[4];
+    int te;
+    int spi_clock_hz;
+} display_spi2hdmi_config_t;
+
+/* Only implemented by display_spi2hdmi.cpp. Must be called after
+ * display_type_init() and before display_init(): it also sets the panel
+ * size of the resolution in use (display_panel_set_size()). */
+void display_spi2hdmi_config(const display_spi2hdmi_config_t *cfg);
+
 void display_clear(uint8_t color);
 void display_set_pixel(uint16_t x, uint16_t y, uint8_t color);
 
@@ -503,6 +520,13 @@ void display_set_shared_i2c_bus(void *bus_handle);
  * returns NULL.
  */
 const char *display_controller_name(void);
+
+/*
+ * Name of display type 1 .. display_type_count() on boards whose display
+ * types are resolutions (CONFIG_DRAFTLING_DISPLAY_RESOLUTIONS), such as
+ * "640x480". Only implemented by those boards' backends.
+ */
+const char *display_resolution_name(int type);
 
 #ifdef __cplusplus
 }

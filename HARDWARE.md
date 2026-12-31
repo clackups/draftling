@@ -50,6 +50,7 @@ Features used in the table:
 | [Draftek experiment #003](#draftek-experiment-003) | `draftek_exp003` | 5.1" 384x160 grey LCD | - | backlight | yes | yes |
 | [Draftek experiment #004](#draftek-experiment-004) | `draftek_exp004` | two 4.2" 400x300 reflective LCDs | - | - | yes | yes |
 | [Draftek experiment #005](#draftek-experiment-005) | `draftek_exp005` | 5.76" 920x680 e-paper | - | - | yes | yes |
+| [Draftek experiment #006](#draftek-experiment-006) | `draftek_exp006` | HDMI monitor, 640x480 or 1280x720 | - | - | - | yes |
 | [ZECTRIX NOTE4](#zectrix-note4) | `zectrix_note4` | 4.2" 400x300 e-paper, pulse refresh | - | - | yes | sync only |
 | [Elecrow CrowPanel 5.79" E-Paper](#elecrow-crowpanel-esp32-s3-579-e-paper-hmi-display) | `elecrow_crowpanel_579` | 5.79" 792x272 e-paper | - | - | - | - |
 | [M5Stack Tab5](#m5stack-tab5) | `m5stack_tab5` | 5" 1280x720 IPS | yes | yes | yes | - |
@@ -529,6 +530,40 @@ GND). Set the adapter's P3 switch to 2.2:
 | DESPI-C02 | SDI | SCK | CS | D/C | RES | BUSY |
 | --- | --- | --- | --- | --- | --- | --- |
 | GPIO | 4 | 5 | 6 | 7 | 15 | 16 |
+
+## Draftek experiment #006
+
+[Draftek experiment #006](https://github.com/clackups/draftek/tree/main/experimental/006):
+a [WEMOS LOLIN S3 Pro](https://www.wemos.cc/en/latest/s3/s3_pro.html)
+wired to a
+[Sipeed SPI2HDMI](https://wiki.sipeed.com/hardware/en/modules/spi2hdmi/spi2hdmi.html)
+module, which shows the picture on an HDMI monitor or TV.
+
+- Color picture, F1 -> Settings -> Display -> "Resolution" (restart to
+  apply): 640x480 at 60 Hz (default) or 1280x720 at 30 Hz. In 1280x720
+  the module shows every pixel as a 2x2 block, so the text area is
+  640x360: a wide screen with fewer lines than 640x480, not finer text.
+- Many computer monitors do not accept 1280x720 at 30 Hz; TVs usually
+  do. If the screen stays black, press Ctrl+Alt+D: Draftling saves the
+  open documents and restarts with the other resolution.
+- No touch; brightness is set on the monitor.
+- MicroSD in the LOLIN S3 Pro's own slot.
+- Runs from USB: the module needs 5 V. No battery level.
+- BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
+- SD card via USB and Sync via browser on the USB-C port.
+- The RGB LED is switched off.
+
+Wiring from the module to the LOLIN S3 Pro (5V to the 5 V pin, GND to
+GND):
+
+| SPI2HDMI | SCK | CS | RST | IO0 | IO1 | IO2 | IO3 | TE |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GPIO | 4 | 5 | 6 | 7 | 15 | 16 | 17 | 18 |
+
+Keep the wires short, with a ground wire next to SCK. If the picture
+shows noise or jitters, lower `HDMI_SPI_CLOCK_HZ` in
+`firmware/main/boards/draftek_exp006.h`. The Hardware information page
+says "no TE signal" when the module does not respond.
 
 ## ZECTRIX NOTE4
 

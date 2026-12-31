@@ -798,6 +798,24 @@ extern "C" void app_main(void)
         display_st7586_config(&lcd);
     }
     display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+#elif defined(CONFIG_DRAFTLING_DISPLAY_SPI2HDMI)
+    /* SPI2HDMI module (Draftek experiment #006), pins from the board
+     * header. This also sets the panel size (DISPLAY_WIDTH / HEIGHT) of
+     * the chosen resolution, the display type. */
+    {
+        display_spi2hdmi_config_t hdmi = {};
+        hdmi.sclk         = HDMI_SCK_PIN;
+        hdmi.cs           = HDMI_CS_PIN;
+        hdmi.rst          = HDMI_RST_PIN;
+        hdmi.io[0]        = HDMI_IO0_PIN;
+        hdmi.io[1]        = HDMI_IO1_PIN;
+        hdmi.io[2]        = HDMI_IO2_PIN;
+        hdmi.io[3]        = HDMI_IO3_PIN;
+        hdmi.te           = HDMI_TE_PIN;
+        hdmi.spi_clock_hz = HDMI_SPI_CLOCK_HZ;
+        display_spi2hdmi_config(&hdmi);
+    }
+    display_init(-1, -1, -1, -1, -1, -1, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 #elif defined(CONFIG_DRAFTLING_DISPLAY_SSD2683) || defined(CONFIG_DRAFTLING_DISPLAY_SSD2677)
     display_init(EPD_MOSI_PIN, EPD_SCK_PIN, EPD_DC_PIN, EPD_CS_PIN,
                  EPD_RST_PIN, EPD_BUSY_PIN, DISPLAY_WIDTH, DISPLAY_HEIGHT);

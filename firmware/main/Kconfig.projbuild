@@ -535,6 +535,21 @@ config DRAFTLING_MODEL_DRAFTEK_EXP005
         battery on GPIO3 (VBAT jumper closed), BOOT (GPIO0) wakes the
         device. USB-C is the native USB.
 
+config DRAFTLING_MODEL_DRAFTEK_EXP006
+    bool "Draftek experiment #006 (LOLIN S3 Pro + Sipeed SPI2HDMI module, HDMI monitor)"
+    depends on IDF_TARGET_ESP32S3
+    help
+        Draftek experiment #006 (github.com/clackups/draftek,
+        experimental/006): a WEMOS LOLIN S3 Pro wired to a Sipeed
+        SPI2HDMI module, which shows the picture on an HDMI monitor or
+        TV, driven over QSPI by components/display/display_spi2hdmi.cpp
+        with this board's pins (main/boards/draftek_exp006.h: SCK 4,
+        CS 5, RST 6, IO0-IO3 7 / 15 / 16 / 17, TE 18). F1 -> Settings
+        -> Display -> "Resolution" picks the resolution. The module
+        needs 5 V, so the board runs from USB. MicroSD on the LOLIN's
+        own SPI slot (CS 46), BOOT (GPIO0) wakes the device. USB-C is
+        the native USB.
+
 config DRAFTLING_MODEL_ZECTRIX_NOTE4
     bool "ZECTRIX NOTE4 (ESP32-S3, SSD2683, 4.2\" e-paper, 400x300)"
     depends on IDF_TARGET_ESP32S3
@@ -885,6 +900,7 @@ config DRAFTLING_DISPLAY_COLOR
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV5
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV6
     default y if DRAFTLING_MODEL_NICEMCU_C5_28IPS
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP006
     default y if DRAFTLING_MODEL_VIEWE_UEDX24320028_UEED035HV
     default y if DRAFTLING_MODEL_LINUX
     default y if DRAFTLING_MODEL_WEB
@@ -963,6 +979,14 @@ config DRAFTLING_DISPLAY_ST7586
     default y if DRAFTLING_MODEL_DRAFTEK_EXP003
     default n
 
+# DRAFTLING_DISPLAY_SPI2HDMI selects components/display/
+# display_spi2hdmi.cpp, the QSPI backend of the Sipeed SPI2HDMI module
+# (pins from the board header).
+config DRAFTLING_DISPLAY_SPI2HDMI
+    bool
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP006
+    default n
+
 # DRAFTLING_DISPLAY_GRAY is set when the panel is an LCD without colour
 # that shows grey levels: the black-on-white look of the monochrome
 # boards (no color themes, no anti-aliased text), rendered in PARTIAL
@@ -1015,6 +1039,16 @@ config DRAFTLING_DISPLAY_SWITCHABLE
     default y if DRAFTLING_MODEL_WKS_S31_CB
     default y if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default y if DRAFTLING_MODEL_DRAFTEK_EXP004
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP006
+    default n
+
+# DRAFTLING_DISPLAY_RESOLUTIONS: the display types are resolutions of one
+# display (display_resolution_name() in the backend): F1 -> Settings ->
+# Display -> "Resolution" picks one, and Ctrl+Alt+D goes to the next one
+# when the monitor shows nothing.
+config DRAFTLING_DISPLAY_RESOLUTIONS
+    bool
+    default y if DRAFTLING_DISPLAY_SPI2HDMI
     default n
 
 config DRAFTLING_DISPLAY_TYPES
@@ -1023,6 +1057,7 @@ config DRAFTLING_DISPLAY_TYPES
     default 4 if DRAFTLING_MODEL_WKS_S31_CB
     default 2 if DRAFTLING_MODEL_MICROJOURNAL_REV8
     default 2 if DRAFTLING_MODEL_DRAFTEK_EXP004
+    default 2 if DRAFTLING_MODEL_DRAFTEK_EXP006
     default 1
 
 config DRAFTLING_DISPLAY_TYPE_DEFAULT
@@ -1036,6 +1071,8 @@ config DRAFTLING_DISPLAY_TYPE_DEFAULT
     # Draftek experiment #004: modules sold as YDP420H001-V3 that
     # showed the type 2 picture at half height, as the type 1 module does.
     default 1 if DRAFTLING_MODEL_DRAFTEK_EXP004
+    # Draftek experiment #006: 640x480 at 60 Hz, which every monitor takes.
+    default 1 if DRAFTLING_MODEL_DRAFTEK_EXP006
     default 1
 
 # DRAFTLING_DISPLAY_MIPI_DSI is set automatically when the selected
@@ -2096,6 +2133,7 @@ config DRAFTLING_HAS_USB_MSC
     default y if DRAFTLING_MODEL_DRAFTEK_EXP005
     default y if DRAFTLING_MODEL_DRAFTEK_EXP003
     default y if DRAFTLING_MODEL_DRAFTEK_EXP004
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP006
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default n
 
@@ -2394,6 +2432,8 @@ config DRAFTLING_WAKEUP_GPIO
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP004
     # Draftek experiment #005: the same LOLIN S3 Pro BOOT button.
     default 0  if DRAFTLING_MODEL_DRAFTEK_EXP005
+    # Draftek experiment #006: the same LOLIN S3 Pro BOOT button.
+    default 0  if DRAFTLING_MODEL_DRAFTEK_EXP006
     # NOTE4: Down / Power cold-boots on battery and wakes on USB.
     default 18 if DRAFTLING_MODEL_ZECTRIX_NOTE4
 
@@ -2861,6 +2901,7 @@ config DRAFTLING_DISPLAY_WIDTH
     default 384 if DRAFTLING_MODEL_DRAFTEK_EXP003
     default 400 if DRAFTLING_MODEL_DRAFTEK_EXP004
     default 920 if DRAFTLING_MODEL_DRAFTEK_EXP005
+    default 640 if DRAFTLING_MODEL_DRAFTEK_EXP006
     default 400 if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default 800 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 800 if DRAFTLING_MODEL_M5STACK_PAPERMONO
@@ -2917,6 +2958,7 @@ config DRAFTLING_DISPLAY_HEIGHT
     default 160 if DRAFTLING_MODEL_DRAFTEK_EXP003
     default 300 if DRAFTLING_MODEL_DRAFTEK_EXP004
     default 680 if DRAFTLING_MODEL_DRAFTEK_EXP005
+    default 480 if DRAFTLING_MODEL_DRAFTEK_EXP006
     default 300 if DRAFTLING_MODEL_ZECTRIX_NOTE4
     default 480 if DRAFTLING_MODEL_SEEED_RETERMINAL_STICKY
     default 480 if DRAFTLING_MODEL_M5STACK_PAPERMONO

@@ -17,7 +17,7 @@ static const char *TAG = "LvglPort";
 #define LVGL_TICK_PERIOD_MS    5
 #define LVGL_TASK_MAX_DELAY_MS 500
 #if defined(CONFIG_DRAFTLING_DISPLAY_RLCD) || defined(CONFIG_DRAFTLING_DISPLAY_GRAY) || \
-    defined(CONFIG_DRAFTLING_DISPLAY_SSD2677)
+    defined(CONFIG_DRAFTLING_DISPLAY_SSD2677) || defined(CONFIG_DRAFTLING_DISPLAY_SPI2HDMI)
 /* Respect the editor's 20 ms key timer instead of imposing a 50 ms
  * polling floor: fast displays, and an e-paper one whose refresh runs
  * on a task of its own. */

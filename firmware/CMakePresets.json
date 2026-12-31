@@ -344,6 +344,15 @@
             }
         },
         {
+            "name": "draftek_exp006",
+            "displayName": "Draftek experiment #006 (LOLIN S3 Pro + Sipeed SPI2HDMI module, HDMI monitor)",
+            "binaryDir": "build/draftek_exp006",
+            "cacheVariables": {
+                "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.bluetooth;sdkconfig.defaults.draftek_exp006",
+                "SDKCONFIG": "build/draftek_exp006/sdkconfig"
+            }
+        },
+        {
             "name": "zectrix_note4",
             "displayName": "ZECTRIX NOTE4 (monochrome SSD2683, internal flash)",
             "binaryDir": "build/zectrix_note4",

@@ -1,5 +1,5 @@
 /*
- * Draftek experiments #001 .. #005: board code (hooks of board.h).
+ * Draftek experiments #001 .. #006: board code (hooks of board.h).
  */
 #include <esp_log.h>
 #include <driver/gpio.h>
@@ -37,7 +37,7 @@ static void pre_sleep_draftek_deinit(void)
     (void)sd_card_deinit();
     /* Deep-sleep command, then the HAT's panel supply (experiment
      * #001: PWR, GPIO17) or the backlight (#003) off and held, or the
-     * panel lines parked (#004, display_deep_sleep_prepare()); the
+     * panel lines parked (#004, #006: display_deep_sleep_prepare()); the
      * chip-wide digital-pad hold keeps them and the RGB LED line low
      * through deep sleep. draftek_early_init() releases it. Under the
      * LVGL lock, so that no flush is on the SPI bus meanwhile. */
