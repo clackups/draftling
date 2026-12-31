@@ -16,13 +16,16 @@ in the git log.
 ### Changed
 
 - **Longer battery life with a Bluetooth keyboard.** The Bluetooth
-  radio now switches off between the keyboard's packets. Battery boards
-  with an e-paper screen or a reflective LCD also sleep for moments
-  between key presses. On one board with an e-paper screen this took the
-  consumption between key presses from 65 mA to 32 mA. If a computer does
-  not find such a device after you plug in the USB cable, press any of
-  its buttons briefly. HARDWARE.md lists the boards ("Power saving
-  between key presses").
+  radio now switches off between the keyboard's packets, and the device
+  asks keyboards for slightly longer pauses between them (15 ms), so
+  that there is time to switch it off. On a board with a 3.5" color
+  LCD at 5% backlight this took the consumption between key presses
+  from 85 mA to 65 mA. Battery boards with an e-paper screen or a
+  reflective LCD also sleep for moments between key presses: on one
+  with an e-paper screen the consumption went from 65 mA to 32 mA. If a
+  computer does not find such a device after you plug in the USB cable,
+  press any of its buttons briefly. HARDWARE.md lists the boards ("Power
+  saving between key presses").
 
 ### Fixed
 
