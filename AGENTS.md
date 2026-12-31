@@ -27,8 +27,10 @@ they differ. Never commit under any other identity.
 
 ## Experimental Branch
 
-This branch, `draftek-exp002` (PR #158, the Draftek experiments), is
-experimental and will not be merged into `main` as a whole. The
+This branch, `draftek-exp002` (PR #158, the Draftek experiments), will
+never be merged into `main`: it covers testing experiments only.
+Anything in it that other boards can use goes to `main` in a PR of its
+own. The
 dual-display feature (`DRAFTLING_DISPLAY_DUAL`, see "Two displays") is
 in `main`, without a board that uses it: make changes to it there and
 merge `main` into this branch. Leave this section out of whatever moves
