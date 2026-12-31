@@ -577,6 +577,33 @@ idf.py --preset zectrix_note4 -p <port> flash
   "Refresh: standard" under F1 -> Settings -> Display and restart.
 
 
+## Power saving between key presses
+
+While a Bluetooth keyboard is connected, these boards sleep for moments
+whenever there is nothing to do, also between two key presses:
+
+- Waveshare ESP32-S3-RLCD-4.2 and ESP32-S3-ePaper-3.97
+- LilyGO T5 E-Paper S3 Pro, Pro Lite and H752, LilyGO T5 4.7"
+- M5Stack PaperS3, PaperMono and PaperMono-Lite
+- Xteink X4 Pro and X4 Classic
+- Seeed reTerminal Sticky, reTerminal E1001 and TRMNL 7.5" DIY Kit
+- ZECTRIX NOTE4
+- Elecrow CrowPanel 5.79"
+- OnePage Reader
+- Draftek experiments #001, #002, #004 and #005
+
+Good to know:
+
+- On the Xteink X4 Pro and the LilyGO T5 E-Paper S3 Pro boards this only
+  works while the front-light is off (Backlight: 0%).
+- The device does not sleep while WiFi is on or a computer is connected
+  to its USB port.
+- The USB port is off during these moments. If a computer does not find
+  the device after you plug in the cable, press one of its buttons
+  briefly. Charging does not need this. (The reTerminal Sticky, the
+  reTerminal E1001 and the CrowPanel 5.79" have a separate USB chip and
+  are always found.)
+
 ## Boards without a MicroSD slot
 
 Any board can keep its documents in a partition of the ESP32's own

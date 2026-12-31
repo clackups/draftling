@@ -3,7 +3,6 @@
  */
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <esp_timer.h>
 #include <driver/gpio.h>
 
 #include "app_config.h"
@@ -128,12 +127,7 @@ static void note4_btn_init(void)
     g.pull_up_en = GPIO_PULLUP_ENABLE;
     ESP_ERROR_CHECK(gpio_config(&g));
 
-    esp_timer_create_args_t args = {};
-    args.callback = note4_btn_poll_cb;
-    args.name = "note4_btn";
-    esp_timer_handle_t timer = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    btn_poll_start(note4_btn_poll_cb);
 }
 
 extern const board_ops_t board_ops = {

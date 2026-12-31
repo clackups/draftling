@@ -2,7 +2,6 @@
  * Seeed Studio TRMNL 7.5" (OG) DIY Kit: board code (hooks of board.h).
  */
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <driver/gpio.h>
 
 #include "app_config.h"
@@ -61,12 +60,7 @@ static void trmnl_btn_init(void)
     g.pull_down_en = GPIO_PULLDOWN_DISABLE;
     gpio_config(&g);
 
-    esp_timer_create_args_t targs = {};
-    targs.callback = trmnl_btn_poll_cb;
-    targs.name     = "trmnl_btn";
-    esp_timer_handle_t t = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&targs, &t));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(t, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    btn_poll_start(trmnl_btn_poll_cb);
     ESP_LOGI(TAG, "TRMNL kit D1/D2 button poller started (GPIO%d/GPIO%d)",
              BTN_UP_PIN, BTN_DOWN_PIN);
 }

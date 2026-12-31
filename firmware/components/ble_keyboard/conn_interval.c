@@ -1,6 +1,5 @@
 /*
- * The shortest connection interval of boards that light-sleep
- * (CONFIG_DRAFTLING_LIGHT_SLEEP).
+ * The shortest connection interval.
  *
  * Keyboards ask for an interval of 7.5 to 11.25 ms once they are
  * connected, and Bluedroid grants whatever they ask for. The controller

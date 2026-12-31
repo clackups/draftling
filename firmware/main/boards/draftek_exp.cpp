@@ -47,25 +47,7 @@ static void pre_sleep_draftek_deinit(void)
     gpio_deep_sleep_hold_en();
 }
 
-#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
-/* ESP-IDF isolates every pin during light sleep. Keep the ones in use as
- * they are: the panel's and the card's control lines would float, and
- * BOOT would lose its pull-up. */
-static void draftek_keep_pins_in_light_sleep(void)
-{
-    const int pins[] = { EPD_MOSI_PIN, EPD_SCK_PIN, EPD_CS_PIN, EPD_DC_PIN,
-                         EPD_RST_PIN, EPD_BUSY_PIN,
-                         SD_SPI_MOSI_PIN, SD_SPI_MISO_PIN, SD_SPI_SCK_PIN,
-                         SD_SPI_CS_PIN, WAKEUP_GPIO_NUM, BOARD_WS2812_PIN };
-    for (int pin : pins) gpio_sleep_sel_dis((gpio_num_t)pin);
-}
-#endif
-
 extern const board_ops_t board_ops = {
     .early_init = draftek_early_init,
     .pre_sleep = pre_sleep_draftek_deinit,
-#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
-    .buttons_init = draftek_keep_pins_in_light_sleep,
-    .wakeup_short_press = light_sleep_pause_for_usb,
-#endif
 };

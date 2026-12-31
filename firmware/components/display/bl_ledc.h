@@ -9,6 +9,17 @@
 #include <driver/gpio.h>
 #include <driver/ledc.h>
 #include <esp_err.h>
+#include "keep_awake.h"
+
+/* Light sleep stops the PWM: no sleep while a channel is on. */
+static inline void bl_ledc_keep_awake(ledc_channel_t channel, uint32_t duty)
+{
+    static KeepAwake awake("backlight");
+    static uint32_t on = 0;
+    if (duty) on |= 1u << channel;
+    else      on &= ~(1u << channel);
+    awake.hold(on != 0);
+}
 
 /* Route pin to an LEDC channel at initial_duty. Releases a deep-sleep
  * pad hold first: display_deep_sleep_prepare() latches the pin "off",
@@ -36,6 +47,7 @@ static inline void bl_ledc_setup(int pin, ledc_timer_t timer, ledc_channel_t cha
     c.duty       = initial_duty;
     c.hpoint     = 0;
     ESP_ERROR_CHECK(ledc_channel_config(&c));
+    bl_ledc_keep_awake(channel, initial_duty);
 }
 
 /* percent (clamped to 0..100) of duty_max. */
@@ -52,4 +64,5 @@ static inline void bl_ledc_write(ledc_channel_t channel, uint32_t duty)
 {
     ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_set_duty(LEDC_LOW_SPEED_MODE, channel, duty));
     ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_update_duty(LEDC_LOW_SPEED_MODE, channel));
+    bl_ledc_keep_awake(channel, duty);
 }

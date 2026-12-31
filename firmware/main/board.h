@@ -85,9 +85,9 @@ void pre_sleep_autosave(void);
  * buttons (page turn, Esc, F1, ...) drive the editor. */
 void inject_key(uint8_t keycode);
 
-#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
-/* wakeup_short_press of light-sleeping boards: stay awake for 10 s, so
- * that a computer on the USB port can find the device. */
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP) && defined(CONFIG_DRAFTLING_NATIVE_USB_PORT)
+/* Stay awake for 10 s, so that a computer on the USB port can find the
+ * device. btn_update() calls it. */
 void light_sleep_pause_for_usb(void);
 #endif
 
@@ -96,10 +96,13 @@ void board_power_button_sleep(void);
 
 /* Poll period and long-press threshold shared by the board button
  * pollers. */
-#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
-#define BTN_POLL_PERIOD_MS    100   /* every poll ends a light sleep */
-#else
 #define BTN_POLL_PERIOD_MS    30
+/* The period while no button is pressed: every poll ends a light
+ * sleep. */
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+#define BTN_IDLE_PERIOD_MS    60
+#else
+#define BTN_IDLE_PERIOD_MS    BTN_POLL_PERIOD_MS
 #endif
 #define BTN_LONG_PRESS_MS     2000
 #define BTN_LONG_PRESS_TICKS  (BTN_LONG_PRESS_MS / BTN_POLL_PERIOD_MS)
@@ -120,6 +123,12 @@ typedef struct {
 typedef enum { BTN_EV_NONE, BTN_EV_SHORT, BTN_EV_LONG } btn_event_t;
 
 btn_event_t btn_update(btn_state_t *b, bool raw_down, int samples, int long_ticks);
+
+/* Calls poll, which samples buttons with btn_update(), every
+ * BTN_POLL_PERIOD_MS on the esp_timer task (BTN_IDLE_PERIOD_MS while
+ * btn_update() saw no button pressed). At most BTN_POLLERS_MAX. */
+#define BTN_POLLERS_MAX 4
+void btn_poll_start(void (*poll)(void *arg));
 
 /* A row of buttons that each inject one key on release (no long
  * press). */

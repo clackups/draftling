@@ -21,14 +21,7 @@ CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
 # at 240 MHz (the CPU still idles at 80 MHz).
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
-# Automatic light sleep (DRAFTLING_LIGHT_SLEEP): the main crystal keeps
-# running for the Bluetooth clock. A key wakes the editor at once, so
-# the key timer only serves connection changes and the like.
-# Sleeps are short, since the radio wakes the chip for every connection
-# event (15 ms, see conn_interval.c): faster entry, 3 ms are enough.
-CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
-CONFIG_PM_SLP_IRAM_OPT=y
+# Light sleep (DRAFTLING_LIGHT_SLEEP) lasts a few ms at a time, since the
+# radio wakes the chip for every connection event (15 ms, see
+# conn_interval.c): 3 ms are enough to enter it.
 CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3
-CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
-CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
-CONFIG_DRAFTLING_KEY_DRAIN_PERIOD_MS=100

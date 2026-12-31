@@ -3,7 +3,6 @@
  * board.h).
  */
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <driver/gpio.h>
 
 #include "app_config.h"
@@ -125,12 +124,7 @@ static void crowpanel_menu_key_init(void)
     g.pull_down_en = GPIO_PULLDOWN_DISABLE;
     gpio_config(&g);
 
-    esp_timer_create_args_t targs = {};
-    targs.callback = crowpanel_menu_key_poll_cb;
-    targs.name     = "crowpanel_menu";
-    esp_timer_handle_t t = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&targs, &t));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(t, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    btn_poll_start(crowpanel_menu_key_poll_cb);
     ESP_LOGI(TAG, "CrowPanel Menu button poller started (GPIO%d)", WAKEUP_GPIO_NUM);
 }
 
@@ -158,12 +152,7 @@ static void crowpanel_nav_init(void)
     g.pull_down_en = GPIO_PULLDOWN_DISABLE;
     gpio_config(&g);
 
-    esp_timer_create_args_t targs = {};
-    targs.callback = crowpanel_nav_poll_cb;
-    targs.name     = "crowpanel_nav";
-    esp_timer_handle_t t = NULL;
-    ESP_ERROR_CHECK(esp_timer_create(&targs, &t));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(t, (uint64_t)BTN_POLL_PERIOD_MS * 1000));
+    btn_poll_start(crowpanel_nav_poll_cb);
     ESP_LOGI(TAG, "CrowPanel Back/dial-switch poller started "
                   "(Back=GPIO%d, Up=GPIO%d, Down=GPIO%d, OK=GPIO%d)",
              BTN_BACK_PIN, BTN_DIAL_UP_PIN, BTN_DIAL_DOWN_PIN, BTN_DIAL_OK_PIN);

@@ -25,3 +25,7 @@ CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n
 # code layout, and the board panicked with "Cache error" on core 1 at
 # the first NVS read of every boot.
 CONFIG_FREERTOS_IN_IRAM=y
+
+# Dynamic frequency scaling: 160 MHz while idle (see app_main() and
+# DRAFTLING_CPU_MIN_FREQ_MHZ).
+CONFIG_PM_ENABLE=y

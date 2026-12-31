@@ -524,6 +524,8 @@ extern "C" void display_flush(void)
     bool do_full = s_force_full || huge || fast_scroll ||
                    s_partial_count >= EPDIY_FULL_REFRESH_INTERVAL;
 
+    static KeepAwake awake("epdiy");   /* the LCD peripheral scans the panel */
+    awake.hold(true);
     epd_poweron();
     if (do_full) {
         /* MODE_GC16: full-screen 16-gray flashing update, clears any
@@ -539,6 +541,7 @@ extern "C" void display_flush(void)
         s_partial_count++;
     }
     epd_poweroff();
+    awake.hold(false);
 
     s_last_flush_us = esp_timer_get_time();
     clear_dirty();
