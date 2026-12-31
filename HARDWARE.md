@@ -515,6 +515,12 @@ board.
   LOLIN S3 Pro is closed (it connects the battery to GPIO3).
 - BOOT wakes the device and forgets the paired keyboards on a 2 s hold.
 - SD card via USB and Sync via browser on the USB-C port.
+- To save power, the chip sleeps for moments between key presses: it
+  takes 31 to 33 mA from the battery while a keyboard is connected and
+  nothing is typed.
+- The USB port is off during these moments. If the computer does not
+  find the device after you plug in the cable, press BOOT briefly (about
+  half a second). Charging does not need this.
 - The RGB LED is switched off.
 
 Wiring from the adapter board to the LOLIN S3 Pro (3.3V to 3.3V, GND to

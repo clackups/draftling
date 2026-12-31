@@ -41,7 +41,8 @@ in the git log.
 - **Draftek experiment #005.** A WEMOS LOLIN S3 Pro wired to a 5.76"
   920x680 e-paper panel (`draftek_exp005`), with a fast refresh for
   typing, MicroSD, battery level, SD card via USB and Sync via browser.
-  See HARDWARE.md for the wiring.
+  It sleeps for moments between key presses to save power. See
+  HARDWARE.md for the wiring.
 
 - **Typewriter scroll at the bottom.** F1 -> Settings -> Editor ->
   "Typewriter scroll" has a new choice, "bottom": the row you are

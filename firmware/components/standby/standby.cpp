@@ -34,6 +34,7 @@
 #include <cinttypes>
 #include <esp_log.h>
 #include <esp_sleep.h>
+#include <esp_pm.h>
 #include <esp_timer.h>
 #include <esp_system.h>
 #include <nvs_flash.h>
@@ -501,6 +502,19 @@ static void enter_sleep(void)
         /* Does not return */
     }
 #endif /* CONFIG_DRAFTLING_MODEL_LILYGO_T5_EPD_S3_PRO_H752 */
+
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    /* End automatic light sleep and drop the wake sources it left armed:
+     * its timer would wake the chip from deep sleep at once. */
+    {
+        esp_pm_config_t pm = {};
+        pm.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+        pm.min_freq_mhz = 80;
+        pm.light_sleep_enable = false;
+        esp_pm_configure(&pm);
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    }
+#endif
 
 #if SOC_PM_SUPPORT_EXT0_WAKEUP && CONFIG_DRAFTLING_WAKEUP_GPIO >= 0
     /* EXT0's level comparator and the RTC IO pull-up we are about to

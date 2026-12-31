@@ -10,6 +10,10 @@
 #include <driver/spi_master.h>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+#include <esp_event.h>
+#include <esp_wifi.h>
+#endif
 #include <driver/rmt_tx.h>
 #include <driver/i2c_master.h>
 #include "sdkconfig.h"
@@ -343,6 +347,74 @@ static void sleep_button_init(void)
              CONFIG_DRAFTLING_SLEEP_BUTTON_GPIO);
 }
 #endif /* CONFIG_DRAFTLING_SLEEP_BUTTON_GPIO >= 0 */
+
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+/* ---- Automatic light sleep ----
+ *
+ * The chip sleeps whenever every task waits for at least
+ * CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP ticks; the Bluetooth controller
+ * wakes it for the keyboard's connection events. It stays awake while a
+ * computer is connected to the USB port
+ * (CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION), while TinyUSB owns the port
+ * (usb_msc.cpp, kermit_port.c) and while WiFi is on. */
+static esp_pm_lock_handle_t s_wifi_awake_lock = NULL;
+
+static void light_sleep_wifi_event(void *arg, esp_event_base_t base,
+                                   int32_t id, void *data)
+{
+    (void)arg; (void)base; (void)data;
+    if (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_AP_START)
+        esp_pm_lock_acquire(s_wifi_awake_lock);
+    else if (id == WIFI_EVENT_STA_STOP || id == WIFI_EVENT_AP_STOP)
+        esp_pm_lock_release(s_wifi_awake_lock);
+}
+
+/* ESP-IDF turns the USB pads off for every sleep, so a computer plugged
+ * in meanwhile cannot find the device: this keeps the chip awake long
+ * enough for it, and the connection then holds its own lock. */
+void light_sleep_pause_for_usb(void)
+{
+    static esp_pm_lock_handle_t lock = NULL;
+    static esp_timer_handle_t timer = NULL;
+    if (!timer) {
+        if (!lock && esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "usb_wait",
+                                        &lock) != ESP_OK) return;
+        esp_timer_create_args_t targs = {};
+        targs.callback = [](void *) { esp_pm_lock_release(lock); };
+        targs.name     = "usb_wait";
+        if (esp_timer_create(&targs, &timer) != ESP_OK) return;
+    }
+    if (esp_timer_is_active(timer)) return;
+    esp_pm_lock_acquire(lock);
+    esp_timer_start_once(timer, 10 * 1000 * 1000);
+}
+
+/* At the end of app_main(), when the drivers have set up their pins. */
+static void light_sleep_start(void)
+{
+    esp_err_t err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "wifi_on",
+                                       &s_wifi_awake_lock);
+    if (err == ESP_OK) {
+        /* wifi_manager creates the loop only when WiFi is first used. */
+        err = esp_event_loop_create_default();
+        if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;   /* exists */
+    }
+    if (err == ESP_OK)
+        err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID,
+                                         light_sleep_wifi_event, NULL);
+    if (err == ESP_OK) {
+        esp_pm_config_t pm = {};
+        pm.max_freq_mhz       = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+        pm.min_freq_mhz       = 80;
+        pm.light_sleep_enable = true;
+        err = esp_pm_configure(&pm);
+    }
+    if (err != ESP_OK)
+        ESP_LOGW(TAG, "Light sleep not enabled: %s", esp_err_to_name(err));
+    else
+        ESP_LOGI(TAG, "Automatic light sleep enabled");
+}
+#endif
 
 extern "C" void app_main(void)
 {
@@ -1194,6 +1266,10 @@ extern "C" void app_main(void)
         if (r != FW_UPDATE_BOOT_NORMAL)
             editor_ui_firmware_update_notice(r == FW_UPDATE_BOOT_ROLLED_BACK, ver);
     }
+#endif
+
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    light_sleep_start();
 #endif
 
 #if defined(CONFIG_DRAFTLING_NO_BLUETOOTH)

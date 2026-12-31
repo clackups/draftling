@@ -18,7 +18,17 @@ CONFIG_TINYUSB_CDC_RX_BUFSIZE=4096
 CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
 
 # Less delay after a key: the editor lays out and draws a line faster
-# at 240 MHz (the CPU still idles at 80 MHz), and the key queue is
-# read every 10 ms instead of 20.
+# at 240 MHz (the CPU still idles at 80 MHz).
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
-CONFIG_DRAFTLING_KEY_DRAIN_PERIOD_MS=10
+
+# Automatic light sleep (DRAFTLING_LIGHT_SLEEP): the main crystal keeps
+# running for the Bluetooth clock. A key wakes the editor at once, so
+# the key timer only serves connection changes and the like.
+# Sleeps are short, since the radio wakes the chip for every connection
+# event (30 ms, see ble_keyboard.cpp): faster entry, 3 ms are enough.
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_PM_SLP_IRAM_OPT=y
+CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3
+CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
+CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
+CONFIG_DRAFTLING_KEY_DRAIN_PERIOD_MS=100

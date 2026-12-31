@@ -19189,6 +19189,9 @@ extern "C" void editor_ui_handle_key(const void *event)
 #endif
         if (ev->keycode == KB_KEYCODE_CAPS_LOCK && !caps_repeats) {
             if (s_key_queue) xQueueSend(s_key_queue, ev, 0);
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+            draftling_lvgl_port_wake();
+#endif
             return;
         }
 
@@ -19201,6 +19204,9 @@ extern "C" void editor_ui_handle_key(const void *event)
         if (s_key_queue) {
             xQueueSend(s_key_queue, ev, 0);
         }
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+        draftling_lvgl_port_wake();
+#endif
     } else {
         /* Key released -- cancel repeat for the released key */
         if (s_repeat_held && ev->keycode == s_repeat_ev.keycode) {
@@ -19214,9 +19220,24 @@ extern "C" void editor_ui_handle_key(const void *event)
 
 /* Called periodically by an LVGL timer.  If a key is held longer than
  * KEY_REPEAT_DELAY_MS, inject the stored key event at the repeat rate. */
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+/* A key was queued: read it now, not when the slow drain timer is due. */
+static void key_wake_hook(void)
+{
+    if (s_key_drain_timer) lv_timer_ready(s_key_drain_timer);
+    if (s_repeat_timer && s_repeat_held) lv_timer_resume(s_repeat_timer);
+}
+#endif
+
 static void key_repeat_cb(lv_timer_t *timer)
 {
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    /* Let the chip sleep; the next key resumes the timer
+     * (key_wake_hook()). */
+    if (!s_repeat_held) lv_timer_pause(timer);
+#else
     (void)timer;
+#endif
     if (!s_repeat_held || s_host_paste_pending) return;
 
     uint32_t now = xTaskGetTickCount();
@@ -21469,6 +21490,9 @@ extern "C" void editor_ui_init(void)
      * Created here (not in build_screens) so a theme rebuild does
      * not destroy the timer that owns the rebuild's own call stack. */
     s_key_drain_timer = lv_timer_create(key_drain_cb, KEY_DRAIN_PERIOD_MS, NULL);
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+    draftling_lvgl_port_set_wake_hook(key_wake_hook);
+#endif
 
 #if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
     /* Anti-aliased text (on unless turned off), before the first frame. */

@@ -25,6 +25,14 @@ lv_display_t *draftling_lvgl_port_second_display(void);
 bool draftling_lvgl_port_lock(int timeout_ms);
 void draftling_lvgl_port_unlock(void);
 
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+/* Run the LVGL task now instead of when its next timer is due: called
+ * after a key was queued, from any task (not an ISR). The hook runs on
+ * the LVGL task, with the lock held, before the LVGL timers. */
+void draftling_lvgl_port_wake(void);
+void draftling_lvgl_port_set_wake_hook(void (*hook)(void));
+#endif
+
 /* Runtime 180-degree display flip. The effective rotation is the
  * build-time base rotation plus an optional 180 degrees; a 180 flip
  * does not change the reported resolution, so it can be toggled live

@@ -707,6 +707,33 @@ events (modem sleep on the main crystal,
 `sdkconfig.defaults.bluetooth.esp32s3`): 65 -> 50 mA idle with a
 keyboard connected, measured on a LOLIN S3 Pro with an e-paper panel.
 
+`DRAFTLING_LIGHT_SLEEP` (derived; Draftek experiment #005) adds
+automatic light sleep, 50 -> 31-33 mA there: `light_sleep_start()` at the
+end of `app_main()`, with tickless idle, the main crystal on during
+sleep and a 3 ms minimum sleep in the board's sdkconfig defaults. Only
+a computer on the USB port (`CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION`),
+TinyUSB (`usb_keep_awake()` in `usb_msc.cpp` / `kermit_port.c`) and WiFi
+keep the chip awake. What it needs:
+- No short periodic timers: LVGL's tick comes from `esp_timer_get_time()`,
+  a key wakes the LVGL task (`draftling_lvgl_port_wake()`, the hook makes
+  the key drain timer due), the key-repeat timer pauses, and buttons are
+  polled every 100 ms.
+- The board file calls `gpio_sleep_sel_dis()` on every pin in use:
+  ESP-IDF isolates the others during sleep.
+- The USB pads are off in sleep, so a computer plugged in later does not
+  see the device until a short press of BOOT keeps it awake for 10 s
+  (`light_sleep_pause_for_usb()`).
+- `standby.cpp` turns light sleep off and clears its wake sources before
+  deep sleep: the timer left armed would wake the chip at once.
+- The connection interval decides the saving, as every event wakes the
+  chip, and the controller keeps the radio on when the gap is 7.5 ms or
+  less. Keyboards ask for 7.5 to 11.25 ms, so `conn_interval.c`
+  (`components/ble_keyboard`, compiled into the `bt` library and linked
+  with `-Wl,--wrap`) raises every interval Bluedroid sets to 15 ms and
+  scales the slave latency down with it. Idle current at the battery:
+  31-33 mA with three keyboards; without it 39 mA at 11.25 ms and over
+  60 mA at 7.5 and 8.75 ms.
+
 `app_config.h` defines display-dimension and scale macros from Kconfig
 symbols and then delegates all board-specific pin constants to a thin
 per-board header included from `main/boards/`. Each file in `main/boards/`

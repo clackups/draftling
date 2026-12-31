@@ -85,12 +85,22 @@ void pre_sleep_autosave(void);
  * buttons (page turn, Esc, F1, ...) drive the editor. */
 void inject_key(uint8_t keycode);
 
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+/* wakeup_short_press of light-sleeping boards: stay awake for 10 s, so
+ * that a computer on the USB port can find the device. */
+void light_sleep_pause_for_usb(void);
+#endif
+
 /* wakeup_short_press of boards whose wake button is labelled Power. */
 void board_power_button_sleep(void);
 
 /* Poll period and long-press threshold shared by the board button
  * pollers. */
+#if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
+#define BTN_POLL_PERIOD_MS    100   /* every poll ends a light sleep */
+#else
 #define BTN_POLL_PERIOD_MS    30
+#endif
 #define BTN_LONG_PRESS_MS     2000
 #define BTN_LONG_PRESS_TICKS  (BTN_LONG_PRESS_MS / BTN_POLL_PERIOD_MS)
 

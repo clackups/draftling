@@ -23,7 +23,7 @@ idf_component_register(
     ## esp_hal_usb provides hal/usb_serial_jtag_hal.h, used by
     ## teardown_locked() (see its comment) to hand the internal FSLS
     ## PHY back to USB-Serial-JTAG when SD-via-USB is switched off.
-    PRIV_REQUIRES sd_card esp_timer esp_hal_usb
+    PRIV_REQUIRES sd_card esp_timer esp_pm esp_hal_usb
 )
 
 if(CONFIG_DRAFTLING_HAS_USB_MSC)

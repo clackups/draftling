@@ -1442,6 +1442,16 @@ config DRAFTLING_DISPLAY_SSD2683
     bool
     default y if DRAFTLING_MODEL_ZECTRIX_NOTE4
 
+# DRAFTLING_LIGHT_SLEEP: the chip light-sleeps whenever nothing is to be
+# done, the Bluetooth connection included (light_sleep_start() in
+# main.cpp). The board's sdkconfig.defaults sets the ESP-IDF options it
+# needs, and its board file keeps the used pins at their levels in sleep
+# (gpio_sleep_sel_dis()). Not for boards with a PWM backlight, a
+# touchscreen or a USB keyboard host.
+config DRAFTLING_LIGHT_SLEEP
+    bool
+    default y if DRAFTLING_MODEL_DRAFTEK_EXP005
+
 # DRAFTLING_DISPLAY_SSD2677 selects display_ssd2677.cpp: a monochrome
 # SSD2677 panel over 3-wire SPI (GDEH0576T81, 920x680).
 config DRAFTLING_DISPLAY_SSD2677
