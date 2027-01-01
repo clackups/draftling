@@ -185,10 +185,8 @@ static long file_size_of(FILE *f)
     return n;
 }
 
-esp_err_t git_odb_hash_file(git_obj_type type, const char *path, git_oid *out)
+static esp_err_t hash_stream(git_obj_type type, FILE *f, git_oid *out)
 {
-    FILE *f = fopen(path, "rb");
-    if (!f) return ESP_ERR_NOT_FOUND;
     long size = file_size_of(f);
     uint8_t *buf = malloc(IO_CHUNK);
     git_sha1_ctx *c = git_sha1_new();
@@ -208,6 +206,14 @@ esp_err_t git_odb_hash_file(git_obj_type type, const char *path, git_oid *out)
     if (!git_sha1_final(c, raw) && ret == ESP_OK) ret = ESP_FAIL;   /* frees c */
     if (ret == ESP_OK) git_oid_from_raw(out, raw);
     free(buf);
+    return ret;
+}
+
+esp_err_t git_odb_hash_file(git_obj_type type, const char *path, git_oid *out)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return ESP_ERR_NOT_FOUND;
+    esp_err_t ret = hash_stream(type, f, out);
     fclose(f);
     return ret;
 }
@@ -280,12 +286,15 @@ esp_err_t git_odb_writer_finish(git_odb_writer *w, git_oid *out_oid)
     git_oid oid;
     git_oid_from_raw(&oid, raw);
     if (out_oid) *out_oid = oid;
+    char p[352];
+    object_path(&oid, p, sizeof(p));
+    /* Mostly this is enough: rename() does not replace a file, and the
+     * object's folder exists. */
+    if (rename(w->tmp, p) == 0) return ESP_OK;
     if (git_odb_exists(&oid)) { remove(w->tmp); return ESP_OK; }
-
-    char dir[352], p[352];
+    char dir[352];
     snprintf(dir, sizeof(dir), "%s/objects/%c%c", s_gitdir, oid.hex[0], oid.hex[1]);
     mkdir(dir, 0777);
-    object_path(&oid, p, sizeof(p));
     if (rename(w->tmp, p) != 0) { remove(w->tmp); return ESP_FAIL; }
     return ESP_OK;
 }
@@ -309,14 +318,15 @@ esp_err_t git_odb_write(git_obj_type type, const void *data, size_t len,
 
 esp_err_t git_odb_write_file(git_obj_type type, const char *path, git_oid *out_oid)
 {
-    git_oid oid;
-    esp_err_t ret = git_odb_hash_file(type, path, &oid);
-    if (ret != ESP_OK) return ret;
-    if (out_oid) *out_oid = oid;
-    if (git_odb_exists(&oid)) return ESP_OK;
-
+    /* One open for both passes: in a large folder it takes longer than
+     * reading the file. */
     FILE *f = fopen(path, "rb");
     if (!f) return ESP_ERR_NOT_FOUND;
+    git_oid oid;
+    esp_err_t ret = hash_stream(type, f, &oid);
+    if (ret == ESP_OK && out_oid) *out_oid = oid;
+    if (ret != ESP_OK || git_odb_exists(&oid)) { fclose(f); return ret; }
+
     long size = file_size_of(f);
     uint8_t *buf = malloc(IO_CHUNK);
     git_odb_writer w;

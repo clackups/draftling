@@ -2888,6 +2888,13 @@ deleted against the server's copy via `git_diff_line_counts()` in
 `git_merge.c`; used by the Alt+I file information page),
 `git_sync_draftbox_connect()`.
 
+The long steps count in the status text (`notify_count()`, at most every
+2 s): storing the worktree's files and writing the pack.
+`git_odb_write_file()` opens the document once for hashing and storing,
+and `git_odb_writer_finish()` tries the rename first and looks for the
+object or makes its folder only when that fails: every path lookup on
+the card costs time.
+
 Status and error messages name the server by the host part of
 `repo_url` (`remote_host()`: "Contacting github.com...", "Pushing to
 github.com..."), never the word "remote".

@@ -372,7 +372,8 @@ static void put_be32(FILE *f, git_sha1_ctx *sha, uint32_t v)
     put_bytes(f, sha, b, 4);
 }
 
-esp_err_t git_pack_write_file(const char *path, const git_oidset *set)
+esp_err_t git_pack_write_file(const char *path, const git_oidset *set,
+                              void (*progress)(int done, int total))
 {
     FILE *f = fopen(path, "wb");
     if (!f) return ESP_FAIL;
@@ -389,6 +390,7 @@ esp_err_t git_pack_write_file(const char *path, const git_oidset *set)
     }
 
     for (int i = 0; i < set->n && ret == ESP_OK; i++) {
+        if (progress) progress(i, set->n);
         git_odb_stream s;
         ret = git_odb_stream_open(&s, &set->v[i]);
         if (ret != ESP_OK) break;

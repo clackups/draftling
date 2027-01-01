@@ -37,6 +37,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <esp_heap_caps.h>
 #include <esp_netif_sntp.h>
 #include <esp_wifi.h>
@@ -114,6 +115,30 @@ static void notify(git_sync_state_t st, const char *msg)
 {
     s_state = st;
     if (s_callback) s_callback(st, msg);
+}
+
+/* Counting messages of the long steps, at most one every 2 s (an e-paper
+ * screen takes its time). */
+static void notify_count(const char *what, int done, int total)
+{
+    static int64_t last = 0;
+    int64_t now = esp_timer_get_time();
+    if (done == 0) last = now;
+    if (now - last < 2000000) return;
+    last = now;
+    char msg[80];
+    snprintf(msg, sizeof(msg), "%s %d/%d", what, done, total);
+    notify(GIT_SYNC_IN_PROGRESS, msg);
+}
+
+static void commit_progress(int done, int total)
+{
+    notify_count("Committing local changes...", done, total);
+}
+
+static void pack_progress(int done, int total)
+{
+    notify_count("Preparing the upload...", done, total);
 }
 
 /* Status messages name the server by its host name ("Pushing to
@@ -302,8 +327,12 @@ static esp_err_t build_worktree_subtree(const git_oid *base, git_oid *out, int *
     int count = 0;
     esp_err_t lr = sd_card_list_dir(s_cfg.local_path, &entries, &count);
     if (lr != ESP_OK) { git_tree_free(&t); return lr; }
+    int ndocs = 0, n = 0;
+    for (int i = 0; i < count; i++)
+        if (!entries[i].is_dir && is_doc(entries[i].name)) ndocs++;
     for (int i = 0; i < count; i++) {
         if (entries[i].is_dir || !is_doc(entries[i].name)) continue;
+        commit_progress(n++, ndocs);
 
         char path[400];
         joinp(path, sizeof(path), s_cfg.local_path, entries[i].name);
@@ -542,6 +571,7 @@ static esp_err_t full_build_worktree(const git_oid *base, git_oid *out, int *out
     }
     int known = t.n;    /* t.v[0 .. known) stays sorted for the lookups below */
     for (int i = 0; i < local.n && ret == ESP_OK; i++) {
+        commit_progress(i, local.n);
         char path[400];
         full_abs(path, sizeof(path), s_cfg.local_path, local.v[i].path);
         if (!path[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
@@ -1126,9 +1156,12 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
 
         char pack[160];
         snprintf(pack, sizeof(pack), "%s/tmp/push.pack", git_repo_gitdir());
-        ret = git_pack_write_file(pack, &set);
+        ret = git_pack_write_file(pack, &set, pack_progress);
         git_oidset_free(&set);
         if (ret != ESP_OK) { remove(pack); set_error("Cannot build packfile"); return ret; }
+
+        snprintf(msg, sizeof(msg), "Pushing to %s...", host);
+        notify(GIT_SYNC_IN_PROGRESS, msg);
 
         /* A connection that breaks while sending (a weak WiFi signal)
          * is retried. If the server did apply a push whose answer was
