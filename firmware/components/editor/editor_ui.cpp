@@ -13059,6 +13059,68 @@ static void format_bytes(char *buf, size_t n, uint64_t bytes)
     else snprintf(buf, n, "%u MB", (unsigned)(bytes / (1024 * 1024)));
 }
 
+/* ---- Long jobs on the LVGL task ----
+ * A job that goes through every file of a project (its Git status, its
+ * deletion) takes minutes in a large one. It calls job_step() for each
+ * file, which shows a message with the count, draws it at once and
+ * takes the keys typed meanwhile. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+#define JOB_REDRAW_MS 3000
+#else
+#define JOB_REDRAW_MS 500
+#endif
+static const char *s_job_title = NULL;
+static const char *s_job_text = NULL;      /* printf format with two %d, or one */
+static bool        s_job_shown = false;
+static uint32_t    s_job_start = 0, s_job_last = 0;
+static int         s_job_count = 0;
+
+static void job_begin(const char *title, const char *text)
+{
+    s_job_title = title;
+    s_job_text = text;
+    s_job_shown = false;
+    s_job_start = s_job_last = lv_tick_get();
+    s_job_count = 0;
+}
+
+/* Returns false once Esc was pressed. */
+static bool job_step(int done, int total)
+{
+    bool go_on = true;
+    kb_event_t ev;
+    if (s_job_shown)
+        while (xQueueReceive(s_key_queue, &ev, 0) == pdTRUE)
+            if (ev.pressed && ev.keycode == KB_KEY_ESCAPE) go_on = false;
+    if (lv_tick_elaps(s_job_last) < JOB_REDRAW_MS) return go_on;
+    char text[160];
+    snprintf(text, sizeof(text), s_job_text, done, total);
+    show_msg_popup(s_job_title, text, true);
+    s_job_shown = true;
+    lv_refr_now(NULL);
+    standby_reset_timer();
+    s_job_last = lv_tick_get();
+    return go_on;
+}
+
+static void job_end(void)
+{
+    ESP_LOGI(TAG, "%s: %u ms", s_job_title, (unsigned)lv_tick_elaps(s_job_start));
+    if (!s_job_shown) return;
+    /* Keys typed while it ran were not meant for what comes next. */
+    xQueueReset(s_key_queue);
+    close_msg_popup();
+    s_job_shown = false;
+}
+
+static void project_git_status(const char *dir, git_sync_project_status_t *st)
+{
+    job_begin("Git status", "Comparing the files with the copies on the server: "
+                            "%d of %d\nEsc: stop");
+    git_sync_project_status(dir, st, job_step);
+    job_end();
+}
+
 /* Project name, number of documents, total size and Git status. */
 static void build_projectinfo_text(std::string &out, int cols, const char *name)
 {
@@ -13087,8 +13149,10 @@ static void build_projectinfo_text(std::string &out, int cols, const char *name)
     help_row(out, cols, kc, "Repository", repo);
     help_row(out, cols, kc, "Branch", branch);
     git_sync_project_status_t st;
-    git_sync_project_status(dir, &st);
-    if (st.busy) {
+    project_git_status(dir, &st);
+    if (st.cancelled) {
+        help_row(out, cols, kc, "Status", "not checked (stopped with Esc)");
+    } else if (st.busy) {
         help_row(out, cols, kc, "Status", "sync in progress");
     } else if (st.error) {
         help_row(out, cols, kc, "Status", "cannot read the repository");
@@ -14935,7 +14999,11 @@ static void show_project_delete_prompt(const char *name)
         return;
     }
     git_sync_project_status_t st;
-    git_sync_project_status(dir, &st);
+    project_git_status(dir, &st);
+    if (st.cancelled) {
+        editor_ui_set_status("Delete cancelled");
+        return;
+    }
     if (st.busy) {
         editor_ui_set_status("Delete: wait for Git sync to finish");
         return;
@@ -15041,7 +15109,9 @@ static void delete_prompt_activate(void)
             editor_ui_set_status("A file of this project is open -- close it first");
             return;
         }
-        esp_err_t err = project_delete(pname);
+        job_begin("Delete project", "Deleting the files: %d\nPlease wait.");
+        esp_err_t err = project_delete(pname, [] { job_step(++s_job_count, 0); });
+        job_end();
         if (strcmp(s_last_project, pname) == 0) {
             s_last_project[0] = '\0';
             projects_set_last("");

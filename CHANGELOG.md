@@ -68,6 +68,12 @@ in the git log.
   a project, the device stood still for a long time when it opened the
   project, and it could run out of memory.
 
+- **Deleting a large project no longer looks like a freeze.** The device
+  first compares every file with the copy on the Git server, then
+  deletes them one by one, and did not react meanwhile. Both are faster
+  now and show how far they are; Esc stops the comparison. The same
+  goes for the project information (Alt+I).
+
 - **Opening, saving and closing files is fast in a large project.** In a
   folder of 3900 files, saving took over 10 seconds and closing about
   as long, even without changes; now both take less than half a second.

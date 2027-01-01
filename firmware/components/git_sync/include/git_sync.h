@@ -106,9 +106,16 @@ typedef struct {
     int  modified;       /* changed since the last push */
     int  not_pushed;     /* not on the server yet */
     int  deleted_locally;/* on the server, deleted here (next sync deletes them there) */
+    bool cancelled;      /* progress() said so; the counts are incomplete */
 } git_sync_project_status_t;
 
-void git_sync_project_status(const char *project_dir, git_sync_project_status_t *st);
+/* Called before each file; false ends the check. */
+typedef bool (*git_sync_progress_cb_t)(int done, int total);
+
+/* Reads every document: minutes in a project of thousands. progress may
+ * be NULL. */
+void git_sync_project_status(const char *project_dir, git_sync_project_status_t *st,
+                             git_sync_progress_cb_t progress);
 
 /* Connect to a Draftbox repository (github.com/clackups/draftbox):
  * exchange the 8-digit one-time password for an access token via

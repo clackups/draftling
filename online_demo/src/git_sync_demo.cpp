@@ -312,7 +312,8 @@ git_sync_file_status_t git_sync_file_diff(const char *project_dir, const char *n
                           added, deleted);
 }
 
-void git_sync_project_status(const char *project_dir, git_sync_project_status_t *st)
+void git_sync_project_status(const char *project_dir, git_sync_project_status_t *st,
+                             git_sync_progress_cb_t)
 {
     memset(st, 0, sizeof(*st));
     st->configured = load_cfg(project_dir).configured;

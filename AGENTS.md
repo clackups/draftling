@@ -1923,7 +1923,10 @@ reader firmware sharing the card -- with their `.meta` sidecars, then
 `git.cfg` and `.git` unless the project has its own; a taken name
 gets `-2`, `-3`, ... from `project_free_file_name()`), `project_stats()`
 and the per-project `.project.meta` (`last=<file>`, the last selected
-file). `editor_rename_dir()` renames a project folder and re-points
+file). Jobs over every file of a project (`git_sync_project_status()`,
+`project_delete()`) run on the LVGL task and call `job_step()` for each
+file: a count in the message pop-up, drawn with `lv_refr_now()`, and Esc.
+`editor_rename_dir()` renames a project folder and re-points
 open documents inside it; `editor_dir_has_open_doc()` guards deletion.
 
 The file browser has two levels: `s_cur_project` is the project shown
@@ -3515,7 +3518,12 @@ of internal RAM: 16, 8 on the ESP32-C5, 0 = not compiled on the C61 and
 in the Linux / web / demo builds): a FatFs disk driver over ESP-IDF's
 that answers single-sector reads from a buffer. FatFs reads folders one
 sector per command; the second of two consecutive sectors fetches the
-next ones too. Writes drop the buffer where they overlap it. Installed
+next ones too. Sectors read one at a time also stay in a direct-mapped
+cache in PSRAM (512 KB, 128 KB on boards with 2 MB, allocated at the
+first mount), so opening every file of a folder does not read the folder
+from the card each time. Writes go to the card and update or drop what
+both hold. Nothing else may write the card while its file system is in
+use ("SD card via USB" ends with a restart). Installed
 after every mount and format (`read_ahead()`).
 
 **Saving** (`sd_card_write_file_parts()`): on a card, with

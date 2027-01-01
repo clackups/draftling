@@ -129,6 +129,8 @@ esp_err_t sd_card_copy_file(const char *src, const char *dst);
 /* Delete a directory with everything in it, hidden files included
  * (e.g. a project folder with its .git history). */
 esp_err_t sd_card_remove_tree(const char *path);
+/* The same; removed() is called after each file. */
+esp_err_t sd_card_remove_tree_cb(const char *path, void (*removed)(void));
 
 #ifdef __cplusplus
 }

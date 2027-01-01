@@ -47,7 +47,8 @@ bool project_exists(const char *name);
 esp_err_t project_create(const char *name);
 
 /* Delete a project folder with everything in it. */
-esp_err_t project_delete(const char *name);
+/* removed() (may be NULL) is called after each deleted file. */
+esp_err_t project_delete(const char *name, void (*removed)(void));
 
 /* If path is a file directly inside a project folder (or, in a NEO
  * project, anywhere below it), store the project name in out and

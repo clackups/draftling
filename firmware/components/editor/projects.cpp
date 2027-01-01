@@ -119,13 +119,13 @@ extern "C" esp_err_t project_create(const char *name)
     return err;
 }
 
-extern "C" esp_err_t project_delete(const char *name)
+extern "C" esp_err_t project_delete(const char *name, void (*removed)(void))
 {
     if (project_name_problem(name)) return ESP_ERR_INVALID_ARG;
     char dir[64];
     project_dir(name, dir, sizeof(dir));
     if (!sd_card_is_dir(dir)) return ESP_ERR_NOT_FOUND;
-    esp_err_t err = sd_card_remove_tree(dir);
+    esp_err_t err = sd_card_remove_tree_cb(dir, removed);
     ESP_LOGI(TAG, "Deleted project %s: %s", name, esp_err_to_name(err));
     return err;
 }

@@ -1721,7 +1721,8 @@ static git_sync_file_status_t file_diff_cfg(git_cfg_t *c, const char *project_di
 /* project_status_cfg() of a full-tree project: every synced file,
  * however deep. */
 static void project_status_full(git_cfg_t *c, const char *project_dir,
-                                git_sync_project_status_t *st)
+                                git_sync_project_status_t *st,
+                               git_sync_progress_cb_t progress)
 {
     git_path_list local;
     if (full_list_worktree(project_dir, &local) != ESP_OK) { st->error = true; return; }
@@ -1746,6 +1747,7 @@ static void project_status_full(git_cfg_t *c, const char *project_dir,
 
     int seen_on_server = 0;
     for (int i = 0; i < local.n; i++) {
+        if (progress && !progress(i, local.n)) { st->cancelled = true; break; }
         st->files++;
         const git_path_entry *e = have_tree ? git_path_list_find(&t, local.v[i].path) : NULL;
         if (!e) { st->not_pushed++; continue; }
@@ -1773,11 +1775,12 @@ static void project_status_full(git_cfg_t *c, const char *project_dir,
 }
 
 static void project_status_cfg(git_cfg_t *c, const char *project_dir,
-                               git_sync_project_status_t *st)
+                               git_sync_project_status_t *st,
+                               git_sync_progress_cb_t progress)
 {
     if (!load_config(c, project_dir)) return;
     st->configured = true;
-    if (c->full_tree) { project_status_full(c, project_dir, st); return; }
+    if (c->full_tree) { project_status_full(c, project_dir, st, progress); return; }
 
     sd_card_file_entry_t *entries = NULL;
     int count = 0;
@@ -1807,6 +1810,7 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
     int seen_on_server = 0;
     for (int i = 0; i < count; i++) {
         if (entries[i].is_dir || !is_doc(entries[i].name)) continue;
+        if (progress && !progress(i, count)) { st->cancelled = true; break; }
         st->files++;
         const git_tree_entry *e = have_tree ? git_tree_get(&t, entries[i].name) : NULL;
         if (!e) { st->not_pushed++; continue; }
@@ -1833,7 +1837,8 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
 }
 
 extern "C" void git_sync_project_status(const char *project_dir,
-                                        git_sync_project_status_t *st)
+                                        git_sync_project_status_t *st,
+                               git_sync_progress_cb_t progress)
 {
     memset(st, 0, sizeof(*st));
     if (!project_dir || !project_dir[0]) return;
@@ -1844,7 +1849,7 @@ extern "C" void git_sync_project_status(const char *project_dir,
     }
     git_cfg_t *c = (git_cfg_t *)calloc(1, sizeof(git_cfg_t));
     if (!c) { st->error = true; return; }
-    project_status_cfg(c, project_dir, st);
+    project_status_cfg(c, project_dir, st, progress);
     memset(c, 0, sizeof(*c));
     free(c);
 }

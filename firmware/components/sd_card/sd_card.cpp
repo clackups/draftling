@@ -1121,6 +1121,11 @@ extern "C" esp_err_t sd_card_copy_file(const char *src, const char *dst)
  * marks a deleted entry free, so the read position stays valid. */
 extern "C" esp_err_t sd_card_remove_tree(const char *path)
 {
+    return sd_card_remove_tree_cb(path, NULL);
+}
+
+extern "C" esp_err_t sd_card_remove_tree_cb(const char *path, void (*removed)(void))
+{
     s_names_gen = s_names_gen + 1;
     DIR *dir = opendir(path);
     if (!dir) {
@@ -1142,10 +1147,12 @@ extern "C" esp_err_t sd_card_remove_tree(const char *path)
         }
         bool is_dir = (ent->d_type == DT_DIR);
         if (is_dir) {
-            if (sd_card_remove_tree(full) != ESP_OK) ret = ESP_FAIL;
+            if (sd_card_remove_tree_cb(full, removed) != ESP_OK) ret = ESP_FAIL;
         } else if (remove(full) != 0) {
             ESP_LOGW(TAG, "remove_tree: cannot delete %s", full);
             ret = ESP_FAIL;
+        } else if (removed) {
+            removed();
         }
     }
     closedir(dir);

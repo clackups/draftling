@@ -291,7 +291,7 @@ int main(int argc, char **argv)
         put("sd/N/book-c/new.html", "<p>new</p>");
         CHECK(git_sync_file_status((T + "/sd/N").c_str(), "book-c/new.html") == GIT_SYNC_FILE_NOT_PUSHED);
         git_sync_project_status_t ps;
-        git_sync_project_status((T + "/sd/N").c_str(), &ps);
+        git_sync_project_status((T + "/sd/N").c_str(), &ps, NULL);
         CHECK(ps.configured && !ps.error && ps.modified == 1 && ps.not_pushed == 1 &&
               ps.files == ps.pushed + 2 && ps.deleted_locally == 0);
         git_sync_set_full_tree_cb(NULL);

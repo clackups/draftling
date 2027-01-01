@@ -56,7 +56,7 @@ extern "C" esp_err_t sd_card_delete_file(const char *path)
     return unlink(path) == 0 ? ESP_OK : ESP_FAIL;
 }
 
-extern "C" esp_err_t sd_card_remove_tree(const char *path)
+extern "C" esp_err_t sd_card_remove_tree_cb(const char *path, void (*)(void))
 {
     std::string cmd = "rm -rf '" + std::string(path) + "'";
     return system(cmd.c_str()) == 0 ? ESP_OK : ESP_FAIL;
