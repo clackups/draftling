@@ -496,13 +496,10 @@ extern "C" void draftling_lvgl_port_init(int width, int height, int rotate_deg,
     ESP_ERROR_CHECK(esp_timer_start_periodic(timer, LVGL_TICK_PERIOD_MS * 1000));
 #endif
 
-    /* The editor renders (and, with Devanagari, Bengali or Telugu, shapes text
-     * through HarfBuzz: about 1.3 KB of stack per call) in this task. */
-#ifdef CONFIG_DRAFTLING_HAS_INDIC_SHAPING
+    /* The editor renders in this task, also from deep inside a key
+     * handler (lv_refr_now() in job_step(): 8 KB overflowed), and shapes
+     * Devanagari, Bengali and Telugu through HarfBuzz (1.3 KB a call). */
     const uint32_t lvgl_stack = 12 * 1024;
-#else
-    const uint32_t lvgl_stack = 8 * 1024;
-#endif
 #if defined(CONFIG_DRAFTLING_LIGHT_SLEEP)
     xTaskCreatePinnedToCore(lvgl_task, "LVGL", lvgl_stack, NULL, 5, &s_lvgl_task, 0);
 #else

@@ -1718,6 +1718,24 @@ static git_sync_file_status_t file_diff_cfg(git_cfg_t *c, const char *project_di
     return result;
 }
 
+/* Paths are built in functions of their own, so that the buffers are off
+ * the stack while progress() draws the screen. */
+__attribute__((noinline))
+static bool project_has_ref(const char *project_dir, const char *ref)
+{
+    char path[400];
+    snprintf(path, sizeof(path), "%s/.git/%s", project_dir, ref);
+    return sd_card_file_exists(path);
+}
+
+__attribute__((noinline))
+static bool project_hash_file(const char *project_dir, const char *name, git_oid *blob)
+{
+    char path[400];
+    joinp(path, sizeof(path), project_dir, name);
+    return path[0] && git_odb_hash_file(GIT_OBJ_BLOB, path, blob) == ESP_OK;
+}
+
 /* project_status_cfg() of a full-tree project: every synced file,
  * however deep. */
 static void project_status_full(git_cfg_t *c, const char *project_dir,
@@ -1729,12 +1747,10 @@ static void project_status_full(git_cfg_t *c, const char *project_dir,
 
     char remoteref[96];
     snprintf(remoteref, sizeof(remoteref), "refs/remotes/origin/%s", c->branch);
-    char refpath[400];
-    snprintf(refpath, sizeof(refpath), "%s/.git/%s", project_dir, remoteref);
 
     git_path_list t = {};
     bool have_tree = false;
-    if (sd_card_file_exists(refpath) && git_repo_open(project_dir) == ESP_OK) {
+    if (project_has_ref(project_dir, remoteref) && git_repo_open(project_dir) == ESP_OK) {
         git_oid pushed, sub;
         if (git_ref_read(remoteref, &pushed) == ESP_OK &&
             subtree_for_commit_at(c->remote_path, &pushed, &sub) == ESP_OK &&
@@ -1752,10 +1768,8 @@ static void project_status_full(git_cfg_t *c, const char *project_dir,
         const git_path_entry *e = have_tree ? git_path_list_find(&t, local.v[i].path) : NULL;
         if (!e) { st->not_pushed++; continue; }
         seen_on_server++;
-        char path[400];
-        joinp(path, sizeof(path), project_dir, local.v[i].path);
         git_oid blob;
-        if (!path[0] || git_odb_hash_file(GIT_OBJ_BLOB, path, &blob) != ESP_OK) {
+        if (!project_hash_file(project_dir, local.v[i].path, &blob)) {
             st->error = true;
             continue;
         }
@@ -1788,12 +1802,10 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
 
     char remoteref[96];
     snprintf(remoteref, sizeof(remoteref), "refs/remotes/origin/%s", c->branch);
-    char refpath[400];
-    snprintf(refpath, sizeof(refpath), "%s/.git/%s", project_dir, remoteref);
 
     git_tree t = {};
     bool have_tree = false;
-    if (sd_card_file_exists(refpath) && git_repo_open(project_dir) == ESP_OK) {
+    if (project_has_ref(project_dir, remoteref) && git_repo_open(project_dir) == ESP_OK) {
         git_oid pushed, sub;
         if (git_ref_read(remoteref, &pushed) == ESP_OK &&
             subtree_for_commit_at(c->remote_path, &pushed, &sub) == ESP_OK) {
@@ -1815,10 +1827,8 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
         const git_tree_entry *e = have_tree ? git_tree_get(&t, entries[i].name) : NULL;
         if (!e) { st->not_pushed++; continue; }
         seen_on_server++;
-        char path[400];
-        joinp(path, sizeof(path), project_dir, entries[i].name);
         git_oid blob;
-        if (git_odb_hash_file(GIT_OBJ_BLOB, path, &blob) != ESP_OK) { st->error = true; continue; }
+        if (!project_hash_file(project_dir, entries[i].name, &blob)) { st->error = true; continue; }
         if (git_oid_eq(&e->oid, &blob)) st->pushed++;
         else st->modified++;
     }

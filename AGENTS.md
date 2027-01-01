@@ -1926,6 +1926,8 @@ and the per-project `.project.meta` (`last=<file>`, the last selected
 file). Jobs over every file of a project (`git_sync_project_status()`,
 `project_delete()`) run on the LVGL task and call `job_step()` for each
 file: a count in the message pop-up, drawn with `lv_refr_now()`, and Esc.
+The drawing comes on top of the job's own stack use (it overflowed 8 KB),
+so keep large buffers out of the functions that call `job_step()`.
 `editor_rename_dir()` renames a project folder and re-points
 open documents inside it; `editor_dir_has_open_doc()` guards deletion.
 
@@ -4621,8 +4623,8 @@ every vowel sign, modifier and reph, all two-consonant conjuncts with
 the below-base signs -- for Telugu, the vowel signs above the stack;
 the rare vocalic rr / l signs are left out),
 with the same hinting thresholds as the Tamil fonts. HarfBuzz uses
-about 1.3 KB of stack per call, so the LVGL task gets 12 KB instead
-of 8 KB with any of them (`lvgl_port.cpp`). Host test:
+about 1.3 KB of stack per call; the LVGL task has 12 KB
+(`lvgl_port.cpp`). Host test:
 `components/fonts/test/host/run.sh` (builds indic_font.c and HarfBuzz
 natively, shapes and draws Devanagari, Bengali and Telugu sample lines into a
 PGM image, checks every glyph, the cache and the character classes);

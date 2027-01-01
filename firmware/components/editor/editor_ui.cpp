@@ -13106,6 +13106,9 @@ static bool job_step(int done, int total)
 static void job_end(void)
 {
     ESP_LOGI(TAG, "%s: %u ms", s_job_title, (unsigned)lv_tick_elaps(s_job_start));
+#if defined(ESP_PLATFORM) && defined(INCLUDE_uxTaskGetStackHighWaterMark)
+    ESP_LOGI(TAG, "Stack never used: %u bytes", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
     if (!s_job_shown) return;
     /* Keys typed while it ran were not meant for what comes next. */
     xQueueReset(s_key_queue);
