@@ -74,6 +74,10 @@ in the git log.
   the middle of a copy, and the card vanished from the computer. It now
   stays awake until you turn the sharing off.
 
+- **No sleep in the middle of a Git sync.** A sync that took longer than
+  the standby timeout was cut off when the device went to sleep. The
+  device now waits for it to finish.
+
 - **Search for keyboards ends when one connects.** A search still
   running at that moment went on to its end and used the battery.
 

@@ -82,6 +82,7 @@ static esp_timer_handle_t s_timer = NULL;
 static standby_pre_sleep_cb_t s_pre_sleep_cb = NULL;
 static volatile bool s_inhibit = false;    /* see standby_set_inhibit() */
 static volatile bool s_idle_inhibit = false; /* see standby_set_idle_inhibit() */
+static bool (*s_busy_cb)(void) = NULL;     /* see standby_set_busy_cb() */
 
 /* "No keyboard connected" countdown. Armed in standby_init() from
  * CONFIG_DRAFTLING_NO_KEYBOARD_SLEEP_SEC. When it fires it checks
@@ -107,6 +108,11 @@ static void inactivity_cb(void *arg)
         ESP_LOGI(TAG, "Inactivity timeout reached, idle sleep inhibited");
         return;
     }
+    if (s_busy_cb && s_busy_cb()) {
+        ESP_LOGI(TAG, "Inactivity timeout reached while busy, waiting once more");
+        standby_reset_timer();
+        return;
+    }
     ESP_LOGI(TAG, "Inactivity timeout reached -- entering deep sleep");
     standby_enter_sleep();
 }
@@ -124,6 +130,12 @@ static void kb_wait_cb(void *arg)
     (void)arg;
     if (s_idle_inhibit) {
         ESP_LOGI(TAG, "No-keyboard timer fired, idle sleep inhibited");
+        return;
+    }
+    if (s_busy_cb && s_busy_cb()) {
+        ESP_LOGI(TAG, "No-keyboard timer fired while busy, waiting once more");
+        esp_timer_start_once(s_kb_wait_timer,
+                             CONFIG_DRAFTLING_NO_KEYBOARD_SLEEP_SEC * 1000000ULL);
         return;
     }
     int64_t last_pair = ble_keyboard_last_pairing_activity_us();
@@ -403,6 +415,11 @@ extern "C" void standby_set_inhibit(bool inhibit)
     s_inhibit = inhibit;
     ESP_LOGI(TAG, "Sleep %s", inhibit ? "inhibited" : "allowed again");
     if (!inhibit) standby_reset_timer();
+}
+
+extern "C" void standby_set_busy_cb(bool (*busy)(void))
+{
+    s_busy_cb = busy;
 }
 
 extern "C" void standby_set_idle_inhibit(bool inhibit)

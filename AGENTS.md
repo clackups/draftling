@@ -3675,6 +3675,8 @@ as released until the finger lifts. Both run on the LVGL task.
 no-keyboard timers from putting the device to sleep;
 `standby_enter_sleep()` still works (Ctrl+P, power buttons). The
 editor sets it while the Ctrl+T writing timer or word goal runs.
+`standby_set_busy_cb()` (main.cpp: a Git sync is running) makes the same
+two timers start over instead while it returns true.
 
 `standby_set_inhibit(true)` keeps the device awake (the editor sets it
 for the duration of a "Sync via browser" session, and from the start of
