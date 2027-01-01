@@ -917,6 +917,10 @@ extern "C" esp_err_t sd_card_replace_with(const char *tmp, const char *path)
         return ESP_FAIL;
     }
     remove(done);
+    if (!sd_card_file_exists(path) && rename(tmp, path) == 0) {
+        name_changed(path);   /* nothing to replace */
+        return ESP_OK;
+    }
     if (rename(tmp, done) != 0) {
         ESP_LOGE(TAG, "Rename %s -> %s failed: %s", tmp, done, strerror(errno));
         remove(tmp);

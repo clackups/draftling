@@ -247,7 +247,7 @@ static esp_err_t apply_delta(delta_base *base, zbuf *zb, uint8_t *scratch, git_o
 /* unpack                                                             */
 /* ------------------------------------------------------------------ */
 
-esp_err_t git_pack_unpack_file(FILE *fp)
+esp_err_t git_pack_unpack_file(FILE *fp, void (*progress)(int done, int total))
 {
     uint8_t magic[4];
     if (rd_exact(fp, magic, 4) != ESP_OK || memcmp(magic, "PACK", 4) != 0) {
@@ -271,6 +271,7 @@ esp_err_t git_pack_unpack_file(FILE *fp)
     if (zb) zb->z = z;
 
     for (uint32_t i = 0; i < count && ret == ESP_OK; i++) {
+        if (progress) progress((int)i, (int)count);
         long obj_off = ftell(fp);
 
         int c = rd_u8(fp);

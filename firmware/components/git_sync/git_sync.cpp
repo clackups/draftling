@@ -141,6 +141,16 @@ static void pack_progress(int done, int total)
     notify_count("Preparing the upload...", done, total);
 }
 
+static void unpack_progress(int done, int total)
+{
+    notify_count("Unpacking the download...", done, total);
+}
+
+static void checkout_progress(int done, int total)
+{
+    notify_count("Updating working files...", done, total);
+}
+
 /* Status messages name the server by its host name ("Pushing to
  * github.com..."): copy the host part of repo_url (no scheme, user
  * info, port or path) into out, or "server" if there is none. */
@@ -385,6 +395,7 @@ static esp_err_t checkout_subtree(const git_oid *tree_oid, int *out_written,
     if (ret != ESP_OK) return ret;
 
     for (int i = 0; i < t.count; i++) {
+        checkout_progress(i, t.count);
         const git_tree_entry *e = &t.entries[i];
         if ((e->mode & 040000) == 040000) continue;    /* skip sub-dirs */
         /* Only documents are synced. Anything else in the repository
@@ -636,6 +647,7 @@ static esp_err_t full_checkout(const git_oid *tree_oid, int *out_written, int *o
     esp_err_t ret = git_tree_flatten(tree_oid, &t);
     if (ret != ESP_OK) return ret;
     for (int i = 0; i < t.n; i++) {
+        checkout_progress(i, t.n);
         const git_path_entry *e = &t.v[i];
         if (full_path_ignored(e->path)) continue;
         if (!full_synced(e)) {
@@ -890,7 +902,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
         ret = git_http_fetch_pack(&remote, &remote_sha, 1, NULL, 0, pack);
         if (ret != ESP_OK) { set_error("Fetch failed"); return ret; }
         FILE *fp = fopen(pack, "rb");
-        ret = fp ? git_pack_unpack_file(fp) : ESP_FAIL;
+        ret = fp ? git_pack_unpack_file(fp, unpack_progress) : ESP_FAIL;
         if (fp) fclose(fp);
         remove(pack);
         if (ret != ESP_OK) { set_error("Cannot unpack fetched history"); return ret; }
@@ -1002,7 +1014,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
             ret = git_http_fetch_pack(&remote, &remote_sha, 1, haves, nh, pack);
             if (ret != ESP_OK) { set_error("Fetch failed"); return ret; }
             FILE *fp = fopen(pack, "rb");
-            ret = fp ? git_pack_unpack_file(fp) : ESP_FAIL;
+            ret = fp ? git_pack_unpack_file(fp, unpack_progress) : ESP_FAIL;
             if (fp) fclose(fp);
             remove(pack);
             if (ret != ESP_OK) {

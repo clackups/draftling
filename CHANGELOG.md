@@ -30,8 +30,9 @@ in the git log.
 ### Changed
 
 - **Git sync shows how far it is.** The status line counts the files
-  while a sync commits the local changes and prepares the upload, so a
-  long first sync no longer looks stuck.
+  while a sync commits the local changes, prepares the upload, unpacks a
+  download and writes the files to the card, so a long first sync no
+  longer looks stuck.
 
 - **A project can have up to 1024 text files.** In a project with more,
   the file browser shows the first 1024 by name and a message says so;

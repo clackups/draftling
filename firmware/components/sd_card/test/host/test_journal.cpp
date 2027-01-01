@@ -139,7 +139,8 @@ int main(void)
 
     /* old size (-1 = no file), new size */
     static const int cases[][2] = { { 5000, 5200 }, { 5000, 4000 }, { 5000, 5000 }, { 0, 300 },
-                                    { 300, 0 }, { -1, 700 }, { 100000, 131072 }, { 5000, 140000 } };
+                                    { 300, 0 }, { -1, 700 }, { 100000, 131072 }, { 5000, 140000 },
+                                    { -1, 140000 } };
     for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++) {
         std::string was = cases[i][0] < 0 ? "(none)" : text('A', cases[i][0]);
         std::string now = text('a', cases[i][1]);
