@@ -1,5 +1,10 @@
+set(srcs "sd_card.cpp")
+if(CONFIG_DRAFTLING_SD_READ_AHEAD)
+    list(APPEND srcs "sd_read_ahead.cpp")
+endif()
+
 idf_component_register(
-    SRCS "sd_card.cpp"
+    SRCS ${srcs}
     INCLUDE_DIRS "include"
     ## ESP-IDF 6.0 removed the legacy `driver` component's public
     ## dependencies on the split `esp_driver_*` components (see the

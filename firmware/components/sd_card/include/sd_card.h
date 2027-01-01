@@ -114,6 +114,10 @@ typedef struct {
  * a partial list. */
 esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **out, int *count);
 void sd_card_free_list(sd_card_file_entry_t *list);
+/* Changes whenever one of these functions adds, removes or renames a
+ * file or folder (not hidden ones): a list made at the same value is
+ * still right. */
+uint32_t sd_card_names_generation(void);
 esp_err_t sd_card_rename(const char *old_path, const char *new_path);
 
 /* True if path names an existing directory. */

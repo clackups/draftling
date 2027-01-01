@@ -23,6 +23,10 @@ in the git log.
   made of its first four words, without English articles, prepositions
   and non-ASCII characters, instead of `draft_001`. Off by default.
 
+- **PgUp / PgDn and Home / End in the file browser** move the selection
+  by a page and to the first or last row, in the files of a project and
+  in the list of projects.
+
 ### Changed
 
 - **A project can have up to 1024 text files.** In a project with more,
@@ -59,10 +63,11 @@ in the git log.
   a project, the device stood still for a long time when it opened the
   project, and it could run out of memory.
 
-- **Closing a file no longer takes seconds in a large project.** The
-  cursor position was written to the card on every close, in a way that
-  took over ten seconds in a folder with thousands of files. It is now
-  written only when it changed, and much faster.
+- **Opening, saving and closing files is fast in a large project.** In a
+  folder of 3900 files, saving took over 10 seconds and closing about
+  as long, even without changes; now both take less than half a second.
+  A save is still safe against a power loss: the whole new text is on
+  the card before the old file is touched.
 
 - **No sleep while the SD card is shared over USB.** With "SD card via
   USB" on, the device went to sleep after the standby timeout, even in

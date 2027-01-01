@@ -310,6 +310,7 @@ In the file browser, in the list of projects:
 | Shortcut | Action |
 |----------|--------|
 | Up / Down, Enter | Select and open a project |
+| PgUp / PgDn, Home / End | A page up / down, the first / last one |
 | N or Ctrl+N | New project (`MyDrafts` is proposed, or `MyDrafts2`, `MyDrafts3`, ... if taken) |
 | F2 or Alt+R | Rename the selected project |
 | Del or Alt+D | Delete the selected project, after a confirmation. Only allowed when every file in it is safely on the Git server (or the project has no files) |
@@ -321,6 +322,7 @@ In the file browser, inside a project:
 | Shortcut | Action |
 |----------|--------|
 | Up / Down, Enter | Select and open a file |
+| PgUp / PgDn, Home / End | A page up / down, the first / last file |
 | / | Search the file names: a prompt opens in the status bar, and the selection moves to the first file whose name contains what you type, ignoring case. Up / Down go to the other matches, Enter opens the file, Esc closes the prompt and keeps the selection |
 | Esc or Backspace | Back to the list of projects |
 | N or Ctrl+N | New file: pick Markdown (`.md`), Fountain screenplay (`.fountain`) or plain text (`.txt`) with Up/Down + Enter, or press M / F / T |

@@ -2112,7 +2112,7 @@ browser.
 
 **Long file lists.** `s_browser_entries[]` holds the rows of the list
 (already filtered; `s_browser_sel` indexes it), but only
-`BROWSER_WINDOW` of them (150, 400 on resizable builds) exist as LVGL
+`BROWSER_WINDOW` of them (100, 400 on resizable builds) exist as LVGL
 buttons, from entry `s_browser_first` on: one button per file took
 tens of seconds with 10,000 files and set off the task watchdog.
 `browser_window_follow()` renames the buttons and scrolls by as much
@@ -2126,16 +2126,22 @@ into it, valid until `sd_card_free_list()`. At most
 listed, the first by name, plus its books; `file_limit_notice()` warns
 once per opening of a larger one, and N, Alt+M and Alt+C refuse to add
 to a full one. Saving an untitled document never is refused (the text
-would be lost), and Git sync is not limited.
+would be lost), and Git sync is not limited. Returning to the browser
+shows the rows it already has (`browser_list_reuse()`) while
+`sd_card_names_generation()`, which every `sd_card_*()` function that
+adds, removes or renames a visible file changes, is the same. Code that
+changes files by other means (Git sync, the web file server, Kermit, USB)
+must set `s_browser_made_list = NULL` when it is done.
 
 **Folder searches are slow.** FatFs looks a name up by reading the
-folder from its start: 0.8 s with 3900 files, and
-`sd_card_write_file()` (temporary file, two renames, two removals) does
-it about 13 times. Small "key=value" files (the `.meta` sidecars,
+folder from its start: with 3900 files 0.27 s, 0.86 s without the
+read-ahead (see components/sd_card/). Replacing a file through a
+temporary one next to it (two renames, two removals) does it about 13
+times, so documents are saved through a journal instead. Small "key=value" files (the `.meta` sidecars,
 `.project.meta`, `.projects.meta`) are therefore written in place with
 `sd_card_update_file()`, and the sidecar only when it differs from what
-the card holds (`editor_doc_t::meta_saved`). Documents keep the atomic
-`sd_card_write_file_parts()`.
+the card holds (`editor_doc_t::meta_saved`). In a folder of 3896 files on
+the FNK0104S a save went from 10.5 s to 0.4 s this way.
 
 **File search.** `/` inside a project (`file_search_is_slash()`: the key
 in the Latin layout the prompt types in) opens a search prompt in either
@@ -2145,8 +2151,8 @@ browser key handlers). The prompt is the browser's status text
 character selects the first match from the row the search started at,
 around the end of the list (`file_search_find()`,
 `doc_name_contains()` in `doc_names.cpp`, ignoring case). Ctrl / Alt
-combinations and F-keys close the prompt and then act on the selected
-file. Whatever leaves the browser must call `file_search_close()`, which
+combinations, F-keys, PgUp / PgDn and Home / End close the prompt and
+then act on the selected file. Whatever leaves the browser must call `file_search_close()`, which
 gives the keyboard layout back. Not in the list of projects or a NEO
 library.
 
@@ -3495,6 +3501,28 @@ A card on SPI gets a permanent one-sector DMA buffer (`s_spi_sector`,
 `sdmmc_host_t::dma_aligned_buffer`): the driver otherwise allocates one
 for every transfer from or to PSRAM, which fails when internal RAM is
 used up.
+
+**Read-ahead** (`sd_read_ahead.cpp`, `DRAFTLING_SD_READ_AHEAD` sectors
+of internal RAM: 16, 8 on the ESP32-C5, 0 = not compiled on the C61 and
+in the Linux / web / demo builds): a FatFs disk driver over ESP-IDF's
+that answers single-sector reads from a buffer. FatFs reads folders one
+sector per command; the second of two consecutive sectors fetches the
+next ones too. Writes drop the buffer where they overlap it. Installed
+after every mount and format (`read_ahead()`).
+
+**Saving** (`sd_card_write_file_parts()`): on a card, with
+`DRAFTLING_SD_SAVE_JOURNAL` (not Linux / web / demo), a file of up to 128
+KB whose path has no hidden part is written to
+`/sdcard/.draftling-save.journal` (header, path, text; complete before it
+gets that name), then overwritten in place, then the journal is deleted:
+one search of the document's folder. A journal found at mount is written
+to its file again (`journal_recover()`). Growing files get their new end
+first, so a full card leaves the old text. Larger files, hidden ones
+(Git's) and internal flash take the older way: a temporary file next to
+the target and renames (`sd_card_replace_with()`, `recover_dir()`). Host
+test: `test/host/run.sh` (stops the program, or fails an operation, at
+every file operation of a save and of the recovery; the read-ahead on a
+simulated card); run it after changing either.
 
 `sd_card_is_dir()`, `sd_card_copy_file()` (refuses an existing target)
 and `sd_card_remove_tree()` (a folder with everything in it, hidden

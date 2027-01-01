@@ -12,6 +12,8 @@
 #include <freertos/task.h>
 #include <esp_log.h>
 #include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <soc/soc_caps.h>
 #include <esp_vfs_fat.h>
 #include <diskio_sdmmc.h>
@@ -29,6 +31,9 @@
 #endif
 
 #include "sd_card.h"
+#if CONFIG_DRAFTLING_SD_READ_AHEAD > 0
+#include "sd_read_ahead.h"
+#endif
 
 static const char *TAG = "SDCard";
 static sdmmc_card_t *s_card = NULL;
@@ -47,6 +52,22 @@ static bool flash_mounted(void) { return false; }
 
 /* A file system is mounted at s_mount: a card or the flash partition. */
 static bool mounted(void) { return s_card != NULL || flash_mounted(); }
+static void read_ahead(void)
+{
+#if CONFIG_DRAFTLING_SD_READ_AHEAD > 0
+    sd_read_ahead_install(s_card);
+#endif
+}
+
+/* See sd_card_names_generation(). */
+static volatile uint32_t s_names_gen = 0;
+static void name_changed(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    if ((slash ? slash[1] : path[0]) != '.') s_names_gen = s_names_gen + 1;
+}
+extern "C" uint32_t sd_card_names_generation(void) { return s_names_gen; }
+
 static int  s_spi_host  = -1;     /* set when mounted via SPI, otherwise -1 */
 /* One sector of DMA memory, kept for good: a card on SPI reads and writes
  * PSRAM buffers through it. Without it the driver allocates a sector for
@@ -117,8 +138,156 @@ static void recover_dir(const char *dir, int depth, bool in_git)
     closedir(d);
 }
 
+#if defined(CONFIG_DRAFTLING_SD_SAVE_JOURNAL)
+/* ---- Save journal ----
+ * FatFs looks up a name by reading the folder from its start, and
+ * replacing a file through a temporary one next to it does that a dozen
+ * times: seconds in a folder of thousands of files. So a document is
+ * overwritten in place, which takes one search. The whole new text is
+ * first written to a file in the root of the card; if the overwriting is
+ * interrupted, the next mount does it again from there.
+ * Journal: journal_hdr_t, the path below the mount point, the text. It
+ * gets its name once it is complete (the .dtmp one is dropped by
+ * recover_dir()). */
+#define JOURNAL_TMP   "/.draftling-save.dtmp"
+#define JOURNAL_NAME  "/.draftling-save.journal"
+#define JOURNAL_MAGIC 0x314A5244u   /* "DRJ1" */
+#define JOURNAL_MAX   (128 * 1024)  /* larger texts are not written twice */
+
+typedef struct { uint32_t magic, path_len, len; } journal_hdr_t;
+
+static SemaphoreHandle_t s_journal_mux = NULL;   /* made at mount */
+
+static bool write_at(FILE *f, size_t off, const char *a, size_t alen,
+                     const char *b, size_t blen, size_t end)
+{
+    if (fseek(f, (long)off, SEEK_SET) != 0) return false;
+    if (off < alen) {
+        size_t n = (end < alen ? end : alen) - off;
+        if (fwrite(a + off, 1, n, f) != n) return false;
+        off += n;
+    }
+    if (off < end) {
+        size_t n = end - off;
+        if (off - alen + n > blen || fwrite(b + (off - alen), 1, n, f) != n) return false;
+    }
+    return fflush(f) == 0;
+}
+
+/* Make path hold a + b. What goes beyond its old end is written first,
+ * so a full card leaves the old contents (*untouched). */
+static bool overwrite(const char *path, const char *a, size_t alen,
+                      const char *b, size_t blen, bool *untouched)
+{
+    size_t len = alen + blen, old = 0;
+    *untouched = true;
+    FILE *f = fopen(path, "r+b");
+    bool created = !f;
+    if (created) {
+        f = fopen(path, "wb");
+        if (!f) return false;
+        name_changed(path);
+    } else {
+        long sz = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+        if (sz < 0) { fclose(f); return false; }
+        old = (size_t)sz;
+    }
+    if (len > old && (!write_at(f, old, a, alen, b, blen, len) || fsync(fileno(f)) != 0)) {
+        /* Closing may still write what the stream holds: cut after it. */
+        int err = errno;
+        fclose(f);
+        *untouched = (created ? remove(path) : truncate(path, (off_t)old)) == 0;
+        errno = err;
+        return false;
+    }
+    *untouched = false;
+    bool ok = write_at(f, 0, a, alen, b, blen, len < old ? len : old);
+    if (ok && len < old && ftruncate(fileno(f), (off_t)len) != 0) ok = false;
+    if (ok && fsync(fileno(f)) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+    return ok;
+}
+
+/* Is path (a full one) a visible file below the mount point? */
+static const char *journal_rel_path(const char *path)
+{
+    size_t m = strlen(s_mount);
+    if (strncmp(path, s_mount, m) != 0 || path[m] != '/' || strstr(path + m, "/.")) return NULL;
+    return path + m;
+}
+
+static esp_err_t journal_save(const char *path, const char *rel, const char *a, size_t alen,
+                              const char *b, size_t blen)
+{
+    char tmp[64], journal[64];
+    snprintf(tmp, sizeof(tmp), "%s" JOURNAL_TMP, s_mount);
+    snprintf(journal, sizeof(journal), "%s" JOURNAL_NAME, s_mount);
+
+    xSemaphoreTake(s_journal_mux, portMAX_DELAY);
+    FILE *f = fopen(tmp, "wb");
+    bool ok = f != NULL;
+    if (f) {
+        journal_hdr_t h = { JOURNAL_MAGIC, (uint32_t)strlen(rel), (uint32_t)(alen + blen) };
+        ok = fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(rel, 1, h.path_len, f) == h.path_len &&
+             (!alen || fwrite(a, 1, alen, f) == alen) && (!blen || fwrite(b, 1, blen, f) == blen);
+        if (fflush(f) != 0) ok = false;
+        if (ok && fsync(fileno(f)) != 0) ok = false;
+        if (fclose(f) != 0) ok = false;
+    }
+    if (ok) {
+        remove(journal);
+        ok = rename(tmp, journal) == 0;
+    }
+    if (!ok) {
+        ESP_LOGE(TAG, "Save journal: %s", strerror(errno));
+        remove(tmp);
+    } else {
+        bool untouched;
+        ok = overwrite(path, a, alen, b, blen, &untouched);
+        if (!ok) ESP_LOGE(TAG, "Write failed: %s: %s", path, strerror(errno));
+        /* A half-written file is repaired from the journal. */
+        if (ok || untouched) remove(journal);
+    }
+    xSemaphoreGive(s_journal_mux);
+    return ok ? ESP_OK : ESP_FAIL;
+}
+
+static void journal_recover(void)
+{
+    if (!s_journal_mux) s_journal_mux = xSemaphoreCreateMutex();
+    char journal[64];
+    snprintf(journal, sizeof(journal), "%s" JOURNAL_NAME, s_mount);
+    if (!sd_card_file_exists(journal)) return;
+    char *data = NULL;
+    size_t n = 0;
+    journal_hdr_t h = {};
+    if (sd_card_read_file(journal, &data, &n) != ESP_OK) return;   /* try at the next mount */
+    if (n >= sizeof(h)) memcpy(&h, data, sizeof(h));
+    char path[512];
+    if (h.magic == JOURNAL_MAGIC && h.path_len < sizeof(path) - sizeof(s_mount) &&
+        n == sizeof(h) + h.path_len + h.len) {
+        snprintf(path, sizeof(path), "%s%.*s", s_mount, (int)h.path_len, data + sizeof(h));
+        bool untouched;
+        if (!journal_rel_path(path)) {
+            ESP_LOGE(TAG, "Save journal: bad path");
+        } else if (overwrite(path, data + sizeof(h) + h.path_len, h.len, NULL, 0, &untouched)) {
+            ESP_LOGW(TAG, "Recovered %s from an interrupted save", path);
+        } else {
+            ESP_LOGE(TAG, "Cannot recover %s", path);
+            free(data);
+            return;
+        }
+    }
+    free(data);
+    remove(journal);
+}
+#endif
+
 static void recover_interrupted_writes(void)
 {
+#if defined(CONFIG_DRAFTLING_SD_SAVE_JOURNAL)
+    journal_recover();
+#endif
     recover_dir(s_mount, 0, false);
 }
 
@@ -147,6 +316,7 @@ extern "C" esp_err_t sd_card_init(int clk_pin, int cmd_pin, int d0_pin, const ch
     }
     sdmmc_card_print_info(stdout, s_card);
     ESP_LOGI(TAG, "SD card mounted at %s", s_mount);
+    read_ahead();
     recover_interrupted_writes();
     return ESP_OK;
 }
@@ -442,6 +612,7 @@ extern "C" esp_err_t sd_card_init_spi(int spi_host, int miso, int mosi, int sck,
     sdmmc_card_print_info(stdout, s_card);
     ESP_LOGI(TAG, "SD card mounted at %s (SPI host %d, CS=%d)",
              s_mount, spi_host, cs);
+    read_ahead();
     recover_interrupted_writes();
     return ESP_OK;
 }
@@ -584,6 +755,8 @@ extern "C" esp_err_t sd_card_format(void)
         s_card = NULL;
         if (ret == ESP_OK) ret = ESP_FAIL;
     }
+    if (s_card) read_ahead();
+    s_names_gen = s_names_gen + 1;
     return ret;
 }
 
@@ -657,6 +830,11 @@ extern "C" esp_err_t sd_card_write_file_parts(const char *path,
                                               const char *b, size_t blen)
 {
     if (!mounted()) return ESP_ERR_INVALID_STATE;
+#if defined(CONFIG_DRAFTLING_SD_SAVE_JOURNAL)
+    const char *rel = journal_rel_path(path);
+    if (!flash_mounted() && s_journal_mux && rel && alen + blen <= JOURNAL_MAX)
+        return journal_save(path, rel, a, alen, b, blen);
+#endif
 
     /* Atomic write: stream the new contents into a hidden temporary
      * next to the target (".<basename>.dtmp", skipped by the file
@@ -701,7 +879,10 @@ extern "C" esp_err_t sd_card_update_file(const char *path, const char *data, siz
     if (!mounted()) return ESP_ERR_INVALID_STATE;
     /* Not "wb" on an existing file: that empties it first. */
     FILE *f = fopen(path, "r+b");
-    if (!f) f = fopen(path, "wb");
+    if (!f) {
+        f = fopen(path, "wb");
+        name_changed(path);
+    }
     if (!f) { ESP_LOGE(TAG, "Open for write failed: %s", path); return ESP_FAIL; }
     bool ok = fwrite(data, 1, len, f) == len;
     if (fflush(f) != 0) ok = false;
@@ -741,7 +922,7 @@ extern "C" esp_err_t sd_card_replace_with(const char *tmp, const char *path)
         remove(tmp);
         return ESP_FAIL;
     }
-    remove(path);
+    if (remove(path) != 0) name_changed(path);   /* a new file */
     if (rename(done, path) != 0) {
         /* Leave .dnew in place: it is the only complete copy now, and
          * the next mount moves it back. */
@@ -759,7 +940,7 @@ extern "C" bool sd_card_file_exists(const char *path)
 
 extern "C" esp_err_t sd_card_delete_file(const char *path)
 {
-    if (remove(path) == 0) return ESP_OK;
+    if (remove(path) == 0) { name_changed(path); return ESP_OK; }
     /* A missing file is a normal outcome for callers that clean up
      * optional files (metadata sidecars); anything else is worth a
      * line in the log. */
@@ -784,6 +965,7 @@ extern "C" esp_err_t sd_card_mkdir(const char *path)
             *p = '/';
         }
     }
+    s_names_gen = s_names_gen + 1;
     if (mkdir(tmp, 0755) == 0 || errno == EEXIST) return ESP_OK;
     ESP_LOGE(TAG, "mkdir %s failed: %s", tmp, strerror(errno));
     return ESP_FAIL;
@@ -880,7 +1062,7 @@ extern "C" void sd_card_free_list(sd_card_file_entry_t *list)
 
 extern "C" esp_err_t sd_card_rename(const char *old_path, const char *new_path)
 {
-    if (rename(old_path, new_path) == 0) return ESP_OK;
+    if (rename(old_path, new_path) == 0) { name_changed(new_path); return ESP_OK; }
     ESP_LOGE(TAG, "Rename %s -> %s failed: %s", old_path, new_path, strerror(errno));
     return ESP_FAIL;
 }
@@ -904,6 +1086,7 @@ extern "C" esp_err_t sd_card_copy_file(const char *src, const char *dst)
         return ESP_FAIL;
     }
     FILE *out = fopen(dst, "wb");
+    name_changed(dst);
     if (!out) {
         ESP_LOGE(TAG, "Copy: cannot create %s: %s", dst, strerror(errno));
         fclose(in);
@@ -934,6 +1117,7 @@ extern "C" esp_err_t sd_card_copy_file(const char *src, const char *dst)
  * marks a deleted entry free, so the read position stays valid. */
 extern "C" esp_err_t sd_card_remove_tree(const char *path)
 {
+    s_names_gen = s_names_gen + 1;
     DIR *dir = opendir(path);
     if (!dir) {
         ESP_LOGW(TAG, "remove_tree: cannot open %s: %s", path, strerror(errno));

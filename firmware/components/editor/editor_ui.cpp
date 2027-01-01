@@ -1843,12 +1843,16 @@ static sd_card_file_entry_t *s_browser_entries = NULL;
 #if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
 #define BROWSER_WINDOW  400
 #else
-#define BROWSER_WINDOW  150
+#define BROWSER_WINDOW  100
 #endif
 static int  s_browser_first  = 0;
 /* Documents in the project shown, including those past
  * CONFIG_DRAFTLING_PROJECT_MAX_FILES, which are not in the list. */
 static int  s_browser_docs   = 0;
+/* What the rows were made from, for browser_list_reuse(). */
+static lv_obj_t *s_browser_made_list = NULL;   /* NULL = list again */
+static project_name_t s_browser_made_project = "";
+static uint32_t s_browser_made_gen = 0;
 #define STR2(x) #x
 #define STR1(x) STR2(x)
 #define PROJECT_FULL_TEXT \
@@ -6840,6 +6844,17 @@ static void browser_window_follow(int row)
     lv_obj_scroll_to_y(s_browser_list, y, LV_ANIM_OFF);
 }
 
+/* Rows PgUp / PgDn move by: a screenful less one. */
+static int browser_page_rows(void)
+{
+    if (lv_obj_get_child_count(s_browser_list) < 2) return 1;
+    lv_obj_update_layout(s_browser_list);
+    int32_t pitch = lv_obj_get_y(lv_obj_get_child(s_browser_list, 1)) -
+                    lv_obj_get_y(lv_obj_get_child(s_browser_list, 0));
+    int rows = pitch > 0 ? (int)(lv_obj_get_content_height(s_browser_list) / pitch) : 1;
+    return rows > 2 ? rows - 1 : 1;
+}
+
 static bool s_browser_scrolling = false;   /* by the code below, not a finger */
 
 /* Show the highlight on s_browser_sel. */
@@ -6850,6 +6865,10 @@ static void browser_highlight(void)
     update_list_highlight(s_browser_list, s_browser_sel - s_browser_first,
                           s_browser_sel_prev < 0 ? -1 : s_browser_sel_prev - s_browser_first);
     s_browser_sel_prev = s_browser_sel;
+    /* Also when the row had the highlight already: a finger may have
+     * scrolled it away. */
+    lv_obj_t *row = lv_obj_get_child(s_browser_list, s_browser_sel - s_browser_first);
+    if (row) lv_obj_scroll_to_view(row, LV_ANIM_OFF);
     s_browser_scrolling = false;
 }
 
@@ -6880,8 +6899,29 @@ static void browser_scroll_end_cb(lv_event_t *e)
 }
 #endif
 
+/* Show the list again as it is, with select highlighted, when no file
+ * came or went since it was made (returning from the editor). Reading a
+ * large folder takes seconds. */
+static bool browser_list_reuse(const char *select)
+{
+    if (!s_browser_list || s_browser_made_list != s_browser_list || s_browser_count == 0 ||
+        strcmp(s_browser_made_project, s_cur_project) != 0 ||
+        s_browser_made_gen != sd_card_names_generation() || !sd_card_is_ready()) return false;
+    if (select) {
+        int row = 0;
+        while (row < s_browser_count && strcmp(s_browser_entries[row].name, select) != 0) row++;
+        if (row == s_browser_count) return false;
+        s_browser_sel = row;
+    }
+    browser_highlight();
+    sync_battery_labels();
+    return true;
+}
+
 static void refresh_file_list(const char *select_name = NULL)
 {
+    s_browser_made_list = NULL;
+    uint32_t names_gen = sd_card_names_generation();
     /* Remember the currently-selected entry's filename (if any) so we
      * can restore the selection after the list is rebuilt. This keeps
      * the highlight where the user left it when returning from the
@@ -7010,6 +7050,10 @@ static void refresh_file_list(const char *select_name = NULL)
     s_browser_touch_ctx.highlight  = browser_highlight;
     list_touch_attach(s_browser_list, &s_browser_touch_ctx);
 #endif
+
+    s_browser_made_list = s_browser_list;
+    snprintf(s_browser_made_project, sizeof(s_browser_made_project), "%s", s_cur_project);
+    s_browser_made_gen = names_gen;
 
     sync_battery_labels();
 }
@@ -7316,7 +7360,8 @@ extern "C" void editor_ui_show_file_browser(void)
     s_open_target_pane = 0;
     /* Operate on the full-screen browser list. */
     s_browser_list = s_list_files;
-    refresh_file_list(select[0] ? select : NULL);
+    if (!browser_list_reuse(select[0] ? select : NULL))
+        refresh_file_list(select[0] ? select : NULL);
 
     /* The Wi-Fi connection state is conveyed by the Wi-Fi icon; the
      * status bar shows the static hint so it doesn't compete with
@@ -10332,6 +10377,7 @@ static void kermit_finish(void)
     }
     close_msg_popup();
     kermit_server_stop();
+    s_browser_made_list = NULL;   /* files may have changed */
     standby_set_inhibit(false);
     if (browser_shown()) refresh_file_list();
     editor_ui_set_status(kermit_server_is_running()
@@ -10434,6 +10480,7 @@ static void menu_select_item(menu_item_t item)
  * server, where it was started. */
 static void wifi_file_server_return_to_menu(void)
 {
+    s_browser_made_list = NULL;   /* files may have changed */
     show_menu();
     menu_select_item(MENU_ITEM_CONN_MENU);
     menu_enter_level(MENU_LVL_CONN);
@@ -12518,6 +12565,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
     } else {
         help_heading(out, "Projects");
         help_row(out, cols, kc, "Up / Down", "Select a project");
+        help_row(out, cols, kc, "PgUp/Dn, Home/End", "A page up / down, the first / last one");
         help_row(out, cols, kc, "Enter", "Open the project");
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
         help_row(out, cols, kc, "N, Ctrl+N", "New project: a Draftling project, or a library of Hugh Howey's NEO editor");
@@ -12535,6 +12583,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
 
         help_heading(out, "Files of a project");
         help_row(out, cols, kc, "Up / Down", "Select a file");
+        help_row(out, cols, kc, "PgUp/Dn, Home/End", "A page up / down, the first / last one");
         help_row(out, cols, kc, "Enter", "Open the file");
         help_row(out, cols, kc, "/", "Search the file names: type a part of the name; Up / Down: other matches, Enter: open, Esc: close the search");
         help_row(out, cols, kc, "Esc, Backspace", "Back to the list of projects");
@@ -18853,7 +18902,9 @@ static bool file_search_key(const kb_event_t *ev)
 {
     uint8_t alt_mask = kb_layout_has_altgr() ? KB_MOD_LALT : (KB_MOD_LALT | KB_MOD_RALT);
     if ((ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL | alt_mask)) ||
-        (ev->keycode >= KB_KEY_F1 && ev->keycode <= KB_KEY_F12)) {
+        (ev->keycode >= KB_KEY_F1 && ev->keycode <= KB_KEY_F12) ||
+        ev->keycode == KB_KEY_PAGEUP || ev->keycode == KB_KEY_PAGEDOWN ||
+        ev->keycode == KB_KEY_HOME || ev->keycode == KB_KEY_END) {
         file_search_close();
         restore_default_status();
         return false;
@@ -18881,8 +18932,6 @@ static bool file_search_key(const kb_event_t *ev)
     }
     case KB_KEY_LEFT:
     case KB_KEY_RIGHT:
-    case KB_KEY_HOME:
-    case KB_KEY_END:
     case KB_KEY_DELETE:
         return true;   /* the text is edited at its end only */
     default: {
@@ -19090,6 +19139,24 @@ static void handle_browser_key(const kb_event_t *ev)
         break;
     case KB_KEY_DOWN:
         if (s_browser_sel < row_count - 1) s_browser_sel++;
+        cancel_status_clear_and_restore();
+        break;
+    case KB_KEY_PAGEUP:
+        s_browser_sel -= browser_page_rows();
+        if (s_browser_sel < 0) s_browser_sel = 0;
+        cancel_status_clear_and_restore();
+        break;
+    case KB_KEY_PAGEDOWN:
+        s_browser_sel += browser_page_rows();
+        if (s_browser_sel > row_count - 1) s_browser_sel = row_count - 1;
+        cancel_status_clear_and_restore();
+        break;
+    case KB_KEY_HOME:
+        s_browser_sel = 0;
+        cancel_status_clear_and_restore();
+        break;
+    case KB_KEY_END:
+        s_browser_sel = row_count - 1;
         cancel_status_clear_and_restore();
         break;
     case KB_KEY_ENTER: {
@@ -19419,6 +19486,7 @@ static void poll_usb_msc_auto_off(void)
     s_usbmsc_picker_open = false;
 
     editor_ui_set_status("SD card via USB: disabled (no host connected)");
+    s_browser_made_list = NULL;
     /* Pick up whatever a host may have changed on the card, and drop
      * the now-stale "via USB" hint from the menu if it is open. */
     if (!s_editor_screen_active) refresh_file_list();
@@ -20373,6 +20441,7 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
      * the recursive lock already held), so blocking is safe. */
     bool final = (state == GIT_SYNC_SUCCESS || state == GIT_SYNC_ERROR);
     if (!draftling_lvgl_port_lock(final ? -1 : 200)) return;
+    if (final) s_browser_made_list = NULL;   /* files may have changed */
 
     switch (state) {
     case GIT_SYNC_IN_PROGRESS:
@@ -21518,6 +21587,7 @@ static void build_screens(void)
 #if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 static void teardown_screens(void)
 {
+    s_browser_made_list = NULL;
     /* The line views' pictures go back to the cache. */
     for (int p = 0; p < EDITOR_MAX_PANES; p++)
         for (int i = 0; i < MAX_LINE_LABELS; i++) view_drop_image(&s_panes[p].view[i]);
@@ -21742,6 +21812,7 @@ extern "C" bool editor_ui_can_relayout(void)
  * panel): see editor_ui.h. */
 extern "C" void editor_ui_files_changed(const char *path)
 {
+    s_browser_made_list = NULL;
     if (path) editor_reload_path(path);
     if (s_editor_screen_active) editor_ui_refresh();
     if (browser_shown()) refresh_file_list();
