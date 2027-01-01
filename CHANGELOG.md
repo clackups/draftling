@@ -48,6 +48,11 @@ in the git log.
   It did when it was opened right after typing, while the status bars
   were hidden.
 
+- **No sleep while the SD card is shared over USB.** With "SD card via
+  USB" on, the device went to sleep after the standby timeout, even in
+  the middle of a copy, and the card vanished from the computer. It now
+  stays awake until you turn the sharing off.
+
 - **Search for keyboards ends when one connects.** A search still
   running at that moment went on to its end and used the battery.
 

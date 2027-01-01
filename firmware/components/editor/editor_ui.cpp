@@ -1804,6 +1804,19 @@ static const char *sd_handed_off_msg(void)
     return NULL;
 }
 
+/* No sleep while a computer may be using the card over USB (see
+ * commit_usb_msc_pending_mode()): says so and returns true. */
+static bool sleep_refused_usb_msc(void)
+{
+#if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
+    if (usb_msc_get_mode() != USB_MSC_MODE_OFF) {
+        editor_ui_set_status("No sleep while SD card via USB is active");
+        return true;
+    }
+#endif
+    return false;
+}
+
 #if !defined(CONFIG_DRAFTLING_DISPLAY_EPD)
 static lv_timer_t *s_blink_timer = NULL;
 #endif
@@ -8110,6 +8123,11 @@ static void commit_usb_msc_pending_mode(void)
         editor_ui_set_status("SD card via USB: failed to start (no SD card?)");
         return;
     }
+
+    /* Deep sleep would pull the card from under the computer, maybe in
+     * the middle of a write. Turning the mode off restarts the device;
+     * should it end without that, poll_usb_msc_auto_off() clears this. */
+    standby_set_inhibit(true);
 
     editor_ui_set_status(s_usbmsc_pending_mode == USB_MSC_MODE_READ_WRITE
                           ? "SD card via USB: Read-write"
@@ -15093,6 +15111,7 @@ static void show_sleep_prompt(void) { show_leave_all_prompt(EXIT_PURPOSE_SLEEP);
  * document, in whichever pane, has unsaved changes. */
 static void leave_or_ask(exit_purpose_t purpose)
 {
+    if (purpose == EXIT_PURPOSE_SLEEP && sleep_refused_usb_msc()) return;
     if (unsaved_doc_count() > 0) show_leave_all_prompt(purpose);
     else leave_prompt_proceed(purpose);
 }
@@ -19269,6 +19288,7 @@ static void poll_usb_msc_auto_off(void)
                           mode == USB_MSC_MODE_OFF);
     s_last_polled_usb_msc_mode = mode;
     if (!auto_reverted) return;
+    standby_set_inhibit(false);
 
     /* The picker (if open) and the F1 menu row both show the staged
      * s_usbmsc_pending_mode, not usb_msc_get_mode() directly -- drop
@@ -19515,6 +19535,7 @@ static void apply_pending_sleep_request(void)
     s_sleep_requested = false;
 
     if (s_msg_open && s_msg_busy) return;
+    if (sleep_refused_usb_msc()) return;
     /* Not in the editor there may be no keyboard to answer with (the
      * Bluetooth prompt): the pre-sleep hook saves what is open. */
     if (!s_editor_screen_active || unsaved_doc_count() == 0) {

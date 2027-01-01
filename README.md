@@ -249,7 +249,8 @@ load the firmware quickly without having to compile it.
   leave that picker (Enter to confirm, or Esc to back out unchanged),
   exposing the SD card to a connected computer as a normal USB
   mass-storage drive without removing the card. While it is on,
-  editing, creating files, and Git sync are all refused; switching
+  editing, creating files, and Git sync are all refused, and the device
+  does not go to sleep; switching
   between Read-only and Read-write reconnects the
   USB drive so the computer picks up the new permission, and it
   switches itself back off if no computer has been connected for 5

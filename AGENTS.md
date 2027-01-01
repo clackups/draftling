@@ -3622,7 +3622,9 @@ no-keyboard timers from putting the device to sleep;
 editor sets it while the Ctrl+T writing timer or word goal runs.
 
 `standby_set_inhibit(true)` keeps the device awake (the editor sets it
-for the duration of a "Sync via browser" session): the timers then do
+for the duration of a "Sync via browser" session, and from the start of
+"SD card via USB" until the restart that ends it; `usb_msc.cpp` ends it
+by itself after 5 minutes without a computer): the timers then do
 nothing and `standby_enter_sleep()` returns at once, so Ctrl+P and the
 power / sleep buttons are ignored too. Clearing it restarts the
 inactivity timer.
