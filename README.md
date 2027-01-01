@@ -187,6 +187,15 @@ load the firmware quickly without having to compile it.
   Untitled documents are then saved as `draft_NNN` in the last
   project.
 
+- **File names from the text**: with F1 -> Settings -> Editor -> "New
+  file name based on content" on (off by default), the first save of a
+  new document proposes a name made of its first four words, such as
+  `History_World_Six_Glasses.md`, instead of `draft_NNN.md`. English
+  articles and prepositions and non-ASCII characters are left out; a
+  text without any usable word still gets a `draft_NNN` name. You can
+  edit the name before saving. Documents saved automatically (before
+  sleep, for example) keep the `draft_NNN` names.
+
 - **Per-file metadata saved**: when a `.md` file is closed (or
   before the device enters deep sleep), the editor records the current
   cursor position and scroll line in a hidden sidecar file named
@@ -309,6 +318,7 @@ In the file browser, inside a project:
 | Shortcut | Action |
 |----------|--------|
 | Up / Down, Enter | Select and open a file |
+| / | Search the file names: a prompt opens in the status bar, and the selection moves to the first file whose name contains what you type, ignoring case. Up / Down go to the other matches, Enter opens the file, Esc closes the prompt and keeps the selection |
 | Esc or Backspace | Back to the list of projects |
 | N or Ctrl+N | New file: pick Markdown (`.md`), Fountain screenplay (`.fountain`) or plain text (`.txt`) with Up/Down + Enter, or press M / F / T |
 | F2 or Alt+R | Rename the selected file. The name must end in `.md`, `.fountain` or `.txt`; the saved cursor position (the `.meta` file) moves with it, and changing the extension changes the format |

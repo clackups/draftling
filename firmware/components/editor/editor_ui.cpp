@@ -41,6 +41,7 @@
 #include "md_parser.h"
 #include "editor_format.h"
 #include "projects.h"
+#include "doc_names.h"
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
 #include "neo_lib.h"
 #include "neo_html.h"
@@ -957,6 +958,33 @@ static void save_name_suggest_to_nvs(void)
     nvs_handle_t h;
     if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
         nvs_set_u8(h, NVS_KEY_NAME_SUGGEST, s_name_suggest ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+/* ---- File names from the text ----
+ * F1 -> Settings -> Editor -> "New file name based on content", NVS, off
+ * by default: the first save of a new document proposes a name made of
+ * its first words instead of draft_NNN. See content_name(). */
+#define NVS_KEY_CONTENT_NAME "contentname"
+static bool s_content_name = false;
+
+static void load_content_name_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_CONTENT_NAME, &v) == ESP_OK) s_content_name = (v != 0);
+        nvs_close(h);
+    }
+}
+
+static void save_content_name_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_CONTENT_NAME, s_content_name ? 1 : 0);
         nvs_commit(h);
         nvs_close(h);
     }
@@ -1910,6 +1938,23 @@ static void save_prompt_restore_layout(void)
     update_title_bar();
 }
 static char      s_rename_src[512] = "";
+
+/* ---- File browser search ("/" in a project) ----
+ * The prompt is the browser's status text (browser_status_hint()), so the
+ * list stays visible; typing moves the selection to the first match. See
+ * file_search_key(). Like the name prompt it types in a Latin layout. */
+static bool s_fsearch_open = false;
+static char s_fsearch_buf[48] = "";
+static int  s_fsearch_from = 0;       /* row the search starts at */
+static bool s_fsearch_miss = false;   /* no file matches */
+
+static void file_search_close(void)
+{
+    if (!s_fsearch_open) return;
+    s_fsearch_open = false;
+    save_prompt_restore_layout();
+}
+
 /* Return to the in-pane (split) selector rather than the full-screen
  * browser after a project prompt raised from it. */
 static bool      s_save_from_inpane = false;
@@ -6628,6 +6673,23 @@ static void browser_status_hint(char *buf, size_t buf_size)
         return;
     }
 #endif
+    if (s_fsearch_open) {
+        static const char *const hints[] = {
+            "  Up/Down:Next  Enter:Open  Esc:Close", "  Enter:Open  Esc:Close", "",
+        };
+        static const char *const miss[] = { "  (no match)", "" };
+        /* The end of a text too long for the bar. */
+        int room = status_avail_width() / char_width_for_font(FONT_11) -
+                   (int)strlen("Search: _  (no match)");
+        const char *q = s_fsearch_buf;
+        while (*q && utf8_cells_in_bytes(q, strlen(q)) > room)
+            do { q++; } while ((*q & 0xC0) == 0x80);
+        char prefix[sizeof(s_fsearch_buf) + 16];
+        snprintf(prefix, sizeof(prefix), "Search: %s_", q);
+        if (s_fsearch_miss) fit_status_text(buf, buf_size, prefix, miss, 2);
+        else fit_status_text(buf, buf_size, prefix, hints, 3);
+        return;
+    }
     if (browser_at_root()) {
         static const char *const hints[] = {
             "F1:Menu  N:New project  F2:Rename  Del:Delete  Alt+I:Info",
@@ -6663,14 +6725,15 @@ static void browser_status_hint(char *buf, size_t buf_size)
 #endif
     } else {
         static const char *const hints[] = {
-            "F1:Menu  N:New  F2:Rename  Alt+M:Move  Alt+C:Copy  Esc:Projects",
-            "F1:Menu  N:New  F2:Rename  Esc:Projects",
+            "F1:Menu  N:New  /:Search  F2:Rename  Alt+M:Move  Alt+C:Copy  Esc:Projects",
+            "F1:Menu  N:New  /:Search  F2:Rename  Esc:Projects",
+            "F1:Menu  N:New  /:Search  Esc:Projects",
             "F1:Menu  N:New  Esc:Projects",
             "F1:Menu",
         };
         char prefix[PROJECT_NAME_MAX + 4];
         snprintf(prefix, sizeof(prefix), "%s  ", s_cur_project);
-        fit_status_text(buf, buf_size, prefix, hints, 4);
+        fit_status_text(buf, buf_size, prefix, hints, 5);
     }
 }
 
@@ -7035,6 +7098,7 @@ extern "C" void editor_ui_save_session(void)
 
 extern "C" void editor_ui_show_file_browser(void)
 {
+    file_search_close();
     /* The row to highlight: the file the editor had open, or on the
      * first call the last project's last selected file. */
     char select[256] = "";
@@ -7254,7 +7318,7 @@ static void other_display_status(void)
 static void editor_default_status(char *buf, size_t n)
 {
     /* The file selector is this display's file browser. */
-    if (two_displays() && s_inpane_browser_open) {
+    if ((two_displays() || s_fsearch_open) && s_inpane_browser_open) {
         browser_status_hint(buf, n);
         return;
     }
@@ -8108,6 +8172,7 @@ enum settings_item_t {
     SET_ITEM_TYPEWRITER,
     SET_ITEM_OPEN_POS,
     SET_ITEM_FILE_LAYOUT,
+    SET_ITEM_CONTENT_NAME,
     SET_ITEM_AUTOSAVE,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
@@ -8241,6 +8306,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Remember keyboard layout per file: %s",
                  s_file_layout ? "on" : "off");
         settings_add(SET_ITEM_FILE_LAYOUT, buf);
+        /* The name proposed when a new document is saved */
+        snprintf(buf, sizeof(buf), "New file name based on content: %s",
+                 s_content_name ? "on" : "off");
+        settings_add(SET_ITEM_CONTENT_NAME, buf);
         /* Save open documents once typing pauses */
         snprintf(buf, sizeof(buf), "Auto-save when typing pauses: %s",
                  autosave_label(s_autosave_s));
@@ -8839,6 +8908,12 @@ static bool settings_cycle_item(int row, int dir)
          * sidecar said. */
         if (s_file_layout && s_editor_screen_active && s_panes[s_focus].doc)
             editor_doc_set_layout(s_panes[s_focus].doc, kb_layout_name(kb_layout_get()));
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_CONTENT_NAME) {
+        /* Only two states, so either direction toggles it. */
+        s_content_name = !s_content_name;
+        save_content_name_to_nvs();
         refresh_settings_items();
         return true;
     } else if (idx == SET_ITEM_AUTOSAVE) {
@@ -12322,6 +12397,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
         help_heading(out, "Files of a project");
         help_row(out, cols, kc, "Up / Down", "Select a file");
         help_row(out, cols, kc, "Enter", "Open the file");
+        help_row(out, cols, kc, "/", "Search the file names: type a part of the name; Up / Down: other matches, Enter: open, Esc: close the search");
         help_row(out, cols, kc, "Esc, Backspace", "Back to the list of projects");
         help_row(out, cols, kc, "N, Ctrl+N", "New file: Markdown, Fountain or plain text");
         help_row(out, cols, kc, "F2, Alt+R", "Rename the file");
@@ -13144,6 +13220,19 @@ static bool generate_default_name(char *buf, size_t buf_size)
     return false;
 }
 
+/* A free name in dir made of the active document's first words, with the
+ * extension of its format. False when the text has no usable words. */
+static bool content_name(const char *dir, char *buf, size_t buf_size)
+{
+    const char *a, *b;
+    size_t al, bl;
+    editor_doc_text_parts(editor_get_active(), &a, &al, &b, &bl);
+    char base[DOC_NAME_FROM_TEXT_MAX + 1], name[DOC_NAME_FROM_TEXT_MAX + 16];
+    if (!doc_name_from_text(a, al, b, bl, base, sizeof(base))) return false;
+    snprintf(name, sizeof(name), "%s.%s", base, editor_format_ext(editor_get_format()));
+    return project_free_file_name(dir, name, buf, buf_size);
+}
+
 /* editor_doc_foreach callback of editor_ui_save_all_docs(). */
 static void save_all_doc_cb(editor_doc_t *doc, void *ctx)
 {
@@ -13230,7 +13319,9 @@ static void show_save_prompt(void)
             editor_ui_set_status("Save failed: open a Draftling project first");
             return;
         }
-        if (!generate_default_name(s_save_buf, sizeof(s_save_buf))) {
+        if (!(s_content_name &&
+              content_name(s_rename_src, s_save_buf, sizeof(s_save_buf))) &&
+            !generate_default_name(s_save_buf, sizeof(s_save_buf))) {
             editor_ui_set_status("Save failed: too many drafts");
             return;
         }
@@ -17481,6 +17572,10 @@ static void show_inpane_browser(void)
 {
     if (!s_inpane_list || !s_inpane_hdr) return;
 
+    /* The status bar is in use here; shown later, it would end up under
+     * a selector laid out for hidden bars. */
+    bars_show();
+
     /* Track the live split geometry so the overlay matches the focused
      * pane even after a Ctrl+2 / Ctrl+3 width change. */
     recalc_pane_geometry();
@@ -17548,6 +17643,7 @@ static void show_inpane_browser(void)
 static void close_inpane_browser(void)
 {
     if (!s_inpane_browser_open) return;
+    file_search_close();
     s_inpane_browser_open = false;
     if (s_inpane_list) lv_obj_add_flag(s_inpane_list, LV_OBJ_FLAG_HIDDEN);
     if (s_inpane_hdr)  lv_obj_add_flag(s_inpane_hdr, LV_OBJ_FLAG_HIDDEN);
@@ -17580,6 +17676,10 @@ static void neo_activate(int row);
 #endif
 static void browser_activate_item(int row)
 {
+    if (s_fsearch_open) {   /* a tap on a row */
+        file_search_close();
+        restore_default_status();
+    }
     /* Touch-tap path for opening a file -- mirrors the keyboard guard
      * in handle_browser_key() so a touchscreen board cannot open a
      * file while the SD card is handed off either. */
@@ -18557,8 +18657,110 @@ static void ask_project_type(const char *name, save_mode_t mode)
 }
 #endif
 
+/* ---- File browser search ---- */
+
+/* The next row from row from on (included), in direction dir and around
+ * the end of the list, whose file name contains the search text; -1 when
+ * there is none. */
+static int file_search_find(int from, int dir)
+{
+    int count = (int)lv_obj_get_child_count(s_browser_list);
+    for (int i = 0; i < count; i++) {
+        int row = ((from + dir * i) % count + count) % count;
+        int idx = (int)(intptr_t)lv_obj_get_user_data(lv_obj_get_child(s_browser_list, row));
+        if (idx >= 0 && idx < s_browser_count &&
+            doc_name_contains(s_browser_entries[idx].name, s_fsearch_buf))
+            return row;
+    }
+    return -1;
+}
+
+static void file_search_select(int row)
+{
+    s_fsearch_miss = row < 0;
+    if (row >= 0) {
+        s_browser_sel = row;
+        update_list_highlight(s_browser_list, s_browser_sel, s_browser_sel_prev);
+        s_browser_sel_prev = s_browser_sel;
+    }
+    cancel_status_clear_and_restore();
+    restore_default_status();
+}
+
+/* Is this key "/" in the layout the search types in? */
+static bool file_search_is_slash(const kb_event_t *ev)
+{
+    kb_layout_id_t prev = kb_layout_force_latin();
+    const char *t = kb_layout_translate(ev->keycode, ev->modifier);
+    bool slash = t && strcmp(t, "/") == 0;
+    kb_layout_restore(prev);
+    return slash;
+}
+
+static void file_search_begin(void)
+{
+    if (!browser_selected_entry()) {
+        editor_ui_set_status("No files to search");
+        return;
+    }
+    save_prompt_force_latin();
+    s_fsearch_open = true;
+    s_fsearch_buf[0] = '\0';
+    s_fsearch_from = s_browser_sel;
+    file_search_select(s_browser_sel);
+}
+
+/* A key while the search prompt is open. Returns false when the key
+ * closed the prompt and the browser is to handle it. */
+static bool file_search_key(const kb_event_t *ev)
+{
+    uint8_t alt_mask = kb_layout_has_altgr() ? KB_MOD_LALT : (KB_MOD_LALT | KB_MOD_RALT);
+    if ((ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL | alt_mask)) ||
+        (ev->keycode >= KB_KEY_F1 && ev->keycode <= KB_KEY_F12)) {
+        file_search_close();
+        restore_default_status();
+        return false;
+    }
+
+    switch (ev->keycode) {
+    case KB_KEY_ESCAPE:
+        /* The selection stays, for F2, Del, ... */
+        file_search_close();
+        restore_default_status();
+        return true;
+    case KB_KEY_ENTER:
+        if (s_fsearch_miss) return true;
+        file_search_close();
+        restore_default_status();
+        if (s_fsearch_buf[0]) browser_activate_item(s_browser_sel);
+        return true;
+    case KB_KEY_UP:
+    case KB_KEY_DOWN: {
+        int dir = ev->keycode == KB_KEY_UP ? -1 : 1;
+        int row = file_search_find(s_browser_sel + dir, dir);
+        if (row >= 0) s_fsearch_from = row;   /* typing goes on from here */
+        file_search_select(row);
+        return true;
+    }
+    case KB_KEY_LEFT:
+    case KB_KEY_RIGHT:
+    case KB_KEY_HOME:
+    case KB_KEY_END:
+    case KB_KEY_DELETE:
+        return true;   /* the text is edited at its end only */
+    default: {
+        int pos = (int)strlen(s_fsearch_buf);
+        if (text_field_key(s_fsearch_buf, sizeof(s_fsearch_buf), &pos, ev))
+            file_search_select(file_search_find(s_fsearch_from, 1));
+        return true;
+    }
+    }
+}
+
 static void handle_browser_key(const kb_event_t *ev)
 {
+    if (s_fsearch_open && file_search_key(ev)) return;
+
     bool ctrl = (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) != 0;
 
     /* F1 opens the menu from browser too */
@@ -18681,6 +18883,11 @@ static void handle_browser_key(const kb_event_t *ev)
     if (neo_browser_active() && neo_browser_key(ev, ch, ctrl, alt)) return;
 #endif
 
+    if (!ctrl && !alt && !browser_at_root() && file_search_is_slash(ev)) {
+        /* "/": search the project's file names. */
+        file_search_begin();
+        return;
+    }
     if (ch == 'n' && !alt) {
         if (browser_at_root()) {
             /* N / Ctrl+N in the list of projects: a new project. */
@@ -18769,6 +18976,8 @@ static void handle_browser_key(const kb_event_t *ev)
  * (split branch) -> open_into_pane(). */
 static void handle_inpane_browser_key(const kb_event_t *ev)
 {
+    if (s_fsearch_open && file_search_key(ev)) return;
+
     bool ctrl = (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) != 0;
 
     /* Esc goes up to the list of projects there and does nothing in
@@ -19516,6 +19725,7 @@ static void apply_pending_connect_state(void)
         s_layouts_picker_open = false;
         s_save_open = false;
         if (s_save_panel) lv_obj_add_flag(s_save_panel, LV_OBJ_FLAG_HIDDEN);
+        file_search_close();
         save_prompt_restore_layout();
         close_newfmt_prompt();
         close_delete_prompt();
@@ -21453,6 +21663,7 @@ extern "C" void editor_ui_init(void)
 #endif
     load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
+    load_content_name_from_nvs();
     load_scene_caps_from_nvs();
     load_typewriter_from_nvs();
     load_file_layout_from_nvs();

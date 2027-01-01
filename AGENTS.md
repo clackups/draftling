@@ -2110,6 +2110,29 @@ new one (taking the new extension's format). The UI rejects names
 without a document extension, since the file would vanish from the
 browser.
 
+**File search.** `/` inside a project (`file_search_is_slash()`: the key
+in the Latin layout the prompt types in) opens a search prompt in either
+file browser (`s_fsearch_open`, `file_search_key()`, first in both
+browser key handlers). The prompt is the browser's status text
+(`browser_status_hint()`), so the list stays visible; each typed
+character selects the first match from the row the search started at,
+around the end of the list (`file_search_find()`,
+`doc_name_contains()` in `doc_names.cpp`, ignoring case). Ctrl / Alt
+combinations and F-keys close the prompt and then act on the selected
+file. Whatever leaves the browser must call `file_search_close()`, which
+gives the keyboard layout back. Not in the list of projects or a NEO
+library.
+
+**Names from the text.** With F1 -> Settings -> Editor -> "New file name
+based on content" (`s_content_name`, NVS `contentname`, off by default)
+`show_save_prompt()` proposes `content_name()` for an untitled document:
+`doc_name_from_text()` (`doc_names.cpp`: four words joined with `_`, at
+most `DOC_NAME_FROM_TEXT_MAX` characters, from the first 16 KB) made
+free with `project_free_file_name()`; without a usable word, and in
+`editor_ui_save_all_docs()`, the name is `generate_default_name()`'s.
+Host test: `test/doc_names/run.sh`; run it after changing
+`doc_names.cpp`.
+
 **Delete.** `Del` or `Alt+D` in either file browser deletes the
 selected file (in the list of projects: the project, see Projects
 above), but only when `git_sync_file_status()` reports
@@ -2334,6 +2357,8 @@ Editor...     Base font size, Append-only editing, Suggest character
               save; a reload of the file a document shows keeps its
               cursor), Remember keyboard layout per file (NVS
               `filelayout`, off by default; see components/kb_layout/),
+              New file name based on content (NVS `contentname`, off by
+              default, see "Names from the text"),
               Auto-save when typing pauses (off / 2 / 10 /
               30 / 60 s, NVS `autosave`, off by default: every key,
               `process_key_event()` -> `autosave_note_input()`,

@@ -13,6 +13,16 @@ in the git log.
   writing stays the lowest one, right above the status bar, and the
   text moves up as you write.
 
+- **Search in the file browser.** Inside a project, press `/` and type
+  a part of a file name: the selection moves to the first file that
+  contains it, in upper or lower case. Up / Down go to the other
+  matches, Enter opens the file, Esc closes the search.
+
+- **File names from the text.** With F1 -> Settings -> Editor -> "New
+  file name based on content" on, saving a new document proposes a name
+  made of its first four words, without English articles, prepositions
+  and non-ASCII characters, instead of `draft_001`. Off by default.
+
 ### Changed
 
 - **Longer battery life with a Bluetooth keyboard.** The Bluetooth
@@ -33,6 +43,10 @@ in the git log.
   screen could stop following until typing paused, for several seconds
   in a paragraph of 1500 characters or more. It now keeps up with what
   you type, and more keys are kept waiting before any are lost.
+
+- **Split screen: the file selector no longer covers the status bar.**
+  It did when it was opened right after typing, while the status bars
+  were hidden.
 
 - **Search for keyboards ends when one connects.** A search still
   running at that moment went on to its end and used the battery.
