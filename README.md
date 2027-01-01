@@ -94,7 +94,9 @@ load the firmware quickly without having to compile it.
 
 - **Projects**: the SD card holds one folder per project, each with
   its own documents and its own Git repository. See
-  [Projects](#projects) below.
+  [Projects](#projects) below. The file browser shows up to 1024 text
+  files of a project; it warns when there are more, and those stay on
+  the card and in Git.
 
 - **NEO libraries** (a feature pack: build the firmware yourself with
   `--feature-pack neo`, not in the web flasher's images, since setting

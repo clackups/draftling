@@ -367,13 +367,9 @@ extern "C" void project_stats(const char *name, int *files, uint64_t *bytes)
 }
 
 /* Metadata files: "key=value" lines. */
-static void meta_read_key(const char *path, const char *key, char *out, size_t out_sz)
+static void meta_find(const char *data, const char *key, char *out, size_t out_sz)
 {
     out[0] = '\0';
-    char *data = NULL;
-    size_t len = 0;
-    if (!sd_card_file_exists(path) || sd_card_read_file(path, &data, &len) != ESP_OK || !data)
-        return;
     size_t kl = strlen(key);
     const char *p = data;
     while (p && *p) {
@@ -385,25 +381,42 @@ static void meta_read_key(const char *path, const char *key, char *out, size_t o
             if (v >= out_sz) v = out_sz - 1;
             memcpy(out, p + kl + 1, v);
             out[v] = '\0';
-            break;
+            return;
         }
         p = nl ? nl + 1 : NULL;
     }
+}
+
+/* The file's text (to be freed), NULL when it is not there. */
+static char *meta_load(const char *path)
+{
+    char *data = NULL;
+    size_t len = 0;
+    if (!sd_card_file_exists(path) || sd_card_read_file(path, &data, &len) != ESP_OK) return NULL;
+    return data;
+}
+
+static void meta_read_key(const char *path, const char *key, char *out, size_t out_sz)
+{
+    char *data = meta_load(path);
+    meta_find(data, key, out, out_sz);
     free(data);
 }
 
-/* Set key's line, keeping the file's other lines. */
+/* Set key's line, keeping the file's other lines. They go first: the
+ * end of the file is what a power loss may damage
+ * (sd_card_update_file()). */
 static esp_err_t meta_write_key(const char *path, const char *key, const char *value)
 {
     if (!value) value = "";
     if (strchr(value, '\n') || strchr(value, '\r')) return ESP_ERR_INVALID_ARG;
+    char *data = meta_load(path);
     char cur[256];
-    meta_read_key(path, key, cur, sizeof(cur));
-    if (strcmp(cur, value) == 0 && (value[0] || !sd_card_file_exists(path)))
+    meta_find(data, key, cur, sizeof(cur));
+    if (strcmp(cur, value) == 0 && (value[0] || !data)) {
+        free(data);
         return ESP_OK;                                  /* spare the card */
-    char *data = NULL;
-    size_t len = 0;
-    if (sd_card_file_exists(path) && sd_card_read_file(path, &data, &len) != ESP_OK) data = NULL;
+    }
     std::string body;
     size_t kl = strlen(key);
     for (const char *p = data; p && *p;) {
@@ -418,7 +431,7 @@ static esp_err_t meta_write_key(const char *path, const char *key, const char *v
     body += '=';
     body += value;
     body += '\n';
-    return sd_card_write_file(path, body.data(), body.size());
+    return sd_card_update_file(path, body.data(), body.size());
 }
 
 static void meta_read(const char *path, char *out, size_t out_sz)

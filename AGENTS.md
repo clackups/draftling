@@ -2110,6 +2110,33 @@ new one (taking the new extension's format). The UI rejects names
 without a document extension, since the file would vanish from the
 browser.
 
+**Long file lists.** `s_browser_entries[]` holds the rows of the list
+(already filtered; `s_browser_sel` indexes it), but only
+`BROWSER_WINDOW` of them (150, 400 on resizable builds) exist as LVGL
+buttons, from entry `s_browser_first` on: one button per file took
+tens of seconds with 10,000 files and set off the task watchdog.
+`browser_window_follow()` renames the buttons and scrolls by as much
+when the selection or a finger comes near an end. So never map a list
+child to an entry without `s_browser_first`, count rows with
+`browser_row_count()`, and move the highlight with
+`browser_highlight()`. NEO rows (`s_browser_count` 0) all exist.
+`sd_card_list_dir()` packs the names into one block, `name` is a pointer
+into it, valid until `sd_card_free_list()`. At most
+`CONFIG_DRAFTLING_PROJECT_MAX_FILES` (1024) documents of a project are
+listed, the first by name, plus its books; `file_limit_notice()` warns
+once per opening of a larger one, and N, Alt+M and Alt+C refuse to add
+to a full one. Saving an untitled document never is refused (the text
+would be lost), and Git sync is not limited.
+
+**Folder searches are slow.** FatFs looks a name up by reading the
+folder from its start: 0.8 s with 3900 files, and
+`sd_card_write_file()` (temporary file, two renames, two removals) does
+it about 13 times. Small "key=value" files (the `.meta` sidecars,
+`.project.meta`, `.projects.meta`) are therefore written in place with
+`sd_card_update_file()`, and the sidecar only when it differs from what
+the card holds (`editor_doc_t::meta_saved`). Documents keep the atomic
+`sd_card_write_file_parts()`.
+
 **File search.** `/` inside a project (`file_search_is_slash()`: the key
 in the Latin layout the prompt types in) opens a search prompt in either
 file browser (`s_fsearch_open`, `file_search_key()`, first in both

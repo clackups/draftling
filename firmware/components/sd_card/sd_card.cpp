@@ -696,6 +696,21 @@ extern "C" esp_err_t sd_card_write_file_parts(const char *path,
     return sd_card_replace_with(tmp, path);
 }
 
+extern "C" esp_err_t sd_card_update_file(const char *path, const char *data, size_t len)
+{
+    if (!mounted()) return ESP_ERR_INVALID_STATE;
+    /* Not "wb" on an existing file: that empties it first. */
+    FILE *f = fopen(path, "r+b");
+    if (!f) f = fopen(path, "wb");
+    if (!f) { ESP_LOGE(TAG, "Open for write failed: %s", path); return ESP_FAIL; }
+    bool ok = fwrite(data, 1, len, f) == len;
+    if (fflush(f) != 0) ok = false;
+    if (ok && ftruncate(fileno(f), (off_t)len) != 0) ok = false;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) { ESP_LOGE(TAG, "Write failed: %s", path); return ESP_FAIL; }
+    return ESP_OK;
+}
+
 /* "<dir>/.<base><suffix>" for path "<dir>/<base>". */
 static bool hidden_name(const char *path, const char *suffix, char *out, size_t osz)
 {
@@ -786,6 +801,16 @@ static int sd_entry_cmp(const void *a, const void *b)
     return strcasecmp(ea->name, eb->name);
 }
 
+/* realloc() in PSRAM, in internal RAM where there is none left. */
+static void *list_realloc(void *p, size_t n)
+{
+    void *q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM);
+    return q ? q : heap_caps_realloc(p, n, MALLOC_CAP_DEFAULT);
+}
+
+/* The entries are small and their names packed into one block, so that a
+ * folder of 10,000 files fits in memory. The block hangs on a hidden
+ * entry before the first one, for sd_card_free_list(). */
 extern "C" esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **out,
                                       int *count)
 {
@@ -796,47 +821,61 @@ extern "C" esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **o
         ESP_LOGE(TAG, "list_dir %s: %s", path, strerror(errno));
         return ESP_FAIL;
     }
-    sd_card_file_entry_t *v = NULL;
+    sd_card_file_entry_t *v = NULL;   /* v[0] is the hidden entry */
+    char *names = NULL;
     int n = 0, cap = 0;
+    size_t names_len = 0, names_cap = 0;
     esp_err_t ret = ESP_OK;
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL) {
         if (ent->d_name[0] == '.') continue;
-        if (n == cap) {
+        if (n + 1 >= cap) {
             int nc = cap ? cap * 2 : 32;
-            sd_card_file_entry_t *nv = (sd_card_file_entry_t *)heap_caps_realloc(
-                v, (size_t)nc * sizeof(*v), MALLOC_CAP_SPIRAM);
-            if (!nv) nv = (sd_card_file_entry_t *)heap_caps_realloc(
-                v, (size_t)nc * sizeof(*v), MALLOC_CAP_DEFAULT);
+            void *nv = list_realloc(v, (size_t)nc * sizeof(*v));
             if (!nv) { ret = ESP_ERR_NO_MEM; break; }
-            v = nv;
+            v = (sd_card_file_entry_t *)nv;
             cap = nc;
         }
-        sd_card_file_entry_t *e = &v[n];
-        snprintf(e->name, sizeof(e->name), "%s", ent->d_name);
+        size_t len = strlen(ent->d_name) + 1;
+        if (names_len + len > names_cap) {
+            size_t nc = names_cap ? names_cap * 2 : 1024;
+            void *nn = list_realloc(names, nc);
+            if (!nn) { ret = ESP_ERR_NO_MEM; break; }
+            names = (char *)nn;
+            names_cap = nc;
+        }
+        memcpy(names + names_len, ent->d_name, len);
+        sd_card_file_entry_t *e = &v[++n];
+        e->name = (const char *)(uintptr_t)names_len;   /* an offset until the block stays put */
+        names_len += len;
         e->is_dir = (ent->d_type == DT_DIR);
 
         char full[512];
         snprintf(full, sizeof(full), "%s/%s", path, ent->d_name);
         struct stat st;
         e->size = (stat(full, &st) == 0) ? st.st_size : 0;
-        n++;
     }
     closedir(dir);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "list_dir %s: out of memory after %d entries", path, n);
+        heap_caps_free(names);
         heap_caps_free(v);
         return ret;
     }
-    if (n > 1) qsort(v, (size_t)n, sizeof(v[0]), sd_entry_cmp);
-    *out = v;
+    if (n == 0) return ESP_OK;
+    v[0].name = names;
+    for (int i = 1; i <= n; i++) v[i].name = names + (uintptr_t)v[i].name;
+    qsort(v + 1, (size_t)n, sizeof(v[0]), sd_entry_cmp);
+    *out = v + 1;
     *count = n;
     return ESP_OK;
 }
 
 extern "C" void sd_card_free_list(sd_card_file_entry_t *list)
 {
-    if (list) heap_caps_free(list);
+    if (!list) return;
+    heap_caps_free((void *)list[-1].name);
+    heap_caps_free(list - 1);
 }
 
 extern "C" esp_err_t sd_card_rename(const char *old_path, const char *new_path)

@@ -28,6 +28,7 @@ const char *epub_chapter_title(const epub_book_t *, int) { return NULL; }
 long epub_chapter_markdown(epub_book_t *, int, char *, size_t, const char **) { return -1; }
 esp_err_t sd_card_read_file(const char *, char **, size_t *) { return ESP_FAIL; }
 esp_err_t sd_card_write_file(const char *, const char *, size_t) { return ESP_OK; }
+esp_err_t sd_card_update_file(const char *, const char *, size_t) { return ESP_OK; }
 esp_err_t sd_card_write_file_parts(const char *, const char *, size_t, const char *, size_t) { return ESP_OK; }
 bool sd_card_file_exists(const char *) { return false; }
 esp_err_t sd_card_delete_file(const char *) { return ESP_OK; }

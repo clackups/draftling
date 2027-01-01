@@ -33,6 +33,7 @@ esp_err_t sd_card_write_file_parts(const char *p, const char *a, size_t al, cons
     return ESP_OK;
 }
 esp_err_t sd_card_write_file(const char *p, const char *d, size_t n) { return sd_card_write_file_parts(p, d, n, "", 0); }
+esp_err_t sd_card_update_file(const char *p, const char *d, size_t n) { return sd_card_write_file_parts(p, d, n, "", 0); }
 bool sd_card_file_exists(const char *p) { return access(p, F_OK) == 0; }
 esp_err_t sd_card_read_file(const char *p, char **out, size_t *n)
 {
@@ -75,7 +76,21 @@ int main()
     editor_init();
     editor_doc_t *d = editor_get_active();
     CHECK(d && editor_open_file(a.c_str()) == ESP_OK && layout() == "");
+    /* only looked at: no sidecar */
+    editor_save_meta();
+    CHECK(get(am) == "(none)");
     /* no layout known: no line */
+    editor_set_cursor(3);
+    editor_save_meta();
+    CHECK(get(am).find("cursor=3\n") == 0);
+    /* not written again until something changes, also after a reopen */
+    put(am, "cursor=3\nscroll=0\nsaved_cursor=-1\nsaved_scroll=-1\n");
+    CHECK(editor_open_file(a.c_str()) == ESP_OK && editor_get_cursor() == 3);
+    unlink(am.c_str());
+    editor_close_file();
+    CHECK(get(am) == "(none)");
+    CHECK(editor_open_file(a.c_str()) == ESP_OK);
+    editor_set_cursor(4);
     editor_save_meta();
     CHECK(get(am).find("layout=") == std::string::npos);
     /* written, and read back with the cursor */

@@ -1832,9 +1832,28 @@ static int  s_browser_sel    = 0;
 /* See s_menu_sel_prev. */
 static int  s_browser_sel_prev = -1;
 static int  s_browser_count  = 0;
-/* Every entry of the folder shown (sd_card_list_dir(); NULL when
- * empty), replaced by each refresh_file_list(). */
+/* The rows of the list: the entries of the folder shown that the browser
+ * offers (sd_card_list_dir(); NULL when empty), replaced by each
+ * refresh_file_list(). s_browser_sel is an index into them. A NEO
+ * project's rows are s_neo_rows[], with s_browser_count 0. */
 static sd_card_file_entry_t *s_browser_entries = NULL;
+/* A row costs an LVGL button and label, too much time and memory for
+ * thousands of files: only BROWSER_WINDOW rows exist, from entry
+ * s_browser_first on, and browser_window_follow() moves them along. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+#define BROWSER_WINDOW  400
+#else
+#define BROWSER_WINDOW  150
+#endif
+static int  s_browser_first  = 0;
+/* Documents in the project shown, including those past
+ * CONFIG_DRAFTLING_PROJECT_MAX_FILES, which are not in the list. */
+static int  s_browser_docs   = 0;
+#define STR2(x) #x
+#define STR1(x) STR2(x)
+#define PROJECT_FULL_TEXT \
+    "The project is full (" STR1(CONFIG_DRAFTLING_PROJECT_MAX_FILES) " files)"
+static project_name_t s_file_limit_told = "";   /* the project the warning was shown for */
 
 /* ---- Projects (see projects.h) ----
  * The file browser has two levels: the list of projects (the folders
@@ -6234,6 +6253,8 @@ typedef struct {
     lv_obj_t       *list;        /* list widget */
     list_activate_fn activate;   /* fn to call when an already-selected row is tapped */
     int             count;       /* number of items (for clamp) */
+    const int      *p_first;     /* item the list's first row shows (NULL: 0) */
+    void          (*highlight)(void);  /* shows a changed *p_sel (NULL: restyle the rows) */
 } list_touch_ctx_t;
 
 /* One static context per touchable list. The refresh_*() functions
@@ -6257,6 +6278,7 @@ static void list_touch_event_cb(lv_event_t *e)
     int32_t idx32 = lv_obj_get_index(btn);
     int idx = (int)idx32;
     if (idx < 0 || idx >= ctx->count) return;
+    if (ctx->p_first) idx += *ctx->p_first;
 
     if (idx == *ctx->p_sel) {
         /* Tapped the already-highlighted row -- activate it. */
@@ -6265,8 +6287,9 @@ static void list_touch_event_cb(lv_event_t *e)
         /* First tap on a different row -- just move the highlight. */
         if (ctx->p_sel_prev) *ctx->p_sel_prev = *ctx->p_sel;
         *ctx->p_sel = idx;
-        update_list_highlight(ctx->list, *ctx->p_sel,
-                              ctx->p_sel_prev ? *ctx->p_sel_prev : -1);
+        if (ctx->highlight) ctx->highlight();
+        else update_list_highlight(ctx->list, *ctx->p_sel,
+                                   ctx->p_sel_prev ? *ctx->p_sel_prev : -1);
         if (ctx->p_sel_prev) *ctx->p_sel_prev = *ctx->p_sel;
     }
     standby_reset_timer();
@@ -6349,12 +6372,8 @@ static void default_project_name(char *out, size_t n)
  * placeholder row has no entry). */
 static const sd_card_file_entry_t *browser_selected_entry(void)
 {
-    if (!s_browser_list) return NULL;
-    lv_obj_t *btn = lv_obj_get_child(s_browser_list, s_browser_sel);
-    if (!btn) return NULL;
-    int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
-    if (idx < 0 || idx >= s_browser_count) return NULL;
-    return &s_browser_entries[idx];
+    if (!s_browser_list || s_browser_sel < 0 || s_browser_sel >= s_browser_count) return NULL;
+    return &s_browser_entries[s_browser_sel];
 }
 
 /* Folder the browser lists: the card root or the project shown. */
@@ -6750,6 +6769,117 @@ static void browser_status_hint(char *buf, size_t buf_size)
     }
 }
 
+/* ---- The browser's rows (see BROWSER_WINDOW) ---- */
+
+/* Rows of the list, including those without a widget. */
+static int browser_row_count(void)
+{
+    if (s_browser_count > 0 || !s_browser_list) return s_browser_count;
+    return (int)lv_obj_get_child_count(s_browser_list);   /* NEO, or the placeholder */
+}
+
+static void browser_row_label(int entry, char *out, size_t n)
+{
+    const sd_card_file_entry_t &e = s_browser_entries[entry];
+    snprintf(out, n, e.is_dir ? "%.255s/" : "  %.255s", e.name);
+}
+
+/* First entry of the window with row centre in its middle. */
+static int browser_window_start(int centre)
+{
+    int first = centre - BROWSER_WINDOW / 2;
+    int last_start = s_browser_count - BROWSER_WINDOW;
+    if (first > last_start) first = last_start;
+    return first < 0 ? 0 : first;
+}
+
+/* Create the rows around the selection in the emptied list. */
+static void browser_window_build(void)
+{
+    if (s_browser_count == 0) return;
+    s_browser_first = browser_window_start(s_browser_sel);
+    for (int i = s_browser_first;
+         i < s_browser_count && i < s_browser_first + BROWSER_WINDOW; i++) {
+        char label[264];
+        browser_row_label(i, label, sizeof(label));
+        lv_list_add_btn(s_browser_list, NULL, label);
+    }
+}
+
+/* Move the window when row (an entry) is near an end of it that is not
+ * the end of the list. The rows get other names and the list scrolls by
+ * as much, so the picture stays. */
+static void browser_window_follow(int row)
+{
+    if (s_browser_count <= BROWSER_WINDOW) return;
+    const int margin = BROWSER_WINDOW / 6;
+    int first = s_browser_first, last = first + BROWSER_WINDOW;
+    if ((row >= first + margin || first == 0) &&
+        (row < last - margin || last >= s_browser_count) && row >= first && row < last) return;
+    int start = browser_window_start(row);
+    if (start == first) return;
+
+    lv_obj_update_layout(s_browser_list);
+    int32_t pitch = lv_obj_get_y(lv_obj_get_child(s_browser_list, 1)) -
+                    lv_obj_get_y(lv_obj_get_child(s_browser_list, 0));
+    int32_t y = lv_obj_get_scroll_y(s_browser_list) + (first - start) * pitch;
+    int32_t y_max = BROWSER_WINDOW * pitch - lv_obj_get_content_height(s_browser_list);
+    if (y > y_max) y = y_max;
+    if (y < 0) y = 0;
+
+    s_browser_first = start;
+    for (int i = 0; i < BROWSER_WINDOW; i++) {
+        lv_obj_t *btn = lv_obj_get_child(s_browser_list, i);
+        char label[264];
+        browser_row_label(start + i, label, sizeof(label));
+        lv_label_set_text(lv_obj_get_child(btn, 0), label);
+    }
+    /* The highlighted widget shows another file now. */
+    update_list_highlight(s_browser_list, -1, s_browser_sel_prev - first);
+    s_browser_sel_prev = -1;
+    lv_obj_scroll_to_y(s_browser_list, y, LV_ANIM_OFF);
+}
+
+static bool s_browser_scrolling = false;   /* by the code below, not a finger */
+
+/* Show the highlight on s_browser_sel. */
+static void browser_highlight(void)
+{
+    s_browser_scrolling = true;
+    browser_window_follow(s_browser_sel);
+    update_list_highlight(s_browser_list, s_browser_sel - s_browser_first,
+                          s_browser_sel_prev < 0 ? -1 : s_browser_sel_prev - s_browser_first);
+    s_browser_sel_prev = s_browser_sel;
+    s_browser_scrolling = false;
+}
+
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+/* A finger scrolled the list: move the rows along once it stands. */
+static void browser_scroll_end_cb(lv_event_t *e)
+{
+    lv_obj_t *list = (lv_obj_t *)lv_event_get_target(e);
+    if (s_browser_scrolling || list != s_browser_list ||
+        s_browser_count <= BROWSER_WINDOW ||
+        (int)lv_obj_get_child_count(list) != BROWSER_WINDOW) return;
+    int32_t pitch = lv_obj_get_y(lv_obj_get_child(list, 1)) -
+                    lv_obj_get_y(lv_obj_get_child(list, 0));
+    if (pitch <= 0) return;
+    int mid = s_browser_first + (int)((lv_obj_get_scroll_y(list) +
+                                       lv_obj_get_content_height(list) / 2) / pitch);
+    s_browser_scrolling = true;
+    browser_window_follow(mid);
+    /* the selected row's highlight, without scrolling back to it */
+    int sel = s_browser_sel - s_browser_first;
+    if (s_browser_sel_prev < 0 && sel >= 0 && sel < BROWSER_WINDOW) {
+        int32_t y = lv_obj_get_scroll_y(list);
+        update_list_highlight(list, sel, -1);
+        lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
+        s_browser_sel_prev = s_browser_sel;
+    }
+    s_browser_scrolling = false;
+}
+#endif
+
 static void refresh_file_list(const char *select_name = NULL)
 {
     /* Remember the currently-selected entry's filename (if any) so we
@@ -6758,7 +6888,7 @@ static void refresh_file_list(const char *select_name = NULL)
      * editor, and also preserves selection across a Git-sync refresh
      * that added or removed files. select_name, when given, is
      * selected instead (e.g. a file's new name after a rename). */
-    char remembered_name[sizeof(((sd_card_file_entry_t *)0)->name)] = {0};
+    char remembered_name[256] = {0};
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
     if (!select_name && neo_browser_active()) {
         /* a NEO list: its rows' ids */
@@ -6768,16 +6898,8 @@ static void refresh_file_list(const char *select_name = NULL)
 #endif
     if (select_name) {
         strncpy(remembered_name, select_name, sizeof(remembered_name) - 1);
-    } else if (s_browser_list && s_browser_sel >= 0 &&
-        s_browser_sel < (int)lv_obj_get_child_count(s_browser_list)) {
-        lv_obj_t *cur_btn = lv_obj_get_child(s_browser_list, s_browser_sel);
-        if (cur_btn) {
-            int cur_idx = (int)(intptr_t)lv_obj_get_user_data(cur_btn);
-            if (cur_idx >= 0 && cur_idx < s_browser_count) {
-                snprintf(remembered_name, sizeof(remembered_name), "%s",
-                         s_browser_entries[cur_idx].name);
-            }
-        }
+    } else if (const sd_card_file_entry_t *cur = browser_selected_entry()) {
+        snprintf(remembered_name, sizeof(remembered_name), "%s", cur->name);
     }
 
     /* A project that went away (renamed or deleted elsewhere) drops
@@ -6813,55 +6935,33 @@ static void refresh_file_list(const char *select_name = NULL)
         s_browser_count = 0;
         if (sd_card_is_mounted()) editor_ui_set_status("Cannot read the " STORAGE_NAME " folder");
     }
-    if (browser_at_root()) {
-        /* The list of projects: the folders in the SD card root with a
-         * valid project name (as project_list() picks them), then the
-         * books (.epub) in the root. */
-        int n = 0;
-        for (int i = 0; i < s_browser_count; i++) {
-            const sd_card_file_entry_t &e = s_browser_entries[i];
-            bool keep = e.is_dir ? !project_name_problem(e.name)
-                                 : editor_path_is_book(e.name);
-            if (!keep) continue;
-            if (!e.is_dir) {
-                if (n != i) s_browser_entries[n] = s_browser_entries[i];
-                n++;
-                continue;
-            }
-            if (n != i) s_browser_entries[n] = s_browser_entries[i];
-            s_browser_entries[n].size = 0;
-            n++;
-        }
-        s_browser_count = n;
+    /* Keep what the browser offers. The root: the folders with a valid
+     * project name (as project_list() picks them), then the books
+     * (.epub). A project: its documents, as many as allowed, and books. */
+    int kept = 0;
+    s_browser_docs = 0;
+    for (int i = 0; i < s_browser_count; i++) {
+        const sd_card_file_entry_t &e = s_browser_entries[i];
+        bool keep;
+        if (e.is_dir) keep = browser_at_root() && !project_name_problem(e.name);
+        else if (!browser_at_root() && editor_path_format(e.name, NULL))
+            keep = ++s_browser_docs <= CONFIG_DRAFTLING_PROJECT_MAX_FILES;
+        else keep = editor_path_is_book(e.name);
+        if (keep) s_browser_entries[kept++] = s_browser_entries[i];
     }
+    s_browser_count = kept;
 
     lv_obj_clean(s_browser_list);
+    s_browser_first = 0;
 
     int restored_row = -1;
     int row = 0;
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
     if (neo) row = neo_build_rows(dir, remembered_name, &restored_row);
 #endif
-    for (int i = 0; i < s_browser_count; i++) {
-        const char *name = s_browser_entries[i].name;
-        /* In a project only its documents and books are listed. */
-        bool show = browser_at_root() ? true
-                  : (!s_browser_entries[i].is_dir &&
-                     (editor_path_format(name, NULL) || editor_path_is_book(name)));
-        if (show) {
-            char label[sizeof(s_browser_entries[0].name) + 8];
-            if (s_browser_entries[i].is_dir)
-                snprintf(label, sizeof(label), "%.255s/", name);
-            else
-                snprintf(label, sizeof(label), "  %.255s", name);
-            lv_obj_t *btn = lv_list_add_btn(s_browser_list, NULL, label);
-            lv_obj_set_user_data(btn, (void *)(intptr_t)i);
-            if (remembered_name[0] && strcmp(name, remembered_name) == 0) {
-                restored_row = row;
-            }
-            row++;
-        }
-    }
+    for (int i = 0; i < s_browser_count && remembered_name[0] && restored_row < 0; i++)
+        if (strcmp(s_browser_entries[i].name, remembered_name) == 0) restored_row = i;
+    row += s_browser_count;
     if (row == 0) {
         /* Placeholder row: no entry behind it (user data -1). */
         const char *empty = browser_at_root() ? "(no projects -- N: new project)"
@@ -6885,9 +6985,10 @@ static void refresh_file_list(const char *select_name = NULL)
     }
     s_browser_sel = (restored_row >= 0) ? restored_row : 0;
     /* Clamp in case the list shrank below the saved selection. */
-    int new_count = (int)lv_obj_get_child_count(s_browser_list);
+    int new_count = browser_row_count();
     if (s_browser_sel >= new_count)
         s_browser_sel = (new_count > 0) ? new_count - 1 : 0;
+    browser_window_build();
     /* List was rebuilt -- no item carries a highlight yet, so the
      * next update_list_highlight() call should not try to "clear"
      * a stale previous selection. */
@@ -6896,18 +6997,17 @@ static void refresh_file_list(const char *select_name = NULL)
      * row so list buttons render with theme_fg() text on theme_bg(),
      * not the LVGL default greys that would be near-invisible on a
      * black background. Mirror what refresh_menu_items() does. */
-    apply_list_selection_styles(s_browser_list, s_browser_sel);
+    apply_list_selection_styles(s_browser_list, s_browser_sel - s_browser_first);
     s_browser_sel_prev = s_browser_sel;
 
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
     /* Attach tap-to-select / tap-again-to-activate handlers to the
-     * file browser rows. Each row's user_data already carries the
-     * s_browser_entries[] index for the Enter-key path; the touch
-     * callback derives the visual row number via lv_obj_get_index()
-     * so user_data is preserved. */
+     * file browser rows. */
     s_browser_touch_ctx.p_sel      = &s_browser_sel;
     s_browser_touch_ctx.p_sel_prev = &s_browser_sel_prev;
     s_browser_touch_ctx.activate   = browser_activate_item;
+    s_browser_touch_ctx.p_first    = &s_browser_first;
+    s_browser_touch_ctx.highlight  = browser_highlight;
     list_touch_attach(s_browser_list, &s_browser_touch_ctx);
 #endif
 
@@ -6918,6 +7018,23 @@ static void restore_default_status(void);
 static void set_status_with_timeout(const char *msg, uint32_t timeout_ms);
 static void show_msg_popup(const char *title, const char *text, bool busy);
 static void show_name_prompt(save_mode_t mode, const char *hdr, const char *initial);
+
+/* Warn once per opening of a project that has more documents than the
+ * browser shows. */
+static void file_limit_notice(void)
+{
+    if (browser_at_root() || strcmp(s_file_limit_told, s_cur_project) == 0 || !browser_shown() ||
+        s_browser_docs <= CONFIG_DRAFTLING_PROJECT_MAX_FILES ||
+        s_msg_open || s_save_open || s_menu_open) return;
+    snprintf(s_file_limit_told, sizeof(s_file_limit_told), "%s", s_cur_project);
+    char text[256];
+    snprintf(text, sizeof(text),
+             "This project has %d files. Only the first %d of them, by name, "
+             "can be shown here.\nThe others stay in the project and are "
+             "still synchronized with Git.",
+             s_browser_docs, CONFIG_DRAFTLING_PROJECT_MAX_FILES);
+    show_msg_popup("Too many files", text, false);
+}
 
 /* Open a project in the browser, with select (or the project's last
  * selected file) highlighted. */
@@ -6932,8 +7049,10 @@ static void browser_enter_project(const char *name, const char *select = NULL)
         select = last;
     }
     s_browser_sel = 0;
+    s_file_limit_told[0] = '\0';
     refresh_file_list(select[0] ? select : NULL);
     restore_default_status();
+    file_limit_notice();
 }
 
 /* Remember the highlighted file as the project's last selection. */
@@ -7147,6 +7266,7 @@ extern "C" void editor_ui_show_file_browser(void)
         show_inpane_browser();
         check_project_setup();
         resume_book_once();
+        file_limit_notice();
         return;
     }
 
@@ -7227,6 +7347,7 @@ extern "C" void editor_ui_show_file_browser(void)
     lv_scr_load(s_scr_browser);
     check_project_setup();
     resume_book_once();
+    file_limit_notice();
 }
 
 extern "C" void editor_ui_show_editor(void)
@@ -13489,6 +13610,16 @@ static bool xfer_do(const char *dst_project, const char *dst_name)
         editor_ui_set_status("A file with this name exists there");
         return false;
     }
+    if ((s_xfer_copy || strcmp(dst_project, s_xfer_src_project) != 0) &&
+        editor_path_format(dst_name, NULL)) {
+        int files = 0;
+        uint64_t bytes = 0;
+        project_stats(dst_project, &files, &bytes);
+        if (files >= CONFIG_DRAFTLING_PROJECT_MAX_FILES) {
+            editor_ui_set_status(PROJECT_FULL_TEXT);
+            return false;
+        }
+    }
     /* Unsaved edits of an open copy go along. */
     editor_doc_foreach(save_open_doc_cb, src);
     esp_err_t err = s_xfer_copy ? sd_card_copy_file(src, dst)
@@ -14728,16 +14859,9 @@ static void close_delete_prompt(void)
 static void remember_neighbour_row(void)
 {
     s_del_next_name[0] = '\0';
-    int rows = (int)lv_obj_get_child_count(s_browser_list);
-    int next = (s_browser_sel + 1 < rows) ? s_browser_sel + 1 : s_browser_sel - 1;
-    lv_obj_t *nbtn = (next >= 0) ? lv_obj_get_child(s_browser_list, next) : NULL;
-    if (nbtn) {
-        int nidx = (int)(intptr_t)lv_obj_get_user_data(nbtn);
-        if (nidx >= 0 && nidx < s_browser_count) {
-            strncpy(s_del_next_name, s_browser_entries[nidx].name, sizeof(s_del_next_name) - 1);
-            s_del_next_name[sizeof(s_del_next_name) - 1] = '\0';
-        }
-    }
+    int next = (s_browser_sel + 1 < s_browser_count) ? s_browser_sel + 1 : s_browser_sel - 1;
+    if (next >= 0 && next < s_browser_count)
+        snprintf(s_del_next_name, sizeof(s_del_next_name), "%s", s_browser_entries[next].name);
 }
 
 static void open_delete_panel(const char *hdr)
@@ -17712,9 +17836,7 @@ static void browser_activate_item(int row)
         return;
     }
 #endif
-    lv_obj_t *btn = lv_obj_get_child(s_browser_list, row);
-    if (!btn) return;
-    int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
+    int idx = row;
     if (idx < 0 || idx >= s_browser_count) return;
     if (s_browser_entries[idx].is_dir) {
         /* The list of projects: open the project. */
@@ -18683,13 +18805,10 @@ static void ask_project_type(const char *name, save_mode_t mode)
  * there is none. */
 static int file_search_find(int from, int dir)
 {
-    int count = (int)lv_obj_get_child_count(s_browser_list);
+    int count = s_browser_count;
     for (int i = 0; i < count; i++) {
         int row = ((from + dir * i) % count + count) % count;
-        int idx = (int)(intptr_t)lv_obj_get_user_data(lv_obj_get_child(s_browser_list, row));
-        if (idx >= 0 && idx < s_browser_count &&
-            doc_name_contains(s_browser_entries[idx].name, s_fsearch_buf))
-            return row;
+        if (doc_name_contains(s_browser_entries[row].name, s_fsearch_buf)) return row;
     }
     return -1;
 }
@@ -18699,8 +18818,7 @@ static void file_search_select(int row)
     s_fsearch_miss = row < 0;
     if (row >= 0) {
         s_browser_sel = row;
-        update_list_highlight(s_browser_list, s_browser_sel, s_browser_sel_prev);
-        s_browser_sel_prev = s_browser_sel;
+        browser_highlight();
     }
     cancel_status_clear_and_restore();
     restore_default_status();
@@ -18915,6 +19033,10 @@ static void handle_browser_key(const kb_event_t *ev)
             show_name_prompt(SAVE_MODE_PROJECT_NEW, "New project (Enter/Esc):", def);
             return;
         }
+        if (s_browser_docs >= CONFIG_DRAFTLING_PROJECT_MAX_FILES) {
+            editor_ui_set_status(PROJECT_FULL_TEXT);
+            return;
+        }
         show_newfmt_prompt(s_inpane_browser_open ? NEWDOC_INPANE
                                                  : NEWDOC_BROWSER);
         return;
@@ -18953,8 +19075,8 @@ static void handle_browser_key(const kb_event_t *ev)
         return;
     }
 
-    uint32_t child_count = lv_obj_get_child_count(s_browser_list);
-    if (child_count == 0) return;
+    int row_count = browser_row_count();
+    if (row_count == 0) return;
 
     switch (ev->keycode) {
     case KB_KEY_UP:
@@ -18967,7 +19089,7 @@ static void handle_browser_key(const kb_event_t *ev)
         cancel_status_clear_and_restore();
         break;
     case KB_KEY_DOWN:
-        if (s_browser_sel < (int)child_count - 1) s_browser_sel++;
+        if (s_browser_sel < row_count - 1) s_browser_sel++;
         cancel_status_clear_and_restore();
         break;
     case KB_KEY_ENTER: {
@@ -18981,8 +19103,7 @@ static void handle_browser_key(const kb_event_t *ev)
     /* Highlight selected item -- restyle only the items whose state
      * changed (previous and current selection) so the LVGL dirty
      * region stays small enough for a partial e-paper refresh. */
-    update_list_highlight(s_browser_list, s_browser_sel, s_browser_sel_prev);
-    s_browser_sel_prev = s_browser_sel;
+    browser_highlight();
 }
 
 /* Key handler for the in-pane (split-mode) file selector. Esc goes up
@@ -20543,6 +20664,9 @@ static void build_screens(void)
     lv_obj_set_style_radius(s_list_files, 0, 0);
     lv_obj_set_style_pad_all(s_list_files, 0, 0);
     lv_obj_set_style_text_font(s_list_files, FONT_14, 0);
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    lv_obj_add_event_cb(s_list_files, browser_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
+#endif
     /* lv_list defaults to LVGL theme background (white). Force it to
      * the editor theme background so the list panel matches the
      * surrounding screen when CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND
@@ -20571,6 +20695,9 @@ static void build_screens(void)
     lv_obj_set_style_radius(s_inpane_list, 0, 0);
     lv_obj_set_style_pad_all(s_inpane_list, 0, 0);
     lv_obj_set_style_text_font(s_inpane_list, FONT_14, 0);
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    lv_obj_add_event_cb(s_inpane_list, browser_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
+#endif
     lv_obj_set_style_bg_color(s_inpane_list, theme_bg(), 0);
     lv_obj_set_style_bg_opa(s_inpane_list, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_inpane_list, LV_OBJ_FLAG_HIDDEN);

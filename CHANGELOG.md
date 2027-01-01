@@ -25,6 +25,13 @@ in the git log.
 
 ### Changed
 
+- **A project can have up to 1024 text files.** In a project with more,
+  the file browser shows the first 1024 by name and a message says so;
+  the others stay on the card and are still synchronized with Git. New
+  files, copies and moves into a full project are refused. Those who
+  build the firmware can change the number
+  (`CONFIG_DRAFTLING_PROJECT_MAX_FILES`).
+
 - **Longer battery life with a Bluetooth keyboard.** The Bluetooth
   radio now switches off between the keyboard's packets, and the device
   asks keyboards for slightly longer pauses between them (15 ms), so
@@ -47,6 +54,15 @@ in the git log.
 - **Split screen: the file selector no longer covers the status bar.**
   It did when it was opened right after typing, while the status bars
   were hidden.
+
+- **Projects with many files open quickly.** With thousands of files in
+  a project, the device stood still for a long time when it opened the
+  project, and it could run out of memory.
+
+- **Closing a file no longer takes seconds in a large project.** The
+  cursor position was written to the card on every close, in a way that
+  took over ten seconds in a folder with thousands of files. It is now
+  written only when it changed, and much faster.
 
 - **No sleep while the SD card is shared over USB.** With "SD card via
   USB" on, the device went to sleep after the standby timeout, even in
