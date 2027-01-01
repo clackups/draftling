@@ -78,6 +78,11 @@ in the git log.
   the standby timeout was cut off when the device went to sleep. The
   device now waits for it to finish.
 
+- **No endless Bluetooth negotiation with some keyboards.** With a
+  keyboard that wants a shorter connection timeout than the device
+  asked for, the two went on negotiating about once a second for as long
+  as it was connected, which used the battery.
+
 - **Search for keyboards ends when one connects.** A search still
   running at that moment went on to its end and used the battery.
 
