@@ -1923,7 +1923,12 @@ reader firmware sharing the card -- with their `.meta` sidecars, then
 `git.cfg` and `.git` unless the project has its own; a taken name
 gets `-2`, `-3`, ... from `project_free_file_name()`), `project_stats()`
 and the per-project `.project.meta` (`last=<file>`, the last selected
-file). `editor_rename_dir()` renames a project folder and re-points
+file). Jobs over every file of a project (`git_sync_project_status()`,
+`project_delete()`) run on the LVGL task and call `job_step()` for each
+file: a count in the message pop-up, drawn with `lv_refr_now()`, and Esc.
+The drawing comes on top of the job's own stack use (it overflowed 8 KB),
+so keep large buffers out of the functions that call `job_step()`.
+`editor_rename_dir()` renames a project folder and re-points
 open documents inside it; `editor_dir_has_open_doc()` guards deletion.
 
 The file browser has two levels: `s_cur_project` is the project shown
@@ -2109,6 +2114,62 @@ allowed), and re-points any open document with the old path at the
 new one (taking the new extension's format). The UI rejects names
 without a document extension, since the file would vanish from the
 browser.
+
+**Long file lists.** `s_browser_entries[]` holds the rows of the list
+(already filtered; `s_browser_sel` indexes it), but only
+`BROWSER_WINDOW` of them (100, 400 on resizable builds) exist as LVGL
+buttons, from entry `s_browser_first` on: one button per file took
+tens of seconds with 10,000 files and set off the task watchdog.
+`browser_window_follow()` renames the buttons and scrolls by as much
+when the selection or a finger comes near an end. So never map a list
+child to an entry without `s_browser_first`, count rows with
+`browser_row_count()`, and move the highlight with
+`browser_highlight()`. NEO rows (`s_browser_count` 0) all exist.
+`sd_card_list_dir()` packs the names into one block, `name` is a pointer
+into it, valid until `sd_card_free_list()`. At most
+`CONFIG_DRAFTLING_PROJECT_MAX_FILES` (1024) documents of a project are
+listed, the first by name, plus its books; `file_limit_notice()` warns
+once per opening of a larger one, and N, Alt+M and Alt+C refuse to add
+to a full one. Saving an untitled document never is refused (the text
+would be lost), and Git sync is not limited. Returning to the browser
+shows the rows it already has (`browser_list_reuse()`) while
+`sd_card_names_generation()`, which every `sd_card_*()` function that
+adds, removes or renames a visible file changes, is the same. Code that
+changes files by other means (Git sync, the web file server, Kermit, USB)
+must set `s_browser_made_list = NULL` when it is done.
+
+**Folder searches are slow.** FatFs looks a name up by reading the
+folder from its start: with 3900 files 0.27 s, 0.86 s without the
+read-ahead (see components/sd_card/). Replacing a file through a
+temporary one next to it (two renames, two removals) does it about 13
+times, so documents are saved through a journal instead. Small "key=value" files (the `.meta` sidecars,
+`.project.meta`, `.projects.meta`) are therefore written in place with
+`sd_card_update_file()`, and the sidecar only when it differs from what
+the card holds (`editor_doc_t::meta_saved`). In a folder of 3896 files on
+the FNK0104S a save went from 10.5 s to 0.4 s this way.
+
+**File search.** `/` inside a project (`file_search_is_slash()`: the key
+in the Latin layout the prompt types in) opens a search prompt in either
+file browser (`s_fsearch_open`, `file_search_key()`, first in both
+browser key handlers). The prompt is the browser's status text
+(`browser_status_hint()`), so the list stays visible; each typed
+character selects the first match from the row the search started at,
+around the end of the list (`file_search_find()`,
+`doc_name_contains()` in `doc_names.cpp`, ignoring case). Ctrl / Alt
+combinations, F-keys, PgUp / PgDn and Home / End close the prompt and
+then act on the selected file. Whatever leaves the browser must call `file_search_close()`, which
+gives the keyboard layout back. Not in the list of projects or a NEO
+library.
+
+**Names from the text.** With F1 -> Settings -> Editor -> "New file name
+based on content" (`s_content_name`, NVS `contentname`, off by default)
+`show_save_prompt()` proposes `content_name()` for an untitled document:
+`doc_name_from_text()` (`doc_names.cpp`: four words joined with `_`, at
+most `DOC_NAME_FROM_TEXT_MAX` characters, from the first 16 KB) made
+free with `project_free_file_name()`; without a usable word, and in
+`editor_ui_save_all_docs()`, the name is `generate_default_name()`'s.
+Host test: `test/doc_names/run.sh`; run it after changing
+`doc_names.cpp`.
 
 **Delete.** `Del` or `Alt+D` in either file browser deletes the
 selected file (in the list of projects: the project, see Projects
@@ -2334,6 +2395,8 @@ Editor...     Base font size, Append-only editing, Suggest character
               save; a reload of the file a document shows keeps its
               cursor), Remember keyboard layout per file (NVS
               `filelayout`, off by default; see components/kb_layout/),
+              New file name based on content (NVS `contentname`, off by
+              default, see "Names from the text"),
               Auto-save when typing pauses (off / 2 / 10 /
               30 / 60 s, NVS `autosave`, off by default: every key,
               `process_key_event()` -> `autosave_note_input()`,
@@ -2829,6 +2892,14 @@ check on given content -- an editor buffer -- plus the lines added /
 deleted against the server's copy via `git_diff_line_counts()` in
 `git_merge.c`; used by the Alt+I file information page),
 `git_sync_draftbox_connect()`.
+
+The long steps count in the status text (`notify_count()`, at most every
+2 s): storing the worktree's files, writing and unpacking a pack, and
+the checkout.
+`git_odb_write_file()` opens the document once for hashing and storing,
+and `git_odb_writer_finish()` tries the rename first and looks for the
+object or makes its folder only when that fails: every path lookup on
+the card costs time.
 
 Status and error messages name the server by the host part of
 `repo_url` (`remote_host()`: "Contacting github.com...", "Pushing to
@@ -3444,6 +3515,33 @@ A card on SPI gets a permanent one-sector DMA buffer (`s_spi_sector`,
 for every transfer from or to PSRAM, which fails when internal RAM is
 used up.
 
+**Read-ahead** (`sd_read_ahead.cpp`, `DRAFTLING_SD_READ_AHEAD` sectors
+of internal RAM: 16, 8 on the ESP32-C5, 0 = not compiled on the C61 and
+in the Linux / web / demo builds): a FatFs disk driver over ESP-IDF's
+that answers single-sector reads from a buffer. FatFs reads folders one
+sector per command; the second of two consecutive sectors fetches the
+next ones too. Sectors read one at a time also stay in a direct-mapped
+cache in PSRAM (512 KB, 128 KB on boards with 2 MB, allocated at the
+first mount), so opening every file of a folder does not read the folder
+from the card each time. Writes go to the card and update or drop what
+both hold. Nothing else may write the card while its file system is in
+use ("SD card via USB" ends with a restart). Installed
+after every mount and format (`read_ahead()`).
+
+**Saving** (`sd_card_write_file_parts()`): on a card, with
+`DRAFTLING_SD_SAVE_JOURNAL` (not Linux / web / demo), a file of up to 128
+KB whose path has no hidden part is written to
+`/sdcard/.draftling-save.journal` (header, path, text; complete before it
+gets that name), then overwritten in place, then the journal is deleted:
+one search of the document's folder. A journal found at mount is written
+to its file again (`journal_recover()`). Growing files get their new end
+first, so a full card leaves the old text. Larger files, hidden ones
+(Git's) and internal flash take the older way: a temporary file next to
+the target and renames (`sd_card_replace_with()`, `recover_dir()`). Host
+test: `test/host/run.sh` (stops the program, or fails an operation, at
+every file operation of a save and of the recovery; the read-ahead on a
+simulated card); run it after changing either.
+
 `sd_card_is_dir()`, `sd_card_copy_file()` (refuses an existing target)
 and `sd_card_remove_tree()` (a folder with everything in it, hidden
 files included; entries are unlinked while the folder is read) serve
@@ -3595,9 +3693,13 @@ as released until the finger lifts. Both run on the LVGL task.
 no-keyboard timers from putting the device to sleep;
 `standby_enter_sleep()` still works (Ctrl+P, power buttons). The
 editor sets it while the Ctrl+T writing timer or word goal runs.
+`standby_set_busy_cb()` (main.cpp: a Git sync is running) makes the same
+two timers start over instead while it returns true.
 
 `standby_set_inhibit(true)` keeps the device awake (the editor sets it
-for the duration of a "Sync via browser" session): the timers then do
+for the duration of a "Sync via browser" session, and from the start of
+"SD card via USB" until the restart that ends it; `usb_msc.cpp` ends it
+by itself after 5 minutes without a computer): the timers then do
 nothing and `standby_enter_sleep()` returns at once, so Ctrl+P and the
 power / sleep buttons are ignored too. Clearing it restarts the
 inactivity timer.
@@ -4521,8 +4623,8 @@ every vowel sign, modifier and reph, all two-consonant conjuncts with
 the below-base signs -- for Telugu, the vowel signs above the stack;
 the rare vocalic rr / l signs are left out),
 with the same hinting thresholds as the Tamil fonts. HarfBuzz uses
-about 1.3 KB of stack per call, so the LVGL task gets 12 KB instead
-of 8 KB with any of them (`lvgl_port.cpp`). Host test:
+about 1.3 KB of stack per call; the LVGL task has 12 KB
+(`lvgl_port.cpp`). Host test:
 `components/fonts/test/host/run.sh` (builds indic_font.c and HarfBuzz
 natively, shapes and draws Devanagari, Bengali and Telugu sample lines into a
 PGM image, checks every glyph, the cache and the character classes);

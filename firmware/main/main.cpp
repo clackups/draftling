@@ -1198,6 +1198,7 @@ extern "C" void app_main(void)
     /* Initialize Git sync */
     ESP_LOGI(TAG, "Initializing Git sync...");
     git_sync_init();
+    standby_set_busy_cb([] { return git_sync_get_state() == GIT_SYNC_IN_PROGRESS; });
 
     /* Initialize standby manager (deep sleep on inactivity) */
     ESP_LOGI(TAG, "Initializing standby manager...");

@@ -13,7 +13,33 @@ in the git log.
   writing stays the lowest one, right above the status bar, and the
   text moves up as you write.
 
+- **Search in the file browser.** Inside a project, press `/` and type
+  a part of a file name: the selection moves to the first file that
+  contains it, in upper or lower case. Up / Down go to the other
+  matches, Enter opens the file, Esc closes the search.
+
+- **File names from the text.** With F1 -> Settings -> Editor -> "New
+  file name based on content" on, saving a new document proposes a name
+  made of its first four words, without English articles, prepositions
+  and non-ASCII characters, instead of `draft_001`. Off by default.
+
+- **PgUp / PgDn and Home / End in the file browser** move the selection
+  by a page and to the first or last row, in the files of a project and
+  in the list of projects.
+
 ### Changed
+
+- **Git sync shows how far it is.** The status line counts the files
+  while a sync commits the local changes, prepares the upload, unpacks a
+  download and writes the files to the card, so a long first sync no
+  longer looks stuck.
+
+- **A project can have up to 1024 text files.** In a project with more,
+  the file browser shows the first 1024 by name and a message says so;
+  the others stay on the card and are still synchronized with Git. New
+  files, copies and moves into a full project are refused. Those who
+  build the firmware can change the number
+  (`CONFIG_DRAFTLING_PROJECT_MAX_FILES`).
 
 - **Longer battery life with a Bluetooth keyboard.** The Bluetooth
   radio now switches off between the keyboard's packets, and the device
@@ -33,6 +59,40 @@ in the git log.
   screen could stop following until typing paused, for several seconds
   in a paragraph of 1500 characters or more. It now keeps up with what
   you type, and more keys are kept waiting before any are lost.
+
+- **Split screen: the file selector no longer covers the status bar.**
+  It did when it was opened right after typing, while the status bars
+  were hidden.
+
+- **Projects with many files open quickly.** With thousands of files in
+  a project, the device stood still for a long time when it opened the
+  project, and it could run out of memory.
+
+- **Deleting a large project no longer looks like a freeze.** The device
+  first compares every file with the copy on the Git server, then
+  deletes them one by one, and did not react meanwhile. Both are faster
+  now and show how far they are; Esc stops the comparison. The same
+  goes for the project information (Alt+I).
+
+- **Opening, saving and closing files is fast in a large project.** In a
+  folder of 3900 files, saving took over 10 seconds and closing about
+  as long, even without changes; now both take less than half a second.
+  A save is still safe against a power loss: the whole new text is on
+  the card before the old file is touched.
+
+- **No sleep while the SD card is shared over USB.** With "SD card via
+  USB" on, the device went to sleep after the standby timeout, even in
+  the middle of a copy, and the card vanished from the computer. It now
+  stays awake until you turn the sharing off.
+
+- **No sleep in the middle of a Git sync.** A sync that took longer than
+  the standby timeout was cut off when the device went to sleep. The
+  device now waits for it to finish.
+
+- **No endless Bluetooth negotiation with some keyboards.** With a
+  keyboard that wants a shorter connection timeout than the device
+  asked for, the two went on negotiating about once a second for as long
+  as it was connected, which used the battery.
 
 - **Search for keyboards ends when one connects.** A search still
   running at that moment went on to its end and used the battery.

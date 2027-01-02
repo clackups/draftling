@@ -37,6 +37,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <esp_heap_caps.h>
 #include <esp_netif_sntp.h>
 #include <esp_wifi.h>
@@ -114,6 +115,40 @@ static void notify(git_sync_state_t st, const char *msg)
 {
     s_state = st;
     if (s_callback) s_callback(st, msg);
+}
+
+/* Counting messages of the long steps, at most one every 2 s (an e-paper
+ * screen takes its time). */
+static void notify_count(const char *what, int done, int total)
+{
+    static int64_t last = 0;
+    int64_t now = esp_timer_get_time();
+    if (done == 0) last = now;
+    if (now - last < 2000000) return;
+    last = now;
+    char msg[80];
+    snprintf(msg, sizeof(msg), "%s %d/%d", what, done, total);
+    notify(GIT_SYNC_IN_PROGRESS, msg);
+}
+
+static void commit_progress(int done, int total)
+{
+    notify_count("Committing local changes...", done, total);
+}
+
+static void pack_progress(int done, int total)
+{
+    notify_count("Preparing the upload...", done, total);
+}
+
+static void unpack_progress(int done, int total)
+{
+    notify_count("Unpacking the download...", done, total);
+}
+
+static void checkout_progress(int done, int total)
+{
+    notify_count("Updating working files...", done, total);
 }
 
 /* Status messages name the server by its host name ("Pushing to
@@ -302,8 +337,12 @@ static esp_err_t build_worktree_subtree(const git_oid *base, git_oid *out, int *
     int count = 0;
     esp_err_t lr = sd_card_list_dir(s_cfg.local_path, &entries, &count);
     if (lr != ESP_OK) { git_tree_free(&t); return lr; }
+    int ndocs = 0, n = 0;
+    for (int i = 0; i < count; i++)
+        if (!entries[i].is_dir && is_doc(entries[i].name)) ndocs++;
     for (int i = 0; i < count; i++) {
         if (entries[i].is_dir || !is_doc(entries[i].name)) continue;
+        commit_progress(n++, ndocs);
 
         char path[400];
         joinp(path, sizeof(path), s_cfg.local_path, entries[i].name);
@@ -356,6 +395,7 @@ static esp_err_t checkout_subtree(const git_oid *tree_oid, int *out_written,
     if (ret != ESP_OK) return ret;
 
     for (int i = 0; i < t.count; i++) {
+        checkout_progress(i, t.count);
         const git_tree_entry *e = &t.entries[i];
         if ((e->mode & 040000) == 040000) continue;    /* skip sub-dirs */
         /* Only documents are synced. Anything else in the repository
@@ -542,6 +582,7 @@ static esp_err_t full_build_worktree(const git_oid *base, git_oid *out, int *out
     }
     int known = t.n;    /* t.v[0 .. known) stays sorted for the lookups below */
     for (int i = 0; i < local.n && ret == ESP_OK; i++) {
+        commit_progress(i, local.n);
         char path[400];
         full_abs(path, sizeof(path), s_cfg.local_path, local.v[i].path);
         if (!path[0]) { ret = ESP_ERR_INVALID_SIZE; break; }
@@ -606,6 +647,7 @@ static esp_err_t full_checkout(const git_oid *tree_oid, int *out_written, int *o
     esp_err_t ret = git_tree_flatten(tree_oid, &t);
     if (ret != ESP_OK) return ret;
     for (int i = 0; i < t.n; i++) {
+        checkout_progress(i, t.n);
         const git_path_entry *e = &t.v[i];
         if (full_path_ignored(e->path)) continue;
         if (!full_synced(e)) {
@@ -860,7 +902,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
         ret = git_http_fetch_pack(&remote, &remote_sha, 1, NULL, 0, pack);
         if (ret != ESP_OK) { set_error("Fetch failed"); return ret; }
         FILE *fp = fopen(pack, "rb");
-        ret = fp ? git_pack_unpack_file(fp) : ESP_FAIL;
+        ret = fp ? git_pack_unpack_file(fp, unpack_progress) : ESP_FAIL;
         if (fp) fclose(fp);
         remove(pack);
         if (ret != ESP_OK) { set_error("Cannot unpack fetched history"); return ret; }
@@ -972,7 +1014,7 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
             ret = git_http_fetch_pack(&remote, &remote_sha, 1, haves, nh, pack);
             if (ret != ESP_OK) { set_error("Fetch failed"); return ret; }
             FILE *fp = fopen(pack, "rb");
-            ret = fp ? git_pack_unpack_file(fp) : ESP_FAIL;
+            ret = fp ? git_pack_unpack_file(fp, unpack_progress) : ESP_FAIL;
             if (fp) fclose(fp);
             remove(pack);
             if (ret != ESP_OK) {
@@ -1126,9 +1168,12 @@ static esp_err_t do_sync(git_sync_direction_t dir, sync_stats *st)
 
         char pack[160];
         snprintf(pack, sizeof(pack), "%s/tmp/push.pack", git_repo_gitdir());
-        ret = git_pack_write_file(pack, &set);
+        ret = git_pack_write_file(pack, &set, pack_progress);
         git_oidset_free(&set);
         if (ret != ESP_OK) { remove(pack); set_error("Cannot build packfile"); return ret; }
+
+        snprintf(msg, sizeof(msg), "Pushing to %s...", host);
+        notify(GIT_SYNC_IN_PROGRESS, msg);
 
         /* A connection that breaks while sending (a weak WiFi signal)
          * is retried. If the server did apply a push whose answer was
@@ -1673,22 +1718,39 @@ static git_sync_file_status_t file_diff_cfg(git_cfg_t *c, const char *project_di
     return result;
 }
 
+/* Paths are built in functions of their own, so that the buffers are off
+ * the stack while progress() draws the screen. */
+__attribute__((noinline))
+static bool project_has_ref(const char *project_dir, const char *ref)
+{
+    char path[400];
+    snprintf(path, sizeof(path), "%s/.git/%s", project_dir, ref);
+    return sd_card_file_exists(path);
+}
+
+__attribute__((noinline))
+static bool project_hash_file(const char *project_dir, const char *name, git_oid *blob)
+{
+    char path[400];
+    joinp(path, sizeof(path), project_dir, name);
+    return path[0] && git_odb_hash_file(GIT_OBJ_BLOB, path, blob) == ESP_OK;
+}
+
 /* project_status_cfg() of a full-tree project: every synced file,
  * however deep. */
 static void project_status_full(git_cfg_t *c, const char *project_dir,
-                                git_sync_project_status_t *st)
+                                git_sync_project_status_t *st,
+                               git_sync_progress_cb_t progress)
 {
     git_path_list local;
     if (full_list_worktree(project_dir, &local) != ESP_OK) { st->error = true; return; }
 
     char remoteref[96];
     snprintf(remoteref, sizeof(remoteref), "refs/remotes/origin/%s", c->branch);
-    char refpath[400];
-    snprintf(refpath, sizeof(refpath), "%s/.git/%s", project_dir, remoteref);
 
     git_path_list t = {};
     bool have_tree = false;
-    if (sd_card_file_exists(refpath) && git_repo_open(project_dir) == ESP_OK) {
+    if (project_has_ref(project_dir, remoteref) && git_repo_open(project_dir) == ESP_OK) {
         git_oid pushed, sub;
         if (git_ref_read(remoteref, &pushed) == ESP_OK &&
             subtree_for_commit_at(c->remote_path, &pushed, &sub) == ESP_OK &&
@@ -1701,14 +1763,13 @@ static void project_status_full(git_cfg_t *c, const char *project_dir,
 
     int seen_on_server = 0;
     for (int i = 0; i < local.n; i++) {
+        if (progress && !progress(i, local.n)) { st->cancelled = true; break; }
         st->files++;
         const git_path_entry *e = have_tree ? git_path_list_find(&t, local.v[i].path) : NULL;
         if (!e) { st->not_pushed++; continue; }
         seen_on_server++;
-        char path[400];
-        joinp(path, sizeof(path), project_dir, local.v[i].path);
         git_oid blob;
-        if (!path[0] || git_odb_hash_file(GIT_OBJ_BLOB, path, &blob) != ESP_OK) {
+        if (!project_hash_file(project_dir, local.v[i].path, &blob)) {
             st->error = true;
             continue;
         }
@@ -1728,11 +1789,12 @@ static void project_status_full(git_cfg_t *c, const char *project_dir,
 }
 
 static void project_status_cfg(git_cfg_t *c, const char *project_dir,
-                               git_sync_project_status_t *st)
+                               git_sync_project_status_t *st,
+                               git_sync_progress_cb_t progress)
 {
     if (!load_config(c, project_dir)) return;
     st->configured = true;
-    if (c->full_tree) { project_status_full(c, project_dir, st); return; }
+    if (c->full_tree) { project_status_full(c, project_dir, st, progress); return; }
 
     sd_card_file_entry_t *entries = NULL;
     int count = 0;
@@ -1740,12 +1802,10 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
 
     char remoteref[96];
     snprintf(remoteref, sizeof(remoteref), "refs/remotes/origin/%s", c->branch);
-    char refpath[400];
-    snprintf(refpath, sizeof(refpath), "%s/.git/%s", project_dir, remoteref);
 
     git_tree t = {};
     bool have_tree = false;
-    if (sd_card_file_exists(refpath) && git_repo_open(project_dir) == ESP_OK) {
+    if (project_has_ref(project_dir, remoteref) && git_repo_open(project_dir) == ESP_OK) {
         git_oid pushed, sub;
         if (git_ref_read(remoteref, &pushed) == ESP_OK &&
             subtree_for_commit_at(c->remote_path, &pushed, &sub) == ESP_OK) {
@@ -1762,14 +1822,13 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
     int seen_on_server = 0;
     for (int i = 0; i < count; i++) {
         if (entries[i].is_dir || !is_doc(entries[i].name)) continue;
+        if (progress && !progress(i, count)) { st->cancelled = true; break; }
         st->files++;
         const git_tree_entry *e = have_tree ? git_tree_get(&t, entries[i].name) : NULL;
         if (!e) { st->not_pushed++; continue; }
         seen_on_server++;
-        char path[400];
-        joinp(path, sizeof(path), project_dir, entries[i].name);
         git_oid blob;
-        if (git_odb_hash_file(GIT_OBJ_BLOB, path, &blob) != ESP_OK) { st->error = true; continue; }
+        if (!project_hash_file(project_dir, entries[i].name, &blob)) { st->error = true; continue; }
         if (git_oid_eq(&e->oid, &blob)) st->pushed++;
         else st->modified++;
     }
@@ -1788,7 +1847,8 @@ static void project_status_cfg(git_cfg_t *c, const char *project_dir,
 }
 
 extern "C" void git_sync_project_status(const char *project_dir,
-                                        git_sync_project_status_t *st)
+                                        git_sync_project_status_t *st,
+                               git_sync_progress_cb_t progress)
 {
     memset(st, 0, sizeof(*st));
     if (!project_dir || !project_dir[0]) return;
@@ -1799,7 +1859,7 @@ extern "C" void git_sync_project_status(const char *project_dir,
     }
     git_cfg_t *c = (git_cfg_t *)calloc(1, sizeof(git_cfg_t));
     if (!c) { st->error = true; return; }
-    project_status_cfg(c, project_dir, st);
+    project_status_cfg(c, project_dir, st, progress);
     memset(c, 0, sizeof(*c));
     free(c);
 }

@@ -80,6 +80,12 @@ esp_err_t sd_card_read_file(const char *path, char **out_buf, size_t *out_len);
  * file and flushed to the card, then renamed over `path`. A crash or
  * power loss mid-write leaves the previous contents of `path` intact. */
 esp_err_t sd_card_write_file(const char *path, const char *data, size_t len);
+/* Replace the content of a small file in place. Each of the steps of
+ * sd_card_write_file() searches the folder (ten seconds in all with
+ * thousands of files), this does it once. Power loss may leave old and
+ * new content mixed: only for files of "key=value" lines whose readers
+ * skip broken lines. */
+esp_err_t sd_card_update_file(const char *path, const char *data, size_t len);
 /* Like sd_card_write_file(), the content being a[0, alen) followed by
  * b[0, blen) (the editor saves the two halves of its gap buffer). */
 esp_err_t sd_card_write_file_parts(const char *path, const char *a, size_t alen,
@@ -95,7 +101,7 @@ esp_err_t sd_card_delete_file(const char *path);
 esp_err_t sd_card_mkdir(const char *path);
 
 typedef struct {
-    char name[256];
+    const char *name;   /* at most 255 bytes; belongs to the list */
     bool is_dir;
     size_t size;
 } sd_card_file_entry_t;
@@ -108,6 +114,10 @@ typedef struct {
  * a partial list. */
 esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **out, int *count);
 void sd_card_free_list(sd_card_file_entry_t *list);
+/* Changes whenever one of these functions adds, removes or renames a
+ * file or folder (not hidden ones): a list made at the same value is
+ * still right. */
+uint32_t sd_card_names_generation(void);
 esp_err_t sd_card_rename(const char *old_path, const char *new_path);
 
 /* True if path names an existing directory. */
@@ -119,6 +129,8 @@ esp_err_t sd_card_copy_file(const char *src, const char *dst);
 /* Delete a directory with everything in it, hidden files included
  * (e.g. a project folder with its .git history). */
 esp_err_t sd_card_remove_tree(const char *path);
+/* The same; removed() is called after each file. */
+esp_err_t sd_card_remove_tree_cb(const char *path, void (*removed)(void));
 
 #ifdef __cplusplus
 }

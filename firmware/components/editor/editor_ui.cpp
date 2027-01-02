@@ -41,6 +41,7 @@
 #include "md_parser.h"
 #include "editor_format.h"
 #include "projects.h"
+#include "doc_names.h"
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
 #include "neo_lib.h"
 #include "neo_html.h"
@@ -962,6 +963,33 @@ static void save_name_suggest_to_nvs(void)
     }
 }
 
+/* ---- File names from the text ----
+ * F1 -> Settings -> Editor -> "New file name based on content", NVS, off
+ * by default: the first save of a new document proposes a name made of
+ * its first words instead of draft_NNN. See content_name(). */
+#define NVS_KEY_CONTENT_NAME "contentname"
+static bool s_content_name = false;
+
+static void load_content_name_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, NVS_KEY_CONTENT_NAME, &v) == ESP_OK) s_content_name = (v != 0);
+        nvs_close(h);
+    }
+}
+
+static void save_content_name_to_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_EDITOR, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, NVS_KEY_CONTENT_NAME, s_content_name ? 1 : 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 /* ---- Capitals in Fountain Scene Headings ----
  * Toggled from F1 -> Settings -> Editor and persisted in NVS; off by
  * default. While on, letters typed into a Scene Heading come out as if
@@ -1776,6 +1804,19 @@ static const char *sd_handed_off_msg(void)
     return NULL;
 }
 
+/* No sleep while a computer may be using the card over USB (see
+ * commit_usb_msc_pending_mode()): says so and returns true. */
+static bool sleep_refused_usb_msc(void)
+{
+#if defined(CONFIG_DRAFTLING_HAS_USB_MSC)
+    if (usb_msc_get_mode() != USB_MSC_MODE_OFF) {
+        editor_ui_set_status("No sleep while SD card via USB is active");
+        return true;
+    }
+#endif
+    return false;
+}
+
 #if !defined(CONFIG_DRAFTLING_DISPLAY_EPD)
 static lv_timer_t *s_blink_timer = NULL;
 #endif
@@ -1791,9 +1832,32 @@ static int  s_browser_sel    = 0;
 /* See s_menu_sel_prev. */
 static int  s_browser_sel_prev = -1;
 static int  s_browser_count  = 0;
-/* Every entry of the folder shown (sd_card_list_dir(); NULL when
- * empty), replaced by each refresh_file_list(). */
+/* The rows of the list: the entries of the folder shown that the browser
+ * offers (sd_card_list_dir(); NULL when empty), replaced by each
+ * refresh_file_list(). s_browser_sel is an index into them. A NEO
+ * project's rows are s_neo_rows[], with s_browser_count 0. */
 static sd_card_file_entry_t *s_browser_entries = NULL;
+/* A row costs an LVGL button and label, too much time and memory for
+ * thousands of files: only BROWSER_WINDOW rows exist, from entry
+ * s_browser_first on, and browser_window_follow() moves them along. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_RESIZABLE)
+#define BROWSER_WINDOW  400
+#else
+#define BROWSER_WINDOW  100
+#endif
+static int  s_browser_first  = 0;
+/* Documents in the project shown, including those past
+ * CONFIG_DRAFTLING_PROJECT_MAX_FILES, which are not in the list. */
+static int  s_browser_docs   = 0;
+/* What the rows were made from, for browser_list_reuse(). */
+static lv_obj_t *s_browser_made_list = NULL;   /* NULL = list again */
+static project_name_t s_browser_made_project = "";
+static uint32_t s_browser_made_gen = 0;
+#define STR2(x) #x
+#define STR1(x) STR2(x)
+#define PROJECT_FULL_TEXT \
+    "The project is full (" STR1(CONFIG_DRAFTLING_PROJECT_MAX_FILES) " files)"
+static project_name_t s_file_limit_told = "";   /* the project the warning was shown for */
 
 /* ---- Projects (see projects.h) ----
  * The file browser has two levels: the list of projects (the folders
@@ -1910,6 +1974,23 @@ static void save_prompt_restore_layout(void)
     update_title_bar();
 }
 static char      s_rename_src[512] = "";
+
+/* ---- File browser search ("/" in a project) ----
+ * The prompt is the browser's status text (browser_status_hint()), so the
+ * list stays visible; typing moves the selection to the first match. See
+ * file_search_key(). Like the name prompt it types in a Latin layout. */
+static bool s_fsearch_open = false;
+static char s_fsearch_buf[48] = "";
+static int  s_fsearch_from = 0;       /* row the search starts at */
+static bool s_fsearch_miss = false;   /* no file matches */
+
+static void file_search_close(void)
+{
+    if (!s_fsearch_open) return;
+    s_fsearch_open = false;
+    save_prompt_restore_layout();
+}
+
 /* Return to the in-pane (split) selector rather than the full-screen
  * browser after a project prompt raised from it. */
 static bool      s_save_from_inpane = false;
@@ -6176,6 +6257,8 @@ typedef struct {
     lv_obj_t       *list;        /* list widget */
     list_activate_fn activate;   /* fn to call when an already-selected row is tapped */
     int             count;       /* number of items (for clamp) */
+    const int      *p_first;     /* item the list's first row shows (NULL: 0) */
+    void          (*highlight)(void);  /* shows a changed *p_sel (NULL: restyle the rows) */
 } list_touch_ctx_t;
 
 /* One static context per touchable list. The refresh_*() functions
@@ -6199,6 +6282,7 @@ static void list_touch_event_cb(lv_event_t *e)
     int32_t idx32 = lv_obj_get_index(btn);
     int idx = (int)idx32;
     if (idx < 0 || idx >= ctx->count) return;
+    if (ctx->p_first) idx += *ctx->p_first;
 
     if (idx == *ctx->p_sel) {
         /* Tapped the already-highlighted row -- activate it. */
@@ -6207,8 +6291,9 @@ static void list_touch_event_cb(lv_event_t *e)
         /* First tap on a different row -- just move the highlight. */
         if (ctx->p_sel_prev) *ctx->p_sel_prev = *ctx->p_sel;
         *ctx->p_sel = idx;
-        update_list_highlight(ctx->list, *ctx->p_sel,
-                              ctx->p_sel_prev ? *ctx->p_sel_prev : -1);
+        if (ctx->highlight) ctx->highlight();
+        else update_list_highlight(ctx->list, *ctx->p_sel,
+                                   ctx->p_sel_prev ? *ctx->p_sel_prev : -1);
         if (ctx->p_sel_prev) *ctx->p_sel_prev = *ctx->p_sel;
     }
     standby_reset_timer();
@@ -6291,12 +6376,8 @@ static void default_project_name(char *out, size_t n)
  * placeholder row has no entry). */
 static const sd_card_file_entry_t *browser_selected_entry(void)
 {
-    if (!s_browser_list) return NULL;
-    lv_obj_t *btn = lv_obj_get_child(s_browser_list, s_browser_sel);
-    if (!btn) return NULL;
-    int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
-    if (idx < 0 || idx >= s_browser_count) return NULL;
-    return &s_browser_entries[idx];
+    if (!s_browser_list || s_browser_sel < 0 || s_browser_sel >= s_browser_count) return NULL;
+    return &s_browser_entries[s_browser_sel];
 }
 
 /* Folder the browser lists: the card root or the project shown. */
@@ -6628,6 +6709,23 @@ static void browser_status_hint(char *buf, size_t buf_size)
         return;
     }
 #endif
+    if (s_fsearch_open) {
+        static const char *const hints[] = {
+            "  Up/Down:Next  Enter:Open  Esc:Close", "  Enter:Open  Esc:Close", "",
+        };
+        static const char *const miss[] = { "  (no match)", "" };
+        /* The end of a text too long for the bar. */
+        int room = status_avail_width() / char_width_for_font(FONT_11) -
+                   (int)strlen("Search: _  (no match)");
+        const char *q = s_fsearch_buf;
+        while (*q && utf8_cells_in_bytes(q, strlen(q)) > room)
+            do { q++; } while ((*q & 0xC0) == 0x80);
+        char prefix[sizeof(s_fsearch_buf) + 16];
+        snprintf(prefix, sizeof(prefix), "Search: %s_", q);
+        if (s_fsearch_miss) fit_status_text(buf, buf_size, prefix, miss, 2);
+        else fit_status_text(buf, buf_size, prefix, hints, 3);
+        return;
+    }
     if (browser_at_root()) {
         static const char *const hints[] = {
             "F1:Menu  N:New project  F2:Rename  Del:Delete  Alt+I:Info",
@@ -6663,26 +6761,174 @@ static void browser_status_hint(char *buf, size_t buf_size)
 #endif
     } else {
         static const char *const hints[] = {
-            "F1:Menu  N:New  F2:Rename  Alt+M:Move  Alt+C:Copy  Esc:Projects",
-            "F1:Menu  N:New  F2:Rename  Esc:Projects",
+            "F1:Menu  N:New  /:Search  F2:Rename  Alt+M:Move  Alt+C:Copy  Esc:Projects",
+            "F1:Menu  N:New  /:Search  F2:Rename  Esc:Projects",
+            "F1:Menu  N:New  /:Search  Esc:Projects",
             "F1:Menu  N:New  Esc:Projects",
             "F1:Menu",
         };
         char prefix[PROJECT_NAME_MAX + 4];
         snprintf(prefix, sizeof(prefix), "%s  ", s_cur_project);
-        fit_status_text(buf, buf_size, prefix, hints, 4);
+        fit_status_text(buf, buf_size, prefix, hints, 5);
     }
+}
+
+/* ---- The browser's rows (see BROWSER_WINDOW) ---- */
+
+/* Rows of the list, including those without a widget. */
+static int browser_row_count(void)
+{
+    if (s_browser_count > 0 || !s_browser_list) return s_browser_count;
+    return (int)lv_obj_get_child_count(s_browser_list);   /* NEO, or the placeholder */
+}
+
+static void browser_row_label(int entry, char *out, size_t n)
+{
+    const sd_card_file_entry_t &e = s_browser_entries[entry];
+    snprintf(out, n, e.is_dir ? "%.255s/" : "  %.255s", e.name);
+}
+
+/* First entry of the window with row centre in its middle. */
+static int browser_window_start(int centre)
+{
+    int first = centre - BROWSER_WINDOW / 2;
+    int last_start = s_browser_count - BROWSER_WINDOW;
+    if (first > last_start) first = last_start;
+    return first < 0 ? 0 : first;
+}
+
+/* Create the rows around the selection in the emptied list. */
+static void browser_window_build(void)
+{
+    if (s_browser_count == 0) return;
+    s_browser_first = browser_window_start(s_browser_sel);
+    for (int i = s_browser_first;
+         i < s_browser_count && i < s_browser_first + BROWSER_WINDOW; i++) {
+        char label[264];
+        browser_row_label(i, label, sizeof(label));
+        lv_list_add_btn(s_browser_list, NULL, label);
+    }
+}
+
+/* Move the window when row (an entry) is near an end of it that is not
+ * the end of the list. The rows get other names and the list scrolls by
+ * as much, so the picture stays. */
+static void browser_window_follow(int row)
+{
+    if (s_browser_count <= BROWSER_WINDOW) return;
+    const int margin = BROWSER_WINDOW / 6;
+    int first = s_browser_first, last = first + BROWSER_WINDOW;
+    if ((row >= first + margin || first == 0) &&
+        (row < last - margin || last >= s_browser_count) && row >= first && row < last) return;
+    int start = browser_window_start(row);
+    if (start == first) return;
+
+    lv_obj_update_layout(s_browser_list);
+    int32_t pitch = lv_obj_get_y(lv_obj_get_child(s_browser_list, 1)) -
+                    lv_obj_get_y(lv_obj_get_child(s_browser_list, 0));
+    int32_t y = lv_obj_get_scroll_y(s_browser_list) + (first - start) * pitch;
+    int32_t y_max = BROWSER_WINDOW * pitch - lv_obj_get_content_height(s_browser_list);
+    if (y > y_max) y = y_max;
+    if (y < 0) y = 0;
+
+    s_browser_first = start;
+    for (int i = 0; i < BROWSER_WINDOW; i++) {
+        lv_obj_t *btn = lv_obj_get_child(s_browser_list, i);
+        char label[264];
+        browser_row_label(start + i, label, sizeof(label));
+        lv_label_set_text(lv_obj_get_child(btn, 0), label);
+    }
+    /* The highlighted widget shows another file now. */
+    update_list_highlight(s_browser_list, -1, s_browser_sel_prev - first);
+    s_browser_sel_prev = -1;
+    lv_obj_scroll_to_y(s_browser_list, y, LV_ANIM_OFF);
+}
+
+/* Rows PgUp / PgDn move by: a screenful less one. */
+static int browser_page_rows(void)
+{
+    if (lv_obj_get_child_count(s_browser_list) < 2) return 1;
+    lv_obj_update_layout(s_browser_list);
+    int32_t pitch = lv_obj_get_y(lv_obj_get_child(s_browser_list, 1)) -
+                    lv_obj_get_y(lv_obj_get_child(s_browser_list, 0));
+    int rows = pitch > 0 ? (int)(lv_obj_get_content_height(s_browser_list) / pitch) : 1;
+    return rows > 2 ? rows - 1 : 1;
+}
+
+static bool s_browser_scrolling = false;   /* by the code below, not a finger */
+
+/* Show the highlight on s_browser_sel. */
+static void browser_highlight(void)
+{
+    s_browser_scrolling = true;
+    browser_window_follow(s_browser_sel);
+    update_list_highlight(s_browser_list, s_browser_sel - s_browser_first,
+                          s_browser_sel_prev < 0 ? -1 : s_browser_sel_prev - s_browser_first);
+    s_browser_sel_prev = s_browser_sel;
+    /* Also when the row had the highlight already: a finger may have
+     * scrolled it away. */
+    lv_obj_t *row = lv_obj_get_child(s_browser_list, s_browser_sel - s_browser_first);
+    if (row) lv_obj_scroll_to_view(row, LV_ANIM_OFF);
+    s_browser_scrolling = false;
+}
+
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+/* A finger scrolled the list: move the rows along once it stands. */
+static void browser_scroll_end_cb(lv_event_t *e)
+{
+    lv_obj_t *list = (lv_obj_t *)lv_event_get_target(e);
+    if (s_browser_scrolling || list != s_browser_list ||
+        s_browser_count <= BROWSER_WINDOW ||
+        (int)lv_obj_get_child_count(list) != BROWSER_WINDOW) return;
+    int32_t pitch = lv_obj_get_y(lv_obj_get_child(list, 1)) -
+                    lv_obj_get_y(lv_obj_get_child(list, 0));
+    if (pitch <= 0) return;
+    int mid = s_browser_first + (int)((lv_obj_get_scroll_y(list) +
+                                       lv_obj_get_content_height(list) / 2) / pitch);
+    s_browser_scrolling = true;
+    browser_window_follow(mid);
+    /* the selected row's highlight, without scrolling back to it */
+    int sel = s_browser_sel - s_browser_first;
+    if (s_browser_sel_prev < 0 && sel >= 0 && sel < BROWSER_WINDOW) {
+        int32_t y = lv_obj_get_scroll_y(list);
+        update_list_highlight(list, sel, -1);
+        lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
+        s_browser_sel_prev = s_browser_sel;
+    }
+    s_browser_scrolling = false;
+}
+#endif
+
+/* Show the list again as it is, with select highlighted, when no file
+ * came or went since it was made (returning from the editor). Reading a
+ * large folder takes seconds. */
+static bool browser_list_reuse(const char *select)
+{
+    if (!s_browser_list || s_browser_made_list != s_browser_list || s_browser_count == 0 ||
+        strcmp(s_browser_made_project, s_cur_project) != 0 ||
+        s_browser_made_gen != sd_card_names_generation() || !sd_card_is_ready()) return false;
+    if (select) {
+        int row = 0;
+        while (row < s_browser_count && strcmp(s_browser_entries[row].name, select) != 0) row++;
+        if (row == s_browser_count) return false;
+        s_browser_sel = row;
+    }
+    browser_highlight();
+    sync_battery_labels();
+    return true;
 }
 
 static void refresh_file_list(const char *select_name = NULL)
 {
+    s_browser_made_list = NULL;
+    uint32_t names_gen = sd_card_names_generation();
     /* Remember the currently-selected entry's filename (if any) so we
      * can restore the selection after the list is rebuilt. This keeps
      * the highlight where the user left it when returning from the
      * editor, and also preserves selection across a Git-sync refresh
      * that added or removed files. select_name, when given, is
      * selected instead (e.g. a file's new name after a rename). */
-    char remembered_name[sizeof(((sd_card_file_entry_t *)0)->name)] = {0};
+    char remembered_name[256] = {0};
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
     if (!select_name && neo_browser_active()) {
         /* a NEO list: its rows' ids */
@@ -6692,16 +6938,8 @@ static void refresh_file_list(const char *select_name = NULL)
 #endif
     if (select_name) {
         strncpy(remembered_name, select_name, sizeof(remembered_name) - 1);
-    } else if (s_browser_list && s_browser_sel >= 0 &&
-        s_browser_sel < (int)lv_obj_get_child_count(s_browser_list)) {
-        lv_obj_t *cur_btn = lv_obj_get_child(s_browser_list, s_browser_sel);
-        if (cur_btn) {
-            int cur_idx = (int)(intptr_t)lv_obj_get_user_data(cur_btn);
-            if (cur_idx >= 0 && cur_idx < s_browser_count) {
-                snprintf(remembered_name, sizeof(remembered_name), "%s",
-                         s_browser_entries[cur_idx].name);
-            }
-        }
+    } else if (const sd_card_file_entry_t *cur = browser_selected_entry()) {
+        snprintf(remembered_name, sizeof(remembered_name), "%s", cur->name);
     }
 
     /* A project that went away (renamed or deleted elsewhere) drops
@@ -6737,55 +6975,33 @@ static void refresh_file_list(const char *select_name = NULL)
         s_browser_count = 0;
         if (sd_card_is_mounted()) editor_ui_set_status("Cannot read the " STORAGE_NAME " folder");
     }
-    if (browser_at_root()) {
-        /* The list of projects: the folders in the SD card root with a
-         * valid project name (as project_list() picks them), then the
-         * books (.epub) in the root. */
-        int n = 0;
-        for (int i = 0; i < s_browser_count; i++) {
-            const sd_card_file_entry_t &e = s_browser_entries[i];
-            bool keep = e.is_dir ? !project_name_problem(e.name)
-                                 : editor_path_is_book(e.name);
-            if (!keep) continue;
-            if (!e.is_dir) {
-                if (n != i) s_browser_entries[n] = s_browser_entries[i];
-                n++;
-                continue;
-            }
-            if (n != i) s_browser_entries[n] = s_browser_entries[i];
-            s_browser_entries[n].size = 0;
-            n++;
-        }
-        s_browser_count = n;
+    /* Keep what the browser offers. The root: the folders with a valid
+     * project name (as project_list() picks them), then the books
+     * (.epub). A project: its documents, as many as allowed, and books. */
+    int kept = 0;
+    s_browser_docs = 0;
+    for (int i = 0; i < s_browser_count; i++) {
+        const sd_card_file_entry_t &e = s_browser_entries[i];
+        bool keep;
+        if (e.is_dir) keep = browser_at_root() && !project_name_problem(e.name);
+        else if (!browser_at_root() && editor_path_format(e.name, NULL))
+            keep = ++s_browser_docs <= CONFIG_DRAFTLING_PROJECT_MAX_FILES;
+        else keep = editor_path_is_book(e.name);
+        if (keep) s_browser_entries[kept++] = s_browser_entries[i];
     }
+    s_browser_count = kept;
 
     lv_obj_clean(s_browser_list);
+    s_browser_first = 0;
 
     int restored_row = -1;
     int row = 0;
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
     if (neo) row = neo_build_rows(dir, remembered_name, &restored_row);
 #endif
-    for (int i = 0; i < s_browser_count; i++) {
-        const char *name = s_browser_entries[i].name;
-        /* In a project only its documents and books are listed. */
-        bool show = browser_at_root() ? true
-                  : (!s_browser_entries[i].is_dir &&
-                     (editor_path_format(name, NULL) || editor_path_is_book(name)));
-        if (show) {
-            char label[sizeof(s_browser_entries[0].name) + 8];
-            if (s_browser_entries[i].is_dir)
-                snprintf(label, sizeof(label), "%.255s/", name);
-            else
-                snprintf(label, sizeof(label), "  %.255s", name);
-            lv_obj_t *btn = lv_list_add_btn(s_browser_list, NULL, label);
-            lv_obj_set_user_data(btn, (void *)(intptr_t)i);
-            if (remembered_name[0] && strcmp(name, remembered_name) == 0) {
-                restored_row = row;
-            }
-            row++;
-        }
-    }
+    for (int i = 0; i < s_browser_count && remembered_name[0] && restored_row < 0; i++)
+        if (strcmp(s_browser_entries[i].name, remembered_name) == 0) restored_row = i;
+    row += s_browser_count;
     if (row == 0) {
         /* Placeholder row: no entry behind it (user data -1). */
         const char *empty = browser_at_root() ? "(no projects -- N: new project)"
@@ -6809,9 +7025,10 @@ static void refresh_file_list(const char *select_name = NULL)
     }
     s_browser_sel = (restored_row >= 0) ? restored_row : 0;
     /* Clamp in case the list shrank below the saved selection. */
-    int new_count = (int)lv_obj_get_child_count(s_browser_list);
+    int new_count = browser_row_count();
     if (s_browser_sel >= new_count)
         s_browser_sel = (new_count > 0) ? new_count - 1 : 0;
+    browser_window_build();
     /* List was rebuilt -- no item carries a highlight yet, so the
      * next update_list_highlight() call should not try to "clear"
      * a stale previous selection. */
@@ -6820,20 +7037,23 @@ static void refresh_file_list(const char *select_name = NULL)
      * row so list buttons render with theme_fg() text on theme_bg(),
      * not the LVGL default greys that would be near-invisible on a
      * black background. Mirror what refresh_menu_items() does. */
-    apply_list_selection_styles(s_browser_list, s_browser_sel);
+    apply_list_selection_styles(s_browser_list, s_browser_sel - s_browser_first);
     s_browser_sel_prev = s_browser_sel;
 
 #if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
     /* Attach tap-to-select / tap-again-to-activate handlers to the
-     * file browser rows. Each row's user_data already carries the
-     * s_browser_entries[] index for the Enter-key path; the touch
-     * callback derives the visual row number via lv_obj_get_index()
-     * so user_data is preserved. */
+     * file browser rows. */
     s_browser_touch_ctx.p_sel      = &s_browser_sel;
     s_browser_touch_ctx.p_sel_prev = &s_browser_sel_prev;
     s_browser_touch_ctx.activate   = browser_activate_item;
+    s_browser_touch_ctx.p_first    = &s_browser_first;
+    s_browser_touch_ctx.highlight  = browser_highlight;
     list_touch_attach(s_browser_list, &s_browser_touch_ctx);
 #endif
+
+    s_browser_made_list = s_browser_list;
+    snprintf(s_browser_made_project, sizeof(s_browser_made_project), "%s", s_cur_project);
+    s_browser_made_gen = names_gen;
 
     sync_battery_labels();
 }
@@ -6842,6 +7062,23 @@ static void restore_default_status(void);
 static void set_status_with_timeout(const char *msg, uint32_t timeout_ms);
 static void show_msg_popup(const char *title, const char *text, bool busy);
 static void show_name_prompt(save_mode_t mode, const char *hdr, const char *initial);
+
+/* Warn once per opening of a project that has more documents than the
+ * browser shows. */
+static void file_limit_notice(void)
+{
+    if (browser_at_root() || strcmp(s_file_limit_told, s_cur_project) == 0 || !browser_shown() ||
+        s_browser_docs <= CONFIG_DRAFTLING_PROJECT_MAX_FILES ||
+        s_msg_open || s_save_open || s_menu_open) return;
+    snprintf(s_file_limit_told, sizeof(s_file_limit_told), "%s", s_cur_project);
+    char text[256];
+    snprintf(text, sizeof(text),
+             "This project has %d files. Only the first %d of them, by name, "
+             "can be shown here.\nThe others stay in the project and are "
+             "still synchronized with Git.",
+             s_browser_docs, CONFIG_DRAFTLING_PROJECT_MAX_FILES);
+    show_msg_popup("Too many files", text, false);
+}
 
 /* Open a project in the browser, with select (or the project's last
  * selected file) highlighted. */
@@ -6856,8 +7093,10 @@ static void browser_enter_project(const char *name, const char *select = NULL)
         select = last;
     }
     s_browser_sel = 0;
+    s_file_limit_told[0] = '\0';
     refresh_file_list(select[0] ? select : NULL);
     restore_default_status();
+    file_limit_notice();
 }
 
 /* Remember the highlighted file as the project's last selection. */
@@ -7035,6 +7274,7 @@ extern "C" void editor_ui_save_session(void)
 
 extern "C" void editor_ui_show_file_browser(void)
 {
+    file_search_close();
     /* The row to highlight: the file the editor had open, or on the
      * first call the last project's last selected file. */
     char select[256] = "";
@@ -7070,6 +7310,7 @@ extern "C" void editor_ui_show_file_browser(void)
         show_inpane_browser();
         check_project_setup();
         resume_book_once();
+        file_limit_notice();
         return;
     }
 
@@ -7119,7 +7360,8 @@ extern "C" void editor_ui_show_file_browser(void)
     s_open_target_pane = 0;
     /* Operate on the full-screen browser list. */
     s_browser_list = s_list_files;
-    refresh_file_list(select[0] ? select : NULL);
+    if (!browser_list_reuse(select[0] ? select : NULL))
+        refresh_file_list(select[0] ? select : NULL);
 
     /* The Wi-Fi connection state is conveyed by the Wi-Fi icon; the
      * status bar shows the static hint so it doesn't compete with
@@ -7150,6 +7392,7 @@ extern "C" void editor_ui_show_file_browser(void)
     lv_scr_load(s_scr_browser);
     check_project_setup();
     resume_book_once();
+    file_limit_notice();
 }
 
 extern "C" void editor_ui_show_editor(void)
@@ -7254,7 +7497,7 @@ static void other_display_status(void)
 static void editor_default_status(char *buf, size_t n)
 {
     /* The file selector is this display's file browser. */
-    if (two_displays() && s_inpane_browser_open) {
+    if ((two_displays() || s_fsearch_open) && s_inpane_browser_open) {
         browser_status_hint(buf, n);
         return;
     }
@@ -8047,6 +8290,11 @@ static void commit_usb_msc_pending_mode(void)
         return;
     }
 
+    /* Deep sleep would pull the card from under the computer, maybe in
+     * the middle of a write. Turning the mode off restarts the device;
+     * should it end without that, poll_usb_msc_auto_off() clears this. */
+    standby_set_inhibit(true);
+
     editor_ui_set_status(s_usbmsc_pending_mode == USB_MSC_MODE_READ_WRITE
                           ? "SD card via USB: Read-write"
                           : "SD card via USB: Read-only");
@@ -8108,6 +8356,7 @@ enum settings_item_t {
     SET_ITEM_TYPEWRITER,
     SET_ITEM_OPEN_POS,
     SET_ITEM_FILE_LAYOUT,
+    SET_ITEM_CONTENT_NAME,
     SET_ITEM_AUTOSAVE,
     SET_ITEM_HIDE_BARS,
     SET_ITEM_BARS_IDLE,      /* only while SET_ITEM_HIDE_BARS is on */
@@ -8241,6 +8490,10 @@ static void refresh_settings_items(void)
         snprintf(buf, sizeof(buf), "Remember keyboard layout per file: %s",
                  s_file_layout ? "on" : "off");
         settings_add(SET_ITEM_FILE_LAYOUT, buf);
+        /* The name proposed when a new document is saved */
+        snprintf(buf, sizeof(buf), "New file name based on content: %s",
+                 s_content_name ? "on" : "off");
+        settings_add(SET_ITEM_CONTENT_NAME, buf);
         /* Save open documents once typing pauses */
         snprintf(buf, sizeof(buf), "Auto-save when typing pauses: %s",
                  autosave_label(s_autosave_s));
@@ -8839,6 +9092,12 @@ static bool settings_cycle_item(int row, int dir)
          * sidecar said. */
         if (s_file_layout && s_editor_screen_active && s_panes[s_focus].doc)
             editor_doc_set_layout(s_panes[s_focus].doc, kb_layout_name(kb_layout_get()));
+        refresh_settings_items();
+        return true;
+    } else if (idx == SET_ITEM_CONTENT_NAME) {
+        /* Only two states, so either direction toggles it. */
+        s_content_name = !s_content_name;
+        save_content_name_to_nvs();
         refresh_settings_items();
         return true;
     } else if (idx == SET_ITEM_AUTOSAVE) {
@@ -10118,6 +10377,7 @@ static void kermit_finish(void)
     }
     close_msg_popup();
     kermit_server_stop();
+    s_browser_made_list = NULL;   /* files may have changed */
     standby_set_inhibit(false);
     if (browser_shown()) refresh_file_list();
     editor_ui_set_status(kermit_server_is_running()
@@ -10220,6 +10480,7 @@ static void menu_select_item(menu_item_t item)
  * server, where it was started. */
 static void wifi_file_server_return_to_menu(void)
 {
+    s_browser_made_list = NULL;   /* files may have changed */
     show_menu();
     menu_select_item(MENU_ITEM_CONN_MENU);
     menu_enter_level(MENU_LVL_CONN);
@@ -12304,6 +12565,7 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
     } else {
         help_heading(out, "Projects");
         help_row(out, cols, kc, "Up / Down", "Select a project");
+        help_row(out, cols, kc, "PgUp/Dn, Home/End", "A page up / down, the first / last one");
         help_row(out, cols, kc, "Enter", "Open the project");
 #if defined(CONFIG_DRAFTLING_FEATURE_NEO)
         help_row(out, cols, kc, "N, Ctrl+N", "New project: a Draftling project, or a library of Hugh Howey's NEO editor");
@@ -12321,7 +12583,9 @@ static void build_help_text(std::string &out, help_origin_t origin, int cols)
 
         help_heading(out, "Files of a project");
         help_row(out, cols, kc, "Up / Down", "Select a file");
+        help_row(out, cols, kc, "PgUp/Dn, Home/End", "A page up / down, the first / last one");
         help_row(out, cols, kc, "Enter", "Open the file");
+        help_row(out, cols, kc, "/", "Search the file names: type a part of the name; Up / Down: other matches, Enter: open, Esc: close the search");
         help_row(out, cols, kc, "Esc, Backspace", "Back to the list of projects");
         help_row(out, cols, kc, "N, Ctrl+N", "New file: Markdown, Fountain or plain text");
         help_row(out, cols, kc, "F2, Alt+R", "Rename the file");
@@ -12795,6 +13059,71 @@ static void format_bytes(char *buf, size_t n, uint64_t bytes)
     else snprintf(buf, n, "%u MB", (unsigned)(bytes / (1024 * 1024)));
 }
 
+/* ---- Long jobs on the LVGL task ----
+ * A job that goes through every file of a project (its Git status, its
+ * deletion) takes minutes in a large one. It calls job_step() for each
+ * file, which shows a message with the count, draws it at once and
+ * takes the keys typed meanwhile. */
+#if defined(CONFIG_DRAFTLING_DISPLAY_EPD)
+#define JOB_REDRAW_MS 3000
+#else
+#define JOB_REDRAW_MS 500
+#endif
+static const char *s_job_title = NULL;
+static const char *s_job_text = NULL;      /* printf format with two %d, or one */
+static bool        s_job_shown = false;
+static uint32_t    s_job_start = 0, s_job_last = 0;
+static int         s_job_count = 0;
+
+static void job_begin(const char *title, const char *text)
+{
+    s_job_title = title;
+    s_job_text = text;
+    s_job_shown = false;
+    s_job_start = s_job_last = lv_tick_get();
+    s_job_count = 0;
+}
+
+/* Returns false once Esc was pressed. */
+static bool job_step(int done, int total)
+{
+    bool go_on = true;
+    kb_event_t ev;
+    if (s_job_shown)
+        while (xQueueReceive(s_key_queue, &ev, 0) == pdTRUE)
+            if (ev.pressed && ev.keycode == KB_KEY_ESCAPE) go_on = false;
+    if (lv_tick_elaps(s_job_last) < JOB_REDRAW_MS) return go_on;
+    char text[160];
+    snprintf(text, sizeof(text), s_job_text, done, total);
+    show_msg_popup(s_job_title, text, true);
+    s_job_shown = true;
+    lv_refr_now(NULL);
+    standby_reset_timer();
+    s_job_last = lv_tick_get();
+    return go_on;
+}
+
+static void job_end(void)
+{
+    ESP_LOGI(TAG, "%s: %u ms", s_job_title, (unsigned)lv_tick_elaps(s_job_start));
+#if defined(ESP_PLATFORM) && defined(INCLUDE_uxTaskGetStackHighWaterMark)
+    ESP_LOGI(TAG, "Stack never used: %u bytes", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
+    if (!s_job_shown) return;
+    /* Keys typed while it ran were not meant for what comes next. */
+    xQueueReset(s_key_queue);
+    close_msg_popup();
+    s_job_shown = false;
+}
+
+static void project_git_status(const char *dir, git_sync_project_status_t *st)
+{
+    job_begin("Git status", "Comparing the files with the copies on the server: "
+                            "%d of %d\nEsc: stop");
+    git_sync_project_status(dir, st, job_step);
+    job_end();
+}
+
 /* Project name, number of documents, total size and Git status. */
 static void build_projectinfo_text(std::string &out, int cols, const char *name)
 {
@@ -12823,8 +13152,10 @@ static void build_projectinfo_text(std::string &out, int cols, const char *name)
     help_row(out, cols, kc, "Repository", repo);
     help_row(out, cols, kc, "Branch", branch);
     git_sync_project_status_t st;
-    git_sync_project_status(dir, &st);
-    if (st.busy) {
+    project_git_status(dir, &st);
+    if (st.cancelled) {
+        help_row(out, cols, kc, "Status", "not checked (stopped with Esc)");
+    } else if (st.busy) {
         help_row(out, cols, kc, "Status", "sync in progress");
     } else if (st.error) {
         help_row(out, cols, kc, "Status", "cannot read the repository");
@@ -13144,6 +13475,19 @@ static bool generate_default_name(char *buf, size_t buf_size)
     return false;
 }
 
+/* A free name in dir made of the active document's first words, with the
+ * extension of its format. False when the text has no usable words. */
+static bool content_name(const char *dir, char *buf, size_t buf_size)
+{
+    const char *a, *b;
+    size_t al, bl;
+    editor_doc_text_parts(editor_get_active(), &a, &al, &b, &bl);
+    char base[DOC_NAME_FROM_TEXT_MAX + 1], name[DOC_NAME_FROM_TEXT_MAX + 16];
+    if (!doc_name_from_text(a, al, b, bl, base, sizeof(base))) return false;
+    snprintf(name, sizeof(name), "%s.%s", base, editor_format_ext(editor_get_format()));
+    return project_free_file_name(dir, name, buf, buf_size);
+}
+
 /* editor_doc_foreach callback of editor_ui_save_all_docs(). */
 static void save_all_doc_cb(editor_doc_t *doc, void *ctx)
 {
@@ -13230,7 +13574,9 @@ static void show_save_prompt(void)
             editor_ui_set_status("Save failed: open a Draftling project first");
             return;
         }
-        if (!generate_default_name(s_save_buf, sizeof(s_save_buf))) {
+        if (!(s_content_name &&
+              content_name(s_rename_src, s_save_buf, sizeof(s_save_buf))) &&
+            !generate_default_name(s_save_buf, sizeof(s_save_buf))) {
             editor_ui_set_status("Save failed: too many drafts");
             return;
         }
@@ -13379,6 +13725,16 @@ static bool xfer_do(const char *dst_project, const char *dst_name)
     if (sd_card_file_exists(dst)) {
         editor_ui_set_status("A file with this name exists there");
         return false;
+    }
+    if ((s_xfer_copy || strcmp(dst_project, s_xfer_src_project) != 0) &&
+        editor_path_format(dst_name, NULL)) {
+        int files = 0;
+        uint64_t bytes = 0;
+        project_stats(dst_project, &files, &bytes);
+        if (files >= CONFIG_DRAFTLING_PROJECT_MAX_FILES) {
+            editor_ui_set_status(PROJECT_FULL_TEXT);
+            return false;
+        }
     }
     /* Unsaved edits of an open copy go along. */
     editor_doc_foreach(save_open_doc_cb, src);
@@ -14619,16 +14975,9 @@ static void close_delete_prompt(void)
 static void remember_neighbour_row(void)
 {
     s_del_next_name[0] = '\0';
-    int rows = (int)lv_obj_get_child_count(s_browser_list);
-    int next = (s_browser_sel + 1 < rows) ? s_browser_sel + 1 : s_browser_sel - 1;
-    lv_obj_t *nbtn = (next >= 0) ? lv_obj_get_child(s_browser_list, next) : NULL;
-    if (nbtn) {
-        int nidx = (int)(intptr_t)lv_obj_get_user_data(nbtn);
-        if (nidx >= 0 && nidx < s_browser_count) {
-            strncpy(s_del_next_name, s_browser_entries[nidx].name, sizeof(s_del_next_name) - 1);
-            s_del_next_name[sizeof(s_del_next_name) - 1] = '\0';
-        }
-    }
+    int next = (s_browser_sel + 1 < s_browser_count) ? s_browser_sel + 1 : s_browser_sel - 1;
+    if (next >= 0 && next < s_browser_count)
+        snprintf(s_del_next_name, sizeof(s_del_next_name), "%s", s_browser_entries[next].name);
 }
 
 static void open_delete_panel(const char *hdr)
@@ -14653,7 +15002,11 @@ static void show_project_delete_prompt(const char *name)
         return;
     }
     git_sync_project_status_t st;
-    git_sync_project_status(dir, &st);
+    project_git_status(dir, &st);
+    if (st.cancelled) {
+        editor_ui_set_status("Delete cancelled");
+        return;
+    }
     if (st.busy) {
         editor_ui_set_status("Delete: wait for Git sync to finish");
         return;
@@ -14759,7 +15112,9 @@ static void delete_prompt_activate(void)
             editor_ui_set_status("A file of this project is open -- close it first");
             return;
         }
-        esp_err_t err = project_delete(pname);
+        job_begin("Delete project", "Deleting the files: %d\nPlease wait.");
+        esp_err_t err = project_delete(pname, [] { job_step(++s_job_count, 0); });
+        job_end();
         if (strcmp(s_last_project, pname) == 0) {
             s_last_project[0] = '\0';
             projects_set_last("");
@@ -15002,6 +15357,7 @@ static void show_sleep_prompt(void) { show_leave_all_prompt(EXIT_PURPOSE_SLEEP);
  * document, in whichever pane, has unsaved changes. */
 static void leave_or_ask(exit_purpose_t purpose)
 {
+    if (purpose == EXIT_PURPOSE_SLEEP && sleep_refused_usb_msc()) return;
     if (unsaved_doc_count() > 0) show_leave_all_prompt(purpose);
     else leave_prompt_proceed(purpose);
 }
@@ -17481,6 +17837,10 @@ static void show_inpane_browser(void)
 {
     if (!s_inpane_list || !s_inpane_hdr) return;
 
+    /* The status bar is in use here; shown later, it would end up under
+     * a selector laid out for hidden bars. */
+    bars_show();
+
     /* Track the live split geometry so the overlay matches the focused
      * pane even after a Ctrl+2 / Ctrl+3 width change. */
     recalc_pane_geometry();
@@ -17548,6 +17908,7 @@ static void show_inpane_browser(void)
 static void close_inpane_browser(void)
 {
     if (!s_inpane_browser_open) return;
+    file_search_close();
     s_inpane_browser_open = false;
     if (s_inpane_list) lv_obj_add_flag(s_inpane_list, LV_OBJ_FLAG_HIDDEN);
     if (s_inpane_hdr)  lv_obj_add_flag(s_inpane_hdr, LV_OBJ_FLAG_HIDDEN);
@@ -17580,6 +17941,10 @@ static void neo_activate(int row);
 #endif
 static void browser_activate_item(int row)
 {
+    if (s_fsearch_open) {   /* a tap on a row */
+        file_search_close();
+        restore_default_status();
+    }
     /* Touch-tap path for opening a file -- mirrors the keyboard guard
      * in handle_browser_key() so a touchscreen board cannot open a
      * file while the SD card is handed off either. */
@@ -17593,9 +17958,7 @@ static void browser_activate_item(int row)
         return;
     }
 #endif
-    lv_obj_t *btn = lv_obj_get_child(s_browser_list, row);
-    if (!btn) return;
-    int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
+    int idx = row;
     if (idx < 0 || idx >= s_browser_count) return;
     if (s_browser_entries[idx].is_dir) {
         /* The list of projects: open the project. */
@@ -18557,8 +18920,106 @@ static void ask_project_type(const char *name, save_mode_t mode)
 }
 #endif
 
+/* ---- File browser search ---- */
+
+/* The next row from row from on (included), in direction dir and around
+ * the end of the list, whose file name contains the search text; -1 when
+ * there is none. */
+static int file_search_find(int from, int dir)
+{
+    int count = s_browser_count;
+    for (int i = 0; i < count; i++) {
+        int row = ((from + dir * i) % count + count) % count;
+        if (doc_name_contains(s_browser_entries[row].name, s_fsearch_buf)) return row;
+    }
+    return -1;
+}
+
+static void file_search_select(int row)
+{
+    s_fsearch_miss = row < 0;
+    if (row >= 0) {
+        s_browser_sel = row;
+        browser_highlight();
+    }
+    cancel_status_clear_and_restore();
+    restore_default_status();
+}
+
+/* Is this key "/" in the layout the search types in? */
+static bool file_search_is_slash(const kb_event_t *ev)
+{
+    kb_layout_id_t prev = kb_layout_force_latin();
+    const char *t = kb_layout_translate(ev->keycode, ev->modifier);
+    bool slash = t && strcmp(t, "/") == 0;
+    kb_layout_restore(prev);
+    return slash;
+}
+
+static void file_search_begin(void)
+{
+    if (!browser_selected_entry()) {
+        editor_ui_set_status("No files to search");
+        return;
+    }
+    save_prompt_force_latin();
+    s_fsearch_open = true;
+    s_fsearch_buf[0] = '\0';
+    s_fsearch_from = s_browser_sel;
+    file_search_select(s_browser_sel);
+}
+
+/* A key while the search prompt is open. Returns false when the key
+ * closed the prompt and the browser is to handle it. */
+static bool file_search_key(const kb_event_t *ev)
+{
+    uint8_t alt_mask = kb_layout_has_altgr() ? KB_MOD_LALT : (KB_MOD_LALT | KB_MOD_RALT);
+    if ((ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL | alt_mask)) ||
+        (ev->keycode >= KB_KEY_F1 && ev->keycode <= KB_KEY_F12) ||
+        ev->keycode == KB_KEY_PAGEUP || ev->keycode == KB_KEY_PAGEDOWN ||
+        ev->keycode == KB_KEY_HOME || ev->keycode == KB_KEY_END) {
+        file_search_close();
+        restore_default_status();
+        return false;
+    }
+
+    switch (ev->keycode) {
+    case KB_KEY_ESCAPE:
+        /* The selection stays, for F2, Del, ... */
+        file_search_close();
+        restore_default_status();
+        return true;
+    case KB_KEY_ENTER:
+        if (s_fsearch_miss) return true;
+        file_search_close();
+        restore_default_status();
+        if (s_fsearch_buf[0]) browser_activate_item(s_browser_sel);
+        return true;
+    case KB_KEY_UP:
+    case KB_KEY_DOWN: {
+        int dir = ev->keycode == KB_KEY_UP ? -1 : 1;
+        int row = file_search_find(s_browser_sel + dir, dir);
+        if (row >= 0) s_fsearch_from = row;   /* typing goes on from here */
+        file_search_select(row);
+        return true;
+    }
+    case KB_KEY_LEFT:
+    case KB_KEY_RIGHT:
+    case KB_KEY_DELETE:
+        return true;   /* the text is edited at its end only */
+    default: {
+        int pos = (int)strlen(s_fsearch_buf);
+        if (text_field_key(s_fsearch_buf, sizeof(s_fsearch_buf), &pos, ev))
+            file_search_select(file_search_find(s_fsearch_from, 1));
+        return true;
+    }
+    }
+}
+
 static void handle_browser_key(const kb_event_t *ev)
 {
+    if (s_fsearch_open && file_search_key(ev)) return;
+
     bool ctrl = (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) != 0;
 
     /* F1 opens the menu from browser too */
@@ -18681,12 +19142,21 @@ static void handle_browser_key(const kb_event_t *ev)
     if (neo_browser_active() && neo_browser_key(ev, ch, ctrl, alt)) return;
 #endif
 
+    if (!ctrl && !alt && !browser_at_root() && file_search_is_slash(ev)) {
+        /* "/": search the project's file names. */
+        file_search_begin();
+        return;
+    }
     if (ch == 'n' && !alt) {
         if (browser_at_root()) {
             /* N / Ctrl+N in the list of projects: a new project. */
             char def[PROJECT_NAME_MAX + 1];
             default_project_name(def, sizeof(def));
             show_name_prompt(SAVE_MODE_PROJECT_NEW, "New project (Enter/Esc):", def);
+            return;
+        }
+        if (s_browser_docs >= CONFIG_DRAFTLING_PROJECT_MAX_FILES) {
+            editor_ui_set_status(PROJECT_FULL_TEXT);
             return;
         }
         show_newfmt_prompt(s_inpane_browser_open ? NEWDOC_INPANE
@@ -18727,8 +19197,8 @@ static void handle_browser_key(const kb_event_t *ev)
         return;
     }
 
-    uint32_t child_count = lv_obj_get_child_count(s_browser_list);
-    if (child_count == 0) return;
+    int row_count = browser_row_count();
+    if (row_count == 0) return;
 
     switch (ev->keycode) {
     case KB_KEY_UP:
@@ -18741,7 +19211,25 @@ static void handle_browser_key(const kb_event_t *ev)
         cancel_status_clear_and_restore();
         break;
     case KB_KEY_DOWN:
-        if (s_browser_sel < (int)child_count - 1) s_browser_sel++;
+        if (s_browser_sel < row_count - 1) s_browser_sel++;
+        cancel_status_clear_and_restore();
+        break;
+    case KB_KEY_PAGEUP:
+        s_browser_sel -= browser_page_rows();
+        if (s_browser_sel < 0) s_browser_sel = 0;
+        cancel_status_clear_and_restore();
+        break;
+    case KB_KEY_PAGEDOWN:
+        s_browser_sel += browser_page_rows();
+        if (s_browser_sel > row_count - 1) s_browser_sel = row_count - 1;
+        cancel_status_clear_and_restore();
+        break;
+    case KB_KEY_HOME:
+        s_browser_sel = 0;
+        cancel_status_clear_and_restore();
+        break;
+    case KB_KEY_END:
+        s_browser_sel = row_count - 1;
         cancel_status_clear_and_restore();
         break;
     case KB_KEY_ENTER: {
@@ -18755,8 +19243,7 @@ static void handle_browser_key(const kb_event_t *ev)
     /* Highlight selected item -- restyle only the items whose state
      * changed (previous and current selection) so the LVGL dirty
      * region stays small enough for a partial e-paper refresh. */
-    update_list_highlight(s_browser_list, s_browser_sel, s_browser_sel_prev);
-    s_browser_sel_prev = s_browser_sel;
+    browser_highlight();
 }
 
 /* Key handler for the in-pane (split-mode) file selector. Esc goes up
@@ -18769,6 +19256,8 @@ static void handle_browser_key(const kb_event_t *ev)
  * (split branch) -> open_into_pane(). */
 static void handle_inpane_browser_key(const kb_event_t *ev)
 {
+    if (s_fsearch_open && file_search_key(ev)) return;
+
     bool ctrl = (ev->modifier & (KB_MOD_LCTRL | KB_MOD_RCTRL)) != 0;
 
     /* Esc goes up to the list of projects there and does nothing in
@@ -19060,6 +19549,7 @@ static void poll_usb_msc_auto_off(void)
                           mode == USB_MSC_MODE_OFF);
     s_last_polled_usb_msc_mode = mode;
     if (!auto_reverted) return;
+    standby_set_inhibit(false);
 
     /* The picker (if open) and the F1 menu row both show the staged
      * s_usbmsc_pending_mode, not usb_msc_get_mode() directly -- drop
@@ -19069,6 +19559,7 @@ static void poll_usb_msc_auto_off(void)
     s_usbmsc_picker_open = false;
 
     editor_ui_set_status("SD card via USB: disabled (no host connected)");
+    s_browser_made_list = NULL;
     /* Pick up whatever a host may have changed on the card, and drop
      * the now-stale "via USB" hint from the menu if it is open. */
     if (!s_editor_screen_active) refresh_file_list();
@@ -19306,6 +19797,7 @@ static void apply_pending_sleep_request(void)
     s_sleep_requested = false;
 
     if (s_msg_open && s_msg_busy) return;
+    if (sleep_refused_usb_msc()) return;
     /* Not in the editor there may be no keyboard to answer with (the
      * Bluetooth prompt): the pre-sleep hook saves what is open. */
     if (!s_editor_screen_active || unsaved_doc_count() == 0) {
@@ -19516,6 +20008,7 @@ static void apply_pending_connect_state(void)
         s_layouts_picker_open = false;
         s_save_open = false;
         if (s_save_panel) lv_obj_add_flag(s_save_panel, LV_OBJ_FLAG_HIDDEN);
+        file_search_close();
         save_prompt_restore_layout();
         close_newfmt_prompt();
         close_delete_prompt();
@@ -20021,6 +20514,7 @@ static void git_sync_cb(git_sync_state_t state, const char *message)
      * the recursive lock already held), so blocking is safe. */
     bool final = (state == GIT_SYNC_SUCCESS || state == GIT_SYNC_ERROR);
     if (!draftling_lvgl_port_lock(final ? -1 : 200)) return;
+    if (final) s_browser_made_list = NULL;   /* files may have changed */
 
     switch (state) {
     case GIT_SYNC_IN_PROGRESS:
@@ -20312,6 +20806,9 @@ static void build_screens(void)
     lv_obj_set_style_radius(s_list_files, 0, 0);
     lv_obj_set_style_pad_all(s_list_files, 0, 0);
     lv_obj_set_style_text_font(s_list_files, FONT_14, 0);
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    lv_obj_add_event_cb(s_list_files, browser_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
+#endif
     /* lv_list defaults to LVGL theme background (white). Force it to
      * the editor theme background so the list panel matches the
      * surrounding screen when CONFIG_DRAFTLING_EPD_BLACK_BACKGROUND
@@ -20340,6 +20837,9 @@ static void build_screens(void)
     lv_obj_set_style_radius(s_inpane_list, 0, 0);
     lv_obj_set_style_pad_all(s_inpane_list, 0, 0);
     lv_obj_set_style_text_font(s_inpane_list, FONT_14, 0);
+#if defined(CONFIG_DRAFTLING_TOUCHSCREEN)
+    lv_obj_add_event_cb(s_inpane_list, browser_scroll_end_cb, LV_EVENT_SCROLL_END, NULL);
+#endif
     lv_obj_set_style_bg_color(s_inpane_list, theme_bg(), 0);
     lv_obj_set_style_bg_opa(s_inpane_list, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_inpane_list, LV_OBJ_FLAG_HIDDEN);
@@ -21160,6 +21660,7 @@ static void build_screens(void)
 #if defined(CONFIG_DRAFTLING_DISPLAY_COLOR)
 static void teardown_screens(void)
 {
+    s_browser_made_list = NULL;
     /* The line views' pictures go back to the cache. */
     for (int p = 0; p < EDITOR_MAX_PANES; p++)
         for (int i = 0; i < MAX_LINE_LABELS; i++) view_drop_image(&s_panes[p].view[i]);
@@ -21384,6 +21885,7 @@ extern "C" bool editor_ui_can_relayout(void)
  * panel): see editor_ui.h. */
 extern "C" void editor_ui_files_changed(const char *path)
 {
+    s_browser_made_list = NULL;
     if (path) editor_reload_path(path);
     if (s_editor_screen_active) editor_ui_refresh();
     if (browser_shown()) refresh_file_list();
@@ -21453,6 +21955,7 @@ extern "C" void editor_ui_init(void)
 #endif
     load_ptimer_from_nvs();
     load_name_suggest_from_nvs();
+    load_content_name_from_nvs();
     load_scene_caps_from_nvs();
     load_typewriter_from_nvs();
     load_file_layout_from_nvs();

@@ -247,7 +247,7 @@ static esp_err_t apply_delta(delta_base *base, zbuf *zb, uint8_t *scratch, git_o
 /* unpack                                                             */
 /* ------------------------------------------------------------------ */
 
-esp_err_t git_pack_unpack_file(FILE *fp)
+esp_err_t git_pack_unpack_file(FILE *fp, void (*progress)(int done, int total))
 {
     uint8_t magic[4];
     if (rd_exact(fp, magic, 4) != ESP_OK || memcmp(magic, "PACK", 4) != 0) {
@@ -271,6 +271,7 @@ esp_err_t git_pack_unpack_file(FILE *fp)
     if (zb) zb->z = z;
 
     for (uint32_t i = 0; i < count && ret == ESP_OK; i++) {
+        if (progress) progress((int)i, (int)count);
         long obj_off = ftell(fp);
 
         int c = rd_u8(fp);
@@ -372,7 +373,8 @@ static void put_be32(FILE *f, git_sha1_ctx *sha, uint32_t v)
     put_bytes(f, sha, b, 4);
 }
 
-esp_err_t git_pack_write_file(const char *path, const git_oidset *set)
+esp_err_t git_pack_write_file(const char *path, const git_oidset *set,
+                              void (*progress)(int done, int total))
 {
     FILE *f = fopen(path, "wb");
     if (!f) return ESP_FAIL;
@@ -389,6 +391,7 @@ esp_err_t git_pack_write_file(const char *path, const git_oidset *set)
     }
 
     for (int i = 0; i < set->n && ret == ESP_OK; i++) {
+        if (progress) progress(i, set->n);
         git_odb_stream s;
         ret = git_odb_stream_open(&s, &set->v[i]);
         if (ret != ESP_OK) break;

@@ -56,7 +56,7 @@ extern "C" esp_err_t sd_card_delete_file(const char *path)
     return unlink(path) == 0 ? ESP_OK : ESP_FAIL;
 }
 
-extern "C" esp_err_t sd_card_remove_tree(const char *path)
+extern "C" esp_err_t sd_card_remove_tree_cb(const char *path, void (*)(void))
 {
     std::string cmd = "rm -rf '" + std::string(path) + "'";
     return system(cmd.c_str()) == 0 ? ESP_OK : ESP_FAIL;
@@ -84,29 +84,42 @@ extern "C" esp_err_t sd_card_write_file(const char *path, const char *data, size
     fclose(f);
     return ESP_OK;
 }
+extern "C" esp_err_t sd_card_update_file(const char *path, const char *d, size_t n)
+{
+    return sd_card_write_file(path, d, n);
+}
 
+struct list_entry { std::string name; bool is_dir; size_t size; };
 extern "C" esp_err_t sd_card_list_dir(const char *path, sd_card_file_entry_t **out, int *count)
 {
     *out = NULL;
     *count = 0;
     DIR *d = opendir(path);
     if (!d) return ESP_FAIL;
-    std::vector<sd_card_file_entry_t> v;
+    std::vector<list_entry> v;
     while (struct dirent *de = readdir(d)) {
         if (de->d_name[0] == '.') continue;
-        sd_card_file_entry_t e = {};
-        snprintf(e.name, sizeof(e.name), "%s", de->d_name);
+        list_entry e = { de->d_name, false, 0 };
         e.is_dir = sd_card_is_dir((std::string(path) + "/" + de->d_name).c_str());
         v.push_back(e);
     }
     closedir(d);
-    std::sort(v.begin(), v.end(), [](const sd_card_file_entry_t &a, const sd_card_file_entry_t &b) {
+    std::sort(v.begin(), v.end(), [](const list_entry &a, const list_entry &b) {
         if (a.is_dir != b.is_dir) return a.is_dir;
-        return strcasecmp(a.name, b.name) < 0;
+        return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
     });
-    if (v.empty()) return ESP_OK;
-    *out = (sd_card_file_entry_t *)malloc(v.size() * sizeof(sd_card_file_entry_t));
-    memcpy(*out, v.data(), v.size() * sizeof(sd_card_file_entry_t));
+    if (!v.empty()) {
+        /* the names follow the entries in one block */
+        size_t n = v.size() * sizeof(sd_card_file_entry_t), at = n;
+        for (auto &x : v) n += x.name.size() + 1;
+        char *b = (char *)malloc(n);
+        *out = (sd_card_file_entry_t *)b;
+        for (size_t i = 0; i < v.size(); i++) {
+            memcpy(b + at, v[i].name.c_str(), v[i].name.size() + 1);
+            (*out)[i] = { b + at, v[i].is_dir, v[i].size };
+            at += v[i].name.size() + 1;
+        }
+    }
     *count = (int)v.size();
     return ESP_OK;
 }

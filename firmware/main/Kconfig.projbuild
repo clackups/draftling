@@ -2136,6 +2136,22 @@ config DRAFTLING_HAS_POWER_LATCH
 # mode) for SD card access. When unset, SD access goes through a
 # generic SPI bus. Used by main.cpp's SD-init branch instead of
 # testing per-board model ids.
+config DRAFTLING_SD_SAVE_JOURNAL
+    bool
+    default y if !IDF_TARGET_LINUX && !IDF_TARGET_WEB && !DRAFTLING_TARGET_ONLINE_DEMO
+    # Documents on a MicroSD card are overwritten in place, after a copy
+    # in a journal file (see journal_save() in sd_card.cpp).
+
+config DRAFTLING_SD_READ_AHEAD
+    int
+    default 0 if IDF_TARGET_LINUX || IDF_TARGET_WEB || DRAFTLING_TARGET_ONLINE_DEMO
+    default 0 if IDF_TARGET_ESP32C61
+    default 8 if IDF_TARGET_ESP32C5
+    default 16
+    # Sectors (512 bytes of internal RAM each) read at once when FatFs
+    # reads a MicroSD card sector by sector, as in folders; 0 = off. The
+    # ESP32-C61 has no internal RAM to spare.
+
 config DRAFTLING_SD_SDMMC
     bool
     default y if DRAFTLING_MODEL_WAVESHARE_RLCD42

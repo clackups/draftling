@@ -2187,7 +2187,9 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
          *    disconnect (keyboard powered off, out of range) is
          *    detected in seconds instead of taking the full 32 s.
          *    The half-built record window is gone, so the floor is
-         *    no longer load-bearing.
+         *    no longer load-bearing. A shorter timeout is left alone:
+         *    some keyboards insist on theirs (3 s), and asking for
+         *    4 s again each time never ended.
          *
          * We deliberately leave min_int / max_int / latency at what
          * the peer chose, to avoid regressing power or latency. */
@@ -2215,7 +2217,8 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
                              ? SUPERVISION_TIMEOUT_FLOOR_10MS
                              : SUPERVISION_TIMEOUT_STEADY_10MS;
         if (p->status == ESP_BT_STATUS_SUCCESS &&
-            p->timeout != target_to) {
+            (s_open_in_flight ? p->timeout != target_to
+                              : p->timeout > target_to)) {
             /* p->min_int / p->max_int reflect the range that was just
              * accepted, so they are guaranteed valid as a pair (min
              * <= max). Re-submit them as-is to avoid regressing the

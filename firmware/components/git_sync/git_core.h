@@ -313,11 +313,13 @@ esp_err_t git_reachable_objects(const git_oid *heads, int nheads,
 /* ---- packfiles --------------------------------------------------- */
 
 /* Read a packfile from an open FILE* (positioned at the 'P' of "PACK"),
- * writing every contained object to the odb as a loose object. */
-esp_err_t git_pack_unpack_file(FILE *fp);
+ * writing every contained object to the odb as a loose object.
+ * progress (may be NULL) is called before each of them. */
+esp_err_t git_pack_unpack_file(FILE *fp, void (*progress)(int done, int total));
 
 /* Write a packfile containing exactly `set` to `path`. */
-esp_err_t git_pack_write_file(const char *path, const git_oidset *set);
+esp_err_t git_pack_write_file(const char *path, const git_oidset *set,
+                              void (*progress)(int done, int total));
 
 /* ---- transport (smart HTTP) ------------------------------------- */
 

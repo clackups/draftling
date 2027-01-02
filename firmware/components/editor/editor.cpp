@@ -119,6 +119,9 @@ struct editor_doc_s {
      * sidecar's saved_cursor= / saved_scroll=), -1 = not known. */
     long   saved_cursor;
     long   saved_scroll;
+    /* meta_hash() of the sidecar on the card, 0 = not known, META_NONE
+     * = there is none. */
+    uint64_t meta_saved;
 
     /* Keyboard layout last used in the document, by its short name
      * (the sidecar's layout=), "" = not known. The UI owns the meaning;
@@ -777,25 +780,43 @@ static void meta_path_for(const char *file_path, char *out, size_t out_sz)
     }
 }
 
+#define META_NONE  1
+
+/* Identifies a sidecar's path and content, to skip needless writes. */
+static uint64_t meta_hash(const char *meta, const char *body, size_t len)
+{
+    uint64_t h = 0xcbf29ce484222325ull;   /* FNV-1a */
+    for (const char *p = meta; *p; p++) h = (h ^ (uint8_t)*p) * 0x100000001b3ull;
+    h *= 0x100000001b3ull;
+    for (size_t i = 0; i < len; i++) h = (h ^ (uint8_t)body[i]) * 0x100000001b3ull;
+    return h > META_NONE ? h : 2;
+}
+
 /* The sidecar's cursor, scroll line, (books) chapter and the cursor /
  * scroll line of the last save; -1 = not there. layout (may be NULL)
- * gets the keyboard layout's name, "" = not there. False when there is
- * no sidecar. */
+ * gets the keyboard layout's name, "" = not there; hash (may be NULL)
+ * what the card holds, for editor_doc_t::meta_saved. False when there
+ * is no sidecar. */
 static bool meta_read(const char *path, long *cursor, long *scroll, long *chapter,
                       long *saved_cursor, long *saved_scroll,
-                      char layout[EDITOR_LAYOUT_NAME_MAX])
+                      char layout[EDITOR_LAYOUT_NAME_MAX], uint64_t *hash)
 {
     if (layout) layout[0] = '\0';
+    if (hash) *hash = 0;
     *cursor = *scroll = *chapter = *saved_cursor = *saved_scroll = -1;
     if (!path || path[0] == '\0') return false;
     char meta[320];
     meta_path_for(path, meta, sizeof(meta));
     if (meta[0] == '\0') return false;
-    if (!sd_card_file_exists(meta)) return false;
+    if (!sd_card_file_exists(meta)) {
+        if (hash) *hash = META_NONE;
+        return false;
+    }
 
     char *data = NULL;
     size_t len = 0;
     if (sd_card_read_file(meta, &data, &len) != ESP_OK || !data) return false;
+    if (hash) *hash = meta_hash(meta, data, len);
 
     /* Parse line-oriented key=value pairs in-place. */
     size_t i = 0;
@@ -868,7 +889,7 @@ static void editor_load_meta(void)
 {
     long cursor, scroll, chapter, sc, ss;
     bool have = meta_read(s_path, &cursor, &scroll, &chapter, &sc, &ss,
-                          s_active->layout);
+                          s_active->layout, &s_active->meta_saved);
     s_active->saved_cursor = sc;
     s_active->saved_scroll = ss;
     switch (s_open_pos) {
@@ -908,7 +929,14 @@ extern "C" void editor_save_meta(void)
         int m = snprintf(body + n, sizeof(body) - n, "layout=%s\n", s_active->layout);
         if (m > 0 && (size_t)m < sizeof(body) - n) n += m;
     }
-    sd_card_write_file(meta, body, (size_t)n);
+    uint64_t hash = meta_hash(meta, body, (size_t)n);
+    if (hash == s_active->meta_saved) return;
+    /* Only looked at: a document without a sidecar opens at its end
+     * anyway. */
+    if (s_active->meta_saved == META_NONE && !s_active->book && s_gap_start == content_len() &&
+        s_active->saved_cursor < 0 && !s_active->layout[0]) return;
+    s_active->meta_saved =
+        sd_card_update_file(meta, body, (size_t)n) == ESP_OK ? hash : 0;
 }
 
 /* Append one Unicode codepoint as UTF-8 into dst[*dpos..dst_cap).
@@ -1049,7 +1077,7 @@ static esp_err_t open_book(const char *path)
     strncpy(s_path, path, sizeof(s_path) - 1);
     s_path[sizeof(s_path) - 1] = '\0';
     long cursor, scroll, chapter, sc, ss;
-    meta_read(path, &cursor, &scroll, &chapter, &sc, &ss, NULL);
+    meta_read(path, &cursor, &scroll, &chapter, &sc, &ss, NULL, &s_active->meta_saved);
     if (chapter < 0 || chapter >= epub_chapter_count(book)) {
         chapter = 0;
         cursor = scroll = -1;
@@ -1500,6 +1528,7 @@ extern "C" void editor_close_file(void)
     s_sel_anchor = -1;
     s_active->saved_cursor = s_active->saved_scroll = -1;
     s_active->layout[0] = '\0';
+    s_active->meta_saved = 0;
     invalidate_caches();
 }
 

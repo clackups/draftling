@@ -56,6 +56,13 @@ void standby_set_inhibit(bool inhibit);
 void standby_set_idle_inhibit(bool inhibit);
 
 /*
+ * busy() is asked when the inactivity or no-keyboard timer runs out;
+ * while it says true (a Git sync) the timer starts over instead of the
+ * device going to sleep. Called on the esp_timer task.
+ */
+void standby_set_busy_cb(bool (*busy)(void));
+
+/*
  * Enter deep sleep immediately (unless inhibited, see above).
  * On Waveshare RLCD: wakes on GPIO18 low.
  * If a pre-sleep callback is registered it is invoked first.

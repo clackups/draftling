@@ -94,7 +94,9 @@ load the firmware quickly without having to compile it.
 
 - **Projects**: the SD card holds one folder per project, each with
   its own documents and its own Git repository. See
-  [Projects](#projects) below.
+  [Projects](#projects) below. The file browser shows up to 1024 text
+  files of a project; it warns when there are more, and those stay on
+  the card and in Git.
 
 - **NEO libraries** (a feature pack: build the firmware yourself with
   `--feature-pack neo`, not in the web flasher's images, since setting
@@ -187,6 +189,15 @@ load the firmware quickly without having to compile it.
   Untitled documents are then saved as `draft_NNN` in the last
   project.
 
+- **File names from the text**: with F1 -> Settings -> Editor -> "New
+  file name based on content" on (off by default), the first save of a
+  new document proposes a name made of its first four words, such as
+  `History_World_Six_Glasses.md`, instead of `draft_NNN.md`. English
+  articles and prepositions and non-ASCII characters are left out; a
+  text without any usable word still gets a `draft_NNN` name. You can
+  edit the name before saving. Documents saved automatically (before
+  sleep, for example) keep the `draft_NNN` names.
+
 - **Per-file metadata saved**: when a `.md` file is closed (or
   before the device enters deep sleep), the editor records the current
   cursor position and scroll line in a hidden sidecar file named
@@ -240,7 +251,8 @@ load the firmware quickly without having to compile it.
   leave that picker (Enter to confirm, or Esc to back out unchanged),
   exposing the SD card to a connected computer as a normal USB
   mass-storage drive without removing the card. While it is on,
-  editing, creating files, and Git sync are all refused; switching
+  editing, creating files, and Git sync are all refused, and the device
+  does not go to sleep; switching
   between Read-only and Read-write reconnects the
   USB drive so the computer picks up the new permission, and it
   switches itself back off if no computer has been connected for 5
@@ -298,6 +310,7 @@ In the file browser, in the list of projects:
 | Shortcut | Action |
 |----------|--------|
 | Up / Down, Enter | Select and open a project |
+| PgUp / PgDn, Home / End | A page up / down, the first / last one |
 | N or Ctrl+N | New project (`MyDrafts` is proposed, or `MyDrafts2`, `MyDrafts3`, ... if taken) |
 | F2 or Alt+R | Rename the selected project |
 | Del or Alt+D | Delete the selected project, after a confirmation. Only allowed when every file in it is safely on the Git server (or the project has no files) |
@@ -309,6 +322,8 @@ In the file browser, inside a project:
 | Shortcut | Action |
 |----------|--------|
 | Up / Down, Enter | Select and open a file |
+| PgUp / PgDn, Home / End | A page up / down, the first / last file |
+| / | Search the file names: a prompt opens in the status bar, and the selection moves to the first file whose name contains what you type, ignoring case. Up / Down go to the other matches, Enter opens the file, Esc closes the prompt and keeps the selection |
 | Esc or Backspace | Back to the list of projects |
 | N or Ctrl+N | New file: pick Markdown (`.md`), Fountain screenplay (`.fountain`) or plain text (`.txt`) with Up/Down + Enter, or press M / F / T |
 | F2 or Alt+R | Rename the selected file. The name must end in `.md`, `.fountain` or `.txt`; the saved cursor position (the `.meta` file) moves with it, and changing the extension changes the format |

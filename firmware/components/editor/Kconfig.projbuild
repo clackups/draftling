@@ -23,6 +23,17 @@ config DRAFTLING_KEY_DRAIN_PERIOD_MS
         With light sleep a key wakes the GUI task at once, so the timer
         only serves connection changes and the like.
 
+config DRAFTLING_PROJECT_MAX_FILES
+    int "Most text files in a project"
+    range 16 100000
+    default 1024
+    help
+        The file browser shows at most this many documents (Markdown,
+        Fountain, plain text) of a project, the first ones by name, and
+        refuses to create, copy or move more into it. Opening a project
+        that already has more shows a warning; the other files are left
+        alone, and Git sync still covers all of them. Books do not count.
+
 endmenu
 
 menu "DRAFTLING Feature Packs"
