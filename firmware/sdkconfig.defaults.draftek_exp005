@@ -1,0 +1,27 @@
+# CMakePresets.json board defaults: Draftek experiment #005
+# (WEMOS LOLIN S3 Pro + GoodDisplay GDEH0576T81 5.76" 920x680, SSD2677).
+# Sets the hardware model and IDF target used by the "draftek_exp005"
+# preset.
+
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_DRAFTLING_MODEL_DRAFTEK_EXP005=y
+
+# "SD card via USB" (F1 menu): expose the MicroSD as a USB Mass
+# Storage device over the ESP32-S3's native USB port (the LOLIN S3
+# Pro's USB-C). See components/usb_msc.
+CONFIG_TINYUSB_MSC_ENABLED=y
+# "Sync via browser" (F1 menu): the Kermit server's USB serial port is
+# a TinyUSB CDC-ACM device, not USB-Serial/JTAG, which resets the chip
+# when a browser opens the port. See components/kermit.
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_RX_BUFSIZE=4096
+CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
+
+# Less delay after a key: the editor lays out and draws a line faster
+# at 240 MHz (the CPU still idles at 80 MHz).
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Light sleep (DRAFTLING_LIGHT_SLEEP) lasts a few ms at a time, since the
+# radio wakes the chip for every connection event (15 ms, see
+# conn_interval.c): 3 ms are enough to enter it.
+CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3

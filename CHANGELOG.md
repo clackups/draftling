@@ -10,6 +10,48 @@ in the git log.
 
 ### Added
 
+- **Draftek experiment #001.** A WEMOS LOLIN S3 Pro wired to a
+  Waveshare 7.5" e-Paper HAT (V2) (`draftek_exp001`): the 7.5"
+  800x480 e-paper with the fast refresh of the other 7.5" boards,
+  MicroSD, battery level, SD card via USB and Sync via browser. See
+  HARDWARE.md for the wiring.
+
+- **Draftek experiment #002.** A WEMOS LOLIN S3 Pro wired to a 5.83"
+  648x480 e-paper module (`draftek_exp002`), with the fast refresh of
+  the 7.5" boards, MicroSD, battery level, SD card via USB and Sync via
+  browser. See HARDWARE.md for the wiring.
+
+- **Draftek experiment #003.** A WEMOS LOLIN S3 Pro wired to a 5.1"
+  384x160 LCD with four grey levels and a backlight
+  (`draftek_exp003`), with MicroSD, battery level, SD card via USB and
+  Sync via browser. See HARDWARE.md for the wiring.
+
+- **Two displays, two documents.** A board can have two displays of the
+  same kind: each always shows a document of its own, with its own
+  title and status bar. Ctrl+Tab goes to the other display, Ctrl+4
+  swaps the two documents. Menus and help open on the first display
+  while the second one keeps its document in view. If only one display
+  responds when the device starts, that one is used alone, like on any
+  other board; the Hardware information page shows which are there.
+
+- **Draftek experiment #004.** The first board with two displays: a
+  WEMOS LOLIN S3 Pro wired to two 4.2" 400x300 reflective LCDs
+  (`draftek_exp004`), with MicroSD, battery level, SD card via USB and
+  Sync via browser. Both versions of the display module work;
+  Ctrl+Alt+D switches between them. See HARDWARE.md for the wiring.
+
+- **Draftek experiment #005.** A WEMOS LOLIN S3 Pro wired to a 5.76"
+  920x680 e-paper panel (`draftek_exp005`), with a fast refresh for
+  typing, MicroSD, battery level, SD card via USB and Sync via browser.
+  It sleeps for moments between key presses to save power. See
+  HARDWARE.md for the wiring.
+
+- **Draftek experiment #006: write on an HDMI monitor.** A WEMOS LOLIN
+  S3 Pro wired to a Sipeed SPI2HDMI module (`draftek_exp006`), which
+  shows Draftling on a monitor or TV, with MicroSD, SD card via USB and
+  Sync via browser. F1 -> Settings -> Display -> "Resolution" offers
+  640x480 and 1280x720. See HARDWARE.md for the wiring.
+
 - **Typewriter scroll at the bottom.** F1 -> Settings -> Editor ->
   "Typewriter scroll" has a new choice, "bottom": the row you are
   writing stays the lowest one, right above the status bar, and the
@@ -98,6 +140,13 @@ in the git log.
 
 - **Search for keyboards ends when one connects.** A search still
   running at that moment went on to its end and used the battery.
+
+### Fixed
+
+- **No more standstill while typing fast in a long paragraph.** The
+  screen could stop following until typing paused, for several seconds
+  in a paragraph of 1500 characters or more. It now keeps up with what
+  you type, and more keys are kept waiting before any are lost.
 
 ## [1.0.37] - 2026-12-30
 

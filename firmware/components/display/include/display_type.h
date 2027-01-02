@@ -20,6 +20,10 @@ extern "C" {
  * calls display_type_init() once, before display_init(), and
  * display_type_get() returns that copy. On boards without the option
  * display_type_get() is 1 and display_type_count() is 1.
+ *
+ * With CONFIG_DRAFTLING_DISPLAY_RESOLUTIONS the types are resolutions of
+ * one display, also offered in F1 -> Settings -> Display
+ * (display_type_select(), display_resolution_name() in display.h).
  */
 void display_type_init(void);
 
@@ -33,6 +37,13 @@ bool display_type_just_switched(void);
 
 /* Number of display types this board offers (1 = no choice). */
 int display_type_count(void);
+
+/* The type stored for the next boot. */
+int display_type_get_pending(void);
+
+/* Store a type (1 .. display_type_count()) for the next boot; false when
+ * it could not be stored. Does not change display_type_get(). */
+bool display_type_select(int type);
 
 /* Store the type after the current one (wrapping) in NVS for the next
  * boot and return it, or 0 when it could not be stored. Does not
