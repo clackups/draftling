@@ -6,6 +6,8 @@ in the git log.
 
 ## [Unreleased]
 
+## [1.0.38] - 2027-01-02
+
 ### Added
 
 - **Typewriter scroll at the bottom.** F1 -> Settings -> Editor ->
